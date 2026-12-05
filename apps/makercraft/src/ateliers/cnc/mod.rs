@@ -97,6 +97,8 @@ pub struct Cnc {
     mkc_gcode: Option<makercraft_mkc::Gcode>,
     /// Option « Garder le G-code dans le projet ».
     keep_gcode: bool,
+    /// Enregistrement automatique (t006) : depuis quand le projet est modifié, dernière copie.
+    autosave_at: Option<std::time::Instant>,
     saved: (Project, usize),
     pub step: Step,
     view2d: SketchView,
@@ -170,6 +172,7 @@ impl Default for Cnc {
             mkc_extra: Vec::new(),
             mkc_gcode: None,
             keep_gcode: false,
+            autosave_at: None,
             step: Step::Brut,
             view2d: SketchView::default(),
             view3d: View3d::default(),
@@ -325,17 +328,19 @@ impl Cnc {
                 p
             }
         };
-        let drawing = match self.sketch.to_bytes(&self.drawing_name) {
-            Ok(b) => b,
+        let f = match self.project_file() {
+            Ok(f) => f,
             Err(e) => {
-                req.push(Request::Status(format!("Dessin non écrit : {e}")));
+                req.push(Request::Status(e));
                 return;
             }
         };
-        let gcode = if self.keep_gcode { self.gcode_for_project() } else { None };
-        let f = MkcFile { project: self.project.clone(), drawing: Some((self.drawing_name.clone(), drawing)), model: self.model.clone(), extra: self.mkc_extra.clone(), gcode: gcode.clone(), ..MkcFile::default() };
+        let gcode = f.gcode.clone();
         match f.write(&path) {
             Ok(()) => {
+                crate::reprise::clear(self.path.as_deref());
+                crate::reprise::clear(Some(&path));
+                self.autosave_at = None;
                 self.mkc_gcode = gcode;
                 self.path = Some(path.clone());
                 self.mark_saved();
@@ -344,6 +349,54 @@ impl Cnc {
             }
             Err(e) => req.push(Request::Status(format!("Échec de l'enregistrement : {e}"))),
         }
+    }
+
+    /// Contenu du .mkc à écrire (enregistrement et copies automatiques).
+    fn project_file(&mut self) -> Result<MkcFile, String> {
+        let drawing = self.sketch.to_bytes(&self.drawing_name).map_err(|e| format!("Dessin non écrit : {e}"))?;
+        let gcode = if self.keep_gcode { self.gcode_for_project() } else { None };
+        Ok(MkcFile { project: self.project.clone(), drawing: Some((self.drawing_name.clone(), drawing)), model: self.model.clone(), extra: self.mkc_extra.clone(), gcode, ..MkcFile::default() })
+    }
+
+    /// Enregistrement automatique (t006) : copie le projet modifié toutes les 2 minutes. Renvoie
+    /// le délai avant la prochaine copie (pour réveiller l'interface), ou `None` si rien à faire.
+    pub fn autosave_tick(&mut self) -> Option<std::time::Duration> {
+        if !self.dirty() {
+            self.autosave_at = None;
+            return None;
+        }
+        let now = std::time::Instant::now();
+        let since = *self.autosave_at.get_or_insert(now);
+        let elapsed = now.duration_since(since);
+        if elapsed < crate::reprise::INTERVAL {
+            return Some(crate::reprise::INTERVAL - elapsed);
+        }
+        self.autosave_at = Some(now);
+        if let Ok(f) = self.project_file()
+            && let Ok(bytes) = f.to_bytes()
+        {
+            let _ = crate::reprise::save(&bytes, self.path.as_deref());
+        }
+        Some(crate::reprise::INTERVAL)
+    }
+
+    /// Reprend une copie automatique : le projet garde son chemin d'origine et reste « modifié ».
+    pub fn recover(&mut self, r: &crate::reprise::Recovery) -> Result<String, String> {
+        let f = MkcFile::read(&r.copy)?;
+        let (sketch, name) = match &f.drawing {
+            Some((name, bytes)) => (Sketch::from_bytes(bytes, name)?, name.clone()),
+            None => (Sketch::new(), "dessin.dxf".to_owned()),
+        };
+        self.new_project();
+        self.project = f.project;
+        self.sketch = sketch;
+        self.drawing_name = name;
+        self.model = f.model;
+        self.mkc_extra = f.extra;
+        self.mkc_gcode = f.gcode;
+        self.path.clone_from(&r.original);
+        self.saved = (Project { safe_z: f64::NAN, ..Project::default() }, usize::MAX);
+        Ok(format!("Copie automatique de {} reprise : enregistrez pour la garder", r.name()))
     }
 
     /// G-code à ranger dans le projet : refait à partir des parcours ; s'il ne peut pas l'être

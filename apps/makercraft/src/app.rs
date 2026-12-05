@@ -46,6 +46,8 @@ pub struct App {
     updater: crate::update::Updater,
     /// Projet modifié : action en attente de la réponse « Enregistrer ? ».
     confirm: Option<Pending>,
+    /// Copie automatique laissée par un plantage, à proposer (t006).
+    recovery: Option<crate::reprise::Recovery>,
     /// Fermeture accordée (après enregistrement ou « Ne pas enregistrer »).
     closing_ok: bool,
     /// Titre de la fenêtre Windows déjà envoyé.
@@ -102,6 +104,7 @@ impl App {
             options: Options::default(),
             updater: crate::update::Updater::default(),
             confirm: None,
+            recovery: crate::reprise::pending(),
             closing_ok: false,
             title: String::new(),
             command: None,
@@ -163,8 +166,48 @@ impl App {
                 self.status = msg;
                 self.prefs.add_recent(path);
                 self.save_prefs();
+                if self.atelier == Atelier::Cnc && self.recovery.is_none() {
+                    self.recovery = crate::reprise::side_pending(path);
+                }
             }
             Err(e) => self.status = format!("Ouverture impossible : {e}"),
+        }
+    }
+
+    /// Fenêtre « Reprendre le travail non enregistré ? » (t006).
+    fn recovery_window(&mut self, ctx: &egui::Context, pal: &Palette) {
+        let Some(r) = self.recovery.clone() else { return };
+        let mut choice = None;
+        egui::Modal::new(egui::Id::unique("reprise-apres-plantage")).show(ctx, |ui| {
+            ui.set_width(420.0);
+            ui.label(RichText::new("Reprendre le travail non enregistré ?").font(theme::bold(15.0)));
+            ui.add_space(4.0);
+            ui.label(RichText::new(format!("Une copie automatique de « {} » ({}) est plus récente que le dernier enregistrement : MakerCraft s'est sans doute arrêté avant d'enregistrer.", r.name(), r.age)).color(pal.weak));
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if ui.button("Reprendre la copie").clicked() {
+                    choice = Some(true);
+                }
+                if ui.button("Ignorer et effacer la copie").clicked() {
+                    choice = Some(false);
+                }
+            });
+        });
+        match choice {
+            Some(true) => {
+                self.recovery = None;
+                self.set_atelier(Atelier::Cnc);
+                self.status = self.cnc.recover(&r).unwrap_or_else(|e| format!("Copie illisible : {e}"));
+                crate::reprise::clear(r.original.as_deref());
+            }
+            Some(false) => {
+                self.recovery = None;
+                crate::reprise::clear(r.original.as_deref());
+                if r.copy.file_name().is_some_and(|n| n.to_string_lossy().starts_with("~$")) {
+                    let _ = std::fs::remove_file(&r.copy);
+                }
+            }
+            None => {}
         }
     }
 
@@ -212,6 +255,7 @@ impl App {
     fn proceed(&mut self, p: Pending, ctx: &egui::Context) {
         match p {
             Pending::Quit => {
+                crate::reprise::clear(self.cnc.path.as_deref());
                 self.closing_ok = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
@@ -345,11 +389,23 @@ impl eframe::App for App {
         });
 
         // fermeture de la fenêtre (croix, Alt+F4) avec un projet modifié : demander d'abord
-        if ctx.input(|i| i.viewport().close_requested()) && !self.closing_ok && self.would_lose(&Pending::Quit) {
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.confirm = Some(Pending::Quit);
+        if ctx.input(|i| i.viewport().close_requested()) && !self.closing_ok {
+            if self.would_lose(&Pending::Quit) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.confirm = Some(Pending::Quit);
+            } else {
+                // fermeture normale : plus besoin des copies automatiques
+                crate::reprise::clear(self.cnc.path.as_deref());
+            }
         }
         self.confirm_window(&ctx, pal);
+        self.recovery_window(&ctx, pal);
+        // enregistrement automatique du projet modifié (t006)
+        if self.recovery.is_none()
+            && let Some(next) = self.cnc.autosave_tick()
+        {
+            ctx.request_repaint_after(next);
+        }
         // barre de titre de Windows (et barre des tâches) : fichier, puis logiciel et version
         let title = match self.cnc.file_name().filter(|_| self.atelier.family() == Family::Cnc) {
             Some(f) => format!("{f} - MakerCraft {}", crate::about::version_label()),

@@ -22,6 +22,11 @@ Rubriques : **Ajouté**, **Modifié**, **Corrigé**, **Retiré**, **Amont** (pro
 - Projets : option « Garder le G-code dans le projet » (Options, onglet du dessin ; décochée par
   défaut). Le G-code est refait à chaque enregistrement et signalé « périmé » à l'ouverture si les
   parcours, le brut, la machine ou le dessin ont changé depuis (t150).
+- Projets : enregistrement automatique toutes les 2 minutes d'un projet modifié, dans
+  `%LOCALAPPDATA%\FeBe\MakerCraft\reprise` et, pour un projet déjà enregistré, en `~$nom.mkc` à
+  côté de lui. Les copies sont effacées à l'enregistrement et à la fermeture normale ; après un
+  plantage, MakerCraft propose de les reprendre au démarrage ou à l'ouverture du projet (t006).
+  Avec Nextcloud ou un autre outil de synchronisation, ignorer les fichiers `~*.mkc`.
 
 ### Modifié
 - Machines : dans l'onglet Fiche du ruban, « Bibliothèque d'outils » et « Liste d'achat » ouvrent

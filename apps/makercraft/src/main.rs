@@ -13,6 +13,7 @@ mod hote;
 mod icons;
 mod options;
 mod prefs;
+mod reprise;
 mod ribbon;
 mod switcher;
 mod texte_lie;
