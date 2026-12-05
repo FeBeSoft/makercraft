@@ -3,7 +3,7 @@
 
 use eframe::egui::{self, Align2, Color32, CornerRadius, DragValue, Rect, Response, RichText, ScrollArea, Sense, Stroke, StrokeKind, TextureHandle, Ui, pos2, vec2};
 
-use super::equip::{Item, Plan, Reference};
+use super::equip::{Item, Plan};
 use super::{Machines, Page, Request};
 use crate::icons::{self, Icon};
 use crate::theme::{self, Palette};
@@ -109,10 +109,8 @@ impl Machines {
                             }
                         }
                         ui.add_space(4.0);
-                        if widgets::button(ui, pal, Some(Icon::Open), "Changer la photo", Kind::Plain, edit).clicked()
-                            && let Some(f) = rfd::FileDialog::new().add_filter("Image", &["jpg", "jpeg", "png", "webp", "bmp"]).pick_file()
-                        {
-                            self.equipment.photo = Some(f);
+                        if widgets::button(ui, pal, Some(Icon::Open), "Changer la photo", Kind::Plain, edit).clicked() {
+                            self.choose_photo();
                         }
                         ui.add_space(8.0);
                         ui.label(RichText::new(&p.name).font(theme::bold(17.0)).color(pal.text));
@@ -251,35 +249,35 @@ impl Machines {
         let expert = self.rights().expert_tabs;
         widgets::card(ui, pal, None, |ui| {
             heading(ui, pal, "Calibrage");
-            let (zero, zbg, zfg) = match self.reference {
-                Reference::None => ("non valable", pal.bad, Color32::WHITE),
-                Reference::TableZero => ("valable", pal.ok, Color32::BLACK),
-                Reference::Homed => ("référencé", pal.ok, Color32::BLACK),
-            };
-            let rows = [
-                ("Test des entrées", None),
-                ("Décalage laser / outil", None),
-                ("Zéro table", Some((zero, zbg, zfg))),
-                ("Pas par mm", None),
-                ("Équerrage X/Y", None),
-                ("Planéité du martyr", None),
-                ("Perpendicularité de la broche", None),
-            ];
-            for (name, state) in rows {
+            for p in self.shown_procedures() {
+                let b = self.cal_badge(p, pal);
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(name).size(13.5));
+                    ui.label(RichText::new(p.label()).size(13.5));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let (t, bg, fg) = state.unwrap_or(("à faire", pal.line2, pal.text));
-                        badge(ui, t, bg, fg, false);
+                        let r = badge(ui, &b.text, b.bg, b.fg, false);
+                        if let Some(h) = &b.hover {
+                            r.on_hover_text(h.as_str());
+                        }
                     });
                 });
             }
             ui.add_space(6.0);
-            ui.add_enabled_ui(edit, |ui| {
+            // Aucune correction n'est encore mesurée (assistants d'équerrage et de planéité à
+            // venir) : l'interrupteur reste grisé et affiché éteint, le choix enregistré est gardé
+            // pour le jour où il y aura quelque chose à appliquer.
+            let available = self.equipment.corrections_available();
+            ui.add_enabled_ui(edit && available, |ui| {
                 ui.horizontal(|ui| {
-                    widgets::switch(ui, pal, &mut self.equipment.corrections, "Corrections appliquées d'office");
-                    ui.label(RichText::new("Corrections appliquées d'office").size(13.5));
-                });
+                    let mut shown = self.equipment.corrections && available;
+                    let r = widgets::switch(ui, pal, &mut shown, "Corrections appliquées d'office");
+                    if available && r.changed() {
+                        self.equipment.corrections = shown;
+                    }
+                    let c = if available { pal.text } else { pal.dim };
+                    ui.label(RichText::new("Corrections appliquées d'office").size(13.5).color(c));
+                })
+                .response
+                .on_disabled_hover_text("Rien à corriger pour l'instant : l'équerrage X / Y et la planéité du martyr n'ont pas encore été mesurés (assistants à venir).");
             });
             ui.add_space(6.0);
             let w = ui.available_width();

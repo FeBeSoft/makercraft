@@ -98,7 +98,7 @@ impl Atelier {
     pub fn contents(self) -> &'static str {
         match self {
             Self::Cnc => "Machine · Brut · Dessin · Parcours · Simulation · Usinage",
-            Self::Machines => "Fiche · Pilotage · Calibrage · Réglages Grbl · Entretien et journal",
+            Self::Machines => "Accueil (pilotage) · Fiche · Calibrage · Réglages Grbl · Entretien",
             Self::CncUsinage3d | Self::CncGravure | Self::Laser | Self::Pcb => "",
         }
     }

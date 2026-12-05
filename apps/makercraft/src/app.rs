@@ -471,6 +471,10 @@ impl App {
         if self.atelier == Atelier::Cnc {
             self.ribbon.tab = self.cnc.step.index();
         }
+        // atelier Machines : les onglets du ruban sont les pages (Accueil = pilotage, Fiche...)
+        if self.atelier == Atelier::Machines {
+            self.ribbon.tab = self.machines.tab_index();
+        }
         let tr = Rect::from_min_max(pos2(r.left() + SWITCH_W + 6.0, r.top()), pos2(r.right() - 6.0, r.top() + ribbon::TAB_ROW_H));
         // atelier CNC : pastille de l'état de la machine après « Machine » (vert : connectée,
         // rouge : déconnectée) ; un clic mène à l'atelier Machines
@@ -481,6 +485,9 @@ impl App {
         }
         if self.atelier == Atelier::Cnc {
             self.cnc.step = cnc::Step::from_index(self.ribbon.tab);
+        }
+        if self.atelier == Atelier::Machines {
+            self.machines.set_tab(self.ribbon.tab);
         }
         if !collapsed {
             p.hline(tr.left()..=r.right(), tr.bottom() - 0.5, Stroke::new(1.0, pal.bar_line));
@@ -551,7 +558,6 @@ impl App {
                     self.prefs.equipment.insert(id, e);
                     self.save_prefs();
                 }
-                machines::Request::Options => self.options.show_page(&self.prefs, Page::General),
             }
         }
     }

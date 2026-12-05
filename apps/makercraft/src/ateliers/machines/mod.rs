@@ -7,6 +7,7 @@
 //! déplacements manuels longs demandent une ou deux validations (voir `equip`).
 //! Le mode d'utilisation (maker, prof, élève) règle ce qui est permis (`equip::Rights`).
 
+mod calibrage;
 pub mod equip;
 mod fiche;
 mod pilotage;
@@ -16,14 +17,15 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use eframe::egui::{self, Align2, CornerRadius, Rect, RichText, ScrollArea, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
+use eframe::egui::{self, Align2, RichText, Sense, Stroke, Ui, vec2};
 use makercraft_ext_machine::codes;
 use makercraft_ext_machine::program::ProgramText;
 use makercraft_ext_machine::transport::{PortInfo, list_ports};
 use makercraft_ext_machine::{Controller, ControllerOptions, Event, MachineState, MachineStatus, Progress, TransportConfig};
 use makercraft_tooldb::{Profile, ProfileTool, ToolDb};
 
-use self::equip::{Equipment, Reference, Rights};
+use self::calibrage::ZeroStep;
+use self::equip::{CalResult, Equipment, Procedure, Reference, Rights};
 use crate::icons::Icon;
 use crate::prefs::{Mode, Prefs, Units};
 use crate::ribbon::{Group, Item, Tab, Tone};
@@ -45,8 +47,6 @@ pub enum Request {
     Port(String, u32),
     /// Mémoriser les équipements déclarés d'une machine (identifiant du profil).
     Equipment(String, Equipment),
-    /// Ouvrir la fenêtre Options de l'application (rail de gauche).
-    Options,
 }
 
 /// Onglets de la page Machines.
@@ -75,6 +75,18 @@ impl Page {
     fn expert(self) -> bool {
         matches!(self, Self::Calibrage | Self::Reglages | Self::Entretien)
     }
+
+    /// Titre de l'onglet du ruban : le pilotage est l'onglet Accueil.
+    fn tab_label(self) -> &'static str {
+        match self {
+            Self::Pilotage => "Accueil",
+            Self::Entretien => "Entretien",
+            p => p.label(),
+        }
+    }
+
+    /// Ordre des onglets du ruban.
+    const TABS: [Self; 5] = [Self::Pilotage, Self::Fiche, Self::Calibrage, Self::Reglages, Self::Entretien];
 }
 
 struct Program {
@@ -144,8 +156,16 @@ pub struct Machines {
     console_open: bool,
     /// Photo de la machine : fichier et texture (aucune si illisible).
     photo_tex: Option<(PathBuf, Option<egui::TextureHandle>)>,
-    /// Position machine au moment du zéro table (coin avant gauche).
+    /// Zéro table en coordonnées machine : coin avant gauche, Z au dessus du martyr (la cale
+    /// glissée sous l'outil est déduite).
     table_origin: [f64; 3],
+    /// Épaisseur de la cale (feuille de papier, lame) utilisée pour les prises de Z à la main :
+    /// zéro table et « Refaire le Z » (mm).
+    shim_mm: f64,
+    /// Zéro table guidé en cours : étape (aucune hors de l'assistant).
+    zero_step: Option<ZeroStep>,
+    /// Pas des déplacements de l'assistant de zéro table (mm).
+    zero_jog: f64,
     /// Fenêtre « Refaire le Z » ouverte : pas choisi et épaisseur de la cale (mm).
     z_redo: Option<(f64, f64)>,
 }
@@ -189,6 +209,9 @@ impl Default for Machines {
             console_open: true,
             photo_tex: None,
             table_origin: [0.0; 3],
+            shim_mm: 0.10,
+            zero_step: None,
+            zero_jog: 1.0,
             z_redo: None,
         }
     }
@@ -276,6 +299,24 @@ impl Machines {
         }
     }
 
+    /// Prend le zéro table : `origin` est le coin avant gauche en coordonnées machine, Z au dessus
+    /// du martyr (cale déjà déduite). Le résultat est daté et enregistré dans la fiche de la
+    /// machine ; la ligne du journal tient lieu de journal des calibrages en attendant t026i.
+    fn set_table_zero(&mut self, origin: [f64; 3], measure: String, req: &mut Vec<Request>) {
+        self.table_origin = origin;
+        self.reference = Reference::TableZero;
+        self.log(format!("Zéro table pris pour la séance : {measure}"));
+        self.equipment.record(Procedure::TableZero, CalResult::today(measure));
+        self.save_equipment(req);
+    }
+
+    /// Demande l'enregistrement des équipements et du calibrage de la machine choisie.
+    fn save_equipment(&self, req: &mut Vec<Request>) {
+        if let Some(p) = self.profile() {
+            req.push(Request::Equipment(p.id.clone(), self.equipment.clone()));
+        }
+    }
+
     /// La position machine n'est plus sûre : zéro table et prise d'origine sont à refaire.
     fn lose_reference(&mut self, why: &str) {
         if self.reference != Reference::None {
@@ -284,6 +325,9 @@ impl Machines {
         self.reference = Reference::None;
         self.homing = false;
         self.jog_ok = 0;
+        if self.zero_step == Some(ZeroStep::Corners) {
+            self.zero_step = None;
+        }
     }
 
     pub fn refresh_ports(&mut self) {
@@ -446,6 +490,30 @@ impl Machines {
         if !self.connected() || self.run == Run::Running {
             return;
         }
+        // zéro table : X et Y restent sur la table (course moins 5 mm de chaque côté)
+        let mut d = d;
+        if self.reference == Reference::TableZero
+            && let Some(pos) = self.table_pos()
+        {
+            let zone = equip::table_zone(self.travel());
+            if absolute {
+                let w = &self.status.wco;
+                let (x, y) = (w.x - self.table_origin[0], w.y - self.table_origin[1]);
+                if !(0.0..=zone[0]).contains(&x) || !(0.0..=zone[1]).contains(&y) {
+                    self.log("Retour au zéro pièce refusé : il est hors de la table (course moins 5 mm de chaque côté)");
+                    return;
+                }
+            } else {
+                let c = equip::clamp_jog(pos, d, self.travel());
+                if c != d {
+                    self.log("Déplacement limité au bord de la table (course moins 5 mm de chaque côté)");
+                }
+                if c.iter().all(|v| v.abs() < 1e-9) {
+                    return;
+                }
+                d = c;
+            }
+        }
         let dist = if absolute { self.status.wpos.x.hypot(self.status.wpos.y) } else { d.iter().map(|v| v * v).sum::<f64>().sqrt() };
         let need = equip::jog_validations(self.reference, self.emulator, dist);
         if need > self.jog_ok {
@@ -536,8 +604,8 @@ impl Machines {
         let port_sel = if self.emulator { 0 } else { self.ports.iter().position(|p| p.name == self.port).map_or(0, |i| i + 1) };
         let bauds: Vec<(String, bool)> = BAUDS.iter().map(|b| (format!("{b} bauds"), true)).collect();
         let baud_sel = BAUDS.iter().position(|b| *b == self.baud).unwrap_or(4);
-        vec![Tab::new(
-            "Machine",
+        let accueil = Tab::new(
+            Page::Pilotage.tab_label(),
             vec![
                 Group {
                     label: "Machine",
@@ -567,7 +635,85 @@ impl Machines {
                     ],
                 },
             ],
-        )]
+        );
+        let later = "à venir";
+        let outils = "dans l'atelier Outils (à venir)";
+        let mut accueil = Some(accueil);
+        self.pages()
+            .into_iter()
+            .map(|page| match page {
+                Page::Pilotage => accueil.take().unwrap_or_else(|| Tab::new(page.tab_label(), Vec::new())),
+                Page::Fiche => Tab::new(
+                    page.tab_label(),
+                    vec![
+                        Group { label: "Fiche", items: vec![Item::large("machine.photo", "Changer la photo", Icon::IdCard).enabled(r.edit_fiche).tip("Photo de la machine (fichier image)"), Item::small("machine.documentation", "Documentation", Icon::Book).enabled(false).tip(later)] },
+                        Group { label: "Outils", items: vec![Item::small("machine.bibliotheque", "Bibliothèque d'outils", Icon::Library).enabled(false).tip(outils), Item::small("machine.achats", "Liste d'achat", Icon::Cart).enabled(false).tip(outils)] },
+                    ],
+                ),
+                Page::Calibrage => Tab::new(
+                    page.tab_label(),
+                    vec![
+                        Group {
+                            label: "Zéro table",
+                            items: vec![
+                                Item::large("machine.zero_guide", "Zéro table guidé", Icon::Zero).tone(Tone::Component).enabled(on && r.edit_fiche).tip("Coin avant gauche : X et Y au laser croix ou à l'outil, puis Z à la cale"),
+                                Item::small("machine.zero_table", "Zéro table ici", Icon::Jog).enabled(on && r.edit_fiche).tip("La position actuelle devient le zéro table, cale déduite"),
+                            ],
+                        },
+                        Group {
+                            label: "Assistants",
+                            items: vec![
+                                Item::small("machine.calib.entrees", "Test des entrées", Icon::Plug).enabled(false).tip(later),
+                                Item::small("machine.calib.pas", "Pas par mm", Icon::Rapids).enabled(false).tip(later),
+                                Item::small("machine.calib.equerrage", "Équerrage X/Y", Icon::Rect).enabled(false).tip(later),
+                                Item::small("machine.calib.planeite", "Planéité du martyr", Icon::Stock).enabled(false).tip(later),
+                            ],
+                        },
+                    ],
+                ),
+                Page::Reglages => Tab::new(
+                    page.tab_label(),
+                    vec![Group {
+                        label: "Réglages Grbl",
+                        items: vec![
+                            Item::large("machine.reglages.lire", "Lire ($$)", Icon::Sliders).enabled(false).tip(later),
+                            Item::small("machine.reglages.sauver", "Sauvegarder", Icon::Save).enabled(false).tip(later),
+                            Item::small("machine.reglages.restaurer", "Restaurer", Icon::Open).enabled(false).tip(later),
+                        ],
+                    }],
+                ),
+                Page::Entretien => Tab::new(page.tab_label(), vec![Group { label: "Entretien", items: vec![Item::large("machine.journal", "Journal", Icon::Journal).enabled(false).tip(later)] }]),
+            })
+            .collect()
+    }
+
+    /// Pages dans l'ordre des onglets du ruban ; les réglages sont masqués en mode élève.
+    fn pages(&self) -> Vec<Page> {
+        let expert = self.rights().expert_tabs;
+        Page::TABS.into_iter().filter(|p| expert || !p.expert()).collect()
+    }
+
+    /// Rang de l'onglet du ruban qui montre la page affichée.
+    pub fn tab_index(&self) -> usize {
+        self.pages().iter().position(|p| *p == self.page).unwrap_or(0)
+    }
+
+    /// L'onglet choisi dans le ruban devient la page affichée.
+    pub fn set_tab(&mut self, i: usize) {
+        if let Some(p) = self.pages().get(i) {
+            self.page = *p;
+        }
+    }
+
+    /// Choisit la photo de la machine (boîte de dialogue) ; vrai si elle a changé.
+    pub(super) fn choose_photo(&mut self) -> bool {
+        match rfd::FileDialog::new().add_filter("Image", &["jpg", "jpeg", "png", "webp", "bmp"]).pick_file() {
+            Some(f) => {
+                self.equipment.photo = Some(f);
+                true
+            }
+            None => false,
+        }
     }
 
     /// Exécute une commande (ruban ou boutons de la page).
@@ -649,12 +795,22 @@ impl Machines {
                     c.set_work_zero(id.ends_with('x'), id.ends_with('y'), id.ends_with('z'));
                 }
             }
+            "machine.photo" if r.edit_fiche => {
+                if self.choose_photo() {
+                    self.save_equipment(req);
+                }
+            }
+            "machine.zero_guide" if !running && r.edit_fiche => {
+                self.page = Page::Calibrage;
+                if self.connected() {
+                    self.zero_step = Some(ZeroStep::Xy);
+                }
+            }
             "machine.zero_table" if !running && r.edit_fiche => {
                 if self.connected() {
-                    let m = &self.status.mpos;
-                    self.table_origin = [m.x, m.y, m.z];
-                    self.reference = Reference::TableZero;
-                    self.log("Zéro table pris à la position actuelle (coin avant gauche) pour la séance");
+                    let m = self.status.mpos;
+                    let measure = format!("position actuelle prise pour le coin avant gauche, cale de {} mm déduite", pilotage::step_label(self.shim_mm));
+                    self.set_table_zero([m.x, m.y, m.z - self.shim_mm], measure, req);
                 }
             }
             "machine.lire" => {
@@ -686,14 +842,6 @@ impl Machines {
         if !self.rights().expert_tabs && self.page.expert() {
             self.page = Page::Pilotage;
         }
-        let full = ui.available_rect_before_wrap();
-        ui.allocate_rect(full, Sense::hover());
-        let rail = Rect::from_min_size(full.min, vec2(RAIL_W, full.height()));
-        let body = Rect::from_min_max(pos2(rail.right() + 14.0, full.top()), full.max);
-        let mut r = ui.new_child(UiBuilder::new().max_rect(rail));
-        self.rail_ui(&mut r, pal, req);
-        let mut b = ui.new_child(UiBuilder::new().max_rect(body));
-        let ui = &mut b;
         let _ = prefs;
         ui.horizontal(|ui| {
             let (ir, _) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::hover());
@@ -716,72 +864,6 @@ impl Machines {
         if self.confirm.is_some() {
             self.confirm_window(ui.ctx(), pal);
         }
-    }
-
-    /// Rail de gauche : les pages de la machine (Fiche, Pilotage, Calibrage, Réglages Grbl,
-    /// Entretien et journal), puis Bibliothèque d'outils et Liste d'achat ; en bas Documentation,
-    /// Aide, Options. Ce qui n'existe pas encore est grisé ; le mode élève masque les réglages.
-    fn rail_ui(&mut self, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>) {
-        let full = ui.max_rect();
-        ui.painter().rect_filled(full, CornerRadius::same(12), pal.panel);
-        let expert = self.rights().expert_tabs;
-        let item_h = 62.0;
-        let mut y = full.top() + 8.0;
-        let pages = [(Page::Fiche, Icon::IdCard), (Page::Pilotage, Icon::Jog), (Page::Calibrage, Icon::Zero), (Page::Reglages, Icon::Sliders), (Page::Entretien, Icon::Journal)];
-        for (page, icon) in pages {
-            if page.expert() && !expert {
-                continue;
-            }
-            let r = Rect::from_min_size(pos2(full.left(), y), vec2(full.width(), item_h));
-            if rail_item(ui, pal, r, icon, page.label(), true, self.page == page) {
-                self.page = page;
-            }
-            y += item_h + 2.0;
-        }
-        ui.painter().hline(full.x_range().shrink(14.0), y + 4.0, Stroke::new(1.0, pal.card_line));
-        y += 10.0;
-        for (icon, label) in [(Icon::Library, "Bibliothèque d'outils"), (Icon::Cart, "Liste d'achat")] {
-            let r = Rect::from_min_size(pos2(full.left(), y), vec2(full.width(), item_h));
-            rail_item(ui, pal, r, icon, label, false, false);
-            y += item_h + 2.0;
-        }
-        let mut y = full.bottom() - 8.0 - 3.0 * (item_h + 2.0);
-        for (icon, label, on) in [(Icon::Book, "Documentation", false), (Icon::Help, "Aide", false), (Icon::Settings, "Options", true)] {
-            let r = Rect::from_min_size(pos2(full.left(), y), vec2(full.width(), item_h));
-            if rail_item(ui, pal, r, icon, label, on, false) && on {
-                req.push(Request::Options);
-            }
-            y += item_h + 2.0;
-        }
-    }
-
-    /// Onglet Calibrage : en attendant les assistants (t026g), la prise du zéro table à la main.
-    fn calibrage_ui(&mut self, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>) {
-        ScrollArea::vertical().id_salt("mach-calib").auto_shrink([false, false]).show(ui, |ui| {
-            ui.set_max_width(820.0);
-            widgets::card(ui, pal, Some("Zéro table (en attendant les fins de course)"), |ui| {
-                ui.add(egui::Label::new(RichText::new("Amener l'outil au coin avant gauche du martyr : X et Y au laser croix, Z à la feuille de papier sur le dessus du martyr. La position actuelle devient alors le zéro table pour la séance ; il se perd après une alarme, un arrêt, une réinitialisation ou une coupure de liaison.").size(13.0).color(pal.text)).wrap());
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    let on = self.connected() && self.run != Run::Running && self.rights().edit_fiche;
-                    if widgets::button(ui, pal, Some(Icon::Zero), "Zéro table ici", Kind::Component, on).clicked() {
-                        self.command("machine.zero_table", req);
-                    }
-                    ui.label(RichText::new(format!("État : {}", self.reference.label())).color(pal.weak));
-                });
-            });
-            ui.add_space(12.0);
-            soon(ui, pal, "Procédures avec assistant (à venir)", &[
-                "Test des entrées : arrêt d'urgence, fins de course, sonde",
-                "Décalage laser / outil",
-                "Zéro table guidé, vérification des 3 autres coins",
-                "Pas par mm",
-                "Équerrage X / Y (correction appliquée d'office)",
-                "Planéité et surfaçage du martyr",
-                "Perpendicularité de la broche (mesure notée)",
-                "Vérification de l'épaisseur de la sonde",
-            ]);
-        });
     }
 
     fn confirm_window(&mut self, ctx: &egui::Context, pal: &Palette) {
@@ -839,29 +921,6 @@ fn thousands(v: f64) -> String {
         out.push(c);
     }
     if v < 0.0 { format!("-{out}") } else { out }
-}
-
-/// Largeur du rail de gauche.
-const RAIL_W: f32 = 86.0;
-
-/// Élément du rail : icône au trait, libellé dessous ; renvoie `true` au clic.
-fn rail_item(ui: &mut Ui, pal: &Palette, r: Rect, icon: Icon, label: &str, enabled: bool, active: bool) -> bool {
-    let resp = ui.interact(r, ui.make_persistent_id(("rail", label)), if enabled { Sense::click() } else { Sense::hover() });
-    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, active, label));
-    let resp = if enabled { resp } else { resp.on_hover_text("à venir") };
-    let p = ui.painter();
-    if active {
-        p.rect_filled(r.shrink2(vec2(6.0, 2.0)), CornerRadius::same(8), theme::alpha(pal.orange, 0.14));
-        p.line_segment([pos2(r.left() + 3.0, r.top() + 10.0), pos2(r.left() + 3.0, r.bottom() - 10.0)], Stroke::new(3.0, pal.orange));
-    } else if enabled && resp.hovered() {
-        p.rect_filled(r.shrink2(vec2(6.0, 2.0)), CornerRadius::same(8), pal.hover);
-    }
-    let c = if active { pal.orange } else if enabled { pal.text } else { pal.dim };
-    crate::icons::paint(p, Rect::from_center_size(pos2(r.center().x, r.top() + 22.0), vec2(26.0, 26.0)), icon, c);
-    let g = p.layout(label.to_owned(), theme::regular(11.0), c, r.width() - 8.0);
-    let gw = g.size().x;
-    p.galley(pos2(r.center().x - gw / 2.0, r.top() + 40.0), g, c);
-    resp.clicked()
 }
 
 /// Carte « à venir » : ce que l'onglet contiendra.
@@ -968,6 +1027,47 @@ mod tests {
         m.equipment.limits = [true; 3];
         m.command("machine.origine", &mut Vec::new());
         assert!(m.homing);
+        m.disconnect();
+    }
+
+    #[test]
+    fn table_zero_deducts_the_shim() {
+        let mut m = Machines::default();
+        assert!(m.connect().is_ok());
+        m.status.mpos.z = -30.0;
+        m.shim_mm = 0.08;
+        m.command("machine.zero_table", &mut Vec::new());
+        assert_eq!(m.reference, Reference::TableZero);
+        assert!(m.equipment.result(Procedure::TableZero).is_some_and(|r| r.measure.contains("0,08")), "zéro table enregistré avec sa cale");
+        assert!((m.table_origin[2] + 30.08).abs() < 1e-9, "dessus du martyr = Z machine moins la cale");
+        let z = m.table_pos().map_or(f64::NAN, |p| p[2]);
+        assert!((z - 0.08).abs() < 1e-9, "l'outil posé sur la cale est à 0,08 mm du martyr");
+        m.disconnect();
+    }
+
+    #[test]
+    fn guided_table_zero_with_laser_cross() {
+        let mut m = Machines::default();
+        assert!(m.connect().is_ok());
+        m.equipment.laser_cross = true;
+        m.equipment.laser_offset_mm = [-20.0, 10.0];
+        m.zero_step = Some(ZeroStep::Xy);
+        // laser sur la croix : la broche est à côté du coin
+        m.status.mpos.x = -230.0;
+        m.status.mpos.y = -160.0;
+        m.zero_validate_xy();
+        assert_eq!(m.zero_step, Some(ZeroStep::Z { xy: [-250.0, -150.0] }));
+        // outil descendu sur la feuille de 0,10 mm
+        m.status.mpos.z = -30.0;
+        m.zero_validate_z(&mut Vec::new());
+        assert_eq!(m.zero_step, Some(ZeroStep::Corners));
+        assert_eq!(m.reference, Reference::TableZero);
+        assert!((m.table_origin[0] + 250.0).abs() < 1e-9 && (m.table_origin[1] + 150.0).abs() < 1e-9);
+        assert!((m.table_origin[2] + 30.1).abs() < 1e-9);
+        assert!(m.equipment.result(Procedure::TableZero).is_some_and(|r| r.measure.contains("laser")));
+        // une alarme ou un arrêt fait sortir de la vérification des coins
+        m.command("machine.arret", &mut Vec::new());
+        assert_eq!(m.zero_step, None);
         m.disconnect();
     }
 

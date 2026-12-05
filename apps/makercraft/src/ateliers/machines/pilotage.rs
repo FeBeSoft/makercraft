@@ -85,7 +85,7 @@ fn segmented(ui: &mut Ui, pal: &Palette, labels: &[String], current: Option<usiz
     (clicked, secondary)
 }
 
-fn step_label(s: f64) -> String {
+pub(super) fn step_label(s: f64) -> String {
     let t = format!("{s:.3}");
     t.trim_end_matches('0').trim_end_matches('.').replace('.', ",")
 }
@@ -211,7 +211,7 @@ impl Machines {
                         let r = widgets::button(ui, pal, Some(Icon::Down), "Refaire le Z", Kind::Plain, idle);
                         let r = if idle { r } else { r.on_disabled_hover_text("Grbl refuse les déplacements pendant une pause M0 : possible quand la machine est au repos (un fichier par outil)") };
                         if r.clicked() {
-                            self.z_redo = Some((0.1, 0.10));
+                            self.z_redo = Some((0.1, self.shim_mm));
                         }
                     });
                 }
@@ -419,6 +419,7 @@ impl Machines {
                 spoilboard_mm: self.equipment.spoilboard_mm,
                 mpos: [st.mpos.x, st.mpos.y, st.mpos.z],
                 wco: [st.wco.x, st.wco.y, st.wco.z],
+                table_origin: self.table_origin,
                 reference: self.reference,
                 connected: self.connected(),
             };
@@ -613,6 +614,7 @@ impl Machines {
             self.log(format!("Z refait : dessus de la pièce = Z0 (cale de {} mm déduite)", step_label(cale)));
             close = true;
         }
+        self.shim_mm = cale;
         self.z_redo = if close { None } else { Some((step, cale)) };
     }
 }

@@ -79,9 +79,12 @@ pub enum Icon {
     Journal,
     /// Livre ouvert (documentation).
     Book,
-    /// Point d'interrogation cerclé (aide).
+    /// Point d'interrogation cerclé (aide). Plus utilisée depuis le retrait du rail de l'atelier
+    /// Machines ; gardée pour les rubans à venir.
+    #[allow(dead_code)]
     Help,
-    /// Roue crantée à 6 dents (options).
+    /// Roue crantée à 6 dents (options). Même remarque que `Help`.
+    #[allow(dead_code)]
     Settings,
     /// Enveloppe (contact par courriel).
     Mail,

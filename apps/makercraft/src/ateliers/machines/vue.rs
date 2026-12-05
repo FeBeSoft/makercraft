@@ -24,14 +24,24 @@ pub struct Scene {
     pub mpos: [f64; 3],
     /// Zéro pièce en coordonnées machine (mm).
     pub wco: [f64; 3],
+    /// Position machine du zéro table (coin avant gauche, dessus du martyr), utilisée quand
+    /// la référence est le zéro table.
+    pub table_origin: [f64; 3],
     pub reference: Reference,
     pub connected: bool,
 }
 
-/// Position de l'outil sur la table (origine au coin avant gauche), bornée aux courses.
+/// Position d'un point machine sur la table (origine au coin avant gauche, Z depuis la table
+/// alu), bornée aux courses. Avec le zéro table, la position est prise par rapport à lui : son
+/// Z est le dessus du martyr.
 fn on_table(s: &Scene, p: [f64; 3]) -> [f64; 3] {
-    let z = if s.reference == Reference::Homed { s.travel[2] + p[2] } else { s.spoilboard_mm + p[2] };
-    [p[0].clamp(0.0, s.travel[0]), p[1].clamp(0.0, s.travel[1]), z.clamp(0.0, s.travel[2])]
+    let o = s.table_origin;
+    let [x, y, z] = match s.reference {
+        Reference::Homed => [p[0], p[1], s.travel[2] + p[2]],
+        Reference::TableZero => [p[0] - o[0], p[1] - o[1], s.spoilboard_mm + p[2] - o[2]],
+        Reference::None => [p[0], p[1], s.spoilboard_mm + p[2]],
+    };
+    [x.clamp(0.0, s.travel[0]), y.clamp(0.0, s.travel[1]), z.clamp(0.0, s.travel[2])]
 }
 
 pub fn paint(ui: &mut Ui, pal: &Palette, rect: Rect, view: View, s: &Scene) {
@@ -147,7 +157,7 @@ mod tests {
     use super::*;
 
     fn scene(r: Reference, mpos: [f64; 3]) -> Scene {
-        Scene { travel: [300.0, 180.0, 45.0], spoilboard_mm: 8.0, mpos, wco: [0.0; 3], reference: r, connected: true }
+        Scene { travel: [300.0, 180.0, 45.0], spoilboard_mm: 8.0, mpos, wco: [0.0; 3], table_origin: [0.0; 3], reference: r, connected: true }
     }
 
     #[test]
@@ -157,5 +167,16 @@ mod tests {
         // référencé par $H : Z machine négatif depuis le haut de la course
         let s = scene(Reference::Homed, [10.0, 10.0, -5.0]);
         assert_eq!(on_table(&s, s.mpos), [10.0, 10.0, 40.0]);
+    }
+
+    #[test]
+    fn table_zero_shifts_the_view() {
+        // zéro table pris en (-250, -150, -30) : l'outil à 20 mm du coin, 5 mm au-dessus du martyr
+        let mut s = scene(Reference::TableZero, [-230.0, -130.0, -25.0]);
+        s.table_origin = [-250.0, -150.0, -30.0];
+        assert_eq!(on_table(&s, s.mpos), [20.0, 20.0, 13.0]);
+        // le zéro pièce suit le même repère
+        s.wco = [-200.0, -100.0, -30.0];
+        assert_eq!(on_table(&s, s.wco), [50.0, 50.0, 8.0]);
     }
 }

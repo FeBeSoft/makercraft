@@ -11,7 +11,40 @@ Rubriques : **Ajouté**, **Modifié**, **Corrigé**, **Retiré**, **Amont** (pro
 
 ## Non publié
 
-(rien pour l'instant)
+### Ajouté
+- Machines : zéro table guidé dans l'onglet Calibrage. Étape 1, X et Y au laser croix (son
+  décalage est déduit) ou à la pointe de l'outil ; étape 2, Z à la cale (feuille ou lame du jeu
+  de cales). On peut ensuite aller vérifier les trois autres coins (course moins 5 mm de chaque
+  côté, remontée à 5 mm au-dessus du martyr entre deux coins).
+- Machines : les résultats du calibrage (date, mesure, correction appliquée) sont enregistrés
+  dans la fiche de chaque machine. Les badges de la carte Calibrage en découlent, avec le
+  détail en info-bulle, et l'onglet Calibrage les liste.
+- Machines : avec le zéro table, les déplacements manuels restent sur la table en X et Y (de 0 à
+  la course moins 10 mm depuis le zéro, soit 5 mm de marge de chaque côté).
+
+### Modifié
+- Machines : le ruban remplace le rail de gauche. Onglets Accueil (machine, connexion,
+  programme, commandes ; page Pilotage), Fiche, Calibrage, Réglages Grbl et Entretien ; les
+  trois derniers restent masqués en mode élève. Le groupe Machine / Connexion n'est que dans
+  l'onglet Accueil. Bibliothèque d'outils et Liste d'achat vont vers l'atelier Outils (grisées
+  en attendant) ; Aide et Options sont dans la barre de titre.
+
+### Corrigé
+- Machines : la vue 3D / 2D place l'outil et le zéro pièce par rapport au zéro table quand
+  c'est lui la référence (elle prenait la position machine brute).
+- Machines : le zéro table déduit l'épaisseur de la cale glissée sous l'outil (papier 0,10 ou
+  0,08 mm, ou valeur saisie) ; « Refaire le Z » reprend la même cale.
+- Machines : l'interrupteur « Corrections appliquées d'office » de la fiche est grisé et
+  affiché éteint tant qu'aucune correction (équerrage, planéité) n'est mesurée ; le choix
+  enregistré est conservé.
+
+*Changed: the Machines workshop uses ribbon tabs instead of the left rail.*
+
+*Added: guided table zero (laser cross or tool tip, then shim, then corner check) and saved
+calibration results with live badges.*
+
+*Fixed: the machine view now follows the table zero; the table zero subtracts the shim
+thickness; the calibration corrections switch is disabled until a correction is measured.*
 
 ## v0.1.1 bêta 20261128 - 28/11/2026
 

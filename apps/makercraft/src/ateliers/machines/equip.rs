@@ -3,6 +3,7 @@
 //!
 //! Tout est sans interface pour être testé : la page Machines ne fait que l'afficher.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -41,6 +42,8 @@ pub struct Equipment {
     pub spoilboard_mm: f64,
     /// Corrections de calibrage (équerrage, planéité) appliquées d'office.
     pub corrections: bool,
+    /// Derniers résultats des procédures de calibrage (une entrée par procédure faite).
+    pub calibration: BTreeMap<Procedure, CalResult>,
 }
 
 impl Default for Equipment {
@@ -59,8 +62,128 @@ impl Default for Equipment {
             photo: None,
             spoilboard_mm: 8.0,
             corrections: true,
+            calibration: BTreeMap::new(),
         }
     }
+}
+
+/// Procédures de l'onglet Calibrage, dans l'ordre d'affichage (t026g).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Procedure {
+    /// Test des entrées : arrêt d'urgence, fins de course, sonde.
+    Inputs,
+    /// Décalage du laser croix par rapport à l'axe de la broche.
+    LaserOffset,
+    /// Zéro table manuel au coin avant gauche.
+    TableZero,
+    /// Pas par mm des trois axes.
+    StepsPerMm,
+    /// Équerrage X / Y (corrigé d'office).
+    Squareness,
+    /// Planéité et surfaçage du martyr (corrigé d'office).
+    Flatness,
+    /// Perpendicularité de la broche (mesure notée seulement).
+    SpindleSquare,
+    /// Vérification de l'épaisseur de la sonde.
+    ProbeHeight,
+}
+
+impl Procedure {
+    pub const ALL: [Self; 8] = [Self::Inputs, Self::LaserOffset, Self::TableZero, Self::StepsPerMm, Self::Squareness, Self::Flatness, Self::SpindleSquare, Self::ProbeHeight];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Inputs => "Test des entrées",
+            Self::LaserOffset => "Décalage laser / outil",
+            Self::TableZero => "Zéro table",
+            Self::StepsPerMm => "Pas par mm",
+            Self::Squareness => "Équerrage X/Y",
+            Self::Flatness => "Planéité du martyr",
+            Self::SpindleSquare => "Perpendicularité de la broche",
+            Self::ProbeHeight => "Épaisseur de la sonde",
+        }
+    }
+}
+
+/// Résultat enregistré d'une procédure de calibrage.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CalResult {
+    /// Date de la mesure, AAAA-MM-JJ.
+    pub date: String,
+    /// Ce qui a été mesuré, en clair (ex. « XY au laser croix, Z à la cale de 0,10 mm »).
+    pub measure: String,
+    /// Correction appliquée d'office, en clair ; aucune si la procédure ne corrige rien.
+    pub correction: Option<String>,
+}
+
+impl CalResult {
+    /// Résultat daté du jour.
+    pub fn today(measure: impl Into<String>) -> Self {
+        Self { date: today(), measure: measure.into(), correction: None }
+    }
+
+    /// Date au format JJ/MM/AAAA (la date telle quelle si elle n'est pas lisible).
+    pub fn date_fr(&self) -> String {
+        match self.date.split('-').collect::<Vec<_>>()[..] {
+            [y, m, d] => format!("{d}/{m}/{y}"),
+            _ => self.date.clone(),
+        }
+    }
+}
+
+/// Date du jour au format AAAA-MM-JJ (temps universel, sans bibliothèque de dates).
+pub fn today() -> String {
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let (y, m, d) = civil_from_days(i64::try_from(secs / 86_400).unwrap_or(0));
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+/// Jours depuis le 01/01/1970 vers (année, mois, jour), calendrier grégorien
+/// (algorithme « civil_from_days » de Howard Hinnant, domaine public).
+fn civil_from_days(z: i64) -> (i64, i64, i64) {
+    let z = z + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    (y, m, d)
+}
+
+/// Marge gardée de chaque côté de la course pour les déplacements de vérification (mm).
+pub const TABLE_MARGIN_MM: f64 = 5.0;
+
+/// Les trois autres coins à vérifier après un zéro table, en coordonnées table (mm) : la
+/// course moins la marge de chaque côté, comptée depuis le coin de départ.
+pub fn check_corners(travel: [f64; 3]) -> [(&'static str, [f64; 2]); 3] {
+    let [x, y] = table_zone(travel);
+    [("Avant droit", [x, 0.0]), ("Arrière droit", [x, y]), ("Arrière gauche", [0.0, y])]
+}
+
+/// Zone permise en X et Y avec le zéro table, comptée depuis lui : de 0 à la course moins la
+/// marge de chaque côté (mm).
+pub fn table_zone(travel: [f64; 3]) -> [f64; 2] {
+    [(travel[0] - 2.0 * TABLE_MARGIN_MM).max(0.0), (travel[1] - 2.0 * TABLE_MARGIN_MM).max(0.0)]
+}
+
+/// Borne un déplacement relatif `d` partant de `pos` (coordonnées table) à la zone permise en X
+/// et Y. Un outil déjà hors zone peut toujours y revenir ; Z n'est pas borné.
+pub fn clamp_jog(pos: [f64; 3], d: [f64; 3], travel: [f64; 3]) -> [f64; 3] {
+    let hi = table_zone(travel);
+    let mut out = d;
+    for i in 0..2 {
+        let to = pos[i] + d[i];
+        if d[i] > 0.0 && to > hi[i] {
+            out[i] = (hi[i] - pos[i]).max(0.0);
+        } else if d[i] < 0.0 && to < 0.0 {
+            out[i] = (-pos[i]).min(0.0);
+        }
+    }
+    out
 }
 
 /// Ce qui est prévu pour un équipement absent ; un clic sur l'état passe au suivant.
@@ -113,6 +236,21 @@ impl Item {
 }
 
 impl Equipment {
+    /// Une correction de calibrage (équerrage, planéité) a été mesurée et peut s'appliquer.
+    pub fn corrections_available(&self) -> bool {
+        self.calibration.values().any(|r| r.correction.is_some())
+    }
+
+    /// Dernier résultat enregistré d'une procédure de calibrage.
+    pub fn result(&self, p: Procedure) -> Option<&CalResult> {
+        self.calibration.get(&p)
+    }
+
+    /// Enregistre le résultat d'une procédure (remplace le précédent).
+    pub fn record(&mut self, p: Procedure, r: CalResult) {
+        self.calibration.insert(p, r);
+    }
+
     /// Équipement présent (fins de course : les trois axes).
     pub fn present(&self, i: Item) -> bool {
         match i {
@@ -293,5 +431,54 @@ mod tests {
         let e: Equipment = serde_json::from_str(r#"{"probe":true}"#).unwrap_or_default();
         assert!(e.probe);
         assert!((e.probe_height_mm - 19.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn calendar_dates() {
+        assert_eq!(civil_from_days(0), (1970, 1, 1));
+        assert_eq!(civil_from_days(11_016), (2000, 2, 29));
+        assert_eq!(civil_from_days(20_792), (2026, 12, 5));
+        let r = CalResult { date: "2026-12-05".into(), ..CalResult::default() };
+        assert_eq!(r.date_fr(), "05/12/2026");
+        assert_eq!(today().len(), 10);
+    }
+
+    #[test]
+    fn calibration_results_are_kept_and_saved() {
+        let mut e = Equipment::default();
+        assert!(e.result(Procedure::TableZero).is_none());
+        assert!(!e.corrections_available(), "rien de mesuré : rien à corriger");
+        e.record(Procedure::TableZero, CalResult::today("cale de 0,10 mm"));
+        assert!(e.result(Procedure::TableZero).is_some());
+        assert!(!e.corrections_available(), "le zéro table ne corrige rien");
+        e.record(Procedure::Squareness, CalResult { date: "2026-12-05".into(), measure: "0,3 mm sur 200".into(), correction: Some("équerrage".into()) });
+        assert!(e.corrections_available());
+        // aller-retour par preferences.json
+        let json = serde_json::to_string(&e).unwrap_or_default();
+        let back: Equipment = serde_json::from_str(&json).unwrap_or_default();
+        assert_eq!(back, e);
+        // ancienne fiche sans calibrage : lue quand même
+        let old: Equipment = serde_json::from_str("{\"estop\": true}").unwrap_or_default();
+        assert!(old.estop && old.calibration.is_empty());
+    }
+
+    #[test]
+    fn jogs_stay_in_the_table_zone() {
+        let t = [300.0, 180.0, 45.0];
+        // libre au milieu
+        assert_eq!(clamp_jog([100.0, 50.0, 3.0], [10.0, -10.0, -1.0], t), [10.0, -10.0, -1.0]);
+        // arrêté au bord : 290 en X, 0 en Y
+        assert_eq!(clamp_jog([285.0, 2.0, 0.0], [10.0, -5.0, 0.0], t), [5.0, -2.0, 0.0]);
+        // déjà dehors : on peut revenir, pas s'éloigner
+        assert_eq!(clamp_jog([-3.0, 0.0, 0.0], [-1.0, 0.0, 0.0], t), [0.0, 0.0, 0.0]);
+        assert_eq!(clamp_jog([-3.0, 0.0, 0.0], [1.0, 0.0, 0.0], t), [1.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn corners_keep_the_margin() {
+        let c = check_corners([300.0, 180.0, 45.0]);
+        assert_eq!(c[0].1, [290.0, 0.0]);
+        assert_eq!(c[1].1, [290.0, 170.0]);
+        assert_eq!(c[2].1, [0.0, 170.0]);
     }
 }
