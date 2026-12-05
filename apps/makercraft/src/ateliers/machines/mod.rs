@@ -637,7 +637,7 @@ impl Machines {
             ],
         );
         let later = "à venir";
-        let outils = "dans l'atelier Outils (à venir)";
+        let outils_on = self.mode != Mode::Eleve;
         let mut accueil = Some(accueil);
         self.pages()
             .into_iter()
@@ -647,7 +647,7 @@ impl Machines {
                     page.tab_label(),
                     vec![
                         Group { label: "Fiche", items: vec![Item::large("machine.photo", "Changer la photo", Icon::IdCard).enabled(r.edit_fiche).tip("Photo de la machine (fichier image)"), Item::small("machine.documentation", "Documentation", Icon::Book).enabled(false).tip(later)] },
-                        Group { label: "Outils", items: vec![Item::small("machine.bibliotheque", "Bibliothèque d'outils", Icon::Library).enabled(false).tip(outils), Item::small("machine.achats", "Liste d'achat", Icon::Cart).enabled(false).tip(outils)] },
+                        Group { label: "Outils", items: vec![Item::small("machine.bibliotheque", "Bibliothèque d'outils", Icon::Library).enabled(outils_on).tip("Ouvre l'atelier Outils"), Item::small("machine.achats", "Liste d'achat", Icon::Cart).enabled(outils_on).tip("Ouvre la liste d'achat de l'atelier Outils")] },
                     ],
                 ),
                 Page::Calibrage => Tab::new(

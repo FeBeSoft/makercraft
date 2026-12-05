@@ -11,6 +11,10 @@ Rubriques : **Ajouté**, **Modifié**, **Corrigé**, **Retiré**, **Amont** (pro
 
 ## Non publié
 
+### Modifié
+- Machines : dans l'onglet Fiche du ruban, « Bibliothèque d'outils » et « Liste d'achat » ouvrent
+  l'atelier Outils (onglet Outils ou Achats) ; ils restent grisés en mode élève.
+
 ## v0.1.1 bêta 20261205 - 05/12/2026
 
 Troisième version test, centrée sur la machine et les outils (calibrage, ruban Machines,

@@ -529,6 +529,10 @@ impl App {
             let mut req = Vec::new();
             self.cnc.command(id, &mut req);
             self.cnc_requests(req);
+        } else if id == "machine.bibliotheque" || id == "machine.achats" {
+            // ruban Machines : ces deux boutons mènent à l'atelier Outils
+            self.outils.page = if id == "machine.achats" { outils::Page::Achats } else { outils::Page::Outils };
+            self.set_atelier(Atelier::Outils);
         } else if id.starts_with("machine.") {
             let mut req = Vec::new();
             self.machines.command(id, &mut req);
