@@ -11,9 +11,15 @@ Rubriques : **Ajouté**, **Modifié**, **Corrigé**, **Retiré**, **Amont** (pro
 
 ## Non publié
 
+## v0.1.1 bêta 20261205 - 05/12/2026
+
+Troisième version test, centrée sur la machine et les outils (calibrage, ruban Machines,
+atelier Outils). Notes complètes :
+[docs/versions/v0.1.1-beta.20261205.md](docs/versions/v0.1.1-beta.20261205.md).
+
 ### Ajouté
 - Atelier Outils (famille Machines), avec un ruban Accueil, Outils, Accessoires, Magasin, Achats
-  et Statistiques. Chaque fraise du magasin reçoit un numéro unique, repris comme T du G-code,
+  et Statistiques. Chaque fraise du magasin reçoit un numéro unique, à utiliser comme T du G-code,
   et une étiquette à imprimer (SVG). L'assistant de réception enregistre un nouvel outil en cinq
   étapes ; il peut préremplir la fiche à partir de la réponse d'une IA, par simple copier-coller
   (l'invite est fournie). On y déclare aussi une casse, on fait l'inventaire, on suit le temps de

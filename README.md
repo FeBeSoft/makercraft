@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/FeBeSoft/makercraft/releases/tag/v0.1.1-beta.20261128"><img src="https://img.shields.io/badge/version-0.1.1%20b%C3%AAta%2020261128-orange" alt="Version 0.1.1 bêta 20261128"></a>
+  <a href="https://github.com/FeBeSoft/makercraft/releases/tag/v0.1.1-beta.20261205"><img src="https://img.shields.io/badge/version-0.1.1%20b%C3%AAta%2020261205-orange" alt="Version 0.1.1 bêta 20261205"></a>
   <img src="https://img.shields.io/badge/Windows-10%20%2F%2011%2064%20bits-blue" alt="Windows 10 / 11 64 bits">
   <img src="https://img.shields.io/badge/Rust-egui-blue" alt="Rust / egui">
   <img src="https://img.shields.io/badge/licence-GPL--3.0-green" alt="GPL-3.0">
@@ -20,9 +20,9 @@
   <img src="images/cnc-parcours.png" alt="MakerCraft - atelier CNC, parcours d'usinage" width="900">
 </p>
 
-## Version test / Test release : v0.1.1 bêta 20261128
+## Version test / Test release : v0.1.1 bêta 20261205
 
-**[Télécharger la version test](https://github.com/FeBeSoft/makercraft/releases/tag/v0.1.1-beta.20261128)** (Windows 10 / 11, 64 bits). Nouveautés : [notes de version](docs/versions/v0.1.1-beta.20261128.md) ; historique complet : [CHANGELOG](CHANGELOG.md).
+**[Télécharger la version test](https://github.com/FeBeSoft/makercraft/releases/tag/v0.1.1-beta.20261205)** (Windows 10 / 11, 64 bits). Nouveautés : [notes de version](docs/versions/v0.1.1-beta.20261205.md) ; historique complet : [CHANGELOG](CHANGELOG.md).
 
 C'est une **préversion** : tout n'est pas fini, et elle sert surtout à recueillir vos avis. Essayez-la d'abord **avec l'émulateur intégré**, sans machine réelle. Ne l'utilisez pas encore pour un travail qui compte.
 
