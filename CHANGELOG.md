@@ -27,6 +27,10 @@ Rubriques : **Ajouté**, **Modifié**, **Corrigé**, **Retiré**, **Amont** (pro
   côté de lui. Les copies sont effacées à l'enregistrement et à la fermeture normale ; après un
   plantage, MakerCraft propose de les reprendre au démarrage ou à l'ouverture du projet (t006).
   Avec Nextcloud ou un autre outil de synchronisation, ignorer les fichiers `~*.mkc`.
+- Aide : fondations. Touche F1 et menu Aide > « Aide de MakerCraft » ouvrent la rubrique de
+  l'écran en cours (atelier et étape) dans le navigateur, depuis le dossier `aide/` livré à côté
+  du programme, ou sur le site si ce dossier manque. Le livre (mdBook, `docs/aide`) n'a pour
+  l'instant qu'une page d'accueil.
 
 ### Modifié
 - Machines : dans l'onglet Fiche du ruban, « Bibliothèque d'outils » et « Liste d'achat » ouvrent

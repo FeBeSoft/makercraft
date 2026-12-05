@@ -1,0 +1,12 @@
+[book]
+title = "Aide de MakerCraft"
+authors = ["FeBe"]
+language = "fr"
+src = "src"
+
+[build]
+build-dir = "book"
+
+[output.html]
+default-theme = "light"
+preferred-dark-theme = "navy"

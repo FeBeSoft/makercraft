@@ -61,6 +61,17 @@ pub enum Page {
 }
 
 impl Page {
+    /// Rubrique d'aide de la page.
+    pub fn help_topic(self) -> &'static str {
+        match self {
+            Self::Fiche => "machines.fiche",
+            Self::Pilotage => "machines.pilotage",
+            Self::Calibrage => "machines.calibrage",
+            Self::Reglages => "machines.reglages",
+            Self::Entretien => "machines.entretien",
+        }
+    }
+
     fn label(self) -> &'static str {
         match self {
             Self::Fiche => "Fiche",
@@ -694,6 +705,11 @@ impl Machines {
     }
 
     /// Rang de l'onglet du ruban qui montre la page affichée.
+    /// Rubrique d'aide de la page affichée.
+    pub fn help_topic(&self) -> &'static str {
+        self.page.help_topic()
+    }
+
     pub fn tab_index(&self) -> usize {
         self.pages().iter().position(|p| *p == self.page).unwrap_or(0)
     }

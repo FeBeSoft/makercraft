@@ -40,7 +40,7 @@ pub enum Page {
 impl Page {
     pub const ALL: [Self; 6] = [Self::Accueil, Self::Outils, Self::Accessoires, Self::Magasin, Self::Achats, Self::Statistiques];
 
-    fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Accueil => "Accueil",
             Self::Outils => "Outils",

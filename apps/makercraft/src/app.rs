@@ -76,6 +76,8 @@ enum Action {
     Ribbon(&'static str),
     /// Choix dans une liste déroulante du ruban : identifiant et rang choisi.
     RibbonChoice(&'static str, usize),
+    /// Aide sur la rubrique en cours (F1, menu Aide).
+    Help,
     Quit,
 }
 
@@ -332,6 +334,7 @@ impl App {
                     self.machines_requests(req);
                 }
             }
+            Action::Help => self.open_help(ctx),
             Action::Quit => self.guarded(Pending::Quit, ctx),
         }
     }
@@ -358,6 +361,9 @@ impl eframe::App for App {
         actions.extend(dropped.into_iter().take(1).map(Action::Open));
         if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::O))) {
             actions.push(Action::OpenDialog);
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F1)) {
+            actions.push(Action::Help);
         }
         if self.atelier == Atelier::Cnc && ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::S))) {
             actions.push(Action::Ribbon("cnc.enregistrer"));
@@ -698,8 +704,29 @@ impl App {
         });
     }
 
+    /// Rubrique d'aide de l'écran en cours (voir `aide::TOPICS`).
+    fn help_topic(&self) -> String {
+        match self.atelier {
+            Atelier::Cnc => format!("cnc.{}", self.cnc.step.label().to_lowercase()),
+            Atelier::Machines => self.machines.help_topic().to_owned(),
+            Atelier::Outils => format!("outils.{}", self.outils.page.label().to_lowercase()),
+            _ => crate::aide::HOME.to_owned(),
+        }
+    }
+
+    /// Ouvre l'aide sur la rubrique en cours (livre local, sinon le site).
+    fn open_help(&mut self, ctx: &egui::Context) {
+        let topic = self.help_topic();
+        ctx.open_url(egui::OpenUrl::new_tab(crate::aide::url(&topic)));
+        self.status = format!("Aide ouverte (rubrique {topic})");
+    }
+
     fn help_menu(&self, m: &mut Ui, actions: &mut Vec<Action>) {
         m.menu_button("Aide", |ui| {
+            if ui.button("Aide de MakerCraft (F1)").clicked() {
+                actions.push(Action::Help);
+                ui.close();
+            }
             if ui.button("À propos de MakerCraft").clicked() {
                 actions.push(Action::Options(Page::About));
                 ui.close();
