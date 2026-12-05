@@ -165,6 +165,7 @@ impl Options {
                         self.draft.cadcraft_commands = d.cadcraft_commands;
                         self.draft.origin_2d = d.origin_2d;
                         self.draft.origin_3d = d.origin_3d;
+                        self.draft.keep_gcode = d.keep_gcode;
                     }
                     fui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if widgets::button(ui, pal, None, "Appliquer", Kind::Primary, true).clicked() {
@@ -281,6 +282,9 @@ impl Options {
                     });
                     widgets::option_row(ui, pal, "Origine dans la vue 3D", "Axes X, Y et Z au zéro pièce.", |ui| {
                         widgets::switch(ui, pal, &mut d.origin_3d, "Origine dans la vue 3D");
+                    });
+                    widgets::option_row(ui, pal, "Garder le G-code dans le projet", "Le G-code est refait et rangé dans le .mkc à chaque enregistrement (fiche de gamme, dépôt d'un élève). S'il ne correspond plus aux parcours, il est signalé « périmé » à l'ouverture.", |ui| {
+                        widgets::switch(ui, pal, &mut d.keep_gcode, "Garder le G-code dans le projet");
                     });
                 }
                 (Page::General, _) => {

@@ -33,6 +33,11 @@ pub const BRUT_PART: &str = "projet/brut.json";
 pub const PARCOURS_PART: &str = "projet/parcours.json";
 pub const CONTOURS_PART: &str = "dessin/contours.json";
 pub const MODELE_PART: &str = "modele/modele.sc";
+/// G-code gardé dans le projet (t150) et sa fiche (parties dont il dépend).
+pub const GCODE_PART: &str = "usinage/programme.nc";
+pub const USINAGE_PART: &str = "usinage/usinage.json";
+/// Parties dont dépend le G-code : s'il en change une, il est « périmé ».
+const GCODE_DEPENDS: [&str; 5] = [MACHINE_PART, BRUT_PART, PARCOURS_PART, "dessin/dessin.dxf", "dessin/dessin.dwg"];
 /// Version de chacune de nos parties : monte à chaque changement incompatible.
 pub const PART_VERSION: u64 = 1;
 /// Versions des natifs écrits (à garder en accord avec le Cargo.toml du dépôt).
@@ -264,6 +269,8 @@ pub struct MkcFile {
     /// Parties que cette version ne lit pas (type inconnu, version plus récente) : recopiées
     /// telles quelles à l'enregistrement, avec leur ligne du manifeste.
     pub extra: Vec<Part>,
+    /// G-code gardé dans le projet (option, t150).
+    pub gcode: Option<Gcode>,
     /// Avertissements de lecture (partie abîmée, trop récente, entrée hors manifeste...).
     pub warnings: Vec<String>,
     /// Format du fichier lu : 1 (converti en mémoire), 2, ou 0 pour un projet neuf.
@@ -272,6 +279,32 @@ pub struct MkcFile {
 
 fn zerr(e: impl std::fmt::Display) -> String {
     format!("archive .mkc : {e}")
+}
+
+/// G-code gardé dans le projet.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Gcode {
+    pub program: Vec<u8>,
+    /// Empreinte des parties dont il dépend, au moment où il a été produit. Vide : G-code tout
+    /// juste produit, les empreintes sont prises à l'enregistrement.
+    pub depends: std::collections::BTreeMap<String, String>,
+    /// À la lecture : une des parties a changé depuis (le G-code ne correspond plus au projet).
+    pub stale: bool,
+}
+
+impl Gcode {
+    /// G-code tout juste produit à partir du projet.
+    pub fn fresh(program: Vec<u8>) -> Self {
+        Self { program, ..Self::default() }
+    }
+}
+
+/// `usinage/usinage.json`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+struct UsinagePart {
+    file: String,
+    depends: std::collections::BTreeMap<String, String>,
 }
 
 /// `projet/projet.json`.
@@ -341,6 +374,15 @@ impl MkcFile {
         if let Some(bytes) = &self.model {
             parts.push(Part::new(MODELE_PART, "solidcraft.sc", SOLIDCRAFT_VERSION.into(), bytes.clone()));
         }
+        if let Some(g) = &self.gcode {
+            let depends = if g.depends.is_empty() {
+                parts.iter().filter(|p| GCODE_DEPENDS.contains(&p.entry.path.as_str())).map(|p| (p.entry.path.clone(), p.entry.sha256.clone())).collect()
+            } else {
+                g.depends.clone()
+            };
+            parts.push(json_part(USINAGE_PART, "mkc.usinage", &UsinagePart { file: GCODE_PART.into(), depends })?);
+            parts.push(Part::new(GCODE_PART, "text/x-gcode", serde_json::Value::Null, g.program.clone()));
+        }
         parts.retain(|g| !self.extra.iter().any(|x| x.entry.path == g.entry.path));
         parts.extend(self.extra.iter().cloned());
         Ok(parts)
@@ -369,6 +411,8 @@ impl MkcFile {
         }
         let mut f = Self { source_format: 2, ..Self::default() };
         let mut known = BTreeSetLike::default();
+        let mut usinage: Option<UsinagePart> = None;
+        let mut program: Option<Vec<u8>> = None;
         for e in &man.parts {
             archive::check_name(&e.path)?;
             known.0.push(e.path.clone());
@@ -393,6 +437,17 @@ impl MkcFile {
                 f.extra.push(part);
                 continue;
             }
+            if e.kind == "mkc.usinage" {
+                match serde_json::from_slice::<UsinagePart>(&part.bytes) {
+                    Ok(u) => usinage = Some(u),
+                    Err(err) => f.warnings.push(format!("{} : {err}, G-code du projet ignoré", e.path)),
+                }
+                continue;
+            }
+            if e.path == GCODE_PART {
+                program = Some(part.bytes);
+                continue;
+            }
             if let Err(err) = f.load_part(&part) {
                 if e.path == PROJET_PART {
                     return Err(err);
@@ -400,6 +455,12 @@ impl MkcFile {
                 f.warnings.push(format!("{err} : partie gardée telle quelle"));
                 f.extra.push(part);
             }
+        }
+        if let (Some(u), Some(program)) = (usinage, program) {
+            let current = |path: &str| man.parts.iter().find(|p| p.path == path).map(|p| p.sha256.clone());
+            let stale = u.depends.iter().any(|(path, sha)| current(path).as_ref() != Some(sha))
+                || GCODE_DEPENDS.iter().any(|d| current(d).is_some() && !u.depends.contains_key(*d));
+            f.gcode = Some(Gcode { program, depends: u.depends, stale });
         }
         for (n, _) in &entries {
             if n != archive::MIMETYPE_ENTRY && n != archive::MANIFEST_ENTRY && !known.0.contains(n) {
@@ -549,6 +610,7 @@ fn info(p: &Value) -> Result<Value, ExtError> {
         "drawing": f.drawing.as_ref().map(|d| d.0.clone()),
         "model": f.model.is_some(),
         "format": f.source_format,
+        "gcode": f.gcode.as_ref().map(|g| if g.stale { "périmé" } else { "à jour" }),
         "warnings": f.warnings,
     }))
 }
@@ -717,6 +779,26 @@ mod tests {
         assert!(!d.join("projet.mkc.tmp").exists());
         assert_eq!(open(&std::fs::read(&p).unwrap_or_default()).project, f.project);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn kept_gcode_goes_stale_when_toolpaths_change() {
+        let mut f = sample();
+        f.gcode = Some(Gcode::fresh(b"G0 X0\n".to_vec()));
+        let back = open(&bytes_of(&f));
+        let Some(g) = back.gcode.clone() else { panic!("G-code perdu") };
+        assert!(!g.stale);
+        assert_eq!(g.program, b"G0 X0\n");
+        // relu puis réenregistré sans le refaire : toujours à jour
+        assert!(open(&bytes_of(&back)).gcode.is_some_and(|g| !g.stale));
+        // parcours modifié, G-code gardé tel quel : périmé
+        let mut changed = back;
+        changed.project.toolpaths[0].depth = 9.0;
+        assert!(open(&bytes_of(&changed)).gcode.is_some_and(|g| g.stale));
+        // sans G-code : aucune partie usinage/
+        let none = bytes_of(&sample());
+        let Ok(entries) = archive::read_entries(&none) else { panic!("lecture") };
+        assert!(!entries.iter().any(|(n, _)| n.starts_with("usinage/")));
     }
 
     #[test]

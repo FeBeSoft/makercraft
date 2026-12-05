@@ -78,6 +78,8 @@ pub struct Prefs {
     /// Dessin : marquer l'origine (zéro pièce) dans la vue 2D et dans la vue 3D.
     pub origin_2d: bool,
     pub origin_3d: bool,
+    /// Projets : garder le G-code dans le .mkc, signalé « périmé » si les parcours changent (t150).
+    pub keep_gcode: bool,
     /// Version que l'utilisateur a choisi de passer (« Mettre à jour »).
     pub skipped_version: String,
     /// Vérifier les mises à jour au démarrage (accord de l'utilisateur : non par défaut).
@@ -104,6 +106,7 @@ impl Default for Prefs {
             cadcraft_commands: true,
             origin_2d: true,
             origin_3d: true,
+            keep_gcode: false,
             skipped_version: String::new(),
             check_updates: false,
             extensions_menu: false,

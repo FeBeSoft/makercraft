@@ -93,6 +93,10 @@ pub struct Cnc {
     model: Option<Vec<u8>>,
     /// Parties du .mkc que cette version ne lit pas : recopiées telles quelles à l'enregistrement.
     mkc_extra: Vec<makercraft_mkc::Part>,
+    /// G-code gardé dans le projet (lu ou produit au dernier enregistrement).
+    mkc_gcode: Option<makercraft_mkc::Gcode>,
+    /// Option « Garder le G-code dans le projet ».
+    keep_gcode: bool,
     saved: (Project, usize),
     pub step: Step,
     view2d: SketchView,
@@ -164,6 +168,8 @@ impl Default for Cnc {
             drawing_name: "dessin.dxf".into(),
             model: None,
             mkc_extra: Vec::new(),
+            mkc_gcode: None,
+            keep_gcode: false,
             step: Step::Brut,
             view2d: SketchView::default(),
             view3d: View3d::default(),
@@ -241,7 +247,7 @@ impl Cnc {
     }
 
     pub fn new_project(&mut self) {
-        *self = Self { tooldb: self.tooldb.take(), split: self.split, ..Self::default() };
+        *self = Self { tooldb: self.tooldb.take(), split: self.split, keep_gcode: self.keep_gcode, ..Self::default() };
     }
 
     /// Ouvre un projet `.mkc` ou un dessin DXF/DWG (nouveau projet autour du dessin).
@@ -260,6 +266,8 @@ impl Cnc {
                 self.drawing_name = name;
                 self.model = f.model;
                 self.mkc_extra = f.extra;
+                let stale = f.gcode.as_ref().is_some_and(|g| g.stale);
+                self.mkc_gcode = f.gcode;
                 self.path = Some(path.to_path_buf());
                 self.mark_saved();
                 let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -268,6 +276,9 @@ impl Cnc {
                 } else {
                     format!("{name} ouvert")
                 };
+                if stale {
+                    msg.push_str(" - le G-code rangé dans le projet est périmé (parcours modifiés depuis)");
+                }
                 if !f.warnings.is_empty() {
                     msg.push_str(&format!(" - attention : {}", f.warnings.join(" ; ")));
                 }
@@ -321,9 +332,11 @@ impl Cnc {
                 return;
             }
         };
-        let f = MkcFile { project: self.project.clone(), drawing: Some((self.drawing_name.clone(), drawing)), model: self.model.clone(), extra: self.mkc_extra.clone(), ..MkcFile::default() };
+        let gcode = if self.keep_gcode { self.gcode_for_project() } else { None };
+        let f = MkcFile { project: self.project.clone(), drawing: Some((self.drawing_name.clone(), drawing)), model: self.model.clone(), extra: self.mkc_extra.clone(), gcode: gcode.clone(), ..MkcFile::default() };
         match f.write(&path) {
             Ok(()) => {
+                self.mkc_gcode = gcode;
                 self.path = Some(path.clone());
                 self.mark_saved();
                 req.push(Request::Status(format!("Projet enregistré : {}", path.display())));
@@ -331,6 +344,17 @@ impl Cnc {
             }
             Err(e) => req.push(Request::Status(format!("Échec de l'enregistrement : {e}"))),
         }
+    }
+
+    /// G-code à ranger dans le projet : refait à partir des parcours ; s'il ne peut pas l'être
+    /// (passage dans une bride), l'ancien est gardé et sera signalé périmé.
+    fn gcode_for_project(&mut self) -> Option<makercraft_mkc::Gcode> {
+        let project = self.project.clone();
+        let job = self.job().clone();
+        if job.groups.is_empty() || !toolpaths::clamp_hits(&project, &job).is_empty() {
+            return self.mkc_gcode.clone();
+        }
+        Some(makercraft_mkc::Gcode::fresh(makercraft_cam::gcode::write_all(&job).into_bytes()))
     }
 
     /// Brut = encombrement du dessin + 10 mm autour (zéro pièce au coin avant gauche).
@@ -780,6 +804,7 @@ impl Cnc {
         self.view2d.hide_origin = !p.origin_2d;
         self.view2d.no_commands = !p.cadcraft_commands;
         self.origin_3d = p.origin_3d;
+        self.keep_gcode = p.keep_gcode;
     }
 
     // ------------------------------------------------------------------ fenêtre
