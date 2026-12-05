@@ -1,14 +1,18 @@
 //! Extension `mkc` : le projet MakerCraft.
 //!
-//! Un fichier `.mkc` est une archive zip qui contient :
-//! - `makercraft.json` : les données MakerCraft ([`Project`] : machine, brut, brides, parcours) ;
-//! - `dessin.dxf` ou `dessin.dwg` : le dessin 2D, au format natif de CadCraft ;
-//! - `modele.sc` : le modèle 3D, au format natif de SolidCraft (facultatif).
+//! Un fichier `.mkc` est une archive zip à parties (format 2, `docs/reference/format-mkc.md`) :
+//! `mimetype`, `manifest.json`, `projet/*.json` (données MakerCraft), `dessin/dessin.dxf` ou
+//! `.dwg` (natif CadCraft), `modele/modele.sc` (natif SolidCraft, facultatif). Les natifs restent
+//! tels quels : on peut les extraire et les ouvrir dans CadCraft ou SolidCraft.
 //!
-//! Les deux fichiers natifs restent tels quels : on peut les extraire et les ouvrir dans
-//! CadCraft ou SolidCraft.
+//! Les projets au format 1 (v0.1.x : `makercraft.json` à la racine) s'ouvrent et sont convertis
+//! en mémoire sans rien demander ; ils sont écrits au format 2 au prochain enregistrement.
 
-use std::io::{Cursor, Read, Write};
+mod archive;
+
+pub use archive::{FORMAT_VERSION, MIMETYPE, Manifest, ManifestPart, Part, is_v2, sha256_hex};
+
+use std::io::{Cursor, Read};
 use std::path::Path;
 
 use makercraft_ext_api::{CommandSpec, ExtError, Extension, Registry, Value, json};
@@ -16,10 +20,24 @@ use serde::{Deserialize, Serialize};
 
 /// Extension des fichiers projet.
 pub const EXT: &str = "mkc";
-/// Version du format de `makercraft.json`.
+/// Version des données du projet en mémoire (le format 1 lisait `makercraft.json`).
 pub const FORMAT: u32 = 1;
+/// Format 1 : données MakerCraft et modèle à la racine de l'archive.
 pub const PROJECT_ENTRY: &str = "makercraft.json";
 pub const MODEL_ENTRY: &str = "modele.sc";
+
+/// Parties du format 2.
+pub const PROJET_PART: &str = "projet/projet.json";
+pub const MACHINE_PART: &str = "projet/machine.json";
+pub const BRUT_PART: &str = "projet/brut.json";
+pub const PARCOURS_PART: &str = "projet/parcours.json";
+pub const CONTOURS_PART: &str = "dessin/contours.json";
+pub const MODELE_PART: &str = "modele/modele.sc";
+/// Version de chacune de nos parties : monte à chaque changement incompatible.
+pub const PART_VERSION: u64 = 1;
+/// Versions des natifs écrits (à garder en accord avec le Cargo.toml du dépôt).
+pub const CADCRAFT_VERSION: &str = "0.20.1";
+pub const SOLIDCRAFT_VERSION: &str = "0.51.2";
 
 /// Machine choisie (étape 1).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -239,41 +257,196 @@ impl Project {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MkcFile {
     pub project: Project,
-    /// Dessin CadCraft : nom dans l'archive (`dessin.dxf` ou `dessin.dwg`) et octets.
+    /// Dessin CadCraft : nom (`dessin.dxf` ou `dessin.dwg`) et octets.
     pub drawing: Option<(String, Vec<u8>)>,
-    /// Modèle SolidCraft (`modele.sc`).
+    /// Modèle SolidCraft.
     pub model: Option<Vec<u8>>,
+    /// Parties que cette version ne lit pas (type inconnu, version plus récente) : recopiées
+    /// telles quelles à l'enregistrement, avec leur ligne du manifeste.
+    pub extra: Vec<Part>,
+    /// Avertissements de lecture (partie abîmée, trop récente, entrée hors manifeste...).
+    pub warnings: Vec<String>,
+    /// Format du fichier lu : 1 (converti en mémoire), 2, ou 0 pour un projet neuf.
+    pub source_format: u32,
 }
 
 fn zerr(e: impl std::fmt::Display) -> String {
     format!("archive .mkc : {e}")
 }
 
+/// `projet/projet.json`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+struct ProjetPart {
+    units: String,
+    safe_z: f64,
+}
+
+impl Default for ProjetPart {
+    fn default() -> Self {
+        Self { units: "mm".into(), safe_z: Project::default().safe_z }
+    }
+}
+
+/// `projet/brut.json`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+struct BrutPart {
+    stock: Stock,
+    clamps: Vec<Clamp>,
+}
+
+/// `projet/parcours.json`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+struct ParcoursPart {
+    toolpaths: Vec<Toolpath>,
+}
+
+/// `dessin/contours.json` : ce que CadCraft ne garde pas.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+struct ContoursPart {
+    comments: std::collections::BTreeMap<String, String>,
+}
+
+fn json_part<T: Serialize>(path: &str, kind: &str, v: &T) -> Result<Part, String> {
+    let bytes = serde_json::to_vec_pretty(v).map_err(|e| format!("{path} : {e}"))?;
+    Ok(Part::new(path, kind, PART_VERSION.into(), bytes))
+}
+
 impl MkcFile {
-    pub fn to_bytes(&self) -> Result<Vec<u8>, String> {
-        let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-        let json = serde_json::to_vec_pretty(&self.project).map_err(zerr)?;
-        z.start_file(PROJECT_ENTRY, opts).map_err(zerr)?;
-        z.write_all(&json).map_err(zerr)?;
-        if let Some((name, bytes)) = &self.drawing {
-            z.start_file(name.as_str(), opts).map_err(zerr)?;
-            z.write_all(bytes).map_err(zerr)?;
-        }
-        if let Some(bytes) = &self.model {
-            z.start_file(MODEL_ENTRY, opts).map_err(zerr)?;
-            z.write_all(bytes).map_err(zerr)?;
-        }
-        Ok(z.finish().map_err(zerr)?.into_inner())
+    /// Vrai si le fichier lu était au format 1 (converti en mémoire).
+    pub fn migrated(&self) -> bool {
+        self.source_format == 1
     }
 
+    /// Parties du format 2 pour ce projet (les parties conservées gardent la priorité sur un
+    /// chemin identique : une partie trop récente n'est jamais écrasée).
+    pub fn parts(&self) -> Result<Vec<Part>, String> {
+        let p = &self.project;
+        let mut parts = vec![
+            json_part(PROJET_PART, "mkc.projet", &ProjetPart { units: "mm".into(), safe_z: p.safe_z })?,
+            json_part(MACHINE_PART, "mkc.machine", &p.machine)?,
+            json_part(BRUT_PART, "mkc.brut", &BrutPart { stock: p.stock.clone(), clamps: p.clamps.clone() })?,
+            json_part(PARCOURS_PART, "mkc.parcours", &ParcoursPart { toolpaths: p.toolpaths.clone() })?,
+        ];
+        if !p.comments.is_empty() {
+            parts.push(json_part(CONTOURS_PART, "mkc.contours", &ContoursPart { comments: p.comments.clone() })?);
+        }
+        if let Some((name, bytes)) = &self.drawing {
+            let ext = if name.to_ascii_lowercase().ends_with(".dwg") { "dwg" } else { "dxf" };
+            parts.push(Part::new(&format!("dessin/dessin.{ext}"), &format!("cadcraft.{ext}"), CADCRAFT_VERSION.into(), bytes.clone()));
+        }
+        if let Some(bytes) = &self.model {
+            parts.push(Part::new(MODELE_PART, "solidcraft.sc", SOLIDCRAFT_VERSION.into(), bytes.clone()));
+        }
+        parts.retain(|g| !self.extra.iter().any(|x| x.entry.path == g.entry.path));
+        parts.extend(self.extra.iter().cloned());
+        Ok(parts)
+    }
+
+    /// Archive au format 2.
+    pub fn to_bytes(&self) -> Result<Vec<u8>, String> {
+        archive::write_archive(&self.parts()?, concat!("MakerCraft ", env!("CARGO_PKG_VERSION")))
+    }
+
+    /// Lit un `.mkc` au format 2, ou au format 1 (converti en mémoire, voir [`MkcFile::migrated`]).
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
+        if is_v2(bytes) { Self::from_v2(bytes) } else { Self::from_v1(bytes) }
+    }
+
+    fn from_v2(bytes: &[u8]) -> Result<Self, String> {
+        let entries = archive::read_entries(bytes)?;
+        let get = |name: &str| entries.iter().find(|(n, _)| n == name).map(|(_, b)| b.as_slice());
+        let man = get(archive::MANIFEST_ENTRY).ok_or("manifest.json absent : projet abîmé")?;
+        let man: Manifest = serde_json::from_slice(man).map_err(|e| format!("manifest.json : {e}"))?;
+        if man.format != "makercraft" {
+            return Err(format!("manifest.json : format « {} » inconnu", man.format));
+        }
+        if man.format_version > FORMAT_VERSION {
+            return Err(format!("projet écrit par une version plus récente de MakerCraft (format {})", man.format_version));
+        }
+        let mut f = Self { source_format: 2, ..Self::default() };
+        let mut known = BTreeSetLike::default();
+        for e in &man.parts {
+            archive::check_name(&e.path)?;
+            known.0.push(e.path.clone());
+            let Some(b) = get(&e.path) else {
+                if e.path == PROJET_PART {
+                    return Err(format!("{PROJET_PART} absent : ce n'est pas un projet MakerCraft complet"));
+                }
+                f.warnings.push(format!("partie manquante : {}", e.path));
+                continue;
+            };
+            if sha256_hex(b) != e.sha256 || b.len() as u64 != e.size {
+                if e.path == PROJET_PART {
+                    return Err(format!("{PROJET_PART} abîmé (empreinte fausse) : ouverture impossible"));
+                }
+                f.warnings.push(format!("partie abîmée, ignorée : {}", e.path));
+                continue;
+            }
+            let part = Part { entry: e.clone(), bytes: b.to_vec() };
+            let ours = e.kind.starts_with("mkc.");
+            if ours && part.int_version() > PART_VERSION {
+                f.warnings.push(format!("{} : enregistré avec une version plus récente de MakerCraft, gardé tel quel", e.path));
+                f.extra.push(part);
+                continue;
+            }
+            if let Err(err) = f.load_part(&part) {
+                if e.path == PROJET_PART {
+                    return Err(err);
+                }
+                f.warnings.push(format!("{err} : partie gardée telle quelle"));
+                f.extra.push(part);
+            }
+        }
+        for (n, _) in &entries {
+            if n != archive::MIMETYPE_ENTRY && n != archive::MANIFEST_ENTRY && !known.0.contains(n) {
+                f.warnings.push(format!("entrée hors manifeste, ignorée : {n}"));
+            }
+        }
+        Ok(f)
+    }
+
+    /// Range une partie connue dans le projet ; une partie de type inconnu va dans `extra`.
+    fn load_part(&mut self, part: &Part) -> Result<(), String> {
+        let path = part.entry.path.as_str();
+        let b = part.bytes.as_slice();
+        let bad = |e: serde_json::Error| format!("{path} : {e}");
+        match part.entry.kind.as_str() {
+            "mkc.projet" => {
+                let v: ProjetPart = serde_json::from_slice(b).map_err(bad)?;
+                self.project.safe_z = v.safe_z;
+            }
+            "mkc.machine" => self.project.machine = serde_json::from_slice(b).map_err(bad)?,
+            "mkc.brut" => {
+                let v: BrutPart = serde_json::from_slice(b).map_err(bad)?;
+                self.project.stock = v.stock;
+                self.project.clamps = v.clamps;
+            }
+            "mkc.parcours" => self.project.toolpaths = serde_json::from_slice::<ParcoursPart>(b).map_err(bad)?.toolpaths,
+            "mkc.contours" => self.project.comments = serde_json::from_slice::<ContoursPart>(b).map_err(bad)?.comments,
+            "cadcraft.dxf" | "cadcraft.dwg" => {
+                let name = if part.entry.kind.ends_with("dwg") { "dessin.dwg" } else { "dessin.dxf" };
+                self.drawing = Some((name.to_owned(), b.to_vec()));
+            }
+            "solidcraft.sc" => self.model = Some(b.to_vec()),
+            _ => self.extra.push(part.clone()),
+        }
+        Ok(())
+    }
+
+    fn from_v1(bytes: &[u8]) -> Result<Self, String> {
         let mut a = zip::ZipArchive::new(Cursor::new(bytes)).map_err(zerr)?;
         let read = |a: &mut zip::ZipArchive<Cursor<&[u8]>>, name: &str| -> Result<Option<Vec<u8>>, String> {
             match a.by_name(name) {
-                Ok(mut f) => {
+                Ok(f) => {
                     let mut v = Vec::new();
-                    f.read_to_end(&mut v).map_err(zerr)?;
+                    let n = f.take(archive::MAX_PART + 1).read_to_end(&mut v).map_err(zerr)? as u64;
+                    if n > archive::MAX_PART {
+                        return Err(format!("archive .mkc : partie trop grosse « {name} »"));
+                    }
                     Ok(Some(v))
                 }
                 Err(zip::result::ZipError::FileNotFound) => Ok(None),
@@ -293,7 +466,7 @@ impl MkcFile {
             }
         }
         let model = read(&mut a, MODEL_ENTRY)?;
-        Ok(Self { project, drawing, model })
+        Ok(Self { project, drawing, model, source_format: 1, ..Self::default() })
     }
 
     pub fn read(path: &Path) -> Result<Self, String> {
@@ -301,14 +474,52 @@ impl MkcFile {
         Self::from_bytes(&bytes)
     }
 
-    /// Écrit le projet (fichier temporaire puis renommage, pour ne jamais laisser un .mkc à moitié écrit).
+    /// Enregistrement sûr : fichier temporaire à côté, relecture et vérification du manifeste,
+    /// puis remplacement par renommage (disques synchronisés par Nextcloud, Leviia, Nuage).
+    ///
+    /// Si le fichier remplacé est au format 1, il est d'abord copié en `nom.mkc.v1` (une seule
+    /// fois, une copie existante n'est jamais écrasée).
     pub fn write(&self, path: &Path) -> Result<(), String> {
         let bytes = self.to_bytes()?;
+        if let Some(backup) = v1_backup_path(path)
+            && !backup.exists()
+        {
+            std::fs::copy(path, &backup).map_err(|e| format!("copie de l'ancien projet {} : {e}", backup.display()))?;
+        }
         let tmp = path.with_extension("mkc.tmp");
-        std::fs::write(&tmp, bytes).map_err(|e| format!("{} : {e}", tmp.display()))?;
+        std::fs::write(&tmp, &bytes).map_err(|e| format!("{} : {e}", tmp.display()))?;
+        let check = std::fs::read(&tmp).map_err(|e| format!("{} : {e}", tmp.display())).and_then(|b| Self::from_bytes(&b));
+        match check {
+            Ok(back) if back.warnings.is_empty() => {}
+            Ok(back) => {
+                let _ = std::fs::remove_file(&tmp);
+                return Err(format!("relecture du projet : {}", back.warnings.join(" ; ")));
+            }
+            Err(e) => {
+                let _ = std::fs::remove_file(&tmp);
+                return Err(format!("relecture du projet : {e}"));
+            }
+        }
         std::fs::rename(&tmp, path).map_err(|e| format!("{} : {e}", path.display()))
     }
 }
+
+/// Copie à faire avant de remplacer `path` : `nom.mkc.v1` si le fichier existant est au format 1.
+pub fn v1_backup_path(path: &Path) -> Option<std::path::PathBuf> {
+    let bytes = std::fs::read(path).ok()?;
+    if is_v2(&bytes) {
+        return None;
+    }
+    let mut a = zip::ZipArchive::new(Cursor::new(&bytes)).ok()?;
+    a.by_name(PROJECT_ENTRY).ok()?;
+    let mut name = path.file_name()?.to_os_string();
+    name.push(".v1");
+    Some(path.with_file_name(name))
+}
+
+/// Chemins listés par le manifeste.
+#[derive(Default)]
+struct BTreeSetLike(Vec<String>);
 
 /// Extension accessible par commande.
 pub struct MkcExtension;
@@ -337,39 +548,193 @@ fn info(p: &Value) -> Result<Value, ExtError> {
         "toolpaths": f.project.toolpaths.iter().map(|t| json!({ "name": t.name, "kind": t.kind.label(), "layers": t.layers, "tool": t.tool.name })).collect::<Vec<_>>(),
         "drawing": f.drawing.as_ref().map(|d| d.0.clone()),
         "model": f.model.is_some(),
+        "format": f.source_format,
+        "warnings": f.warnings,
     }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write;
 
-    #[test]
-    fn round_trip_keeps_everything() {
+    fn sample() -> MkcFile {
         let mut project = Project::default();
         project.clamps.push(Clamp { name: "B1".into(), x: -10.0, ..Clamp::default() });
         project.toolpaths.push(Toolpath { name: "Découpe".into(), layers: vec!["Contour 1".into()], ..Toolpath::default() });
-        let f = MkcFile { project, drawing: Some(("dessin.dxf".into(), b"0\nEOF\n".to_vec())), model: Some(b"{}".to_vec()) };
-        let bytes = match f.to_bytes() {
+        project.comments.insert("Contour 1".into(), "à poncer".into());
+        MkcFile { project, drawing: Some(("dessin.dxf".into(), b"0\nEOF\n".to_vec())), model: Some(b"{}".to_vec()), ..MkcFile::default() }
+    }
+
+    fn bytes_of(f: &MkcFile) -> Vec<u8> {
+        match f.to_bytes() {
             Ok(b) => b,
             Err(e) => panic!("{e}"),
-        };
-        match MkcFile::from_bytes(&bytes) {
-            Ok(back) => assert_eq!(back, f),
+        }
+    }
+
+    fn open(b: &[u8]) -> MkcFile {
+        match MkcFile::from_bytes(b) {
+            Ok(f) => f,
+            Err(e) => panic!("{e}"),
+        }
+    }
+
+    /// Réécrit une archive en remplaçant le contenu d'entrées (sans toucher au manifeste).
+    type Change<'a> = &'a dyn Fn(&str, Vec<u8>) -> Option<Vec<u8>>;
+
+    fn rezip(b: &[u8], change: Change<'_>, add: &[(&str, &[u8])]) -> Vec<u8> {
+        let Ok(entries) = archive::read_entries(b) else { panic!("lecture") };
+        let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let o = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        for (n, v) in entries {
+            if let Some(v) = change(&n, v)
+                && (z.start_file(n.as_str(), o).is_err() || z.write_all(&v).is_err())
+            {
+                panic!("écriture");
+            }
+        }
+        for (n, v) in add {
+            if z.start_file(*n, o).is_err() || z.write_all(v).is_err() {
+                panic!("écriture");
+            }
+        }
+        match z.finish() {
+            Ok(c) => c.into_inner(),
             Err(e) => panic!("{e}"),
         }
     }
 
     #[test]
+    fn round_trip_keeps_everything() {
+        let f = sample();
+        let back = open(&bytes_of(&f));
+        assert_eq!(back.source_format, 2);
+        assert!(back.warnings.is_empty(), "{:?}", back.warnings);
+        assert_eq!(back.project, f.project);
+        assert_eq!(back.drawing, f.drawing);
+        assert_eq!(back.model, f.model);
+    }
+
+    #[test]
+    fn mimetype_first_and_readable_by_a_plain_zip_reader() {
+        let b = bytes_of(&sample());
+        assert!(is_v2(&b));
+        assert_eq!(&b[30..38], b"mimetype");
+        let Ok(mut a) = zip::ZipArchive::new(Cursor::new(&b)) else { panic!("zip") };
+        let Ok(first) = a.by_index(0) else { panic!("entrée 0") };
+        assert!(matches!(first.name().as_deref(), Ok("mimetype")));
+        assert_eq!(first.compression(), zip::CompressionMethod::Stored);
+        drop(first);
+        let Ok(m) = a.by_name("manifest.json") else { panic!("manifeste") };
+        drop(m);
+        assert!(a.by_name("dessin/dessin.dxf").is_ok());
+        assert!(a.by_name("projet/projet.json").is_ok());
+    }
+
+    #[test]
+    fn unknown_part_is_kept_on_save() {
+        let mut f = sample();
+        f.extra.push(Part::new("classe/eleve.json", "mkc.classe", 1.into(), br#"{"nom":"A"}"#.to_vec()));
+        f.extra.push(Part::new("projet/outils.json", "mkc.outils", 7.into(), b"{}".to_vec()));
+        let back = open(&bytes_of(&f));
+        assert_eq!(back.extra.len(), 2);
+        assert!(back.warnings.iter().any(|w| w.contains("projet/outils.json")));
+        let again = open(&bytes_of(&back));
+        assert_eq!(again.extra, back.extra);
+    }
+
+    #[test]
+    fn damaged_or_missing_parts_are_detected() {
+        let b = bytes_of(&sample());
+        let tampered = rezip(&b, &|n, v| Some(if n == PARCOURS_PART { b"{}".to_vec() } else { v }), &[]);
+        let f = open(&tampered);
+        assert!(f.warnings.iter().any(|w| w.contains("abîmée") && w.contains(PARCOURS_PART)));
+        assert!(f.project.toolpaths.is_empty());
+        let broken = rezip(&b, &|n, v| Some(if n == PROJET_PART { b"{}".to_vec() } else { v }), &[]);
+        assert!(MkcFile::from_bytes(&broken).is_err());
+        let missing = rezip(&b, &|n, v| (n != PROJET_PART).then_some(v), &[]);
+        assert!(MkcFile::from_bytes(&missing).is_err());
+        let stray = rezip(&b, &|_, v| Some(v), &[("notes.txt", b"x")]);
+        assert!(open(&stray).warnings.iter().any(|w| w.contains("notes.txt")));
+    }
+
+    #[test]
+    fn dangerous_paths_are_refused() {
+        for bad in ["../x", "/abs", "a/../b", "c:\\x", "a//b", "a\\b"] {
+            assert!(archive::check_name(bad).is_err(), "{bad}");
+        }
+        assert!(archive::check_name("medias/photo-1.jpg").is_ok());
+        let b = bytes_of(&sample());
+        let evil = rezip(&b, &|_, v| Some(v), &[("../evil.txt", b"x")]);
+        assert!(MkcFile::from_bytes(&evil).is_err());
+    }
+
+    #[test]
+    fn old_keyring_project_opens_and_converts() {
+        let old = include_bytes!("../tests/data/porte-cles-v1.mkc");
+        assert!(!is_v2(old));
+        let f = open(old);
+        assert!(f.migrated());
+        assert!(f.drawing.as_ref().is_some_and(|(n, b)| n == "dessin.dxf" && !b.is_empty()));
+        assert!(!f.project.toolpaths.is_empty());
+        let v2 = open(&bytes_of(&f));
+        assert_eq!(v2.source_format, 2);
+        assert_eq!(v2.project, f.project);
+        assert_eq!(v2.drawing, f.drawing);
+    }
+
+    #[test]
     fn rejects_foreign_zip_and_newer_format() {
-        let empty = MkcFile::default();
-        let Ok(mut bytes) = empty.to_bytes() else { panic!("écriture") };
+        let Ok(mut bytes) = MkcFile::default().to_bytes() else { panic!("écriture") };
         assert!(MkcFile::from_bytes(&bytes).is_ok());
         bytes.truncate(10);
         assert!(MkcFile::from_bytes(&bytes).is_err());
-        let newer = MkcFile { project: Project { format: FORMAT + 1, ..Project::default() }, ..MkcFile::default() };
-        let Ok(b) = newer.to_bytes() else { panic!("écriture") };
-        assert!(MkcFile::from_bytes(&b).is_err());
+        let foreign = rezip(&bytes_of(&sample()), &|n, v| (n != "mimetype").then_some(v), &[]);
+        assert!(MkcFile::from_bytes(&foreign).is_err());
+        let newer = br#"{"format":2}"#;
+        let old_newer = {
+            let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
+            if z.start_file(PROJECT_ENTRY, zip::write::SimpleFileOptions::default()).is_err() || z.write_all(newer).is_err() {
+                panic!("écriture");
+            }
+            match z.finish() {
+                Ok(c) => c.into_inner(),
+                Err(e) => panic!("{e}"),
+            }
+        };
+        assert!(MkcFile::from_bytes(&old_newer).is_err());
+    }
+
+    #[test]
+    fn safe_write_replaces_the_file() {
+        let d = std::env::temp_dir().join(format!("mc-mkc-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&d);
+        let p = d.join("projet.mkc");
+        let f = sample();
+        assert!(f.write(&p).is_ok());
+        assert!(f.write(&p).is_ok());
+        assert!(!d.join("projet.mkc.tmp").exists());
+        assert_eq!(open(&std::fs::read(&p).unwrap_or_default()).project, f.project);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn saving_over_an_old_project_keeps_a_copy() {
+        let d = std::env::temp_dir().join(format!("mc-mkc-v1-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&d);
+        let p = d.join("porte-cles.mkc");
+        let old = include_bytes!("../tests/data/porte-cles-v1.mkc");
+        assert!(std::fs::write(&p, old).is_ok());
+        let f = open(old);
+        assert!(f.write(&p).is_ok());
+        let backup = d.join("porte-cles.mkc.v1");
+        assert_eq!(std::fs::read(&backup).unwrap_or_default(), old.to_vec());
+        assert!(is_v2(&std::fs::read(&p).unwrap_or_default()));
+        // second enregistrement : la copie reste celle du format 1
+        assert!(f.write(&p).is_ok());
+        assert_eq!(std::fs::read(&backup).unwrap_or_default(), old.to_vec());
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

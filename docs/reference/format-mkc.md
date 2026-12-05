@@ -1,6 +1,6 @@
 # Format de projet `.mkc` - version 2 (spécification)
 
-Statut : **proposition validée le 28/11/2026, pas encore codée** (tâche t017). Crate : `crates/ext/mkc`.
+Statut : **codé le 05/12/2026** (tâches t017 et t202). Crate : `crates/ext/mkc` (`archive.rs` pour le zip, `lib.rs` pour les parties).
 
 Un fichier `.mkc` est une **archive zip** qui contient plusieurs **parties**, sur le principe des
 documents Office (`.docx`) et OpenDocument (`.odt`) : un sommaire, des parties versionnées une à
@@ -114,19 +114,22 @@ sans `mimetype` ni manifeste.
 - Reconnaissance : pas de `mimetype` et présence de `makercraft.json`.
 - Migration à l'ouverture : `makercraft.json` est découpé en `projet/*.json`, les natifs sont
   déplacés dans `dessin/` et `modele/`.
-- Le fichier d'origine n'est jamais réécrit sans accord : au premier enregistrement, MakerCraft
-  propose d'enregistrer au format 2 (l'ancien fichier est gardé en `.mkc.v1`).
+- Aucune question à l'utilisateur (décision du 05/12/2026) : l'ancien fichier s'ouvre et se
+  convertit en mémoire ; rien n'est écrit tant qu'on ne fait que le regarder.
+- Au premier enregistrement, le fichier d'origine est copié en `nom.mkc.v1` à côté du projet
+  (une seule fois, une copie existante n'est jamais écrasée), puis le projet est écrit au format 2.
 
 ## 7. Points ouverts
 
-- **G-code dans le projet** (`usinage/`) : à trancher. Pour : la fiche de gamme (t063) et le
+- **G-code dans le projet** (`usinage/`) : tranché le 05/12/2026, case « Garder le G-code dans le
+  projet » dans Options, décochée par défaut (t150). Ancienne réflexion : Pour : la fiche de gamme (t063) et le
   dépôt des élèves ont tout dans un seul fichier. Contre : le G-code se régénère et peut devenir
   faux si on modifie un parcours après coup. Proposition : le garder, marqué avec l'empreinte des
   parties dont il dépend, et le signaler « périmé » si elles ont changé.
 - Signature de la validation du prof dans `classe/` (lien avec t101).
 - Historique complet des versions (SQLite en partie du zip) : plus tard.
 
-## 8. Tests à écrire
+## 8. Tests (écrits, `crates/ext/mkc/src/lib.rs`)
 
 - Aller-retour : enregistrer, relire, comparer partie par partie.
 - Partie inconnue conservée à l'enregistrement.

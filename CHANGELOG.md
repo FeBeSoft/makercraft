@@ -11,6 +11,15 @@ Rubriques : **Ajouté**, **Modifié**, **Corrigé**, **Retiré**, **Amont** (pro
 
 ## Non publié
 
+### Ajouté
+- Projets : nouveau format .mkc 2, archive à parties avec sommaire et empreintes
+  (`docs/reference/format-mkc.md`). Une partie abîmée est signalée et le projet s'ouvre quand
+  même ; une partie inconnue ou plus récente est gardée telle quelle à l'enregistrement ;
+  chemins dangereux et archives piégées sont refusés. L'enregistrement passe par un fichier
+  temporaire relu avant de remplacer le projet.
+- Projets : les anciens .mkc (v0.1.x) s'ouvrent et se convertissent tout seuls. Au premier
+  enregistrement, l'original est gardé à côté en `nom.mkc.v1`.
+
 ### Modifié
 - Machines : dans l'onglet Fiche du ruban, « Bibliothèque d'outils » et « Liste d'achat » ouvrent
   l'atelier Outils (onglet Outils ou Achats) ; ils restent grisés en mode élève.

@@ -91,6 +91,8 @@ pub struct Cnc {
     drawing_name: String,
     /// Modèle SolidCraft (.sc) conservé tel quel.
     model: Option<Vec<u8>>,
+    /// Parties du .mkc que cette version ne lit pas : recopiées telles quelles à l'enregistrement.
+    mkc_extra: Vec<makercraft_mkc::Part>,
     saved: (Project, usize),
     pub step: Step,
     view2d: SketchView,
@@ -161,6 +163,7 @@ impl Default for Cnc {
             path: None,
             drawing_name: "dessin.dxf".into(),
             model: None,
+            mkc_extra: Vec::new(),
             step: Step::Brut,
             view2d: SketchView::default(),
             view3d: View3d::default(),
@@ -256,9 +259,19 @@ impl Cnc {
                 self.sketch = sketch;
                 self.drawing_name = name;
                 self.model = f.model;
+                self.mkc_extra = f.extra;
                 self.path = Some(path.to_path_buf());
                 self.mark_saved();
-                Ok(format!("{} ouvert", path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()))
+                let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let mut msg = if f.source_format == 1 {
+                    format!("{name} ouvert (ancien format, converti ; l'original sera gardé en {name}.v1 au prochain enregistrement)")
+                } else {
+                    format!("{name} ouvert")
+                };
+                if !f.warnings.is_empty() {
+                    msg.push_str(&format!(" - attention : {}", f.warnings.join(" ; ")));
+                }
+                Ok(msg)
             }
             "dxf" | "dwg" => {
                 let sketch = Sketch::open(path)?;
@@ -308,7 +321,7 @@ impl Cnc {
                 return;
             }
         };
-        let f = MkcFile { project: self.project.clone(), drawing: Some((self.drawing_name.clone(), drawing)), model: self.model.clone() };
+        let f = MkcFile { project: self.project.clone(), drawing: Some((self.drawing_name.clone(), drawing)), model: self.model.clone(), extra: self.mkc_extra.clone(), ..MkcFile::default() };
         match f.write(&path) {
             Ok(()) => {
                 self.path = Some(path.clone());
