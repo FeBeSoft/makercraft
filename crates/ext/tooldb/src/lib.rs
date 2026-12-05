@@ -15,6 +15,9 @@ use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension, params};
 
+mod magasin;
+pub use magasin::*;
+
 /// Base SQLite produite par build.rs.
 pub static EMBEDDED_DB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/tools.db"));
 
@@ -26,6 +29,8 @@ pub enum Error {
     Io(#[from] std::io::Error),
     #[error("introuvable : {0}")]
     NotFound(String),
+    #[error("magasin : {0}")]
+    Stock(String),
 }
 pub type Result<T> = std::result::Result<T, Error>;
 
@@ -317,7 +322,9 @@ impl ToolDb {
                  note TEXT, updated TEXT NOT NULL DEFAULT (datetime('now')),
                  PRIMARY KEY(tool_id, material, machine));",
         )?;
-        Ok(Self { conn })
+        let db = Self { conn };
+        db.init_magasin()?;
+        Ok(db)
     }
 
     /// Outils de la banque et outils personnels (un outil perso masque l'outil de même id).

@@ -11,7 +11,7 @@ use eframe::egui::{
 };
 use makercraft_ext_api::{CommandSpec, Host};
 
-use crate::ateliers::{self, Atelier, Family, cnc, machines};
+use crate::ateliers::{self, Atelier, Family, cnc, machines, outils};
 use crate::hote::{self, CommandDialog};
 use crate::icons::{self, Icon};
 use crate::options::{self, Options, Page};
@@ -40,6 +40,7 @@ pub struct App {
     logo: Option<TextureHandle>,
     cnc: cnc::Cnc,
     machines: machines::Machines,
+    outils: outils::Outils,
     options: Options,
     /// Fenêtre « Mettre à jour ».
     updater: crate::update::Updater,
@@ -83,6 +84,7 @@ impl App {
         let menus = hote::menu_tree(&host);
         let mut machines = machines::Machines::from_prefs(&prefs);
         machines.refresh_ports();
+        let outils = outils::Outils::from_prefs(&prefs);
         let atelier = if prefs.remember_atelier { Atelier::from_id(&prefs.last_atelier).filter(|a| a.available()) } else { None };
         let mut app = Self {
             prefs,
@@ -96,6 +98,7 @@ impl App {
             logo: None,
             cnc: cnc::Cnc::default(),
             machines,
+            outils,
             options: Options::default(),
             updater: crate::update::Updater::default(),
             confirm: None,
@@ -475,6 +478,10 @@ impl App {
         if self.atelier == Atelier::Machines {
             self.ribbon.tab = self.machines.tab_index();
         }
+        // atelier Outils : un onglet par page (Accueil, Outils, Accessoires...)
+        if self.atelier == Atelier::Outils {
+            self.ribbon.tab = self.outils.tab_index();
+        }
         let tr = Rect::from_min_max(pos2(r.left() + SWITCH_W + 6.0, r.top()), pos2(r.right() - 6.0, r.top() + ribbon::TAB_ROW_H));
         // atelier CNC : pastille de l'état de la machine après « Machine » (vert : connectée,
         // rouge : déconnectée) ; un clic mène à l'atelier Machines
@@ -488,6 +495,9 @@ impl App {
         }
         if self.atelier == Atelier::Machines {
             self.machines.set_tab(self.ribbon.tab);
+        }
+        if self.atelier == Atelier::Outils {
+            self.outils.set_tab(self.ribbon.tab);
         }
         if !collapsed {
             p.hline(tr.left()..=r.right(), tr.bottom() - 0.5, Stroke::new(1.0, pal.bar_line));
@@ -509,6 +519,7 @@ impl App {
         match self.atelier {
             Atelier::Cnc => self.cnc.ribbon(),
             Atelier::Machines => self.machines.ribbon(),
+            Atelier::Outils => self.outils.ribbon(),
             _ => vec![Tab { label: "Accueil", groups: Vec::new(), empty_note: "Cet atelier arrive dans une prochaine version : son ruban est vide pour l'instant." }],
         }
     }
@@ -522,6 +533,18 @@ impl App {
             let mut req = Vec::new();
             self.machines.command(id, &mut req);
             self.machines_requests(req);
+        } else if id.starts_with("outils.") {
+            let mut req = Vec::new();
+            self.outils.command(id, &mut req);
+            self.outils_requests(req);
+        }
+    }
+
+    fn outils_requests(&mut self, req: Vec<outils::Request>) {
+        for r in req {
+            match r {
+                outils::Request::Status(s) => self.status = s,
+            }
         }
     }
 
@@ -672,6 +695,11 @@ impl App {
                 let mut req = Vec::new();
                 self.machines.ui(ui, pal, units, &self.prefs, &mut req);
                 self.machines_requests(req);
+            }
+            Atelier::Outils => {
+                let mut req = Vec::new();
+                self.outils.ui(ui, pal, &self.prefs, &mut req);
+                self.outils_requests(req);
             }
             at => ateliers::soon_screen(ui, pal, at),
         }

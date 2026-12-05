@@ -12,6 +12,15 @@ Rubriques : **Ajouté**, **Modifié**, **Corrigé**, **Retiré**, **Amont** (pro
 ## Non publié
 
 ### Ajouté
+- Atelier Outils (famille Machines), avec un ruban Accueil, Outils, Accessoires, Magasin, Achats
+  et Statistiques. Chaque fraise du magasin reçoit un numéro unique, repris comme T du G-code,
+  et une étiquette à imprimer (SVG). L'assistant de réception enregistre un nouvel outil en cinq
+  étapes ; il peut préremplir la fiche à partir de la réponse d'une IA, par simple copier-coller
+  (l'invite est fournie). On y déclare aussi une casse, on fait l'inventaire, on suit le temps de
+  coupe, les accessoires (pinces, écrous, clés...), la liste d'achat, les commandes et leur
+  réception, et les dépenses par année scolaire. En mode élève, l'atelier est fermé ; la case « Accessible aux élèves »
+  de chaque outil est gardée pour l'atelier Tutorat. Les données vont dans la base personnelle
+  (user_tools.db), jamais écrasée.
 - Machines : zéro table guidé dans l'onglet Calibrage. Étape 1, X et Y au laser croix (son
   décalage est déduit) ou à la pointe de l'outil ; étape 2, Z à la cale (feuille ou lame du jeu
   de cales). On peut ensuite aller vérifier les trois autres coins (course moins 5 mm de chaque

@@ -10,6 +10,7 @@
 
 pub mod cnc;
 pub mod machines;
+pub mod outils;
 
 use eframe::egui::{self, Align2, CornerRadius, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
@@ -45,6 +46,7 @@ pub enum Atelier {
     Laser,
     Pcb,
     Machines,
+    Outils,
 }
 
 impl Family {
@@ -61,8 +63,15 @@ impl Family {
 
 impl Atelier {
     /// Tous les ateliers, dans l'ordre du menu.
-    pub const ALL: [Atelier; 6] =
-        [Atelier::Cnc, Atelier::CncUsinage3d, Atelier::CncGravure, Atelier::Laser, Atelier::Pcb, Atelier::Machines];
+    pub const ALL: [Atelier; 7] = [
+        Atelier::Cnc,
+        Atelier::CncUsinage3d,
+        Atelier::CncGravure,
+        Atelier::Laser,
+        Atelier::Pcb,
+        Atelier::Machines,
+        Atelier::Outils,
+    ];
 
     /// Identifiant stable (préférences, ligne de commande).
     pub fn id(self) -> &'static str {
@@ -73,6 +82,7 @@ impl Atelier {
             Self::Laser => "laser",
             Self::Pcb => "pcb",
             Self::Machines => "machines",
+            Self::Outils => "outils",
         }
     }
 
@@ -91,6 +101,7 @@ impl Atelier {
             Self::Laser => "Découpe et gravure au laser, vectorielle et ligne à ligne.",
             Self::Pcb => "Circuits imprimés à la fraiseuse : isolation et perçage.",
             Self::Machines => "Piloter les machines et leurs périphériques.",
+            Self::Outils => "Gérer les fraises : bibliothèque, accessoires, magasin, achats et statistiques.",
         }
     }
 
@@ -99,6 +110,7 @@ impl Atelier {
         match self {
             Self::Cnc => "Machine · Brut · Dessin · Parcours · Simulation · Usinage",
             Self::Machines => "Accueil (pilotage) · Fiche · Calibrage · Réglages Grbl · Entretien",
+            Self::Outils => "Outils · Accessoires · Magasin · Achats · Statistiques",
             Self::CncUsinage3d | Self::CncGravure | Self::Laser | Self::Pcb => "",
         }
     }
@@ -108,7 +120,7 @@ impl Atelier {
             Self::Cnc | Self::CncUsinage3d | Self::CncGravure => Family::Cnc,
             Self::Laser => Family::Laser,
             Self::Pcb => Family::Pcb,
-            Self::Machines => Family::Machines,
+            Self::Machines | Self::Outils => Family::Machines,
         }
     }
 
@@ -120,6 +132,7 @@ impl Atelier {
             Self::Laser => "Laser",
             Self::Pcb => "PCB",
             Self::Machines => "Machines",
+            Self::Outils => "Outils",
         }
     }
 
@@ -132,7 +145,7 @@ impl Atelier {
     }
 
     pub fn available(self) -> bool {
-        matches!(self, Self::Cnc | Self::Machines)
+        matches!(self, Self::Cnc | Self::Machines | Self::Outils)
     }
 
     /// Ce que l'atelier apportera (écran « à venir »).
@@ -154,7 +167,7 @@ impl Atelier {
                 "Fabrication de circuits imprimés à la fraiseuse, en complément de l'atelier CNC.",
                 &["Import Gerber et Excellon", "Isolation des pistes et perçage", "Palpage de la planéité (carte de hauteur)"],
             ),
-            Self::Cnc | Self::Machines => ("", &[]),
+            Self::Cnc | Self::Machines | Self::Outils => ("", &[]),
         }
     }
 }
