@@ -21,6 +21,9 @@ Rubriques : **Ajouté**, **Modifié**, **Corrigé**, **Retiré**, **Amont** (pro
   réception, et les dépenses par année scolaire. En mode élève, l'atelier est fermé ; la case « Accessible aux élèves »
   de chaque outil est gardée pour l'atelier Tutorat. Les données vont dans la base personnelle
   (user_tools.db), jamais écrasée.
+- Outils : « Importer l'atelier 3018 » remplit le magasin avec les 11 fraises de l'atelier, qui
+  gardent leurs numéros 1 à 11 (T du G-code), un exemplaire en service chacune. Le bouton est
+  dans l'onglet Accueil et sur la liste vide ; un second import n'ajoute rien.
 - Machines : zéro table guidé dans l'onglet Calibrage. Étape 1, X et Y au laser croix (son
   décalage est déduit) ou à la pointe de l'outil ; étape 2, Z à la cale (feuille ou lame du jeu
   de cales). On peut ensuite aller vérifier les trois autres coins (course moins 5 mm de chaque

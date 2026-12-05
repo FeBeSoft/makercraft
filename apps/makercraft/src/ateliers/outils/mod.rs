@@ -207,6 +207,9 @@ impl Outils {
                             items: vec![
                                 Item::large("outils.reception", "Nouvel outil", Icon::New).tone(Tone::Component).enabled(on).tip("Assistant de réception d'un outil acheté"),
                                 Item::large("outils.accessoire", "Nouvel accessoire", Icon::Stock).enabled(on),
+                                Item::large("outils.import_atelier", "Importer l'atelier 3018", Icon::Open)
+                                    .enabled(on)
+                                    .tip("Les 11 fraises de l'atelier 3018, avec leurs numéros 1 à 11 (T du G-code)"),
                             ],
                         },
                         Group { label: "Incident", items: vec![Item::large("outils.casse", "Casse ou remplacement", Icon::Warn).tone(Tone::Danger).enabled(sel).tip("Saisie en direct par le prof")] },
@@ -287,6 +290,7 @@ impl Outils {
                     self.apply(req, msg, |db| db.update_stock_item(&it));
                 }
             }
+            "outils.import_atelier" => self.import_workshop(req),
             "outils.etiquette" => self.save_label(req),
             "outils.inventaire" => self.dialog = Some(Dialog::Inventory(Inventory::new(&self.items))),
             "outils.commander" => {
@@ -311,6 +315,22 @@ impl Outils {
                 self.page = Page::Accessoires;
             }
             _ => {}
+        }
+    }
+
+    /// Importe l'inventaire de l'atelier 3018 (profil de la banque) dans le magasin.
+    fn import_workshop(&mut self, req: &mut Vec<Request>) {
+        let mut added = 0;
+        let ok = self.apply(req, String::new(), |db| {
+            added = db.import_profile(WORKSHOP_PROFILE, &today())?;
+            Ok(())
+        });
+        if ok {
+            req.pop();
+            req.push(Request::Status(match added {
+                0 => "Atelier 3018 : ses outils sont déjà au magasin".to_owned(),
+                n => format!("Atelier 3018 : {n} outil(s) ajouté(s), un exemplaire en service chacun ; prix et seuils à compléter"),
+            }));
         }
     }
 
@@ -362,10 +382,17 @@ impl Outils {
         });
         l.add_space(6.0);
         let f = self.filter.to_lowercase();
+        let mut import = false;
         ScrollArea::vertical().id_salt("outils-liste").auto_shrink([false, false]).show(&mut l, |ui| {
             if self.items.is_empty() {
                 ui.add_space(10.0);
-                ui.label(RichText::new("  Magasin vide : « Nouvel outil » pour réceptionner le premier.").color(pal.weak));
+                ui.label(RichText::new("  Magasin vide : « Nouvel outil » pour réceptionner le premier,").color(pal.weak));
+                ui.horizontal(|ui| {
+                    ui.add_space(8.0);
+                    if ui.button("ou importer l'atelier 3018").on_hover_text("Les 11 fraises de l'atelier, numéros 1 à 11").clicked() {
+                        import = true;
+                    }
+                });
             }
             let mut clicked = None;
             for it in &self.items {
@@ -401,6 +428,9 @@ impl Outils {
                 self.sel = clicked;
             }
         });
+        if import {
+            self.import_workshop(req);
+        }
         let mut r = ui.new_child(egui::UiBuilder::new().max_rect(right));
         ScrollArea::vertical().id_salt("outils-fiche").auto_shrink([false, false]).show(&mut r, |ui| self.fiche_ui(ui, pal, req));
     }
@@ -655,6 +685,9 @@ impl Outils {
 }
 
 /// Identifiants des familles d'accessoires dans le ruban.
+/// Profil de la banque dont l'inventaire peut être importé (outils numérotés 1 à 11).
+const WORKSHOP_PROFILE: &str = "genmitsu-3018-pro";
+
 const FAMILY_IDS: [&str; 6] = ["outils.famille.0", "outils.famille.1", "outils.famille.2", "outils.famille.3", "outils.famille.4", "outils.famille.5"];
 
 /// AAAA-MM-JJ en JJ/MM/AAAA.

@@ -324,6 +324,33 @@ impl ToolDb {
         Ok(number)
     }
 
+    /// Importe les outils numérotés d'un atelier (profil de la banque) : chaque outil garde son
+    /// numéro d'atelier comme numéro de magasin (T du G-code), avec un exemplaire en service.
+    /// Un numéro déjà pris ou un outil déjà au magasin est laissé tel quel. Renvoie le nombre
+    /// d'outils ajoutés.
+    pub fn import_profile(&self, profile: &str, date: &str) -> Result<u32> {
+        let note = format!("inventaire de l'atelier {profile}");
+        let mut added = 0;
+        for pt in self.profile_tools(profile)? {
+            let taken: bool = self.conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM perso.stock_item WHERE number=?1 OR (tool_id=?2 AND end_of_stock=0))",
+                params![pt.number, pt.tool.id],
+                |r| r.get(0),
+            )?;
+            if taken {
+                continue;
+            }
+            self.conn.execute(
+                "INSERT INTO perso.stock_item(number,tool_id,name,collet_mm,life_min) VALUES(?1,?2,?3,?4,?5)",
+                params![pt.number, pt.tool.id, pt.tool.name, pt.collet_mm, DEFAULT_LIFE_MIN],
+            )?;
+            self.record_move(pt.number, MoveKind::Entree, 1, &note, date)?;
+            self.record_move(pt.number, MoveKind::MiseEnService, 1, &note, date)?;
+            added += 1;
+        }
+        Ok(added)
+    }
+
     /// Met à jour les champs modifiables d'une fiche (pas les quantités, qui passent par les
     /// mouvements, ni le numéro).
     pub fn update_stock_item(&self, it: &StockItem) -> Result<()> {
@@ -656,6 +683,21 @@ mod tests {
 
     fn reception(qty: u32, maker_ref: &str) -> Reception {
         Reception { tool_id: "flat-2f-3.175".into(), name: "Fraise plate 3,175".into(), maker_ref: maker_ref.into(), supplier: "Sorotec".into(), price_eur: 12.5, qty, threshold: 2, collet_mm: Some(3.175) }
+    }
+
+    #[test]
+    fn workshop_inventory_keeps_its_numbers() {
+        let db = db();
+        let n = db.import_profile("genmitsu-3018-pro", "2026-12-05").unwrap();
+        assert_eq!(n, 11);
+        let items = db.stock_items().unwrap();
+        assert_eq!(items.iter().map(|i| i.number).collect::<Vec<_>>(), (1..=11).collect::<Vec<_>>());
+        assert_eq!(items[1].tool_id, "atelier-3018-02");
+        assert_eq!(items[1].count(State::Service), 1);
+        assert_eq!(items[1].count(State::Neuf), 0);
+        // un second import n'ajoute rien, la suite reprend à 12
+        assert_eq!(db.import_profile("genmitsu-3018-pro", "2026-12-06").unwrap(), 0);
+        assert_eq!(db.next_number().unwrap(), 12);
     }
 
     #[test]
