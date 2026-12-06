@@ -47,7 +47,7 @@ Six étapes, dans l'ordre de fabrication, une par onglet du ruban :
 - **Simulation** : contrôle des passages dans les brides, de la profondeur et de la durée.
 - **Usinage** : écriture du G-code Grbl, avec le rappel de l'outil et de la pince ER11 à chaque changement d'outil, et envoi direct vers l'atelier Machines.
 
-Les projets sont enregistrés en `.mkc`. Un exemple est fourni : `exemple-porte-cles.mkc`.
+Les projets sont enregistrés en `.mkc` (format 2 depuis la v0.1.2 : les anciens projets s'ouvrent et se convertissent tout seuls), avec un enregistrement automatique toutes les 2 minutes et une reprise proposée après un plantage. Un exemple est fourni : `exemple-porte-cles.mkc`.
 
 <p align="center">
   <img src="images/cnc-dessin.png" alt="Atelier CNC - dessin" width="440">
@@ -57,6 +57,7 @@ Les projets sont enregistrés en `.mkc`. Un exemple est fourni : `exemple-porte-
 ### Atelier Machines
 
 - **Fiche** : la machine, sa mécanique, sa broche, ses pinces, et les équipements installés (arrêt d'urgence, fins de course, sonde, laser croix, caméra...). Les commandes s'activent selon ce qui est coché.
+- **Calibrage** : zéro table guidé (X et Y au laser croix, Z à la cale, vérification aux coins), résultats enregistrés dans la fiche de la machine avec leurs badges. Avec le zéro table, les déplacements manuels restent sur la table.
 - **Pilotage** : position pièce et table, zéro par axe, déplacement manuel à la souris ou au clavier, broche, arrêt logiciel, vue 3D / 2D, envoi d'un programme, console Grbl.
 - Grbl 1.1 / grblHAL par port USB, ou par l'**émulateur intégré** (choisi par défaut).
 - Alarmes et erreurs Grbl **expliquées en français**, avec la cause probable et quoi faire.
@@ -67,11 +68,21 @@ Les projets sont enregistrés en `.mkc`. Un exemple est fourni : `exemple-porte-
   <img src="images/machines-pilotage.png" alt="Atelier Machines - pilotage" width="440">
 </p>
 
+### Atelier Outils
+
+- **Magasin** : chaque fraise a sa fiche (stock, usure, coupe, seuil, prix en tuiles ; onglets Généralités, Paramètres d'usinage et Historique ; image de l'outil), un numéro qui sert de T dans le G-code et une étiquette à imprimer. Un affichage compact existe pour les petits écrans.
+- **Réception d'un outil** : un assistant guide l'achat ou l'entrée d'un outil déjà en stock, avec un préremplissage par l'IA de votre choix (facultatif), les cotes selon la forme avec un dessin qui les repère, le fournisseur et la pince ER11 préconisée. Il se termine par une fiche PDF avec QR code (A4, A5 ou A6).
+- **Accessoires** : pinces, écrous, brides... avec leur stock et les outils auxquels ils se relient.
+- **Stock et achats** : mouvements, seuils, liste d'achat, fournisseurs.
+- **Statistiques** : temps de coupe noté à chaque programme, casses et leur cause, dépense et budget de l'année, durée de vie réelle des outils, bilan en CSV ou à imprimer.
+
+Tous les assistants partagent la même fenêtre : les étapes à gauche, la consigne au centre, une illustration à droite et une ampoule pour l'aide (F1 ouvre la rubrique de l'écran en cours).
+
 ## En cours
 
-- **Machines** : calibrage avec assistants (zéro table, équerrage, planéité du martyr), réglages Grbl (lecture, explication, sauvegarde), entretien et journal, caméra, palpage.
+- **Machines** : équerrage et planéité du martyr, réglages Grbl (lecture, explication, sauvegarde), entretien et journal, caméra, palpage.
 - **CNC** : simulation de l'enlèvement de matière, ponts d'attache, V-carve, rampes d'entrée, fonctions de dessin de Carbide Create.
-- Bibliothèque d'outils intégrée à l'atelier Machines, fournisseurs et liste d'achat.
+- **Outils** : lien entre le numéro du magasin et le choix d'outil de l'atelier CNC, catalogue en ligne, webcam pour la photo des outils.
 
 ## Prévu
 
@@ -111,7 +122,7 @@ Chaque retour compte, même court : une capture et deux lignes suffisent. Les id
 
 ## Installation
 
-1. Téléchargez `MakerCraft-v0.1.0-beta.20261121-windows-x64.zip` depuis la [page de la version](https://github.com/FeBeSoft/makercraft/releases/tag/v0.1.0-beta.20261121) et décompressez-le où vous voulez.
+1. Téléchargez `MakerCraft-v0.1.2-beta.20261206-windows-x64.zip` depuis la [page de la version](https://github.com/FeBeSoft/makercraft/releases/tag/v0.1.2-beta.20261206) et décompressez-le où vous voulez.
 2. Lancez `makercraft.exe`. L'exécutable n'est pas encore signé : Windows SmartScreen peut afficher un avertissement ; cliquez sur « Informations complémentaires », puis « Exécuter quand même ».
 3. Pour une 3018 en USB, installez le pilote CH340 si Windows ne reconnaît pas le port.
 
@@ -119,7 +130,7 @@ Rien n'est installé ailleurs : les réglages sont dans `%APPDATA%\FeBe\MakerCra
 
 ## English summary
 
-MakerCraft is a free (GPL-3.0) workbench for makers and technology classes. This **test release** (Windows 10/11, 64-bit) includes the CNC 2.5D milling workshop (drawing, DXF/DWG import, toolpaths, checks, Grbl G-code), the Machines workshop (machine sheet, jog, spindle, program sending, emulator, Grbl alarms explained) and the tool library. A classroom mode (teacher / pupil) is available as a preview, without password yet. The interface is in French for now. Feedback is very welcome: questions in [Q&A](https://github.com/FeBeSoft/makercraft/discussions/categories/q-a), your machine in [Machine Profiles](https://github.com/FeBeSoft/makercraft/discussions/categories/machine-profiles), your cutting tools in [Tools](https://github.com/FeBeSoft/makercraft/discussions/categories/tools), bugs in the [issues](https://github.com/FeBeSoft/makercraft/issues/new/choose), or by email at [makercraft@fe-be.fr](mailto:makercraft@fe-be.fr).
+MakerCraft is a free (GPL-3.0) workbench for makers and technology classes. This **test release** (Windows 10/11, 64-bit) includes the CNC 2.5D milling workshop (drawing, DXF/DWG import, toolpaths, checks, Grbl G-code), the Machines workshop (machine sheet, guided table zero, jog, spindle, program sending, emulator, Grbl alarms explained) and the Tools workshop (cutter stock with tool sheets and labels, a reception wizard with optional AI pre-fill and a printable PDF sheet with a QR code, accessories, purchases, cutting time and breakage statistics). A classroom mode (teacher / pupil) is available as a preview, without password yet. The interface is in French for now. Feedback is very welcome: questions in [Q&A](https://github.com/FeBeSoft/makercraft/discussions/categories/q-a), your machine in [Machine Profiles](https://github.com/FeBeSoft/makercraft/discussions/categories/machine-profiles), your cutting tools in [Tools](https://github.com/FeBeSoft/makercraft/discussions/categories/tools), bugs in the [issues](https://github.com/FeBeSoft/makercraft/issues/new/choose), or by email at [makercraft@fe-be.fr](mailto:makercraft@fe-be.fr).
 
 ## Développement / Development
 
