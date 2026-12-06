@@ -4353,6 +4353,7 @@ version = "0.1.2"
 dependencies = [
  "eframe",
  "image",
+ "makercraft-assistant-outils",
  "makercraft-assistant-reception",
  "makercraft-assistant-ui",
  "makercraft-c2d",
@@ -4369,6 +4370,16 @@ dependencies = [
  "serde",
  "serde_json",
  "winresource",
+]
+
+[[package]]
+name = "makercraft-assistant-outils"
+version = "0.1.2"
+dependencies = [
+ "eframe",
+ "makercraft-assistant-ui",
+ "makercraft-tooldb",
+ "rfd",
 ]
 
 [[package]]
@@ -5277,6 +5288,7 @@ name = "outils-dev"
 version = "0.1.2"
 dependencies = [
  "eframe",
+ "makercraft-assistant-outils",
  "makercraft-assistant-reception",
  "makercraft-assistant-ui",
  "makercraft-fiches",

@@ -6,34 +6,17 @@
 //! Images : celle de l'accessoire, sinon le modèle SolidCraft de la bibliothèque pour sa
 //! famille (ER11.sc pour les pinces). Vue 3D = aperçu de SolidCraft, 2D = mise en plan.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use eframe::egui::{self, Align2, CornerRadius, DragValue, RichText, ScrollArea, Sense, Stroke, Ui, vec2};
-use makercraft_tooldb::{ACCESSORY_FAMILIES, Accessory, StockItem, Supplier, bibliotheque};
+use eframe::egui::{self, Align2, CornerRadius, RichText, ScrollArea, Sense, Stroke, Ui, vec2};
+use makercraft_tooldb::{ACCESSORY_FAMILIES, Accessory, StockItem, bibliotheque};
 
-use super::dialogs::{Dialog, window};
 use super::images::{self, est_sc};
 use super::{Outils, Request, mm};
 use crate::icons::{self, Icon};
 use crate::prefs::Prefs;
 use crate::theme::{self, Palette};
 use crate::widgets::{self, Kind};
-
-/// Libellé de la première ligne de la liste des fournisseurs.
-const AJOUTER: &str = "Ajouter un fournisseur...";
-
-/// Fiche accessoire ouverte (création ou modification).
-pub(super) struct FicheAcc {
-    pub(super) a: Accessory,
-    /// Nom du fournisseur en cours de création, si « Ajouter un fournisseur... » est choisi.
-    nouveau: Option<String>,
-}
-
-impl FicheAcc {
-    pub(super) fn new(a: Accessory) -> Self {
-        Self { a, nouveau: None }
-    }
-}
 
 /// Outils du magasin qui utilisent cet accessoire (pinces : Ø de queue requis).
 pub(super) fn utilise_par<'a>(a: &Accessory, items: &'a [StockItem]) -> Vec<&'a StockItem> {
@@ -122,7 +105,7 @@ impl Outils {
             ui.label(RichText::new(family).font(theme::bold(20.0)).color(pal.orange));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if widgets::button(ui, pal, Some(Icon::New), "Nouvel accessoire", Kind::Component, true).clicked() {
-                    self.dialog = Some(Dialog::Accessory(Box::new(FicheAcc::new(Accessory { family: family.to_owned(), qty: 1, ..Accessory::default() }))));
+                    self.ouvrir_accessoire(Accessory { family: family.to_owned(), qty: 1, ..Accessory::default() });
                 }
             });
         });
@@ -259,7 +242,7 @@ impl Outils {
         ui.add_space(10.0);
         ui.horizontal_wrapped(|ui| {
             if widgets::button(ui, pal, Some(Icon::IdCard), "Modifier", Kind::Plain, true).clicked() {
-                self.dialog = Some(Dialog::Accessory(Box::new(FicheAcc::new(a.clone()))));
+                self.ouvrir_accessoire(a.clone());
             }
             if widgets::button(ui, pal, Some(Icon::New), "À la liste d'achat", Kind::Plain, true).on_hover_text("Ajoute un exemplaire à la liste d'achat").clicked() {
                 let id = a.id;
@@ -287,143 +270,5 @@ impl Outils {
         if let Some((id, q, nom)) = recu {
             self.apply(req, format!("{nom} : {q} reçu(s), stock mis à jour"), |db| db.receive_accessory(id, q));
         }
-    }
-
-    /// Fiche accessoire (fenêtre).
-    pub(super) fn fiche_acc_ui(&mut self, ctx: &egui::Context, pal: &Palette, req: &mut Vec<Request>, mut f: Box<FicheAcc>) -> Option<Box<FicheAcc>> {
-        let mut close = false;
-        let mut save = false;
-        let mut delete = false;
-        let mut ajout: Option<String> = None;
-        let mut image_changee: Option<PathBuf> = None;
-        let suppliers: Vec<Supplier> = self.suppliers.clone();
-        window(if f.a.id == 0 { "Nouvel accessoire" } else { "Fiche accessoire" }).show(ctx, |ui| {
-            let FicheAcc { a, nouveau } = &mut *f;
-            egui::Grid::new("outils-accessoire").num_columns(2).spacing([16.0, 6.0]).show(ui, |ui| {
-                ui.label("Famille");
-                egui::ComboBox::from_id_salt("acc-famille").width(280.0).selected_text(a.family.clone()).show_ui(ui, |ui| {
-                    for fam in ACCESSORY_FAMILIES {
-                        ui.selectable_value(&mut a.family, fam.to_owned(), fam);
-                    }
-                });
-                ui.end_row();
-                ui.label("Nom");
-                ui.add(egui::TextEdit::singleline(&mut a.name).desired_width(280.0));
-                ui.end_row();
-                ui.label("Quantité en stock");
-                ui.add(DragValue::new(&mut a.qty).range(0..=500));
-                ui.end_row();
-                ui.label("Seuil de réappro");
-                ui.add(DragValue::new(&mut a.threshold).range(0..=100)).on_hover_text("0 : pas de suivi");
-                ui.end_row();
-                if a.family == "Pinces ER11" {
-                    ui.label("Ø de la pince");
-                    let mut d = a.diameter_mm.unwrap_or(3.175);
-                    if ui.add(DragValue::new(&mut d).range(0.5..=7.0).speed(0.05).suffix(" mm")).changed() || a.diameter_mm.is_none() {
-                        a.diameter_mm = Some(d);
-                    }
-                    ui.end_row();
-                }
-                ui.label("Référence");
-                ui.add(egui::TextEdit::singleline(&mut a.maker_ref).desired_width(280.0));
-                ui.end_row();
-                ui.label("Fournisseur");
-                ui.vertical(|ui| {
-                    let texte = if a.supplier.is_empty() { "choisir...".to_owned() } else { a.supplier.clone() };
-                    egui::ComboBox::from_id_salt("acc-fournisseur").width(280.0).selected_text(texte).show_ui(ui, |ui| {
-                        if ui.selectable_label(nouveau.is_some(), RichText::new(AJOUTER).color(pal.blue)).clicked() {
-                            *nouveau = Some(String::new());
-                        }
-                        ui.separator();
-                        if ui.selectable_label(a.supplier.is_empty(), "aucun").clicked() {
-                            a.supplier.clear();
-                        }
-                        for s in &suppliers {
-                            if ui.selectable_label(a.supplier == s.name, &s.name).clicked() {
-                                a.supplier = s.name.clone();
-                                *nouveau = None;
-                            }
-                        }
-                    });
-                    if let Some(n) = nouveau {
-                        ui.horizontal(|ui| {
-                            ui.add(egui::TextEdit::singleline(n).hint_text("Nom du fournisseur").desired_width(190.0));
-                            if widgets::button(ui, pal, Some(Icon::Ok), "Ajouter", Kind::Plain, !n.trim().is_empty()).clicked() {
-                                ajout = Some(n.trim().to_owned());
-                            }
-                        });
-                    }
-                });
-                ui.end_row();
-                ui.label("Prix unitaire TTC");
-                ui.add(DragValue::new(&mut a.price_eur).range(0.0..=1000.0).speed(0.1).suffix(" €"));
-                ui.end_row();
-                ui.label("Modèle de la bibliothèque");
-                let biblio = bibliotheque::modeles(&dossier_bibliotheque());
-                let courant = biblio.iter().find(|p| p.to_string_lossy() == a.image.as_str()).and_then(|p| p.file_name()).map_or("aucun".to_owned(), |n| n.to_string_lossy().into_owned());
-                egui::ComboBox::from_id_salt("acc-biblio").width(280.0).selected_text(courant).show_ui(ui, |ui| {
-                    for p in &biblio {
-                        let nom = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                        if ui.selectable_label(p.to_string_lossy() == a.image.as_str(), nom).clicked() {
-                            a.image = p.to_string_lossy().into_owned();
-                        }
-                    }
-                });
-                ui.end_row();
-                ui.label("Image ou modèle");
-                ui.horizontal(|ui| {
-                    let nom = Path::new(&a.image).file_name().map_or("aucun".to_owned(), |n| n.to_string_lossy().into_owned());
-                    ui.label(RichText::new(nom).color(pal.weak));
-                    if widgets::button(ui, pal, Some(Icon::Open), "Choisir...", Kind::Plain, true).clicked()
-                        && let Some(p) = rfd::FileDialog::new().add_filter("Image ou modèle SolidCraft", &["png", "jpg", "jpeg", "webp", "sc"]).pick_file()
-                    {
-                        a.image = p.to_string_lossy().into_owned();
-                        image_changee = Some(p);
-                    }
-                    if !a.image.is_empty() && widgets::button(ui, pal, None, "Retirer", Kind::Plain, true).clicked() {
-                        a.image.clear();
-                    }
-                });
-                ui.end_row();
-                ui.label("Remarque");
-                ui.add(egui::TextEdit::singleline(&mut a.note).desired_width(280.0));
-                ui.end_row();
-                ui.label("Utilisé par");
-                let outils = utilise_par(a, &self.items);
-                let t: Vec<String> = outils.iter().map(|i| format!("T{}", i.number)).collect();
-                ui.label(RichText::new(if t.is_empty() { "aucun outil (calculé d'après les pinces requises)".to_owned() } else { t.join(", ") }).color(pal.weak));
-                ui.end_row();
-            });
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                save = widgets::button(ui, pal, Some(Icon::Save), "Enregistrer", Kind::Component, !a.name.trim().is_empty()).clicked();
-                close = widgets::button(ui, pal, None, "Annuler", Kind::Plain, true).clicked();
-                if a.id != 0 {
-                    delete = widgets::button(ui, pal, Some(Icon::Trash), "Supprimer", Kind::Danger, true).clicked();
-                }
-            });
-        });
-        if let Some(p) = image_changee {
-            self.images.oublier(&p);
-        }
-        if let Some(nom) = ajout {
-            let s = Supplier { name: nom.clone(), ..Supplier::default() };
-            if self.apply(req, format!("Fournisseur « {nom} » ajouté"), |db| db.save_supplier(&s).map(|_| ())) {
-                f.a.supplier = nom;
-                f.nouveau = None;
-            }
-        }
-        if save || delete {
-            let b = Accessory { name: f.a.name.trim().to_owned(), ..f.a.clone() };
-            let ok = if delete {
-                self.apply(req, format!("{} supprimé", b.name), |db| db.delete_accessory(b.id))
-            } else {
-                self.apply(req, format!("{} enregistré", b.name), |db| db.save_accessory(&b).map(|_| ()))
-            };
-            if ok {
-                return None;
-            }
-        }
-        (!close).then_some(f)
     }
 }

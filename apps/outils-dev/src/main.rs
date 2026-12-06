@@ -15,10 +15,11 @@ use std::sync::Arc;
 use eframe::egui::{self, Color32, FontData, FontDefinitions, FontFamily, RichText, Stroke, pos2, vec2};
 use makercraft_assistant_reception::{Contexte, Reception};
 use makercraft_assistant_ui::{Assistant, Fenetre, Issue, ModeFond, Reglages, Style};
-use makercraft_tooldb::{Accessory, Supplier, ToolDb};
+use makercraft_assistant_outils::{Casse, FicheAccessoire, FicheOutil, Inventaire};
+use makercraft_tooldb::{Accessory, StockItem, Supplier, ToolDb};
 
 /// Assistants connus du bac à sable.
-const ASSISTANTS: [&str; 1] = ["reception"];
+const ASSISTANTS: [&str; 5] = ["reception", "casse", "fiche", "accessoire", "inventaire"];
 
 fn main() -> eframe::Result {
     let nom = std::env::args().nth(1).unwrap_or_else(|| ASSISTANTS[0].to_owned());
@@ -66,6 +67,11 @@ fn fausses_donnees() -> Result<PathBuf, String> {
     Ok(dossier)
 }
 
+/// Faux outil du magasin.
+fn faux_outil(n: u32) -> StockItem {
+    StockItem { number: n, name: format!("Fraise d'essai {n} (fausse donnée)"), counts: [1, 1, 0, 0], threshold: 1, life_min: 600.0, ..StockItem::default() }
+}
+
 struct Bac {
     nom: String,
     sombre: bool,
@@ -105,6 +111,16 @@ impl Bac {
                 memoire: Default::default(),
                 date: "2026-12-06".to_owned(),
             })),
+            "casse" => Box::new(Casse::new(3, "Fraise plate 3,175 (fausse donnée)", None)),
+            "fiche" => Box::new(FicheOutil::new(faux_outil(3), vec![(1, "V 60° pointe 0,2".to_owned()), (2, "Plate 2 dents Ø1".to_owned())], None)),
+            "accessoire" => Box::new(FicheAccessoire::new(
+                Accessory { family: "Pinces ER11".to_owned(), name: "Pince ER11 3,175 mm".to_owned(), qty: 2, diameter_mm: Some(3.175), ..Accessory::default() },
+                vec!["Fraises Express".to_owned(), "Atelier Pièces CNC".to_owned()],
+                Vec::new(),
+                vec![(1, Some(3.175)), (2, Some(6.0)), (3, Some(3.175))],
+                None,
+            )),
+            "inventaire" => Box::new(Inventaire::new(&(1..=11).map(faux_outil).collect::<Vec<_>>(), None)),
             autre => {
                 self.message = format!("Assistant inconnu : « {autre} ». Connus : {}", ASSISTANTS.join(", "));
                 return;

@@ -1,0 +1,17 @@
+[package]
+name = "makercraft-assistant-outils"
+description = "Assistants à une page de l'atelier Outils de MakerCraft : casse, fiche outil, accessoire, inventaire"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+
+[dependencies]
+makercraft-assistant-ui.workspace = true
+makercraft-tooldb.workspace = true
+eframe.workspace = true
+rfd.workspace = true
+
+[lints]
+workspace = true

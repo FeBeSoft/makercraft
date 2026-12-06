@@ -117,6 +117,9 @@ pub struct Reception {
     valeurs: BTreeMap<String, f64>,
     modifie: bool,
     nom: String,
+    /// Dernier nom proposé d'après la forme et les cotes : tant que le nom de la fiche est vide
+    /// ou égal à cette proposition, il suit les cotes ; dès qu'on le tape, il n'y touche plus.
+    nom_auto: String,
     actif: Option<String>,
     // étape 4
     fournisseur: String,
@@ -185,6 +188,7 @@ impl Reception {
             valeurs: BTreeMap::new(),
             modifie: false,
             nom: String::new(),
+            nom_auto: String::new(),
             actif: None,
             fournisseur: String::new(),
             prix: 0.0,
@@ -655,13 +659,16 @@ impl Reception {
         for e in f.erreurs(&self.valeurs) {
             champs::alerte(ui, st, &e);
         }
+        // nom proposé d'après la forme et les cotes, sans bouton : il suit tant qu'on ne le tape pas
+        let propose = self.nom_propose();
+        if self.nom.trim().is_empty() || self.nom == self.nom_auto {
+            self.nom.clone_from(&propose);
+        }
+        self.nom_auto = propose;
         champs::groupe(ui, st, "Nom de la fiche", |ui| {
-            ui.horizontal(|ui| {
-                champs::texte(ui, &mut self.nom, "ex. Fraise plate Ø 3,175 2 dents", 340.0);
-                if champs::bouton(ui, st, "Proposer", false, true).clicked() {
-                    self.nom = self.nom_propose();
-                }
-            });
+            let w = ui.available_width().min(420.0);
+            champs::texte(ui, &mut self.nom, "ex. Fraise plate Ø 3,175 2 dents", w);
+            champs::note(ui, st, "Proposé d'après la forme et les cotes ; tu peux le changer.");
         });
     }
 
@@ -1094,7 +1101,7 @@ impl Assistant for Reception {
                 if let Some(e) = f.erreurs(&self.valeurs).into_iter().next() {
                     Some(e)
                 } else if self.nom.trim().is_empty() {
-                    Some("Donne un nom à la fiche (bouton « Proposer »).".to_owned())
+                    Some("Donne un nom à la fiche.".to_owned())
                 } else {
                     None
                 }

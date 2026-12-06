@@ -132,7 +132,8 @@ fn cotes(p: &Painter, r: Rect, c: &Cotes, profil: Profil, rp: &Repere, codes: &[
     let has = |k: &str| codes.iter().any(|x| x == k);
     let coul = |k: &str| if actif == Some(k) { st.accent } else { st.bleu };
     let police = FontId::new(12.0, egui::FontFamily::Proportional);
-    let txt = |k: &str, v: f64, u: &str| format!("{k} {}{u}", mm(v));
+    // repères seuls, sans valeurs (demande du 06/12/2026 : ne pas surcharger le dessin)
+    let txt = |k: &str, _v: f64, _u: &str| k.to_owned();
     let fleche = |a: Pos2, b: Pos2, col: Color32| {
         p.line_segment([a, b], Stroke::new(1.0, col));
         let d = (b - a).normalized() * 5.0;
@@ -147,29 +148,29 @@ fn cotes(p: &Painter, r: Rect, c: &Cotes, profil: Profil, rp: &Repere, codes: &[
         fleche(a, b, coul("D2"));
         p.text(pos2((a.x + b.x) / 2.0, a.y - 4.0), Align2::CENTER_BOTTOM, txt("D2", c.d2, ""), police.clone(), coul("D2"));
     }
-    // D1 au milieu de la partie coupante
+    // L1 à droite, L2 à gauche ; D1 haut dans la coupe, son repère à gauche de la ligne de L2,
+    // et le repère de L2 bas : les textes ne se chevauchent pas
+    let xg = rp.p(-c.d1.max(c.d2) / 2.0, 0.0).x - 22.0;
     if has("D1") {
-        let s = (c.l2 * 0.75).max(0.5);
+        let s = (c.l2 * 0.8).max(0.5);
         let rr = c.d1 / 2.0;
         let y = rp.p(0.0, s).y;
         let (a, b) = (pos2(rp.p(-rr, s).x, y), pos2(rp.p(rr, s).x, y));
-        let x0 = (a.x - 40.0).max(r.left() + 4.0);
+        let x0 = (xg - 12.0).max(r.left() + 22.0);
         p.line_segment([pos2(x0, y), a], Stroke::new(0.6, coul("D1")));
         fleche(a, b, coul("D1"));
-        p.text(pos2(x0, y - 3.0), Align2::LEFT_BOTTOM, txt("D1", c.d1, ""), police.clone(), coul("D1"));
+        p.text(pos2(x0 - 3.0, y), Align2::RIGHT_CENTER, txt("D1", c.d1, ""), police.clone(), coul("D1"));
     }
-    // L1 à droite, L2 à gauche
     let xd = rp.p(c.d1.max(c.d2) / 2.0, 0.0).x + 26.0;
     if has("L1") {
         let (a, b) = (pos2(xd, rp.p(0.0, 0.0).y), pos2(xd, rp.p(0.0, c.l1).y));
         fleche(a, b, coul("L1"));
         p.text(pos2(xd + 5.0, (a.y + b.y) / 2.0), Align2::LEFT_CENTER, txt("L1", c.l1, ""), police.clone(), coul("L1"));
     }
-    let xg = rp.p(-c.d1.max(c.d2) / 2.0, 0.0).x - 22.0;
     if has("L2") {
         let (a, b) = (pos2(xg, rp.p(0.0, 0.0).y), pos2(xg, rp.p(0.0, c.l2).y));
         fleche(a, b, coul("L2"));
-        p.text(pos2(xg - 5.0, (a.y + b.y) / 2.0), Align2::RIGHT_CENTER, txt("L2", c.l2, ""), police.clone(), coul("L2"));
+        p.text(pos2(xg - 5.0, rp.p(0.0, c.l2 * 0.3).y), Align2::RIGHT_CENTER, txt("L2", c.l2, ""), police.clone(), coul("L2"));
     }
     // angle, Ø de pointe, rayon
     if has("A") {

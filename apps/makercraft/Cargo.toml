@@ -21,6 +21,7 @@ makercraft-cao.workspace = true
 # Assistants (fenêtre standard, réception d'outil) et fiches PDF
 makercraft-assistant-ui.workspace = true
 makercraft-assistant-reception.workspace = true
+makercraft-assistant-outils.workspace = true
 makercraft-fiches.workspace = true
 eframe.workspace = true
 rfd.workspace = true

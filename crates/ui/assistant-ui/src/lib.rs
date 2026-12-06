@@ -15,7 +15,7 @@ pub mod champs;
 mod fond;
 mod style;
 
-use eframe::egui::{self, Align2, Color32, CornerRadius, Frame, Id, Margin, Order, Rect, Sense, Shadow, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2};
+use eframe::egui::{self, Align2, Color32, CornerRadius, Frame, Id, Margin, Order, Rect, Sense, Shadow, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2, vec2};
 use serde::{Deserialize, Serialize};
 
 pub use fond::ModeFond;
@@ -98,6 +98,11 @@ pub trait Assistant {
 
     /// Fenêtres internes de l'assistant (saisie modale, aperçu plein écran), peintes au-dessus.
     fn par_dessus(&mut self, _ctx: &egui::Context, _st: &Style) {}
+
+    /// Taille de la fenêtre. Un assistant à une seule étape peut la prendre plus petite.
+    fn taille(&self) -> Vec2 {
+        vec2(L, H)
+    }
 }
 
 /// Réglages communs des assistants (Options > Assistants).
@@ -145,6 +150,12 @@ impl Fenetre {
         Self { id: Id::unique(("assistant", id)), courante: "", fond: Fond::default(), bulle: false, erreur: None }
     }
 
+    /// Message d'erreur affiché dans le pied (par exemple quand l'enregistrement demandé par
+    /// l'appli après [`Issue::Termine`] a échoué : la fenêtre reste alors ouverte).
+    pub fn signaler(&mut self, e: impl Into<String>) {
+        self.erreur = Some(e.into());
+    }
+
     /// Étape en cours (identifiant), pour l'assistant qui en a besoin.
     pub fn etape(&self) -> &'static str {
         self.courante
@@ -166,6 +177,10 @@ impl Fenetre {
             self.courante = toutes[..=rang.min(toutes.len() - 1)].iter().rev().find(|e| e.active).map_or(visibles[0].id, |e| e.id);
         }
         let k = visibles.iter().position(|e| e.id == self.courante).unwrap_or(0);
+        // une seule étape : assistant à une page, sans colonne d'étapes ni bouton Retour
+        let une_page = visibles.len() == 1;
+        let taille = a.taille();
+        let (l, h) = (taille.x, taille.y);
         let derniere = k + 1 == visibles.len();
         let etape = self.courante;
         let mut issue = Issue::EnCours;
@@ -181,7 +196,7 @@ impl Fenetre {
             .order(Order::Foreground)
             .pivot(Align2::CENTER_CENTER)
             .default_pos(centre)
-            .fixed_size(vec2(L, H))
+            .fixed_size(vec2(l, h))
             .frame(Frame::new().fill(st.fond).stroke(Stroke::new(1.0, st.filet)).corner_radius(CornerRadius::same(12)).shadow(Shadow {
                 offset: [0, 16],
                 blur: 44,
@@ -189,11 +204,11 @@ impl Fenetre {
                 color: Color32::from_black_alpha(if st.sombre { 160 } else { 60 }),
             }))
             .show(ctx, |ui| {
-                let tout = Rect::from_min_size(ui.max_rect().min, vec2(L, H));
+                let tout = Rect::from_min_size(ui.max_rect().min, vec2(l, h));
                 ui.allocate_rect(tout, Sense::hover());
                 let p = ui.painter().clone();
                 // barre de titre
-                let tete = Rect::from_min_size(tout.min, vec2(L, TETE));
+                let tete = Rect::from_min_size(tout.min, vec2(l, TETE));
                 p.rect_filled(tete, CornerRadius { nw: 12, ne: 12, sw: 0, se: 0 }, st.panneau);
                 p.hline(tete.x_range(), tete.bottom() - 0.5, Stroke::new(1.0, st.filet));
                 let ir = Rect::from_center_size(pos2(tete.left() + 26.0, tete.center().y), vec2(18.0, 18.0));
@@ -206,11 +221,13 @@ impl Fenetre {
                 let pied = Rect::from_min_max(pos2(tout.left(), tout.bottom() - PIED), tout.max);
                 p.hline(pied.x_range(), pied.top() + 0.5, Stroke::new(1.0, st.filet));
                 // colonne des étapes
-                let col = Rect::from_min_max(pos2(tout.left(), tete.bottom()), pos2(tout.left() + ETAPES, pied.top()));
-                p.rect_filled(col, CornerRadius::ZERO, st.panneau);
-                p.vline(col.right() - 0.5, col.y_range(), Stroke::new(1.0, st.filet));
-                if let Some(i) = colonne(ui, st, col, &visibles, k) {
-                    aller = Some(i);
+                let col = Rect::from_min_max(pos2(tout.left(), tete.bottom()), pos2(tout.left() + if une_page { 0.0 } else { ETAPES }, pied.top()));
+                if !une_page {
+                    p.rect_filled(col, CornerRadius::ZERO, st.panneau);
+                    p.vline(col.right() - 0.5, col.y_range(), Stroke::new(1.0, st.filet));
+                    if let Some(i) = colonne(ui, st, col, &visibles, k) {
+                        aller = Some(i);
+                    }
                 }
                 // contenu et illustration
                 let illu = a.a_illustration(etape);
@@ -256,11 +273,13 @@ impl Fenetre {
                 if champs::bouton(&mut pui, st, "Annuler", false, true).clicked() {
                     issue = Issue::Annule;
                 }
-                if champs::bouton(&mut pui, st, "Retour", false, k > 0).clicked() {
+                if !une_page && champs::bouton(&mut pui, st, "Retour", false, k > 0).clicked() {
                     aller = Some(k.saturating_sub(1));
                 }
                 pui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    ui.label(egui::RichText::new(format!("Étape {} sur {}", k + 1, visibles.len())).size(12.5).color(st.faible));
+                    if !une_page {
+                        ui.label(egui::RichText::new(format!("Étape {} sur {}", k + 1, visibles.len())).size(12.5).color(st.faible));
+                    }
                     if let Some(e) = &self.erreur {
                         ui.label(egui::RichText::new(e).size(12.5).color(st.mauvais));
                     } else if let Some(b) = &bloque {
@@ -391,7 +410,7 @@ fn ampoule(ui: &mut Ui, st: &Style) -> egui::Response {
 fn bulle(ctx: &egui::Context, id: Id, st: &Style, aide: &Aide) -> bool {
     let mut fermer = false;
     let Some(fen) = ctx.memory(|m| m.area_rect(id)) else { return false };
-    let pos = pos2(fen.right() - ILLU - 330.0, fen.top() + TETE + 52.0);
+    let pos = pos2((fen.right() - ILLU - 330.0).max(fen.left() + 20.0), fen.top() + TETE + 52.0);
     egui::Area::new(id.with("bulle")).order(Order::Tooltip).fixed_pos(pos).show(ctx, |ui| {
         Frame::new().fill(st.carte).stroke(Stroke::new(1.0, st.alerte)).corner_radius(CornerRadius::same(10)).inner_margin(Margin::same(14)).show(ui, |ui| {
             ui.set_max_width(340.0);

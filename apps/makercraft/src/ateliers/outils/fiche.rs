@@ -14,7 +14,6 @@ use makercraft_assistant_reception::formes::Formes;
 use makercraft_assistant_ui::Style;
 use makercraft_tooldb::{CutParams, Move, State, StockItem, Tool};
 
-use super::dialogs::{Casse, Dialog};
 use super::images;
 use super::{Outils, Request, hours, mm, move_line, pupils_box, wear_bar};
 use crate::icons::Icon;
@@ -134,10 +133,10 @@ impl Outils {
     fn boutons(&mut self, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>, it: &StockItem) {
         ui.horizontal_wrapped(|ui| {
             if widgets::button(ui, pal, Some(Icon::IdCard), "Modifier", Kind::Plain, true).clicked() {
-                self.dialog = Some(Dialog::Edit(Box::new(it.clone())));
+                self.ouvrir_fiche(it.clone());
             }
             if widgets::button(ui, pal, Some(Icon::Warn), "Casse / remplacement", Kind::Danger, it.count(State::Service) + it.count(State::Use) + it.count(State::Neuf) > 0).clicked() {
-                self.dialog = Some(Dialog::Casse(Casse::new(it.number)));
+                self.ouvrir_casse(it.number);
             }
             if widgets::button(ui, pal, Some(Icon::Export), "Étiquette", Kind::Plain, true).clicked() {
                 self.save_label(req);

@@ -17,7 +17,7 @@ mod stats;
 use eframe::egui::{self, Align2, Color32, CornerRadius, RichText, ScrollArea, Sense, Ui, vec2};
 use makercraft_tooldb::{Accessory, AccessoryLine, Move, Order, PurchaseLine, State, StockItem, Supplier, Tool, ToolDb, ACCESSORY_FAMILIES};
 
-use self::dialogs::{Casse, Dialog, Inventory};
+use self::dialogs::Dialog;
 use self::stats::{Period, StatsView};
 use super::machines::equip::today;
 use crate::icons::Icon;
@@ -243,6 +243,15 @@ impl Outils {
         }
     }
 
+    /// Opération sur la base, puis relecture du magasin ; l'erreur revient en texte, pour le
+    /// pied de l'assistant ouvert.
+    fn essayer(&mut self, f: impl FnOnce(&ToolDb) -> makercraft_tooldb::Result<()>) -> Result<(), String> {
+        let Some(db) = &self.db else { return Err("banque d'outils fermée".to_owned()) };
+        let res = f(db);
+        self.reload();
+        res.map_err(|e| format!("Non enregistré : {e}"))
+    }
+
     fn eleve(&self) -> bool {
         self.mode == Mode::Eleve
     }
@@ -337,16 +346,16 @@ impl Outils {
             "outils.accessoire" => {
                 self.page = Page::Accessoires;
                 let family = ACCESSORY_FAMILIES.get(self.family).copied().unwrap_or("Pinces ER11").to_owned();
-                self.dialog = Some(Dialog::Accessory(Box::new(accessoires::FicheAcc::new(Accessory { family, qty: 1, ..Accessory::default() }))));
+                self.ouvrir_accessoire(Accessory { family, qty: 1, ..Accessory::default() });
             }
             "outils.casse" => {
                 if let Some(n) = self.sel {
-                    self.dialog = Some(Dialog::Casse(Casse::new(n)));
+                    self.ouvrir_casse(n);
                 }
             }
             "outils.modifier" => {
                 if let Some(it) = self.selected().cloned() {
-                    self.dialog = Some(Dialog::Edit(Box::new(it)));
+                    self.ouvrir_fiche(it);
                 }
             }
             "outils.service" => {
@@ -362,7 +371,7 @@ impl Outils {
                 self.page = Page::Statistiques;
             }
             "outils.etiquette" => self.save_label(req),
-            "outils.inventaire" => self.dialog = Some(Dialog::Inventory(Inventory::new(&self.items))),
+            "outils.inventaire" => self.ouvrir_inventaire(),
             "outils.commander" => {
                 let mut by: Vec<(String, Vec<(u32, u32)>)> = Vec::new();
                 for l in &self.purchase {
@@ -434,7 +443,7 @@ impl Outils {
             Page::Achats => self.purchase_page(ui, pal, req),
             Page::Statistiques => self.stats_page(ui, pal, req),
         }
-        self.dialog_ui(ui.ctx(), pal, req);
+        self.dialog_ui(ui.ctx(), pal, &prefs.assistants, req);
         self.reception_ui(ui.ctx(), pal, prefs, req);
         if let Some(u) = self.open_url.take() {
             ui.ctx().open_url(egui::OpenUrl::new_tab(u));
