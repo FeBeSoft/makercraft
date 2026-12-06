@@ -11,6 +11,12 @@ Rubriques : **Ajouté**, **Modifié**, **Corrigé**, **Retiré**, **Amont** (pro
 
 ## Non publié
 
+## v0.1.2 bêta 20261206 - 06/12/2026
+
+Quatrième version test, centrée sur l'atelier Outils : assistant de réception, fiches PDF,
+nouvelle fiche outil et atelier Accessoires. Notes complètes :
+[docs/versions/v0.1.2-beta.20261206.md](docs/versions/v0.1.2-beta.20261206.md).
+
 ### Ajouté
 - Projets : nouveau format .mkc 2, archive à parties avec sommaire et empreintes
   (`docs/reference/format-mkc.md`). Une partie abîmée est signalée et le projet s'ouvre quand
@@ -91,6 +97,15 @@ Rubriques : **Ajouté**, **Modifié**, **Corrigé**, **Retiré**, **Amont** (pro
 - Outils : un nom d'outil trop long ne déborde plus sur la barre d'usure et la ligne du dessous
   dans la liste ; il est coupé, et le nom complet s'affiche au survol.
 - Outils : dans les statistiques, la valeur des tuiles ne chevauche plus leur titre.
+
+*Added: a standard assistant window (movable, blurred background, help bulb) and a six-step
+tool reception assistant (shape table, dimensioned drawing, AI pre-fill by copy-paste or direct
+request, recommended ER11 collet, PDF tool sheet made with Typst and a QR code); suppliers stored
+in the purchase database; new Options page for assistants, AI and documents.*
+
+*Changed: new tool sheet (tiles, tabs, large picture) with a compact variant; Accessories
+workshop with families, thumbnails, "used by" and purchase list; Statistics tabs moved to the
+bottom like spreadsheet sheets.*
 
 ## v0.1.1 bêta 20261205 - 05/12/2026
 
