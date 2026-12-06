@@ -3,7 +3,7 @@
 //! inventaire.
 
 use eframe::egui::{self, Align2, DragValue, RichText, vec2};
-use makercraft_tooldb::{ACCESSORY_FAMILIES, Accessory, MoveKind, Reception, StockItem, Tool, ai_prompt, parse_ai_answer};
+use makercraft_tooldb::{ACCESSORY_FAMILIES, Accessory, BREAK_CAUSES, MoveKind, Reception, StockItem, Tool, ai_prompt, parse_ai_answer};
 
 use super::{Outils, Request, mm};
 use crate::ateliers::machines::equip::today;
@@ -139,11 +139,13 @@ pub(super) struct Casse {
     number: u32,
     kind: MoveKind,
     note: String,
+    /// Cause d'une casse : index dans `BREAK_CAUSES`.
+    cause: Option<usize>,
 }
 
 impl Casse {
     pub(super) fn new(number: u32) -> Self {
-        Self { number, kind: MoveKind::Casse, note: String::new() }
+        Self { number, kind: MoveKind::Casse, note: String::new(), cause: None }
     }
 }
 
@@ -394,7 +396,19 @@ impl Outils {
             ] {
                 ui.radio_value(&mut c.kind, k, t);
             }
-            ui.add(egui::TextEdit::singleline(&mut c.note).hint_text("Remarque (facultatif), ex. plongée trop rapide, séance 4e B").desired_width(f32::INFINITY));
+            if c.kind == MoveKind::Casse {
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.label("Cause");
+                    let text = c.cause.and_then(|i| BREAK_CAUSES.get(i)).copied().unwrap_or("choisir (pour les statistiques)");
+                    egui::ComboBox::from_id_salt("casse-cause").width(300.0).selected_text(text).show_ui(ui, |ui| {
+                        for (i, k) in BREAK_CAUSES.iter().enumerate() {
+                            ui.selectable_value(&mut c.cause, Some(i), *k);
+                        }
+                    });
+                });
+            }
+            ui.add(egui::TextEdit::singleline(&mut c.note).hint_text("Remarque (facultatif), ex. séance 4e B, fraise neuve").desired_width(f32::INFINITY));
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 go = widgets::button(ui, pal, Some(Icon::Ok), "Valider", Kind::Component, true).clicked();
@@ -403,7 +417,8 @@ impl Outils {
         });
         if go {
             let (n, kind, note) = (c.number, c.kind, c.note.trim().to_owned());
-            let ok = self.apply(req, format!("T{n} : {} enregistrée", kind.label()), |db| db.record_move(n, kind, 1, &note, &today()));
+            let cause = if kind == MoveKind::Casse { c.cause.and_then(|i| BREAK_CAUSES.get(i)).copied().unwrap_or("") } else { "" };
+            let ok = self.apply(req, format!("T{n} : {} enregistrée", kind.label()), |db| db.record_move_cause(n, kind, 1, &note, cause, &today()));
             if ok {
                 if self.items.iter().any(|i| i.number == n && i.below_threshold()) {
                     req.push(Request::Status(format!("T{n} : {} enregistrée, sous le seuil : ajouté à la liste d'achat", kind.label())));

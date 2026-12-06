@@ -1,0 +1,1059 @@
+//! Page Statistiques de l'atelier Outils, d'après la maquette validée le 06/12 : période et
+//! machine, cinq tuiles comparées à l'an dernier, heures de coupe par mois, points à
+//! surveiller, coupe par outil, casses par cause, durée de vie réelle, bilan à imprimer.
+//!
+//! Le temps de coupe vient du journal rempli par l'atelier Machines à la fin de chaque
+//! programme ; les casses et leur cause viennent des mouvements du magasin.
+
+use eframe::egui::{self, Align2, Color32, CornerRadius, RichText, Sense, Stroke, Ui, pos2, vec2};
+use makercraft_tooldb::{CauseCount, CutEntry, RealLife, State};
+
+use super::{Outils, Page, Request, fr_date, hours, mm, school_year, wear_color};
+use crate::ateliers::machines::equip::today;
+use crate::icons::Icon;
+use crate::theme::{self, Palette};
+use crate::widgets::{self, Kind};
+
+/// Période affichée.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Period {
+    #[default]
+    Annee,
+    Trimestre,
+    Jours30,
+    Tout,
+    Dates,
+}
+
+impl Period {
+    pub const ALL: [Self; 5] = [Self::Annee, Self::Trimestre, Self::Jours30, Self::Tout, Self::Dates];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Annee => "Année scolaire",
+            Self::Trimestre => "Trimestre",
+            Self::Jours30 => "30 jours",
+            Self::Tout => "Tout",
+            Self::Dates => "Dates...",
+        }
+    }
+}
+
+/// Réglages de la page.
+#[derive(Debug, Default)]
+pub struct StatsView {
+    pub period: Period,
+    machine: Option<String>,
+    /// Bornes de la période « Dates », en JJ/MM/AAAA.
+    from_txt: String,
+    to_txt: String,
+    /// Budget en cours de saisie.
+    budget_txt: Option<String>,
+}
+
+impl StatsView {
+    pub fn set_period(&mut self, p: Period) {
+        if p == Period::Dates && self.from_txt.is_empty() {
+            let (from, _) = school_year(&today());
+            self.from_txt = fr_date(&from);
+            self.to_txt = fr_date(&today());
+        }
+        self.period = p;
+    }
+}
+
+const MONTHS: [&str; 12] = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."];
+const MONTHS_LONG: [&str; 12] = ["Janvier", "Février", "Mars", "Avril", "Mai", "Juin", "Juillet", "Août", "Septembre", "Octobre", "Novembre", "Décembre"];
+
+// ---- dates (AAAA-MM-JJ) ----
+
+fn ymd(d: &str) -> Option<(i32, u32, u32)> {
+    let y = d.get(0..4)?.parse().ok()?;
+    let m = d.get(5..7)?.parse().ok()?;
+    let j = d.get(8..10)?.parse().ok()?;
+    ((1..=12).contains(&m) && (1..=31).contains(&j)).then_some((y, m, j))
+}
+
+/// Jours depuis le 01/01/1970 (calendrier grégorien).
+fn days(y: i32, m: u32, d: u32) -> i64 {
+    let y = i64::from(if m <= 2 { y - 1 } else { y });
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let m = i64::from(m);
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + i64::from(d) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+fn from_days(z: i64) -> String {
+    let z = z + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+fn add_days(d: &str, n: i64) -> String {
+    ymd(d).map_or_else(|| d.to_owned(), |(y, m, j)| from_days(days(y, m, j) + n))
+}
+
+/// Même date un an plus tôt (le 29/02 devient le 28/02).
+fn year_before(d: &str) -> String {
+    match ymd(d) {
+        Some((y, 2, 29)) => format!("{:04}-02-28", y - 1),
+        Some((y, m, j)) => format!("{:04}-{m:02}-{j:02}", y - 1),
+        None => d.to_owned(),
+    }
+}
+
+/// JJ/MM/AAAA en AAAA-MM-JJ.
+fn parse_fr(s: &str) -> Option<String> {
+    let p: Vec<&str> = s.trim().split(['/', '.', '-']).collect();
+    let [j, m, y] = p[..] else { return None };
+    let iso = format!("{:04}-{:02}-{:02}", y.parse::<i32>().ok()?, m.parse::<u32>().ok()?, j.parse::<u32>().ok()?);
+    ymd(&iso).map(|_| iso)
+}
+
+/// Mois (AAAA-MM) de `from` à `to` inclus, au plus les 24 derniers.
+fn months_between(from: &str, to: &str) -> Vec<String> {
+    let (Some((mut y, mut m, _)), Some((ty, tm, _))) = (ymd(from), ymd(to)) else { return Vec::new() };
+    let mut out = Vec::new();
+    while (y, m) <= (ty, tm) {
+        out.push(format!("{y:04}-{m:02}"));
+        m += 1;
+        if m > 12 {
+            m = 1;
+            y += 1;
+        }
+    }
+    let skip = out.len().saturating_sub(24);
+    out.split_off(skip)
+}
+
+fn month_index(ym: &str) -> usize {
+    ym.get(5..7).and_then(|s| s.parse::<usize>().ok()).map_or(0, |m| m.clamp(1, 12) - 1)
+}
+
+/// Durée courte pour le graphique : « 40 min », « 5,2 h ».
+fn short_h(min: f64) -> String {
+    if min < 60.0 { format!("{:.0} min", min) } else { format!("{} h", mm((min / 6.0).round() / 10.0)) }
+}
+
+fn euros(v: f64) -> String {
+    let c = (v * 100.0).round() / 100.0;
+    if c.fract().abs() < 0.005 { format!("{c:.0} €") } else { format!("{c:.2} €").replace('.', ",") }
+}
+
+fn plural(n: impl Into<u64>, one: &str, many: &str) -> String {
+    let n = n.into();
+    format!("{n} {}", if n > 1 { many } else { one })
+}
+
+// ---- données de la page ----
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Level {
+    Bad,
+    Warn,
+    Info,
+}
+
+#[derive(Clone, Copy)]
+enum Go {
+    Achats,
+    Tool(u32),
+}
+
+struct Alert {
+    level: Level,
+    title: String,
+    text: String,
+    action: &'static str,
+    go: Go,
+}
+
+struct Month {
+    ym: String,
+    cur: Option<f64>,
+    prev: f64,
+    breaks: u32,
+    current: bool,
+}
+
+struct LifeRow {
+    number: u32,
+    name: String,
+    est: f64,
+    real: Option<RealLife>,
+    price: f64,
+}
+
+struct Stats {
+    title: String,
+    year_label: String,
+    year_start: String,
+    machines: Vec<String>,
+    has_prev: bool,
+    cut: f64,
+    prev_cut: f64,
+    breaks: u32,
+    prev_breaks: u32,
+    spend: f64,
+    prev_spend: f64,
+    budget: Option<f64>,
+    stock_value: f64,
+    new_count: u32,
+    below: Vec<u32>,
+    months: Vec<Month>,
+    by_tool: Vec<(u32, String, f64, f64)>,
+    causes: Vec<CauseCount>,
+    life: Vec<LifeRow>,
+    alerts: Vec<Alert>,
+}
+
+enum Act {
+    Period(Period),
+    Machine(Option<String>),
+    Go(Go),
+    Life(u32, f64),
+    EditBudget,
+    Budget(Option<f64>),
+    Export,
+}
+
+impl Outils {
+    /// Bornes de la période choisie et son titre ; `None` si les dates saisies sont illisibles.
+    fn stats_range(&self) -> Option<(String, String, String)> {
+        let now = today();
+        let (ys, ye) = school_year(&now);
+        let years = format!("{}-{}", &ys[0..4], &ye[0..4]);
+        Some(match self.stats.period {
+            Period::Annee => (ys.clone(), ye, format!("Année scolaire {years}")),
+            Period::Trimestre => {
+                let m = ymd(&now).map_or(9, |d| d.1);
+                let y0 = &ys[0..4];
+                let y1 = &ye[0..4];
+                match m {
+                    9..=12 => (format!("{y0}-09-01"), format!("{y0}-12-31"), format!("1er trimestre {years}")),
+                    1..=3 => (format!("{y1}-01-01"), format!("{y1}-03-31"), format!("2e trimestre {years}")),
+                    _ => (format!("{y1}-04-01"), format!("{y1}-08-31"), format!("3e trimestre {years}")),
+                }
+            }
+            Period::Jours30 => (add_days(&now, -29), now.clone(), "30 derniers jours".to_owned()),
+            Period::Tout => {
+                let first = self.db.as_ref().and_then(|db| db.first_date().ok().flatten()).unwrap_or_else(|| now.clone());
+                (first, now.clone(), "Depuis le début".to_owned())
+            }
+            Period::Dates => {
+                let (a, b) = (parse_fr(&self.stats.from_txt)?, parse_fr(&self.stats.to_txt)?);
+                if a > b {
+                    return None;
+                }
+                (a, b, "Période choisie".to_owned())
+            }
+        })
+    }
+
+    fn compute_stats(&self) -> Option<Stats> {
+        let db = self.db.as_ref()?;
+        let (from, to, title) = self.stats_range()?;
+        let now = today();
+        let shown_to = if to > now { now.clone() } else { to.clone() };
+        let machine = self.stats.machine.as_deref();
+        let has_prev = self.stats.period != Period::Tout;
+        // comparaison : même période un an plus tôt, arrêtée à la même date
+        let (pf, pt) = (year_before(&from), year_before(&shown_to));
+        let total = |v: Vec<(String, f64)>| v.iter().map(|x| x.1).sum::<f64>();
+        let cut = total(db.cut_by_month(&from, &to, machine).unwrap_or_default());
+        let prev_cut = if has_prev { total(db.cut_by_month(&pf, &pt, machine).unwrap_or_default()) } else { 0.0 };
+        let count = |v: Vec<(u32, u32)>| v.iter().map(|x| x.1).sum::<u32>();
+        let breaks = count(db.breakages(&from, &to).unwrap_or_default());
+        let prev_breaks = if has_prev { count(db.breakages(&pf, &pt).unwrap_or_default()) } else { 0 };
+        let spend = db.spending(&from, &to).unwrap_or(0.0);
+        let prev_spend = if has_prev { db.spending(&pf, &pt).unwrap_or(0.0) } else { 0.0 };
+        let (ys, ye) = school_year(&now);
+        let budget = db.budget(&ys).ok().flatten();
+        // mois : l'année scolaire entière, sinon la période jusqu'à aujourd'hui
+        let last = if self.stats.period == Period::Annee { to.clone() } else { shown_to.clone() };
+        let cur_m = db.cut_by_month(&from, &to, machine).unwrap_or_default();
+        let prev_m = db.cut_by_month(&year_before(&from), &year_before(&last), machine).unwrap_or_default();
+        let brk_m = db.breaks_by_month(&from, &to).unwrap_or_default();
+        let now_ym = now.get(0..7).unwrap_or("").to_owned();
+        let months = months_between(&from, &last)
+            .into_iter()
+            .map(|ym| {
+                let prev_ym = ym.get(0..4).and_then(|y| y.parse::<i32>().ok()).map_or_else(String::new, |y| format!("{:04}{}", y - 1, &ym[4..]));
+                let cur = (ym <= now_ym).then(|| cur_m.iter().find(|x| x.0 == ym).map_or(0.0, |x| x.1));
+                Month {
+                    prev: if has_prev { prev_m.iter().find(|x| x.0 == prev_ym).map_or(0.0, |x| x.1) } else { 0.0 },
+                    breaks: brk_m.iter().find(|x| x.0 == ym).map_or(0, |x| x.1),
+                    current: ym == now_ym,
+                    cur,
+                    ym,
+                }
+            })
+            .collect();
+        let name_of = |n: u32| self.items.iter().find(|i| i.number == n).map_or_else(|| if n == 0 { "Outil non indiqué (pas de T)".to_owned() } else { "hors magasin".to_owned() }, |i| i.name.clone());
+        let wear_of = |n: u32| self.items.iter().find(|i| i.number == n).map_or(0.0, |i| i.wear());
+        let by_tool = db.cut_by_tool(&from, &to, machine).unwrap_or_default().into_iter().map(|(n, m)| (n, name_of(n), m, wear_of(n))).collect();
+        let causes = db.breaks_by_cause(&from, &to).unwrap_or_default();
+        let real = db.real_life().unwrap_or_default();
+        let mut life: Vec<LifeRow> = self
+            .items
+            .iter()
+            .filter(|i| !i.end_of_stock)
+            .map(|i| LifeRow { number: i.number, name: i.name.clone(), est: i.life_min, real: real.iter().find(|r| r.number == i.number).cloned(), price: i.price_eur })
+            .collect();
+        life.sort_by_key(|r| (r.real.is_none(), r.number));
+        life.truncate(8);
+        let live: Vec<_> = self.items.iter().filter(|i| !i.end_of_stock).collect();
+        let stock_value = live.iter().map(|i| f64::from(i.count(State::Neuf)) * i.price_eur).sum();
+        let new_count = live.iter().map(|i| i.count(State::Neuf)).sum();
+        let below = live.iter().filter(|i| i.below_threshold()).map(|i| i.number).collect();
+        let alerts = self.alerts(db, &now);
+        let machines = db.cut_machines().unwrap_or_default();
+        Some(Stats {
+            title: format!("{title} · du {} au {}", fr_date(&from), fr_date(&shown_to)),
+            year_label: format!("{}-{}", &ys[0..4], &ye[0..4]),
+            year_start: ys,
+            machines,
+            has_prev,
+            cut,
+            prev_cut,
+            breaks,
+            prev_breaks,
+            spend,
+            prev_spend,
+            budget,
+            stock_value,
+            new_count,
+            below,
+            months,
+            by_tool,
+            causes,
+            life,
+            alerts,
+        })
+    }
+
+    fn alerts(&self, db: &makercraft_tooldb::ToolDb, now: &str) -> Vec<Alert> {
+        let mut out = Vec::new();
+        for i in self.items.iter().filter(|i| !i.end_of_stock && i.count(State::Service) > 0 && i.wear() >= 0.8) {
+            let neuf = i.count(State::Neuf);
+            out.push(Alert {
+                level: Level::Bad,
+                title: format!("T{} {} : usée à {:.0} %", i.number, i.name, i.wear() * 100.0),
+                text: format!("{} de coupe sur {} estimées. {} en stock.", hours(i.service_min), hours(i.life_min), plural(neuf, "neuf", "neufs")),
+                action: if neuf <= i.threshold { "Commander" } else { "Voir" },
+                go: if neuf <= i.threshold { Go::Achats } else { Go::Tool(i.number) },
+            });
+        }
+        if !self.purchase.is_empty() {
+            let qty: u32 = self.purchase.iter().map(|l| l.qty).sum();
+            let cost: f64 = self.purchase.iter().map(|l| l.price_eur * f64::from(l.qty)).sum();
+            let list: Vec<String> = self.purchase.iter().map(|l| format!("T{}", l.number)).collect();
+            let cost = if cost > 0.0 { format!(", environ {}", euros(cost)) } else { String::new() };
+            out.push(Alert {
+                level: Level::Warn,
+                title: format!("{} sous le seuil", plural(self.purchase.len() as u64, "outil", "outils")),
+                text: format!("{} : {} à commander{cost}.", list.join(", "), plural(qty, "fraise", "fraises")),
+                action: "Liste d'achat",
+                go: Go::Achats,
+            });
+        }
+        let d30 = add_days(now, -29);
+        let causes = db.breaks_by_cause(&d30, now).unwrap_or_default();
+        for (n, c) in db.breakages(&d30, now).unwrap_or_default().into_iter().filter(|b| b.1 >= 2) {
+            let name = self.items.iter().find(|i| i.number == n).map_or(String::new(), |i| format!(" {}", i.name));
+            let why: Vec<&str> = causes.iter().filter(|k| k.tools.contains(&n)).map(|k| k.cause.as_str()).collect();
+            out.push(Alert {
+                level: Level::Warn,
+                title: format!("T{n}{name} cassée {c} fois en 30 jours"),
+                text: if why.is_empty() { "Cause non précisée.".to_owned() } else { format!("Cause notée : {}.", why.join(", ").to_lowercase()) },
+                action: "Voir",
+                go: Go::Tool(n),
+            });
+        }
+        for o in self.orders.iter().filter(|o| o.received.is_none()) {
+            let q: u32 = o.lines.iter().map(|l| l.1).sum();
+            let age = match (ymd(&o.date), ymd(now)) {
+                (Some(a), Some(b)) => days(b.0, b.1, b.2) - days(a.0, a.1, a.2),
+                _ => 0,
+            };
+            out.push(Alert {
+                level: Level::Info,
+                title: "Commande en attente".to_owned(),
+                text: format!("Passée le {} chez {} ({}), il y a {}.", fr_date(&o.date), o.supplier, plural(q, "fraise", "fraises"), plural(age.max(0) as u64, "jour", "jours")),
+                action: "Réceptionner",
+                go: Go::Achats,
+            });
+        }
+        out
+    }
+
+    /// Note les temps de coupe d'un programme fini (atelier Machines) ; renvoie le message d'état.
+    pub fn log_cuts(&mut self, cuts: &[CutEntry]) -> String {
+        let Some(db) = &self.db else { return "Temps de coupe non noté : banque d'outils illisible".to_owned() };
+        let mut parts = Vec::new();
+        for c in cuts {
+            match db.log_cut(c) {
+                Ok(_) if c.number == 0 => parts.push(format!("{} sans T (machine seule)", short_h(c.minutes))),
+                Ok(_) => parts.push(format!("T{} {}", c.number, short_h(c.minutes))),
+                Err(e) => parts.push(format!("T{} non noté ({e})", c.number)),
+            }
+        }
+        self.reload();
+        format!("Temps de coupe noté : {}", parts.join(", "))
+    }
+
+    pub(super) fn stats_page(&mut self, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>) {
+        let st = self.compute_stats();
+        let mut acts = Vec::new();
+        egui::ScrollArea::vertical().id_salt("outils-stats").auto_shrink([false, false]).show(ui, |ui| {
+            ui.spacing_mut().item_spacing = vec2(14.0, 14.0);
+            self.stats_header(ui, pal, st.as_ref(), &mut acts);
+            let Some(st) = &st else {
+                widgets::status_line(ui, pal, Icon::Warn, pal.warn, "Dates illisibles : écris-les en JJ/MM/AAAA, la première avant la seconde.");
+                return;
+            };
+            let w = ui.available_width();
+            self.tiles(ui, pal, st, w, &mut acts);
+            let gap = 14.0;
+            if w >= 980.0 {
+                let cw = ((w - gap) * 0.64).floor();
+                ui.horizontal_top(|ui| {
+                    panel(ui, pal, cw, |ui| month_chart(ui, pal, st));
+                    panel(ui, pal, w - gap - cw, |ui| alerts_ui(ui, pal, &st.alerts, &mut acts));
+                });
+            } else {
+                panel(ui, pal, w, |ui| month_chart(ui, pal, st));
+                panel(ui, pal, w, |ui| alerts_ui(ui, pal, &st.alerts, &mut acts));
+            }
+            let cols = (((w + gap) / (380.0 + gap)).floor() as usize).clamp(1, 3);
+            let pw = ((w - gap * (cols as f32 - 1.0)) / cols as f32).floor();
+            for row in [0, 1, 2].chunks(cols) {
+                ui.horizontal_top(|ui| {
+                    for b in row {
+                        panel(ui, pal, pw, |ui| match b {
+                            0 => tools_ui(ui, pal, st),
+                            1 => causes_ui(ui, pal, st),
+                            _ => life_ui(ui, pal, st, &mut acts),
+                        });
+                    }
+                });
+            }
+        });
+        for a in acts {
+            match a {
+                Act::Period(p) => self.stats.set_period(p),
+                Act::Machine(m) => self.stats.machine = m,
+                Act::Go(Go::Achats) => self.page = Page::Achats,
+                Act::Go(Go::Tool(n)) => {
+                    self.sel = Some(n);
+                    self.page = Page::Outils;
+                }
+                Act::Life(n, min) => {
+                    if let Some(mut it) = self.items.iter().find(|i| i.number == n).cloned() {
+                        it.life_min = min.round();
+                        self.apply(req, format!("T{n} : durée de vie estimée portée à {}", hours(it.life_min)), |db| db.update_stock_item(&it));
+                    }
+                }
+                Act::EditBudget => self.stats.budget_txt = Some(st.as_ref().and_then(|s| s.budget).map_or_else(String::new, mm)),
+                Act::Budget(v) => {
+                    self.stats.budget_txt = None;
+                    if let Some(s) = &st {
+                        let ys = s.year_start.clone();
+                        let label = s.year_label.clone();
+                        let msg = v.map_or_else(|| format!("Budget {label} effacé"), |b| format!("Budget {label} : {}", euros(b)));
+                        self.apply(req, msg, |db| db.set_budget(&ys, v));
+                    }
+                }
+                Act::Export => self.export_report(req),
+            }
+        }
+    }
+
+    fn stats_header(&mut self, ui: &mut Ui, pal: &Palette, st: Option<&Stats>, acts: &mut Vec<Act>) {
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.label(RichText::new("Statistiques de l'atelier").font(theme::bold(24.0)).color(pal.text));
+            let sub = st.map_or_else(String::new, |s| if s.has_prev { format!("{} · comparé à la même période un an plus tôt", s.title) } else { s.title.clone() });
+            ui.label(RichText::new(sub).size(13.0).color(pal.weak));
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(10.0, 8.0);
+            if let Some(p) = segmented(ui, pal, &Period::ALL.map(Period::label), Period::ALL.iter().position(|p| *p == self.stats.period).unwrap_or(0)) {
+                acts.push(Act::Period(Period::ALL[p]));
+            }
+            if self.stats.period == Period::Dates {
+                ui.label(RichText::new("du").color(pal.weak));
+                ui.add(egui::TextEdit::singleline(&mut self.stats.from_txt).hint_text("JJ/MM/AAAA").desired_width(96.0));
+                ui.label(RichText::new("au").color(pal.weak));
+                ui.add(egui::TextEdit::singleline(&mut self.stats.to_txt).hint_text("JJ/MM/AAAA").desired_width(96.0));
+            }
+            let machines = st.map(|s| s.machines.clone()).unwrap_or_default();
+            let cur = self.stats.machine.clone().unwrap_or_else(|| "toutes".to_owned());
+            let _ = egui::ComboBox::from_id_salt("stats-machine").selected_text(format!("Machine : {cur}")).width(190.0).show_ui(ui, |ui| {
+                if ui.selectable_label(self.stats.machine.is_none(), "Toutes les machines").clicked() {
+                    acts.push(Act::Machine(None));
+                }
+                for m in machines {
+                    if ui.selectable_label(self.stats.machine.as_deref() == Some(m.as_str()), &m).clicked() {
+                        acts.push(Act::Machine(Some(m)));
+                    }
+                }
+            })
+            .response
+            .on_hover_text("Le filtre porte sur le temps de coupe ; casses et dépenses restent celles de tout l'atelier.");
+            if widgets::button(ui, pal, Some(Icon::Export), "Bilan (CSV, page à imprimer)", Kind::Component, st.is_some()).on_hover_text("Bilan de la période en CSV et en page à imprimer ou enregistrer en PDF depuis le navigateur").clicked() {
+                acts.push(Act::Export);
+            }
+        });
+    }
+
+    fn tiles(&mut self, ui: &mut Ui, pal: &Palette, st: &Stats, w: f32, acts: &mut Vec<Act>) {
+        let gap = 14.0;
+        let cols = (((w + gap) / (200.0 + gap)).floor() as usize).clamp(1, 5);
+        let tw = ((w - gap * (cols as f32 - 1.0)) / cols as f32).floor();
+        let year = self.stats.period == Period::Annee;
+        let ok = pal.ok;
+        let up_down = |d: f64, good_when_up: bool| if d.abs() < 1e-9 { pal.weak } else if (d > 0.0) == good_when_up { ok } else { pal.bad };
+        // temps de coupe
+        let cut_delta = if !st.has_prev {
+            (String::new(), pal.weak)
+        } else if st.prev_cut > 0.0 {
+            let p = (st.cut - st.prev_cut) / st.prev_cut * 100.0;
+            (format!("{} {:.0} % sur un an", if p >= 0.0 { "+" } else { "-" }, p.abs()), if p >= 0.0 { ok } else { pal.weak })
+        } else {
+            ("rien de noté un an plus tôt".to_owned(), pal.weak)
+        };
+        let cut_bar = if st.prev_cut > 0.0 { st.cut / st.prev_cut.max(st.cut) } else if st.cut > 0.0 { 1.0 } else { 0.0 };
+        // casses
+        let d = f64::from(st.breaks) - f64::from(st.prev_breaks);
+        let brk_delta = if !st.has_prev {
+            String::new()
+        } else if d == 0.0 {
+            "autant qu'un an plus tôt".to_owned()
+        } else {
+            format!("{} {} sur un an", if d > 0.0 { "+" } else { "-" }, d.abs())
+        };
+        let brk_note = if st.breaks > 0 && st.cut > 0.0 { format!("1 tous les {}", short_h(st.cut / f64::from(st.breaks))) } else { String::new() };
+        let brk_bar = f64::from(st.breaks) / f64::from(st.breaks.max(st.prev_breaks).max(1));
+        // dépense
+        let (spend_delta, spend_col, spend_bar) = match (year, st.budget) {
+            (true, Some(b)) => {
+                let p = st.spend / b;
+                (format!("{:.0} % du budget", p * 100.0), if p > 1.0 { pal.bad } else if p > 0.9 { pal.warn } else { pal.text }, p)
+            }
+            _ if st.has_prev && st.prev_spend > 0.0 => {
+                let d = st.spend - st.prev_spend;
+                (format!("{} {} sur un an", if d >= 0.0 { "+" } else { "-" }, euros(d.abs())), up_down(d, false), st.spend / st.prev_spend.max(st.spend))
+            }
+            _ => (String::new(), pal.weak, 0.0),
+        };
+        // coût par heure de coupe
+        let cost = (st.cut > 0.0).then(|| st.spend / (st.cut / 60.0));
+        let prev_cost = (st.prev_cut > 0.0).then(|| st.prev_spend / (st.prev_cut / 60.0));
+        let (cost_delta, cost_col) = match (cost, prev_cost) {
+            (Some(c), Some(p)) => {
+                let d = c - p;
+                (format!("{} {} sur un an", if d >= 0.0 { "+" } else { "-" }, euros(d.abs())), up_down(d, false))
+            }
+            _ => (String::new(), pal.weak),
+        };
+        let cost_bar = match (cost, prev_cost) {
+            (Some(c), Some(p)) if c.max(p) > 0.0 => c / c.max(p),
+            _ => 0.0,
+        };
+        // stock
+        let live = self.items.iter().filter(|i| !i.end_of_stock).count().max(1);
+        let below = st.below.len();
+        let (stock_delta, stock_col) = if below == 0 { ("tout est au-dessus des seuils".to_owned(), ok) } else { (format!("{} sous le seuil", plural(below as u64, "outil", "outils")), pal.warn) };
+        let tiles: [(&str, String, f64, Color32, String, Color32, String); 5] = [
+            ("Temps de coupe", hours(st.cut), cut_bar, pal.orange, cut_delta.0, cut_delta.1, if st.has_prev { "à date égale".to_owned() } else { String::new() }),
+            ("Casses", st.breaks.to_string(), brk_bar, pal.bad, brk_delta, up_down(d, false), brk_note),
+            ("Dépense en outils", euros(st.spend), spend_bar, pal.orange, spend_delta, spend_col, String::new()),
+            ("Coût par heure de coupe", cost.map_or_else(|| "-".to_owned(), euros), cost_bar, pal.orange, cost_delta, cost_col, "achats / heures".to_owned()),
+            ("Valeur du stock neuf", euros(st.stock_value), 1.0 - below as f64 / live as f64, pal.ok, stock_delta, stock_col, plural(st.new_count, "fraise neuve", "fraises neuves")),
+        ];
+        let mut i = 0;
+        for row in tiles.chunks(cols) {
+            ui.horizontal_top(|ui| {
+                for (label, value, bar, bar_col, delta, delta_col, note) in row {
+                    tile_frame(ui, pal, tw, |ui| {
+                        ui.label(RichText::new(*label).size(13.0).color(pal.weak));
+                        ui.label(RichText::new(value).font(theme::bold(28.0)).color(pal.text));
+                        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 6.0), Sense::hover());
+                        ui.painter().rect_filled(r, CornerRadius::same(3), pal.line2);
+                        let mut f = r;
+                        f.set_width(r.width() * (*bar).clamp(0.0, 1.0) as f32);
+                        ui.painter().rect_filled(f, CornerRadius::same(3), *bar_col);
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            ui.label(RichText::new(delta).size(12.5).strong().color(*delta_col));
+                            if i == 2 {
+                                // budget de l'année, modifiable
+                                if let Some(t) = &mut self.stats.budget_txt {
+                                    let r = ui.add(egui::TextEdit::singleline(t).hint_text("budget €").desired_width(64.0));
+                                    let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                                    if ui.small_button("OK").clicked() || enter {
+                                        acts.push(Act::Budget(t.trim().trim_end_matches('€').trim().replace(',', ".").parse::<f64>().ok()));
+                                    }
+                                } else {
+                                    let txt = st.budget.map_or_else(|| format!("budget {} : à fixer", st.year_label), |b| format!("budget {}", euros(b)));
+                                    if ui.link(RichText::new(txt).size(12.5)).on_hover_text("Budget en outils de l'année scolaire").clicked() {
+                                        acts.push(Act::EditBudget);
+                                    }
+                                }
+                            } else if !note.is_empty() {
+                                ui.label(RichText::new(note).size(12.5).color(pal.weak));
+                            }
+                        });
+                    });
+                    i += 1;
+                }
+            });
+        }
+    }
+
+    /// Bilan de la période : un CSV et une page HTML à imprimer (ou enregistrer en PDF).
+    pub(super) fn export_report(&mut self, req: &mut Vec<Request>) {
+        let Some(st) = self.compute_stats() else { return };
+        let default = format!("bilan-outils-{}.html", st.year_label);
+        let Some(path) = rfd::FileDialog::new().add_filter("Page à imprimer", &["html"]).set_file_name(default).save_file() else { return };
+        let csv_path = path.with_extension("csv");
+        let res = std::fs::write(&path, report_html(&st)).and_then(|()| std::fs::write(&csv_path, report_csv(&st)));
+        match res {
+            Ok(()) => {
+                let url = format!("file:///{}", path.to_string_lossy().replace('\\', "/"));
+                self.open_url = Some(url);
+                req.push(Request::Status(format!("Bilan enregistré : {} et {}", path.display(), csv_path.display())));
+            }
+            Err(e) => req.push(Request::Status(format!("Bilan non enregistré : {e}"))),
+        }
+    }
+}
+
+// ---- éléments de la page ----
+
+fn panel<R>(ui: &mut Ui, pal: &Palette, w: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
+    egui::Frame::new()
+        .fill(pal.card)
+        .stroke(Stroke::new(1.0, pal.card_line))
+        .corner_radius(CornerRadius::same(14))
+        .inner_margin(egui::Margin::same(18))
+        .show(ui, |ui| {
+            ui.set_width((w - 38.0).max(80.0));
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+                add(ui)
+            })
+            .inner
+        })
+        .inner
+}
+
+fn tile_frame(ui: &mut Ui, pal: &Palette, w: f32, add: impl FnOnce(&mut Ui)) {
+    egui::Frame::new()
+        .fill(pal.card)
+        .stroke(Stroke::new(1.0, pal.card_line))
+        .corner_radius(CornerRadius::same(14))
+        .inner_margin(egui::Margin::symmetric(18, 14))
+        .show(ui, |ui| {
+            ui.set_width((w - 38.0).max(80.0));
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+                add(ui);
+            });
+        });
+}
+
+fn head(ui: &mut Ui, pal: &Palette, title: &str, sub: &str) {
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        ui.label(RichText::new(title).font(theme::bold(16.0)).color(pal.text));
+        ui.label(RichText::new(sub).size(12.5).color(pal.weak));
+    });
+}
+
+/// Sélecteur segmenté ; renvoie l'index cliqué.
+fn segmented(ui: &mut Ui, pal: &Palette, items: &[&str], sel: usize) -> Option<usize> {
+    let mut out = None;
+    egui::Frame::new().fill(pal.panel).stroke(Stroke::new(1.0, pal.card_line)).corner_radius(CornerRadius::same(10)).inner_margin(egui::Margin::same(3)).show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            for (i, t) in items.iter().enumerate() {
+                let font = if i == sel { theme::bold(13.0) } else { theme::regular(13.0) };
+                let tw = ui.painter().layout_no_wrap((*t).to_owned(), font.clone(), pal.text).size().x;
+                let (r, resp) = ui.allocate_exact_size(vec2(tw + 24.0, 32.0), Sense::click());
+                resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, i == sel, *t));
+                let p = ui.painter();
+                if i == sel {
+                    p.rect_filled(r, CornerRadius::same(8), pal.orange);
+                } else if resp.hovered() {
+                    p.rect_filled(r, CornerRadius::same(8), pal.hover);
+                }
+                p.text(r.center(), Align2::CENTER_CENTER, *t, font, if i == sel { pal.on_orange } else { pal.text });
+                if resp.clicked() {
+                    out = Some(i);
+                }
+            }
+        });
+    });
+    out
+}
+
+fn legend(ui: &mut Ui, pal: &Palette, c: Color32, t: &str, dot: bool) {
+    let (r, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
+    if dot {
+        ui.painter().circle_filled(r.center(), 4.0, c);
+    } else {
+        ui.painter().rect_filled(r, CornerRadius::same(3), c);
+    }
+    ui.label(RichText::new(t).size(12.5).color(pal.weak));
+}
+
+fn month_chart(ui: &mut Ui, pal: &Palette, st: &Stats) {
+    let best = st.months.iter().filter(|m| m.cur.unwrap_or(0.0) > 0.0).max_by(|a, b| a.cur.unwrap_or(0.0).total_cmp(&b.cur.unwrap_or(0.0)));
+    let (title, sub) = match best {
+        Some(m) => (
+            format!("{}, mois le plus chargé : {} de coupe et {}", MONTHS_LONG[month_index(&m.ym)], short_h(m.cur.unwrap_or(0.0)), plural(m.breaks, "casse", "casses")),
+            if st.has_prev { "Heures de coupe par mois, cette période et un an plus tôt ; points rouges : casses" } else { "Heures de coupe par mois ; points rouges : casses" },
+        ),
+        None => ("Aucun temps de coupe noté sur la période".to_owned(), "Le temps se note tout seul à la fin de chaque programme envoyé depuis l'atelier Machines."),
+    };
+    head(ui, pal, &title, sub);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        legend(ui, pal, pal.orange, "période", false);
+        if st.has_prev {
+            ui.add_space(8.0);
+            legend(ui, pal, prev_color(pal), "un an plus tôt", false);
+        }
+        ui.add_space(8.0);
+        legend(ui, pal, pal.bad, "casse", true);
+    });
+    let w = ui.available_width();
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, 240.0), Sense::hover());
+    let n = st.months.len().max(1);
+    let col = rect.width() / n as f32;
+    let top = rect.top() + 18.0;
+    let base = rect.bottom() - 34.0;
+    let max = st.months.iter().map(|m| m.cur.unwrap_or(0.0).max(m.prev)).fold(1.0_f64, f64::max);
+    let bw = (col * 0.3).clamp(3.0, 22.0);
+    let p = ui.painter();
+    let hover = resp.hover_pos().filter(|h| rect.contains(*h)).map(|h| (((h.x - rect.left()) / col) as usize).min(n - 1));
+    for (i, m) in st.months.iter().enumerate() {
+        let cx = rect.left() + col * (i as f32 + 0.5);
+        if hover == Some(i) {
+            p.rect_filled(egui::Rect::from_min_max(pos2(cx - col / 2.0 + 1.0, rect.top()), pos2(cx + col / 2.0 - 1.0, base)), CornerRadius::same(6), pal.hover);
+        }
+        let h = |v: f64| ((v / max) as f32 * (base - top)).max(0.0);
+        if st.has_prev && m.prev > 0.0 {
+            let r = egui::Rect::from_min_max(pos2(cx - bw - 1.5, base - h(m.prev)), pos2(cx - 1.5, base));
+            p.rect_filled(r, CornerRadius { nw: 4, ne: 4, sw: 0, se: 0 }, prev_color(pal));
+        }
+        if let Some(v) = m.cur.filter(|v| *v > 0.0) {
+            let x0 = if st.has_prev { cx + 1.5 } else { cx - bw / 2.0 };
+            let r = egui::Rect::from_min_max(pos2(x0, base - h(v)), pos2(x0 + bw, base));
+            p.rect_filled(r, CornerRadius { nw: 4, ne: 4, sw: 0, se: 0 }, if m.current { theme::alpha(pal.orange, 0.65) } else { pal.orange });
+            if col >= 34.0 {
+                p.text(pos2(r.center().x, r.top() - 3.0), Align2::CENTER_BOTTOM, short_h(v), theme::regular(11.0), pal.text);
+            }
+        }
+        if m.breaks > 0 {
+            let k = m.breaks.min(4);
+            let x0 = cx - (k as f32 - 1.0) * 4.5;
+            for j in 0..k {
+                p.circle_filled(pos2(x0 + j as f32 * 9.0, base + 9.0), 3.5, pal.bad);
+            }
+            if m.breaks > 4 {
+                p.text(pos2(x0 + k as f32 * 9.0, base + 9.0), Align2::LEFT_CENTER, format!("+{}", m.breaks - 4), theme::regular(10.5), pal.bad);
+            }
+        }
+        let label = MONTHS[month_index(&m.ym)];
+        if col >= 30.0 || i % 2 == 0 {
+            p.text(pos2(cx, base + 24.0), Align2::CENTER_CENTER, label, theme::regular(11.5), pal.weak);
+        }
+    }
+    p.hline(rect.x_range(), base, Stroke::new(1.0, pal.line2));
+    if let Some(i) = hover
+        && let Some(m) = st.months.get(i)
+    {
+        let year = m.ym.get(0..4).unwrap_or("");
+        let mut t = format!("{} {year}\n{}", MONTHS_LONG[month_index(&m.ym)], m.cur.map_or_else(|| "à venir".to_owned(), |v| format!("{} de coupe", hours(v))));
+        if st.has_prev {
+            t.push_str(&format!("\nun an plus tôt : {}", hours(m.prev)));
+        }
+        t.push_str(&format!("\n{}", plural(m.breaks, "casse", "casses")));
+        if m.current {
+            t.push_str("\nmois en cours");
+        }
+        resp.on_hover_text_at_pointer(t);
+    }
+}
+
+fn prev_color(pal: &Palette) -> Color32 {
+    theme::mix(pal.line2, pal.weak, 0.35)
+}
+
+fn alerts_ui(ui: &mut Ui, pal: &Palette, alerts: &[Alert], acts: &mut Vec<Act>) {
+    ui.label(RichText::new("À surveiller").font(theme::bold(16.0)).color(pal.text));
+    if alerts.is_empty() {
+        widgets::status_line(ui, pal, Icon::Ok, pal.ok, "Rien à signaler : usure, seuils et commandes sont en ordre.");
+    }
+    for a in alerts {
+        egui::Frame::new().fill(pal.panel).corner_radius(CornerRadius::same(10)).inner_margin(egui::Margin::symmetric(12, 10)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal_top(|ui| {
+                let c = match a.level {
+                    Level::Bad => pal.bad,
+                    Level::Warn => pal.warn,
+                    Level::Info => pal.blue,
+                };
+                let (r, _) = ui.allocate_exact_size(vec2(10.0, 18.0), Sense::hover());
+                ui.painter().circle_filled(pos2(r.center().x, r.top() + 9.0), 5.0, c);
+                let bw = ui.painter().layout_no_wrap(a.action.to_owned(), theme::bold(14.0), pal.text).size().x + 28.0;
+                let tw = (ui.available_width() - bw - 10.0).max(60.0);
+                ui.vertical(|ui| {
+                    ui.set_width(tw);
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.label(RichText::new(&a.title).strong().color(pal.text));
+                    ui.label(RichText::new(&a.text).size(12.5).color(pal.weak));
+                });
+                if widgets::button(ui, pal, None, a.action, Kind::Plain, true).clicked() {
+                    acts.push(Act::Go(a.go));
+                }
+            });
+        });
+    }
+}
+
+/// Ligne « T2 | nom + barre | valeur ».
+fn bar_row(ui: &mut Ui, pal: &Palette, left: &str, name: &str, right: &str, frac: f64, color: Color32) {
+    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::hover());
+    let p = ui.painter();
+    p.text(pos2(r.left(), r.top() + 9.0), Align2::LEFT_CENTER, left, theme::bold(12.5), pal.weak);
+    let x = r.left() + 40.0;
+    let rw = 70.0;
+    let mut job = egui::text::LayoutJob::simple_singleline(name.to_owned(), theme::regular(13.0), pal.text);
+    job.wrap.max_width = (r.right() - rw - x).max(20.0);
+    job.wrap.max_rows = 1;
+    job.wrap.break_anywhere = true;
+    p.galley(pos2(x, r.top()), p.layout_job(job), pal.text);
+    let track = egui::Rect::from_min_max(pos2(x, r.top() + 21.0), pos2(r.right() - rw, r.top() + 29.0));
+    p.rect_filled(track, CornerRadius::same(4), pal.line2);
+    let mut f = track;
+    f.set_width(track.width() * frac.clamp(0.0, 1.0) as f32);
+    if f.width() > 0.5 {
+        p.rect_filled(f, CornerRadius::same(4), color);
+    }
+    p.text(pos2(r.right(), r.top() + 16.0), Align2::RIGHT_CENTER, right, theme::bold(13.0), pal.text);
+    resp.on_hover_text(name);
+}
+
+fn tools_ui(ui: &mut Ui, pal: &Palette, st: &Stats) {
+    let total: f64 = st.by_tool.iter().map(|t| t.2).sum();
+    let title = match st.by_tool.first() {
+        Some((n, _, m, _)) if total > 0.0 => format!("{} fait {:.0} % de la coupe", if *n == 0 { "L'outil non indiqué".to_owned() } else { format!("T{n}") }, m / total * 100.0),
+        _ => "Coupe par outil".to_owned(),
+    };
+    head(ui, pal, &title, "Heures de coupe par outil sur la période, couleur selon l'usure de l'exemplaire en service");
+    if st.by_tool.is_empty() {
+        ui.label(RichText::new("Pas encore de temps de coupe sur la période.").color(pal.weak));
+    }
+    let max = st.by_tool.first().map_or(1.0, |t| t.2.max(1.0));
+    for (n, name, m, wear) in st.by_tool.iter().take(8) {
+        let left = if *n == 0 { "?".to_owned() } else { format!("T{n}") };
+        let c = if *n == 0 { pal.weak } else if *wear >= 0.6 { wear_color(pal, *wear) } else { pal.orange };
+        bar_row(ui, pal, &left, name, &hours(*m), m / max, c);
+    }
+}
+
+fn causes_ui(ui: &mut Ui, pal: &Palette, st: &Stats) {
+    let n: u32 = st.causes.iter().map(|c| c.count).sum();
+    let title = st.causes.first().map_or_else(|| "Aucune casse sur la période".to_owned(), |c| format!("Casses : {} d'abord", c.cause.to_lowercase()));
+    let sub = if n == 0 { "La cause se choisit dans la fenêtre Casse.".to_owned() } else { format!("{} classées par cause, choisie à la saisie", plural(n, "casse", "casses")) };
+    head(ui, pal, &title, &sub);
+    let max = st.causes.first().map_or(1, |c| c.count.max(1));
+    for c in &st.causes {
+        let tools: Vec<String> = c.tools.iter().map(|t| format!("T{t}")).collect();
+        bar_row(ui, pal, &c.count.to_string(), &format!("{}  ·  {}", c.cause, tools.join(", ")), "", f64::from(c.count) / f64::from(max), pal.bad);
+    }
+    let tip = match st.causes.first().map(|c| c.cause.as_str()) {
+        Some("Plongée trop rapide") => Some("Piste : baisser la vitesse de plongée par défaut des petites fraises."),
+        Some("Avance trop forte") => Some("Piste : réduire l'avance des fraises de moins de 2 mm et des passes de finition."),
+        Some("Pince mal serrée") => Some("Piste : rappeler le serrage de la pince, clé et contre-clé, avant chaque usinage."),
+        Some("Collision avec une bride") => Some("Piste : vérifier la place des brides dans la simulation avant l'envoi."),
+        Some("Matière inadaptée") => Some("Piste : contrôler la matière choisie dans le projet avant l'envoi."),
+        _ => None,
+    };
+    if let Some(t) = tip {
+        egui::Frame::new().fill(theme::alpha(pal.orange, 0.12)).corner_radius(CornerRadius::same(10)).inner_margin(egui::Margin::symmetric(12, 10)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new(t).size(12.5).color(pal.text));
+        });
+    }
+}
+
+fn life_ui(ui: &mut Ui, pal: &Palette, st: &Stats, acts: &mut Vec<Act>) {
+    head(ui, pal, "Durée de vie réelle et coût", "Coupe moyenne avant casse ou usure, depuis le début, comparée à l'estimation de la fiche");
+    if st.life.is_empty() {
+        ui.label(RichText::new("Aucun outil au magasin.").color(pal.weak));
+        return;
+    }
+    egui::Grid::new("stats-vie").num_columns(5).striped(true).spacing([12.0, 6.0]).show(ui, |ui| {
+        for h in ["Outil", "Estimée", "Réelle", "€ / h", ""] {
+            ui.label(RichText::new(h).size(12.0).color(pal.weak));
+        }
+        ui.end_row();
+        for r in &st.life {
+            ui.add(egui::Label::new(format!("T{} {}", r.number, r.name)).truncate()).on_hover_text(&r.name);
+            ui.label(RichText::new(hours(r.est)).color(pal.weak));
+            let short = r.real.as_ref().is_some_and(|l| l.avg_min < r.est * 0.75);
+            match &r.real {
+                Some(l) => {
+                    ui.label(RichText::new(hours(l.avg_min)).strong().color(if short { pal.bad } else { pal.ok })).on_hover_text(format!("moyenne de {}", plural(l.samples, "exemplaire", "exemplaires")));
+                }
+                None => {
+                    ui.label(RichText::new("-").color(pal.weak));
+                }
+            }
+            let life = r.real.as_ref().map_or(r.est, |l| l.avg_min);
+            ui.label(if r.price > 0.0 && life > 0.0 { euros(r.price / (life / 60.0)) } else { "-".to_owned() });
+            if short && let Some(l) = &r.real {
+                if ui.small_button("Ajuster").on_hover_text("Prendre la durée réelle comme estimation dans la fiche").clicked() {
+                    acts.push(Act::Life(r.number, l.avg_min));
+                }
+            } else {
+                ui.label("");
+            }
+            ui.end_row();
+        }
+    });
+    ui.label(RichText::new("Une durée réelle en rouge (moins des trois quarts de l'estimation) peut remplacer l'estimation de la fiche.").size(12.0).color(pal.weak));
+}
+
+// ---- bilan ----
+
+fn esc(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+fn csv_field(s: &str) -> String {
+    if s.contains([';', '"', '\n']) { format!("\"{}\"", s.replace('"', "\"\"")) } else { s.to_owned() }
+}
+
+fn report_csv(st: &Stats) -> String {
+    let mut o = String::from("\u{feff}");
+    let mut row = |cells: &[&str]| {
+        o.push_str(&cells.iter().map(|c| csv_field(c)).collect::<Vec<_>>().join(";"));
+        o.push_str("\r\n");
+    };
+    row(&["Bilan de l'atelier Outils", &st.title]);
+    row(&[]);
+    row(&["Indicateur", "Valeur"]);
+    row(&["Temps de coupe (h)", &mm(st.cut / 60.0)]);
+    row(&["Casses", &st.breaks.to_string()]);
+    row(&["Dépense en outils (€)", &mm(st.spend)]);
+    if let Some(b) = st.budget {
+        row(&[&format!("Budget {} (€)", st.year_label), &mm(b)]);
+    }
+    row(&["Valeur du stock neuf (€)", &mm(st.stock_value)]);
+    row(&[]);
+    row(&["Mois", "Coupe (h)", "Un an plus tôt (h)", "Casses"]);
+    for m in &st.months {
+        row(&[&m.ym, &m.cur.map_or_else(String::new, |v| mm((v / 60.0 * 100.0).round() / 100.0)), &mm((m.prev / 60.0 * 100.0).round() / 100.0), &m.breaks.to_string()]);
+    }
+    row(&[]);
+    row(&["Outil", "Nom", "Coupe (h)"]);
+    for (n, name, m, _) in &st.by_tool {
+        row(&[&format!("T{n}"), name, &mm((m / 60.0 * 100.0).round() / 100.0)]);
+    }
+    row(&[]);
+    row(&["Cause de casse", "Nombre", "Outils"]);
+    for c in &st.causes {
+        row(&[&c.cause, &c.count.to_string(), &c.tools.iter().map(|t| format!("T{t}")).collect::<Vec<_>>().join(" ")]);
+    }
+    row(&[]);
+    row(&["Outil", "Nom", "Vie estimée (h)", "Vie réelle (h)", "Exemplaires"]);
+    for r in &st.life {
+        let (real, n) = r.real.as_ref().map_or((String::new(), String::new()), |l| (mm((l.avg_min / 60.0 * 100.0).round() / 100.0), l.samples.to_string()));
+        row(&[&format!("T{}", r.number), &r.name, &mm((r.est / 60.0 * 100.0).round() / 100.0), &real, &n]);
+    }
+    o
+}
+
+fn report_html(st: &Stats) -> String {
+    let mut rows = String::new();
+    let table = |head: &[&str], body: Vec<Vec<String>>| -> String {
+        let h: String = head.iter().map(|c| format!("<th>{}</th>", esc(c))).collect();
+        let b: String = body.iter().map(|r| format!("<tr>{}</tr>", r.iter().map(|c| format!("<td>{}</td>", esc(c))).collect::<String>())).collect();
+        format!("<table><thead><tr>{h}</tr></thead><tbody>{b}</tbody></table>")
+    };
+    let mut kpi = vec![
+        vec!["Temps de coupe".to_owned(), hours(st.cut)],
+        vec!["Casses".to_owned(), st.breaks.to_string()],
+        vec!["Dépense en outils".to_owned(), euros(st.spend)],
+        vec!["Valeur du stock neuf".to_owned(), euros(st.stock_value)],
+    ];
+    if let Some(b) = st.budget {
+        kpi.insert(3, vec![format!("Budget {}", st.year_label), euros(b)]);
+    }
+    rows.push_str(&format!("<h2>Chiffres clés</h2>{}", table(&["Indicateur", "Valeur"], kpi)));
+    rows.push_str(&format!(
+        "<h2>Par mois</h2>{}",
+        table(&["Mois", "Coupe", "Un an plus tôt", "Casses"], st.months.iter().map(|m| vec![format!("{} {}", MONTHS[month_index(&m.ym)], m.ym.get(0..4).unwrap_or("")), m.cur.map_or_else(|| "-".to_owned(), hours), hours(m.prev), m.breaks.to_string()]).collect())
+    ));
+    rows.push_str(&format!("<h2>Coupe par outil</h2>{}", table(&["Outil", "Nom", "Coupe"], st.by_tool.iter().map(|(n, name, m, _)| vec![format!("T{n}"), name.clone(), hours(*m)]).collect())));
+    rows.push_str(&format!(
+        "<h2>Casses par cause</h2>{}",
+        table(&["Cause", "Nombre", "Outils"], st.causes.iter().map(|c| vec![c.cause.clone(), c.count.to_string(), c.tools.iter().map(|t| format!("T{t}")).collect::<Vec<_>>().join(", ")]).collect())
+    ));
+    rows.push_str(&format!(
+        "<h2>Durée de vie</h2>{}",
+        table(&["Outil", "Estimée", "Réelle", "Exemplaires"], st.life.iter().map(|r| vec![format!("T{} {}", r.number, r.name), hours(r.est), r.real.as_ref().map_or_else(|| "-".to_owned(), |l| hours(l.avg_min)), r.real.as_ref().map_or_else(String::new, |l| l.samples.to_string())]).collect())
+    ));
+    format!(
+        "<!DOCTYPE html><html lang=\"fr\"><head><meta charset=\"utf-8\"><title>Bilan de l'atelier Outils</title><style>\
+body{{font:14px/1.45 'Segoe UI',Arial,sans-serif;color:#15171a;margin:32px auto;max-width:860px;padding:0 16px}}\
+h1{{font-size:26px;margin:0}}h2{{font-size:17px;margin:28px 0 8px;color:#c85d10}}p.sub{{color:#555;margin:4px 0 0}}\
+table{{border-collapse:collapse;width:100%}}th,td{{text-align:left;padding:6px 8px;border-bottom:1px solid #ddd}}th{{color:#555;font-weight:600}}\
+@media print{{body{{margin:0}}h2{{break-after:avoid}}}}</style></head><body>\
+<h1>Bilan de l'atelier Outils</h1><p class=\"sub\">{}</p>{rows}<p class=\"sub\" style=\"margin-top:28px\">MakerCraft · imprimer ou enregistrer en PDF avec Ctrl+P.</p></body></html>",
+        esc(&st.title)
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dates() {
+        assert_eq!(add_days("2026-12-06", -29), "2026-11-07");
+        assert_eq!(add_days("2027-03-01", -1), "2027-02-28");
+        assert_eq!(add_days("2028-03-01", -1), "2028-02-29");
+        assert_eq!(year_before("2028-02-29"), "2027-02-28");
+        assert_eq!(parse_fr("05/12/2026").as_deref(), Some("2026-12-05"));
+        assert_eq!(parse_fr("5/13/2026"), None);
+        assert_eq!(months_between("2026-09-01", "2027-08-31").len(), 12);
+        assert_eq!(months_between("2026-11-20", "2026-12-06"), vec!["2026-11".to_owned(), "2026-12".to_owned()]);
+        assert_eq!(month_index("2026-09"), 8);
+    }
+
+    #[test]
+    fn small_formats() {
+        assert_eq!(short_h(40.0), "40 min");
+        assert_eq!(short_h(312.0), "5,2 h");
+        assert_eq!(euros(6.6), "6,60 €");
+        assert_eq!(euros(186.0), "186 €");
+        assert_eq!(csv_field("a;b"), "\"a;b\"");
+        assert_eq!(plural(2u32, "casse", "casses"), "2 casses");
+    }
+}

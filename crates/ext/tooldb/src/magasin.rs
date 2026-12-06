@@ -260,7 +260,15 @@ impl ToolDb {
              CREATE TABLE IF NOT EXISTS perso.stock_order_line(
                  order_id INTEGER NOT NULL, number INTEGER NOT NULL, qty INTEGER NOT NULL);",
         )?;
-        Ok(())
+        // colonnes ajoutées après la bêta 20261205 : cause d'une casse (liste `BREAK_CAUSES`)
+        // et temps de coupe de l'exemplaire au moment de sa casse ou de son usure
+        for (col, def) in [("cause", "TEXT NOT NULL DEFAULT ''"), ("minutes", "REAL")] {
+            let has: bool = self.conn.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('stock_move', 'perso') WHERE name=?1)", [col], |r| r.get(0))?;
+            if !has {
+                self.conn.execute_batch(&format!("ALTER TABLE perso.stock_move ADD COLUMN {col} {def}"))?;
+            }
+        }
+        self.init_stats()
     }
 
     /// Outils du magasin par numéro croissant.
@@ -365,7 +373,15 @@ impl ToolDb {
     /// Enregistre un mouvement et met les quantités à jour. Pour un inventaire, `qty` est le
     /// nombre de neufs comptés : utiliser [`ToolDb::inventory`] pour tous les états.
     pub fn record_move(&self, number: u32, kind: MoveKind, qty: u32, note: &str, date: &str) -> Result<()> {
+        self.record_move_cause(number, kind, qty, note, "", date)
+    }
+
+    /// Comme [`ToolDb::record_move`], avec la cause d'une casse (une de `BREAK_CAUSES`, ou vide).
+    /// Pour une casse ou une usure, le temps de coupe de l'exemplaire est noté avec le mouvement :
+    /// il sert à la durée de vie réelle des statistiques.
+    pub fn record_move_cause(&self, number: u32, kind: MoveKind, qty: u32, note: &str, cause: &str, date: &str) -> Result<()> {
         let mut it = self.stock_item(number)?;
+        let life = matches!(kind, MoveKind::Casse | MoveKind::Usure).then_some(it.service_min).filter(|m| *m > 0.0);
         let c = &mut it.counts;
         let take = |c: &mut [u32; 4], s: State, what: &str| -> Result<()> {
             let v = &mut c[s as usize];
@@ -403,8 +419,8 @@ impl ToolDb {
         }
         self.write_counts(&it)?;
         self.conn.execute(
-            "INSERT INTO perso.stock_move(date,number,kind,qty,note) VALUES(?1,?2,?3,?4,?5)",
-            params![date, number, kind.id(), qty, note],
+            "INSERT INTO perso.stock_move(date,number,kind,qty,note,cause,minutes) VALUES(?1,?2,?3,?4,?5,?6,?7)",
+            params![date, number, kind.id(), qty, note, cause, life],
         )?;
         Ok(())
     }
@@ -669,10 +685,10 @@ pub fn parse_ai_answer(text: &str) -> AiDraft {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn db() -> ToolDb {
+    pub(crate) fn db() -> ToolDb {
         use std::sync::atomic::{AtomicUsize, Ordering};
         static N: AtomicUsize = AtomicUsize::new(0);
         let n = N.fetch_add(1, Ordering::SeqCst);
@@ -681,7 +697,7 @@ mod tests {
         ToolDb::open(&d).unwrap()
     }
 
-    fn reception(qty: u32, maker_ref: &str) -> Reception {
+    pub(crate) fn reception(qty: u32, maker_ref: &str) -> Reception {
         Reception { tool_id: "flat-2f-3.175".into(), name: "Fraise plate 3,175".into(), maker_ref: maker_ref.into(), supplier: "Sorotec".into(), price_eur: 12.5, qty, threshold: 2, collet_mm: Some(3.175) }
     }
 

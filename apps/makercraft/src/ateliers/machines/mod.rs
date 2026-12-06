@@ -15,14 +15,14 @@ mod vue;
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Align2, RichText, Sense, Stroke, Ui, vec2};
 use makercraft_ext_machine::codes;
 use makercraft_ext_machine::program::ProgramText;
 use makercraft_ext_machine::transport::{PortInfo, list_ports};
 use makercraft_ext_machine::{Controller, ControllerOptions, Event, MachineState, MachineStatus, Progress, TransportConfig};
-use makercraft_tooldb::{Profile, ProfileTool, ToolDb};
+use makercraft_tooldb::{CutEntry, Profile, ProfileTool, ToolDb};
 
 use self::calibrage::ZeroStep;
 use self::equip::{CalResult, Equipment, Procedure, Reference, Rights};
@@ -123,8 +123,44 @@ enum Confirm {
     Jog { d: [f64; 3], absolute: bool, n: u8, of: u8 },
 }
 
+/// Chronomètre d'un programme en cours, pauses déduites (journal de coupe).
+#[derive(Debug, Clone, Copy)]
+struct RunClock {
+    started: Instant,
+    paused: Duration,
+    pause_from: Option<Instant>,
+}
+
+impl RunClock {
+    fn new() -> Self {
+        Self { started: Instant::now(), paused: Duration::ZERO, pause_from: None }
+    }
+
+    /// Suit l'état de pause de la machine (appelé à chaque lecture des événements).
+    fn sync(&mut self, paused: bool) {
+        match (paused, self.pause_from) {
+            (true, None) => self.pause_from = Some(Instant::now()),
+            (false, Some(t)) => {
+                self.paused += t.elapsed();
+                self.pause_from = None;
+            }
+            _ => {}
+        }
+    }
+
+    /// Minutes de marche, pauses déduites.
+    fn minutes(&self) -> f64 {
+        let pause = self.paused + self.pause_from.map_or(Duration::ZERO, |t| t.elapsed());
+        self.started.elapsed().saturating_sub(pause).as_secs_f64() / 60.0
+    }
+}
+
 pub struct Machines {
     ports: Vec<PortInfo>,
+    /// Chronomètre du programme en cours.
+    clock: Option<RunClock>,
+    /// Temps de coupe des programmes finis, à noter dans le journal du magasin.
+    cuts: Vec<CutEntry>,
     pub port: String,
     pub baud: u32,
     /// Émulateur intégré (aucune machine réelle) : port par défaut.
@@ -185,6 +221,8 @@ impl Default for Machines {
     fn default() -> Self {
         Self {
             ports: Vec::new(),
+            clock: None,
+            cuts: Vec::new(),
             port: String::new(),
             baud: 115_200,
             emulator: true,
@@ -410,12 +448,14 @@ impl Machines {
                 Event::Progress(p) => self.progress = p,
                 Event::ProgramFinished(p) => {
                     self.progress = p;
+                    self.finish_run(p.acked);
                     self.run = Run::Finished;
                     self.paused = false;
                     self.log(format!("Programme terminé : {} ligne(s), {} erreur(s)", p.acked, p.errors));
                 }
                 Event::ProgramAborted(p) => {
                     self.progress = p;
+                    self.finish_run(p.acked);
                     self.run = Run::Aborted;
                     self.paused = false;
                     self.log(format!("Programme arrêté à la ligne {}", p.acked));
@@ -426,7 +466,11 @@ impl Machines {
                 }
             }
         }
+        if let Some(k) = &mut self.clock {
+            k.sync(self.paused);
+        }
         if let Some(r) = lost {
+            self.finish_run(self.progress.acked);
             self.log(format!("Déconnecté : {r}"));
             self.ctrl = None;
             self.status = MachineStatus::default();
@@ -476,6 +520,26 @@ impl Machines {
         })
     }
 
+    /// Fin d'un programme (terminé, arrêté ou liaison perdue) : son temps de marche est réparti
+    /// entre ses outils (`T`) au prorata des mouvements d'usinage déjà faits.
+    fn finish_run(&mut self, acked: usize) {
+        let (Some(k), Some(p)) = (self.clock.take(), &self.program) else { return };
+        let minutes = k.minutes();
+        if minutes < 0.05 {
+            return;
+        }
+        let machine = self.profile().map_or_else(|| "Machine".to_owned(), |p| p.name.clone());
+        let date = equip::today();
+        for (number, share) in p.text.tool_shares(acked) {
+            self.cuts.push(CutEntry { date: date.clone(), machine: machine.clone(), number, minutes: minutes * share });
+        }
+    }
+
+    /// Temps de coupe à noter dans le journal du magasin (vidé à la lecture).
+    pub fn take_cuts(&mut self) -> Vec<CutEntry> {
+        std::mem::take(&mut self.cuts)
+    }
+
     pub fn load_program(&mut self, path: &Path) -> Result<String, String> {
         let text = read_program(path)?;
         let n = text.lines.len();
@@ -491,6 +555,7 @@ impl Machines {
         self.progress = Progress { total: p.text.lines.len(), ..Progress::default() };
         self.run = Run::Running;
         self.paused = false;
+        self.clock = Some(RunClock::new());
         let name = p.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         self.log(format!("Envoi de {name}"));
     }
@@ -777,6 +842,7 @@ impl Machines {
                     c.emergency_stop();
                     if running {
                         self.run = Run::Aborted;
+                        self.finish_run(self.progress.acked);
                     }
                     self.paused = false;
                     self.log("Arrêt logiciel (pause + reset, broche coupée)");

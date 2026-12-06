@@ -8,11 +8,13 @@
 //! Les données sont dans la base personnelle de la banque d'outils (`makercraft_tooldb`).
 
 mod dialogs;
+mod stats;
 
 use eframe::egui::{self, Align2, Color32, CornerRadius, RichText, ScrollArea, Sense, Stroke, Ui, vec2};
 use makercraft_tooldb::{Accessory, Move, Order, PurchaseLine, State, StockItem, Tool, ToolDb, ACCESSORY_FAMILIES};
 
 use self::dialogs::{Casse, Dialog, Inventory};
+use self::stats::{Period, StatsView};
 use super::machines::equip::today;
 use crate::icons::Icon;
 use crate::prefs::{Mode, Prefs};
@@ -68,6 +70,9 @@ pub struct Outils {
     family: usize,
     mode: Mode,
     dialog: Option<Dialog>,
+    stats: StatsView,
+    /// Page à ouvrir dans le navigateur (bilan enregistré).
+    open_url: Option<String>,
 }
 
 impl Default for Outils {
@@ -87,6 +92,8 @@ impl Default for Outils {
             family: 0,
             mode: Mode::Maker,
             dialog: None,
+            stats: StatsView::default(),
+            open_url: None,
         }
     }
 }
@@ -242,7 +249,16 @@ impl Outils {
                     ],
                     Page::Magasin => vec![Group { label: "Inventaire", items: vec![Item::large("outils.inventaire", "Lancer un inventaire", Icon::Journal).enabled(on && !self.items.is_empty())] }],
                     Page::Achats => vec![Group { label: "Liste d'achat", items: vec![Item::large("outils.commander", "Commander", Icon::Cart).tone(Tone::Component).enabled(on && !self.purchase.is_empty()).tip("Une commande par fournisseur, d'après la liste")] }],
-                    Page::Statistiques => vec![Group { label: "Période", items: vec![Item::large("outils.periode", "Année scolaire", Icon::Journal).enabled(false).tip("Du 1er septembre au 31 août")] }],
+                    Page::Statistiques => vec![
+                        Group {
+                            label: "Période",
+                            items: Period::ALL.iter().enumerate().map(|(i, p)| Item::small(PERIOD_IDS[i], p.label(), Icon::Journal).checked(self.stats.period == *p).enabled(on)).collect(),
+                        },
+                        Group {
+                            label: "Bilan",
+                            items: vec![Item::large("outils.bilan", "Bilan de la période", Icon::Export).tone(Tone::Component).enabled(on).tip("CSV et page à imprimer ou enregistrer en PDF")],
+                        },
+                    ],
                 };
                 Tab::new(p.label(), groups)
             })
@@ -286,6 +302,12 @@ impl Outils {
                 }
             }
             "outils.import_atelier" => self.import_workshop(req),
+            "outils.bilan" => self.export_report(req),
+            p if PERIOD_IDS.contains(&p) => {
+                let i = PERIOD_IDS.iter().position(|x| *x == p).unwrap_or(0);
+                self.stats.set_period(Period::ALL[i]);
+                self.page = Page::Statistiques;
+            }
             "outils.etiquette" => self.save_label(req),
             "outils.inventaire" => self.dialog = Some(Dialog::Inventory(Inventory::new(&self.items))),
             "outils.commander" => {
@@ -357,9 +379,12 @@ impl Outils {
             Page::Accessoires => self.accessories_page(ui, pal, req),
             Page::Magasin => self.stock_page(ui, pal, req),
             Page::Achats => self.purchase_page(ui, pal, req),
-            Page::Statistiques => self.stats_page(ui, pal),
+            Page::Statistiques => self.stats_page(ui, pal, req),
         }
         self.dialog_ui(ui.ctx(), pal, req);
+        if let Some(u) = self.open_url.take() {
+            ui.ctx().open_url(egui::OpenUrl::new_tab(u));
+        }
     }
 
     /// Liste à gauche, fiche à droite.
@@ -650,51 +675,13 @@ impl Outils {
             });
         });
     }
-
-    fn stats_page(&mut self, ui: &mut Ui, pal: &Palette) {
-        let (from, to) = school_year(&today());
-        let Some(db) = &self.db else { return };
-        let breakages = db.breakages(&from, &to).unwrap_or_default();
-        let spending = db.spending(&from, &to).unwrap_or(0.0);
-        let total: f64 = self.items.iter().map(|i| i.total_min).sum();
-        ScrollArea::vertical().id_salt("outils-stats").auto_shrink([false, false]).show(ui, |ui| {
-            ui.label(RichText::new(format!("Statistiques · année scolaire {}-{}", &from[0..4], &to[0..4])).font(theme::bold(20.0)).color(pal.orange));
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                let n: u32 = breakages.iter().map(|b| b.1).sum();
-                for (t, v) in [("Temps de coupe (cumulé)", hours(total)), ("Casses de l'année", n.to_string()), ("Dépense en outils", format!("{} €", mm(spending)))] {
-                    // carte posée dans une rangée : son contenu hérite du sens horizontal, d'où le
-                    // titre et la valeur qui se chevauchaient ; on remet une colonne
-                    ui.vertical(|ui| {
-                        ui.set_width(232.0);
-                        widgets::card(ui, pal, Some(t), |ui| {
-                            ui.vertical(|ui| ui.label(RichText::new(v).font(theme::bold(22.0))));
-                        });
-                    });
-                }
-            });
-            ui.add_space(10.0);
-            widgets::card(ui, pal, Some("Temps de coupe par outil"), |ui| {
-                let max = self.items.iter().map(|i| i.total_min).fold(0.0_f64, f64::max).max(1.0);
-                let mut sorted: Vec<&StockItem> = self.items.iter().collect();
-                sorted.sort_by(|a, b| b.total_min.total_cmp(&a.total_min));
-                for it in sorted {
-                    ui.horizontal(|ui| {
-                        ui.add_sized(vec2(220.0, 18.0), egui::Label::new(format!("T{} {}", it.number, it.name)).truncate());
-                        let w = (ui.available_width() - 80.0).max(40.0) * (it.total_min / max) as f32;
-                        let (r, _) = ui.allocate_exact_size(vec2(w.max(1.0), 14.0), Sense::hover());
-                        ui.painter().rect_filled(r, CornerRadius::same(3), pal.blue);
-                        ui.label(RichText::new(hours(it.total_min)).size(12.0).color(pal.weak));
-                    });
-                }
-            });
-        });
-    }
 }
 
 /// Identifiants des familles d'accessoires dans le ruban.
 /// Profil de la banque dont l'inventaire peut être importé (outils numérotés 1 à 11).
 const WORKSHOP_PROFILE: &str = "genmitsu-3018-pro";
+
+const PERIOD_IDS: [&str; 5] = ["outils.periode.0", "outils.periode.1", "outils.periode.2", "outils.periode.3", "outils.periode.4"];
 
 const FAMILY_IDS: [&str; 6] = ["outils.famille.0", "outils.famille.1", "outils.famille.2", "outils.famille.3", "outils.famille.4", "outils.famille.5"];
 

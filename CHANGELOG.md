@@ -31,6 +31,21 @@ Rubriques : **Ajouté**, **Modifié**, **Corrigé**, **Retiré**, **Amont** (pro
   l'écran en cours (atelier et étape) dans le navigateur, depuis le dossier `aide/` livré à côté
   du programme, ou sur le site si ce dossier manque. Le livre (mdBook, `docs/aide`) n'a pour
   l'instant qu'une page d'accueil.
+- Outils : nouvelle page Statistiques. On choisit la période (année scolaire, trimestre,
+  30 jours, tout, dates) et la machine. Cinq tuiles comparent la période à la même période un an
+  plus tôt : temps de coupe, casses, dépense (avec le budget de l'année, modifiable), coût par
+  heure de coupe et valeur du stock neuf. Suivent les heures de coupe par mois avec les casses,
+  une liste « À surveiller » (outil presque usé, outils sous le seuil, casses répétées, commande
+  pas encore reçue), la coupe par outil, les casses par cause et la durée de vie réelle comparée
+  à l'estimation (bouton « Ajuster »). « Bilan » enregistre un CSV et une page à imprimer ou à
+  enregistrer en PDF depuis le navigateur.
+- Machines et Outils : journal de coupe. À la fin de chaque programme (terminé, arrêté ou
+  liaison perdue), sa durée de marche, pauses déduites, est notée avec la date et la machine, et
+  répartie entre les outils (T du G-code) selon leurs mouvements d'usinage. Le temps s'ajoute à
+  l'usure de l'exemplaire en service quand l'outil est au magasin.
+- Outils : la fenêtre Casse demande la cause (plongée trop rapide, avance trop forte, pince mal
+  serrée, collision avec une bride, matière inadaptée, autre). Le temps de coupe de l'exemplaire
+  cassé ou usé est gardé avec le mouvement, pour la durée de vie réelle.
 
 ### Modifié
 - Machines : dans l'onglet Fiche du ruban, « Bibliothèque d'outils » et « Liste d'achat » ouvrent

@@ -46,6 +46,66 @@ impl ProgramText {
     pub fn note_before(&self, sent: usize) -> Option<&str> {
         self.notes.iter().rev().find(|(i, _)| *i < sent).map(|(_, s)| s.as_str())
     }
+
+    /// Part de chaque outil dans la coupe des `upto` premières lignes : nombre de mouvements
+    /// d'usinage (`G1`, `G2`, `G3` avec un axe) faits avec chaque `T` actif, ramené à 1.
+    /// L'outil 0 regroupe les mouvements faits avant tout `T`. Sert à répartir le temps d'un
+    /// programme entre ses outils pour le journal de coupe.
+    pub fn tool_shares(&self, upto: usize) -> Vec<(u32, f64)> {
+        let mut tool = 0u32;
+        let mut modal = 0u32;
+        let mut counts: Vec<(u32, u32)> = Vec::new();
+        for raw in self.lines.iter().take(upto) {
+            let Some(clean) = prepare_line(raw) else { continue };
+            let mut axis = false;
+            for (letter, value) in words(&clean) {
+                match letter {
+                    'T' if value >= 0.0 && value.fract() == 0.0 => tool = value as u32,
+                    'G' if value.fract() == 0.0 && value <= 3.0 => modal = value as u32,
+                    'X' | 'Y' | 'Z' | 'I' | 'J' => axis = true,
+                    _ => {}
+                }
+            }
+            if axis && modal >= 1 {
+                match counts.iter_mut().find(|(t, _)| *t == tool) {
+                    Some((_, n)) => *n += 1,
+                    None => counts.push((tool, 1)),
+                }
+            }
+        }
+        let total: u32 = counts.iter().map(|(_, n)| n).sum();
+        if total == 0 {
+            return Vec::new();
+        }
+        counts.into_iter().map(|(t, n)| (t, f64::from(n) / f64::from(total))).collect()
+    }
+}
+
+/// Mots d'une ligne G-code nettoyée : lettre et valeur (`G1 X-2.5` donne G 1, X -2.5).
+fn words(clean: &str) -> Vec<(char, f64)> {
+    let up = clean.to_ascii_uppercase();
+    let mut out = Vec::new();
+    let mut chars = up.chars().peekable();
+    while let Some(c) = chars.next() {
+        if !c.is_ascii_alphabetic() {
+            continue;
+        }
+        let mut num = String::new();
+        while let Some(&d) = chars.peek() {
+            if d.is_ascii_digit() || d == '.' || d == '-' || d == '+' || d == ' ' {
+                if d != ' ' {
+                    num.push(d);
+                }
+                chars.next();
+            } else {
+                break;
+            }
+        }
+        if let Ok(v) = num.parse::<f64>() {
+            out.push((c, v));
+        }
+    }
+    out
 }
 
 /// Texte des commentaires d'une ligne (`( ... )` et `; ...`), sans les délimiteurs.
@@ -105,6 +165,21 @@ mod tests {
         assert_eq!(p.note_before(2), None);
         let n = p.note_before(3).unwrap_or_default();
         assert!(n.contains("pince ER11 3.175") && n.contains("CHANGEMENT"), "{n}");
+    }
+
+    #[test]
+    fn tool_shares_follow_the_active_tool() {
+        let p = ProgramText::parse("G21 G90\nT1 M6\nG0 X0 Y0\nG1 Z-1 F100\nX10\nX20\nM0\nT2 M6\nG0 Z5\nG1 Z-1\nG2 X5 Y5 I2 J0\nM30\n");
+        let s = p.tool_shares(p.lines.len());
+        assert_eq!(s.len(), 2);
+        assert_eq!(s[0].0, 1);
+        assert!((s[0].1 - 0.6).abs() < 1e-9, "{s:?}");
+        assert_eq!(s[1].0, 2);
+        // arrêt après les trois premiers mouvements d'usinage : tout pour T1
+        assert_eq!(p.tool_shares(6), vec![(1, 1.0)]);
+        // sans T : tout pour l'outil 0, et rien si aucun mouvement d'usinage
+        assert_eq!(ProgramText::parse("G1 X1 F50\nY2\n").tool_shares(9), vec![(0, 1.0)]);
+        assert!(ProgramText::parse("G0 X1\nM3 S1000\n").tool_shares(9).is_empty());
     }
 
     #[test]

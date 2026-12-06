@@ -353,6 +353,10 @@ impl eframe::App for App {
             ctx.request_repaint();
         }
         self.machines.poll(&ctx);
+        let cuts = self.machines.take_cuts();
+        if !cuts.is_empty() {
+            self.status = self.outils.log_cuts(&cuts);
+        }
         let pal = self.pal();
         let mut actions: Vec<Action> = Vec::new();
         // fichiers déposés dans la fenêtre

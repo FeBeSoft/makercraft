@@ -16,7 +16,9 @@ use std::path::Path;
 use rusqlite::{Connection, OptionalExtension, params};
 
 mod magasin;
+mod stats;
 pub use magasin::*;
+pub use stats::*;
 
 /// Base SQLite produite par build.rs.
 pub static EMBEDDED_DB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/tools.db"));
