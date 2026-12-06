@@ -18,6 +18,7 @@ fn contexte(prefs: &Prefs) -> Contexte {
     let outils = Prefs::dir().join("outils");
     Contexte {
         dossier_photos: outils.join("photos"),
+        dossier_bibliotheque: super::accessoires::dossier_bibliotheque(),
         dossier_outils: outils,
         assistants: prefs.assistants.clone(),
         ia: prefs.ia.clone(),

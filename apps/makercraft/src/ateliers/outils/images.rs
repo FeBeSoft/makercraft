@@ -1,26 +1,17 @@
-//! Images de l'atelier Outils : photos des outils, images des accessoires et aperçus des
-//! modèles SolidCraft (.sc : zip dont `cache/thumbnail.png` est l'aperçu). Les textures sont
-//! gardées en cache par chemin ; un fichier absent ou illisible n'est essayé qu'une fois.
+//! Images de l'atelier Outils : photos des outils, images des accessoires et modèles
+//! SolidCraft (.sc) : vue 3D = aperçu calculé par SolidCraft, 2D = image de la mise en plan si
+//! le fichier en contient une. MakerCraft ne calcule aucun rendu. Les textures sont gardées en
+//! cache par chemin ; un fichier absent ou illisible n'est essayé qu'une fois.
 
 use std::collections::HashMap;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, ColorImage, TextureHandle, TextureOptions};
+use makercraft_tooldb::bibliotheque;
 
 #[derive(Default)]
 pub(super) struct Images {
-    cache: HashMap<PathBuf, Option<TextureHandle>>,
-}
-
-/// Octets de l'aperçu d'un modèle SolidCraft.
-fn apercu_sc(p: &Path) -> Option<Vec<u8>> {
-    let f = std::fs::File::open(p).ok()?;
-    let mut z = zip::ZipArchive::new(f).ok()?;
-    let mut e = z.by_name("cache/thumbnail.png").ok()?;
-    let mut o = Vec::new();
-    e.read_to_end(&mut o).ok()?;
-    Some(o)
+    cache: HashMap<(PathBuf, bool), Option<TextureHandle>>,
 }
 
 /// Le fichier est-il un modèle SolidCraft ?
@@ -29,27 +20,46 @@ pub(super) fn est_sc(p: &Path) -> bool {
 }
 
 impl Images {
-    /// Texture du fichier (image ou aperçu .sc), ou rien.
+    /// Texture du fichier (image, ou vue 3D d'un .sc), ou rien.
     pub(super) fn get(&mut self, ctx: &egui::Context, p: &Path) -> Option<TextureHandle> {
+        self.charger(ctx, p, false)
+    }
+
+    /// Image de la mise en plan d'un .sc, si SolidCraft l'a rangée dans le fichier.
+    pub(super) fn plan(&mut self, ctx: &egui::Context, p: &Path) -> Option<TextureHandle> {
+        if !est_sc(p) {
+            return None;
+        }
+        self.charger(ctx, p, true)
+    }
+
+    fn charger(&mut self, ctx: &egui::Context, p: &Path, plan: bool) -> Option<TextureHandle> {
         if p.as_os_str().is_empty() {
             return None;
         }
-        if let Some(t) = self.cache.get(p) {
+        let cle = (p.to_path_buf(), plan);
+        if let Some(t) = self.cache.get(&cle) {
             return t.clone();
         }
-        let octets = if est_sc(p) { apercu_sc(p) } else { std::fs::read(p).ok() };
+        let octets = if plan {
+            bibliotheque::mise_en_plan(p)
+        } else if est_sc(p) {
+            bibliotheque::apercu_3d(p)
+        } else {
+            std::fs::read(p).ok()
+        };
         let tex = octets.and_then(|o| image::load_from_memory(&o).ok()).map(|img| {
             let img = img.thumbnail(720, 720).to_rgba8();
             let ci = ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], img.as_raw());
-            ctx.load_texture(p.to_string_lossy(), ci, TextureOptions::LINEAR)
+            ctx.load_texture(format!("{}{}", p.to_string_lossy(), if plan { "#plan" } else { "" }), ci, TextureOptions::LINEAR)
         });
-        self.cache.insert(p.to_path_buf(), tex.clone());
+        self.cache.insert(cle, tex.clone());
         tex
     }
 
     /// Oublie un fichier (remplacé ou modifié).
     pub(super) fn oublier(&mut self, p: &Path) {
-        self.cache.remove(p);
+        self.cache.retain(|(q, _), _| q != p);
     }
 }
 

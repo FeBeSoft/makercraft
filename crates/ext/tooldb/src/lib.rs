@@ -15,6 +15,7 @@ use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension, params};
 
+pub mod bibliotheque;
 mod fournisseurs;
 mod magasin;
 mod stats;

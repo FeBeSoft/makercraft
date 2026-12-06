@@ -95,6 +95,7 @@ impl Bac {
         let a: Box<dyn Assistant> = match self.nom.as_str() {
             "reception" => Box::new(Reception::new(Contexte {
                 dossier_photos: dossier.join("photos"),
+                dossier_bibliotheque: dossier.join("bibliotheque"),
                 dossier_outils: dossier.clone(),
                 assistants: self.reglages.clone(),
                 ia: Default::default(),

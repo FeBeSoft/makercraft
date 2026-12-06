@@ -94,6 +94,8 @@ pub struct Outils {
     params: Option<fiche::Params>,
     /// Accessoire choisi, accessoires à acheter, fournisseurs de la base.
     acc_sel: Option<i64>,
+    /// Détail de l'accessoire : mise en plan au lieu de la vue 3D.
+    acc_plan: bool,
     acc_purchase: Vec<AccessoryLine>,
     suppliers: Vec<Supplier>,
 }
@@ -124,6 +126,7 @@ impl Default for Outils {
             fiche_machine: String::new(),
             params: None,
             acc_sel: None,
+            acc_plan: false,
             acc_purchase: Vec::new(),
             suppliers: Vec::new(),
         }

@@ -2,18 +2,20 @@
 //! centre, détail de l'accessoire choisi à droite, liste d'achat en bas ; fiche accessoire
 //! avec la liste des fournisseurs de la base (« Ajouter un fournisseur... » en tête) et
 //! « Utilisé par », calculé d'après les pinces requises par les outils du magasin.
+//!
+//! Images : celle de l'accessoire, sinon le modèle SolidCraft de la bibliothèque pour sa
+//! famille (ER11.sc pour les pinces). Vue 3D = aperçu de SolidCraft, 2D = mise en plan.
 
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, Align2, CornerRadius, DragValue, RichText, ScrollArea, Sense, Stroke, Ui, vec2};
-use makercraft_assistant_reception::dessin;
-use makercraft_assistant_ui::Style;
-use makercraft_tooldb::{ACCESSORY_FAMILIES, Accessory, StockItem, Supplier};
+use makercraft_tooldb::{ACCESSORY_FAMILIES, Accessory, StockItem, Supplier, bibliotheque};
 
 use super::dialogs::{Dialog, window};
 use super::images::{self, est_sc};
 use super::{Outils, Request, mm};
 use crate::icons::{self, Icon};
+use crate::prefs::Prefs;
 use crate::theme::{self, Palette};
 use crate::widgets::{self, Kind};
 
@@ -39,26 +41,34 @@ pub(super) fn utilise_par<'a>(a: &Accessory, items: &'a [StockItem]) -> Vec<&'a 
     items.iter().filter(|i| !i.end_of_stock && i.collet_mm.is_some_and(|c| (c - d).abs() < 0.01)).collect()
 }
 
-fn est_pince(a: &Accessory) -> bool {
-    a.family == "Pinces ER11"
+/// Dossier de la bibliothèque de modèles de l'utilisateur.
+pub(super) fn dossier_bibliotheque() -> PathBuf {
+    Prefs::dir().join("bibliotheque")
+}
+
+/// Image ou modèle de l'accessoire : le sien, sinon celui de la bibliothèque pour sa famille.
+fn modele(a: &Accessory) -> PathBuf {
+    if !a.image.is_empty() {
+        return PathBuf::from(&a.image);
+    }
+    bibliotheque::modele_famille(&dossier_bibliotheque(), &a.family).unwrap_or_default()
 }
 
 impl Outils {
-    /// Image de l'accessoire dans `r` : image ou aperçu .sc, sinon dessin (pince) ou icône.
-    fn image_acc(&mut self, ui: &Ui, pal: &Palette, r: egui::Rect, a: &Accessory) {
+    /// Image de l'accessoire dans `r` : image, vue 3D ou mise en plan (`plan`) de son modèle,
+    /// sinon une icône. Renvoie faux si rien n'a pu être affiché.
+    fn image_acc(&mut self, ui: &Ui, pal: &Palette, r: egui::Rect, a: &Accessory, plan: bool) -> bool {
         let p = ui.painter_at(r);
-        p.rect_filled(r, CornerRadius::same(8), pal.panel);
-        if let Some(t) = self.images.get(ui.ctx(), Path::new(&a.image)) {
+        p.rect_filled(r, CornerRadius::same(8), if plan { egui::Color32::WHITE } else { pal.panel });
+        let m = modele(a);
+        let tex = if plan { self.images.plan(ui.ctx(), &m) } else { self.images.get(ui.ctx(), &m) };
+        if let Some(t) = tex {
             images::peindre(&p, r.shrink(6.0), &t);
-            return;
+            return true;
         }
-        if est_pince(a) {
-            let st = if pal.dark { Style::SOMBRE } else { Style::CLAIR };
-            dessin::pince(&p, r.shrink(10.0), a.diameter_mm.unwrap_or(3.175), true, &st);
-        } else {
-            let s = r.width().min(r.height()) * 0.35;
-            icons::paint(&p, egui::Rect::from_center_size(r.center(), vec2(s, s)), Icon::Stock, pal.dim);
-        }
+        let s = r.width().min(r.height()) * 0.35;
+        icons::paint(&p, egui::Rect::from_center_size(r.center(), vec2(s, s)), Icon::Stock, pal.dim);
+        false
     }
 
     pub(super) fn accessories_page(&mut self, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>) {
@@ -134,7 +144,7 @@ impl Outils {
                         p.rect_filled(r, CornerRadius::same(10), pal.card);
                         p.rect_stroke(r, CornerRadius::same(10), Stroke::new(if on { 2.0 } else { 1.0 }, if on { pal.orange } else if resp.hovered() { pal.line2 } else { pal.card_line }), egui::StrokeKind::Inside);
                         let ir = egui::Rect::from_min_size(r.min + vec2(8.0, 8.0), vec2(cw - 16.0, 110.0));
-                        self.image_acc(ui, pal, ir, a);
+                        self.image_acc(ui, pal, ir, a, false);
                         let mut job = egui::text::LayoutJob::simple_singleline(a.name.clone(), theme::bold(12.5), pal.text);
                         job.wrap.max_width = cw - 16.0;
                         job.wrap.max_rows = 1;
@@ -173,12 +183,23 @@ impl Outils {
 
     fn detail_acc(&mut self, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>, a: &Accessory) {
         let w = ui.available_width();
+        let m = modele(a);
+        let sc = est_sc(&m) && m.is_file();
+        if sc {
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut self.acc_plan, false, "Vue 3D");
+                ui.selectable_value(&mut self.acc_plan, true, "Mise en plan");
+            });
+        }
+        let plan = sc && self.acc_plan;
         let (ir, _) = ui.allocate_exact_size(vec2(w, w * 0.75), Sense::hover());
-        self.image_acc(ui, pal, ir, a);
-        if est_sc(Path::new(&a.image)) && Path::new(&a.image).is_file() {
-            let lien = ui.link("Ouvrir le modèle 3D (.sc)").on_hover_text(&a.image);
-            if lien.clicked() {
-                ui.ctx().open_url(egui::OpenUrl::new_tab(format!("file:///{}", a.image.replace('\\', "/"))));
+        if !self.image_acc(ui, pal, ir, a, plan) && plan {
+            ui.label(RichText::new("Mise en plan absente du fichier : SolidCraft ne l'y range pas encore en image.").size(12.0).color(pal.weak));
+        }
+        if sc {
+            let chemin = m.display().to_string();
+            if ui.link("Ouvrir le modèle dans SolidCraft (.sc)").on_hover_text(&chemin).clicked() {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(format!("file:///{}", chemin.replace('\\', "/"))));
             }
         }
         ui.add_space(6.0);
@@ -336,6 +357,18 @@ impl Outils {
                 ui.end_row();
                 ui.label("Prix unitaire TTC");
                 ui.add(DragValue::new(&mut a.price_eur).range(0.0..=1000.0).speed(0.1).suffix(" €"));
+                ui.end_row();
+                ui.label("Modèle de la bibliothèque");
+                let biblio = bibliotheque::modeles(&dossier_bibliotheque());
+                let courant = biblio.iter().find(|p| p.to_string_lossy() == a.image.as_str()).and_then(|p| p.file_name()).map_or("aucun".to_owned(), |n| n.to_string_lossy().into_owned());
+                egui::ComboBox::from_id_salt("acc-biblio").width(280.0).selected_text(courant).show_ui(ui, |ui| {
+                    for p in &biblio {
+                        let nom = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                        if ui.selectable_label(p.to_string_lossy() == a.image.as_str(), nom).clicked() {
+                            a.image = p.to_string_lossy().into_owned();
+                        }
+                    }
+                });
                 ui.end_row();
                 ui.label("Image ou modèle");
                 ui.horizontal(|ui| {

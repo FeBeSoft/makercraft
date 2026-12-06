@@ -55,6 +55,8 @@ pub struct Contexte {
     pub dossier_outils: PathBuf,
     /// Dossier où ranger les photos des outils.
     pub dossier_photos: PathBuf,
+    /// Bibliothèque de modèles SolidCraft (ER11.sc pour la pince).
+    pub dossier_bibliotheque: PathBuf,
     pub assistants: Reglages,
     pub ia: ReglagesIa,
     pub fiches: fiches::Reglages,
@@ -115,7 +117,6 @@ pub struct Reception {
     valeurs: BTreeMap<String, f64>,
     modifie: bool,
     nom: String,
-    vue3d: bool,
     actif: Option<String>,
     // étape 4
     fournisseur: String,
@@ -127,7 +128,8 @@ pub struct Reception {
     pince: f64,
     pince_auto: bool,
     seuil: u32,
-    vue3d_pince: bool,
+    /// Vue 3D de la pince : aperçu SolidCraft du modèle de la bibliothèque (chargé une fois).
+    apercu_pince: Option<Option<TextureHandle>>,
     note_pince: String,
     // étape 6
     perso: String,
@@ -183,7 +185,6 @@ impl Reception {
             valeurs: BTreeMap::new(),
             modifie: false,
             nom: String::new(),
-            vue3d: false,
             actif: None,
             fournisseur: String::new(),
             prix: 0.0,
@@ -193,7 +194,7 @@ impl Reception {
             pince: 3.175,
             pince_auto: true,
             seuil: ctx.assistants.seuil,
-            vue3d_pince: false,
+            apercu_pince: None,
             note_pince: String::new(),
             perso: String::new(),
             modale: None,
@@ -1036,19 +1037,24 @@ impl Assistant for Reception {
     fn illustration(&mut self, ui: &mut Ui, etape: &str, st: &Style) {
         match etape {
             "dimensions" | "montage" => {
-                let vue = if etape == "dimensions" { &mut self.vue3d } else { &mut self.vue3d_pince };
-                ui.horizontal(|ui| {
-                    ui.selectable_value(vue, false, "2D");
-                    ui.selectable_value(vue, true, "3D");
-                });
                 let r = ui.available_rect_before_wrap();
                 ui.allocate_rect(r, Sense::hover());
                 let p = ui.painter_at(r);
                 if etape == "dimensions" {
                     let f = self.forme_courante();
-                    dessin::outil(&p, r, f.profil, &self.valeurs, &f.cotes, if self.vue3d { dessin::Vue::Relief } else { dessin::Vue::Plan(self.actif.as_deref()) }, st);
+                    dessin::outil(&p, r, f.profil, &self.valeurs, &f.cotes, self.actif.as_deref(), st);
                 } else {
-                    dessin::pince(&p, r, self.pince, self.vue3d_pince, st);
+                    if self.apercu_pince.is_none() {
+                        let png = makercraft_tooldb::bibliotheque::modele_famille(&self.ctx.dossier_bibliotheque, "Pinces ER11").and_then(|m| makercraft_tooldb::bibliotheque::apercu_3d(&m));
+                        self.apercu_pince = Some(png.and_then(|o| texture(ui.ctx(), "recep-pince", &o)));
+                    }
+                    if let Some(Some(t)) = &self.apercu_pince {
+                        let s = t.size_vec2();
+                        let zone = r.shrink2(vec2(10.0, 30.0));
+                        let k = (zone.width() / s.x).min(zone.height() / s.y);
+                        p.image(t.id(), Rect::from_center_size(zone.center(), s * k), Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
+                    }
+                    p.text(egui::pos2(r.center().x, r.bottom() - 8.0), egui::Align2::CENTER_BOTTOM, format!("Pince ER11 {} mm", mm(self.pince)), egui::FontId::proportional(13.0), st.faible);
                 }
             }
             _ => {
@@ -1176,12 +1182,13 @@ impl Drop for Reception {
 mod tests {
     use super::*;
 
-    fn contexte() -> Contexte {
-        let d = std::env::temp_dir().join(format!("mc-recep-test-{}", std::process::id()));
+    fn contexte(nom: &str) -> Contexte {
+        let d = std::env::temp_dir().join(format!("mc-recep-test-{nom}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         Contexte {
             dossier_outils: d.join("outils"),
             dossier_photos: d.join("photos"),
+            dossier_bibliotheque: d.join("bibliotheque"),
             assistants: Reglages::default(),
             ia: ReglagesIa::default(),
             fiches: fiches::Reglages::default(),
@@ -1194,7 +1201,7 @@ mod tests {
 
     #[test]
     fn etapes_masquees_et_reception() {
-        let mut r = Reception::new(contexte());
+        let mut r = Reception::new(contexte("etapes"));
         assert!(r.db.is_some());
         let actives = |r: &Reception| r.etapes().iter().filter(|e| e.active).count();
         assert_eq!(actives(&r), 5, "achat sans IA");
@@ -1222,7 +1229,7 @@ mod tests {
 
     #[test]
     fn reponse_de_l_ia() {
-        let mut r = Reception::new(contexte());
+        let mut r = Reception::new(contexte("ia"));
         r.reponse = "nom : Fraise boule HAM\ntype : boule\ndiametre : 4\nqueue : 6\ndents : 2\nphoto : https://img.example/f.jpg".into();
         r.appliquer_reponse();
         assert_eq!(r.forme_courante().id, "boule");

@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use eframe::egui::{self, Align2, CornerRadius, RichText, Sense, Stroke, Ui, vec2};
-use makercraft_assistant_reception::dessin::{self, Vue};
+use makercraft_assistant_reception::dessin;
 use makercraft_assistant_reception::formes::Formes;
 use makercraft_assistant_ui::Style;
 use makercraft_tooldb::{CutParams, Move, State, StockItem, Tool};
@@ -128,7 +128,7 @@ impl Outils {
         let Some(f) = formes.par_type(&t.kind).and_then(|i| formes.forme.get(i)) else { return };
         let st = if pal.dark { Style::SOMBRE } else { Style::CLAIR };
         let codes: Vec<String> = if cotes { f.cotes.clone() } else { Vec::new() };
-        dessin::outil(&p, r.shrink(12.0), f.profil, &valeurs(t, it), &codes, Vue::Plan(None), &st);
+        dessin::outil(&p, r.shrink(12.0), f.profil, &valeurs(t, it), &codes, None, &st);
     }
 
     fn boutons(&mut self, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>, it: &StockItem) {
