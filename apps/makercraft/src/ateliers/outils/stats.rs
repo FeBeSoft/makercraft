@@ -426,19 +426,25 @@ impl Outils {
         match &st {
             None => widgets::status_line(ui, pal, Icon::Warn, pal.warn, "Dates illisibles : écris-les en JJ/MM/AAAA, la première avant la seconde."),
             Some(st) => {
-                egui::ScrollArea::vertical().id_salt("outils-stats").auto_shrink([false, false]).show(ui, |ui| {
+                // onglets tout en bas de la fenêtre, façon feuilles d'un classeur Excel
+                let full = ui.available_rect_before_wrap();
+                let bar = egui::Rect::from_min_max(pos2(full.left(), full.bottom() - SHEET_H), full.max);
+                let body = egui::Rect::from_min_max(full.min, pos2(full.right(), bar.top() - 6.0));
+                ui.allocate_rect(full, Sense::hover());
+                let labels = [
+                    "Activité".to_owned(),
+                    "Outils".to_owned(),
+                    if st.breaks > 0 { format!("Casses ({})", st.breaks) } else { "Casses".to_owned() },
+                ];
+                let mut bui = ui.new_child(egui::UiBuilder::new().max_rect(bar));
+                if let Some(t) = sheet_tabs(&mut bui, pal, &labels, self.stats.tab) {
+                    self.stats.tab = t;
+                }
+                let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(body));
+                egui::ScrollArea::vertical().id_salt("outils-stats").auto_shrink([false, false]).show(&mut cui, |ui| {
                     ui.spacing_mut().item_spacing = vec2(14.0, 14.0);
                     let w = ui.available_width();
                     self.tiles(ui, pal, st, w, &mut acts);
-                    // les statistiques par morceaux, un onglet chacun
-                    let labels = [
-                        "Activité".to_owned(),
-                        "Outils".to_owned(),
-                        if st.breaks > 0 { format!("Casses ({})", st.breaks) } else { "Casses".to_owned() },
-                    ];
-                    if let Some(t) = tab_strip(ui, pal, &labels, self.stats.tab) {
-                        self.stats.tab = t;
-                    }
                     let gap = 14.0;
                     let two = w >= 980.0;
                     let (lw, rw) = if two { let l = ((w - gap) * 0.62).floor(); (l, w - gap - l) } else { (w, w) };
@@ -739,26 +745,39 @@ fn pair(ui: &mut Ui, pal: &Palette, widths: (f32, f32, bool), acts: &mut Vec<Act
     }
 }
 
-/// Onglets soulignés ; renvoie l'onglet cliqué.
-fn tab_strip(ui: &mut Ui, pal: &Palette, labels: &[String], sel: usize) -> Option<usize> {
+/// Hauteur de la barre des onglets du bas.
+const SHEET_H: f32 = 32.0;
+
+/// Onglets du bas, façon feuilles d'un classeur Excel : l'onglet actif fait corps avec la
+/// page (fond de carte, filet orange dessous), les autres restent en retrait. Renvoie
+/// l'onglet cliqué.
+fn sheet_tabs(ui: &mut Ui, pal: &Palette, labels: &[String], sel: usize) -> Option<usize> {
     let mut out = None;
-    let full = ui.available_width();
-    let (row, _) = ui.allocate_exact_size(vec2(full, 40.0), Sense::hover());
-    ui.painter().hline(row.x_range(), row.bottom() - 0.5, Stroke::new(1.0, pal.line2));
-    let mut x = row.left();
+    let row = ui.max_rect();
+    let p = ui.painter().clone();
+    p.rect_filled(row, CornerRadius::ZERO, pal.bar);
+    p.hline(row.x_range(), row.top() + 0.5, Stroke::new(1.0, pal.line2));
+    let mut x = row.left() + 10.0;
     for (i, t) in labels.iter().enumerate() {
-        let font = theme::bold(14.5);
-        let tw = ui.painter().layout_no_wrap(t.clone(), font.clone(), pal.text).size().x;
-        let r = egui::Rect::from_min_size(pos2(x, row.top()), vec2(tw + 32.0, row.height()));
-        let resp = ui.interact(r, ui.scope_id().with(("stats-onglet", i)), Sense::click());
-        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, i == sel, t));
-        let p = ui.painter();
-        if resp.hovered() && i != sel {
-            p.rect_filled(r.shrink2(vec2(2.0, 4.0)), CornerRadius::same(8), pal.hover);
+        let on = i == sel;
+        let font = if on { theme::bold(13.5) } else { theme::regular(13.5) };
+        let tw = p.layout_no_wrap(t.clone(), font.clone(), pal.text).size().x;
+        let r = egui::Rect::from_min_size(pos2(x, row.top()), vec2(tw + 30.0, row.height() - 3.0));
+        let resp = ui.interact(r, ui.scope_id().with(("stats-feuille", i)), Sense::click());
+        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, on, t));
+        let rounded = CornerRadius { nw: 0, ne: 0, sw: 6, se: 6 };
+        if on {
+            p.rect_filled(r, rounded, pal.card);
+            p.rect_stroke(r, rounded, Stroke::new(1.0, pal.line2), egui::StrokeKind::Inside);
+            // l'onglet actif efface le filet du haut : il prolonge la page
+            p.hline(r.shrink2(vec2(1.0, 0.0)).x_range(), row.top() + 0.5, Stroke::new(1.5, pal.card));
+            p.rect_filled(egui::Rect::from_min_max(pos2(r.left() + 6.0, r.bottom() - 3.0), pos2(r.right() - 6.0, r.bottom() - 1.0)), CornerRadius::same(1), pal.orange);
+        } else if resp.hovered() {
+            p.rect_filled(r.shrink2(vec2(1.0, 2.0)), rounded, pal.hover);
         }
-        p.text(r.center() - vec2(0.0, 2.0), Align2::CENTER_CENTER, t, font, if i == sel { pal.text } else { pal.weak });
-        if i == sel {
-            p.rect_filled(egui::Rect::from_min_max(pos2(r.left() + 8.0, r.bottom() - 3.0), pos2(r.right() - 8.0, r.bottom())), CornerRadius::same(2), pal.orange);
+        p.text(r.center(), Align2::CENTER_CENTER, t, font, if on { pal.text } else { pal.weak });
+        if !on && i + 1 != sel && i + 1 < labels.len() {
+            p.vline(r.right() + 2.0, r.y_range().shrink(7.0), Stroke::new(1.0, pal.line2));
         }
         if resp.clicked() {
             out = Some(i);
