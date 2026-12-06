@@ -1,7 +1,7 @@
 //! Atelier Outils : le magasin de l'atelier, géré par le prof ou le maker (t168 à t175).
 //!
 //! Ruban à six onglets, d'après la maquette du 02/12 : Accueil (liste et fiche, réception,
-//! casse), Outils (fiche, étiquette, classe), Accessoires, Magasin (stock par état, mouvements,
+//! casse), Outils (fiche, étiquette), Accessoires, Magasin (stock par état, mouvements,
 //! inventaire), Achats (liste d'achat, commandes) et Statistiques. Fermé en mode élève : les
 //! outils d'un projet tutoré se choisissent dans l'atelier Tutorat (t165).
 //!
@@ -194,6 +194,15 @@ impl Outils {
         self.mode == Mode::Eleve
     }
 
+    /// Case « Accessible aux élèves » (t169) : l'outil pourra être proposé aux élèves dans
+    /// l'atelier Tutorat. Réglable par le prof ou le maker, l'atelier étant fermé aux élèves.
+    fn set_pupils(&mut self, req: &mut Vec<Request>, number: u32, on: bool) {
+        let Some(mut it) = self.items.iter().find(|i| i.number == number).cloned() else { return };
+        it.pupils = on;
+        let msg = format!("T{number} : {}", if on { "accessible aux élèves" } else { "réservé au prof" });
+        self.apply(req, msg, |db| db.update_stock_item(&it));
+    }
+
     pub fn ribbon(&self) -> Vec<Tab> {
         let on = self.db.is_some() && !self.eleve();
         let sel = on && self.sel.is_some();
@@ -222,13 +231,6 @@ impl Outils {
                                 Item::small("outils.etiquette", "Étiquette", Icon::Export).enabled(sel).tip("Étiquette imprimable (SVG 50 x 25 mm)"),
                                 Item::small("outils.service", "Monter un neuf", Icon::Play).enabled(sel),
                             ],
-                        },
-                        Group {
-                            label: "Classe",
-                            items: vec![Item::small("outils.eleves", "Accessible aux élèves", Icon::Ok)
-                                .checked(self.selected().is_some_and(|i| i.pupils))
-                                .enabled(sel && self.mode == Mode::Prof)
-                                .tip("Gardée jusqu'à la fin de l'atelier Tutorat (t169)")],
                         },
                     ],
                     Page::Accessoires => vec![
@@ -281,13 +283,6 @@ impl Outils {
             "outils.service" => {
                 if let Some(n) = self.sel {
                     self.apply(req, format!("T{n} : un neuf est monté"), |db| db.record_move(n, makercraft_tooldb::MoveKind::MiseEnService, 1, "", &today()));
-                }
-            }
-            "outils.eleves" if self.mode == Mode::Prof => {
-                if let Some(mut it) = self.selected().cloned() {
-                    it.pupils = !it.pupils;
-                    let msg = format!("T{} : {}", it.number, if it.pupils { "accessible aux élèves" } else { "réservé au prof" });
-                    self.apply(req, msg, |db| db.update_stock_item(&it));
                 }
             }
             "outils.import_atelier" => self.import_workshop(req),
@@ -360,7 +355,7 @@ impl Outils {
         match self.page {
             Page::Accueil | Page::Outils => self.tools_page(ui, pal, req),
             Page::Accessoires => self.accessories_page(ui, pal, req),
-            Page::Magasin => self.stock_page(ui, pal),
+            Page::Magasin => self.stock_page(ui, pal, req),
             Page::Achats => self.purchase_page(ui, pal, req),
             Page::Statistiques => self.stats_page(ui, pal),
         }
@@ -411,7 +406,12 @@ impl Outils {
                 let dim = it.end_of_stock;
                 let c = if dim { pal.dim } else { pal.text };
                 p.text(r.left_center() + vec2(10.0, 0.0), Align2::LEFT_CENTER, format!("T{}", it.number), theme::bold(13.0), pal.weak);
-                p.text(r.left_top() + vec2(52.0, 6.0), Align2::LEFT_TOP, &it.name, theme::regular(13.0), c);
+                // nom coupé avant la barre d'usure (il débordait sur elle et sur la ligne du dessous)
+                let mut job = egui::text::LayoutJob::simple_singleline(it.name.clone(), theme::regular(13.0), c);
+                job.wrap.max_width = (r.width() - 52.0 - 66.0).max(20.0);
+                job.wrap.max_rows = 1;
+                job.wrap.break_anywhere = true;
+                p.galley(r.left_top() + vec2(52.0, 6.0), p.layout_job(job), c);
                 let sub = if dim { "fin de stock".to_owned() } else { format!("{} neuf(s) / {}", it.count(State::Neuf), it.usable()) };
                 p.text(r.left_top() + vec2(52.0, 23.0), Align2::LEFT_TOP, sub, theme::regular(11.5), if it.below_threshold() { pal.warn } else { pal.weak });
                 let bar = egui::Rect::from_min_size(egui::pos2(r.right() - 56.0, r.center().y - 3.0), vec2(44.0, 6.0));
@@ -420,6 +420,7 @@ impl Outils {
                 b.set_width(bar.width() * it.wear() as f32);
                 p.rect_filled(b, CornerRadius::same(3), wear_color(pal, it.wear()));
                 resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("T{} {}", it.number, it.name)));
+                let resp = resp.on_hover_text(&it.name);
                 if resp.clicked() {
                     clicked = Some(it.number);
                 }
@@ -489,6 +490,10 @@ impl Outils {
                     ui.end_row();
                 }
             });
+            ui.add_space(4.0);
+            if let Some(on) = pupils_box(ui, it.pupils) {
+                self.set_pupils(req, it.number, on);
+            }
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 if widgets::button(ui, pal, Some(Icon::IdCard), "Modifier", Kind::Plain, true).clicked() {
@@ -502,18 +507,6 @@ impl Outils {
                 }
             });
         });
-        if self.mode == Mode::Prof {
-            ui.add_space(10.0);
-            widgets::card(ui, pal, Some("Classe"), |ui| {
-                let mut on = it.pupils;
-                if ui.checkbox(&mut on, "Accessible aux élèves").changed() {
-                    let mut e = it.clone();
-                    e.pupils = on;
-                    self.apply(req, format!("T{} mis à jour", it.number), |db| db.update_stock_item(&e));
-                }
-                ui.label(RichText::new("Gardée pour l'instant ; sa suppression sera revue quand l'atelier Tutorat sera fini (t169).").size(12.0).color(pal.weak));
-            });
-        }
         ui.add_space(10.0);
         widgets::card(ui, pal, Some("Historique"), |ui| {
             let moves: Vec<&Move> = self.moves.iter().filter(|m| m.number == it.number).collect();
@@ -561,15 +554,17 @@ impl Outils {
         ui.label(RichText::new("Bibliothèque en ligne des pièces à imprimer (makercraft.fe-be.fr) : à venir.").size(12.0).color(pal.weak));
     }
 
-    fn stock_page(&mut self, ui: &mut Ui, pal: &Palette) {
+    fn stock_page(&mut self, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>) {
+        let mut pupils = None;
         ScrollArea::vertical().id_salt("outils-stock").auto_shrink([false, false]).show(ui, |ui| {
             ui.label(RichText::new("Stock de l'atelier").font(theme::bold(20.0)).color(pal.orange));
             ui.add_space(8.0);
             widgets::card(ui, pal, None, |ui| {
-                egui::Grid::new("outils-stock-g").num_columns(9).striped(true).spacing([14.0, 5.0]).show(ui, |ui| {
+                egui::Grid::new("outils-stock-g").num_columns(10).striped(true).spacing([14.0, 5.0]).show(ui, |ui| {
                     for h in ["T", "Outil", "Neufs", "En service", "Usés", "Rebut", "Seuil", "Coupe", "Usure"] {
                         ui.label(RichText::new(h).size(12.0).color(pal.weak));
                     }
+                    ui.label(RichText::new("Élèves").size(12.0).color(pal.weak)).on_hover_text(PUPILS_TIP);
                     ui.end_row();
                     for it in self.items.iter().filter(|i| !i.end_of_stock) {
                         ui.label(format!("T{}", it.number));
@@ -582,6 +577,12 @@ impl Outils {
                         ui.label(it.threshold.to_string());
                         ui.label(hours(it.total_min));
                         wear_bar(ui, pal, it.wear(), 120.0, 8.0);
+                        let mut on = it.pupils;
+                        let r = ui.checkbox(&mut on, "").on_hover_text(PUPILS_TIP);
+                        r.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, format!("T{} accessible aux élèves", it.number)));
+                        if r.changed() {
+                            pupils = Some((it.number, on));
+                        }
                         ui.end_row();
                     }
                 });
@@ -596,6 +597,9 @@ impl Outils {
                 }
             });
         });
+        if let Some((n, on)) = pupils {
+            self.set_pupils(req, n, on);
+        }
     }
 
     fn purchase_page(&mut self, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>) {
@@ -659,9 +663,13 @@ impl Outils {
             ui.horizontal(|ui| {
                 let n: u32 = breakages.iter().map(|b| b.1).sum();
                 for (t, v) in [("Temps de coupe (cumulé)", hours(total)), ("Casses de l'année", n.to_string()), ("Dépense en outils", format!("{} €", mm(spending)))] {
-                    widgets::card(ui, pal, Some(t), |ui| {
-                        ui.set_width(200.0);
-                        ui.label(RichText::new(v).font(theme::bold(22.0)));
+                    // carte posée dans une rangée : son contenu hérite du sens horizontal, d'où le
+                    // titre et la valeur qui se chevauchaient ; on remet une colonne
+                    ui.vertical(|ui| {
+                        ui.set_width(232.0);
+                        widgets::card(ui, pal, Some(t), |ui| {
+                            ui.vertical(|ui| ui.label(RichText::new(v).font(theme::bold(22.0))));
+                        });
                     });
                 }
             });
@@ -702,6 +710,14 @@ fn move_line(m: &Move) -> String {
     let qty = if m.qty > 1 { format!(" ({})", m.qty) } else { String::new() };
     let note = if m.note.is_empty() { String::new() } else { format!(" - {}", m.note) };
     format!("{} · T{} : {}{qty}{note}", fr_date(&m.date), m.number, m.kind.label())
+}
+
+const PUPILS_TIP: &str = "L'outil pourra être proposé aux élèves dans l'atelier Tutorat (t169)";
+
+/// Case « Accessible aux élèves » de la fiche ; renvoie le nouvel état quand on la coche.
+fn pupils_box(ui: &mut Ui, pupils: bool) -> Option<bool> {
+    let mut on = pupils;
+    ui.checkbox(&mut on, "Accessible aux élèves").on_hover_text(PUPILS_TIP).changed().then_some(on)
 }
 
 /// Écran du mode élève : l'atelier est réservé au prof.

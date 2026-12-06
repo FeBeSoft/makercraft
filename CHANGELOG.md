@@ -35,6 +35,14 @@ Rubriques : **Ajouté**, **Modifié**, **Corrigé**, **Retiré**, **Amont** (pro
 ### Modifié
 - Machines : dans l'onglet Fiche du ruban, « Bibliothèque d'outils » et « Liste d'achat » ouvrent
   l'atelier Outils (onglet Outils ou Achats) ; ils restent grisés en mode élève.
+- Outils : la case « Accessible aux élèves » quitte le ruban. Elle est dans la fiche de l'outil
+  (carte Magasin) et dans une colonne « Élèves » du stock de l'atelier, cochable ligne par ligne,
+  en mode prof comme en mode maker. Elle servira à l'atelier Tutorat (t169).
+
+### Corrigé
+- Outils : un nom d'outil trop long ne déborde plus sur la barre d'usure et la ligne du dessous
+  dans la liste ; il est coupé, et le nom complet s'affiche au survol.
+- Outils : dans les statistiques, la valeur des tuiles ne chevauche plus leur titre.
 
 ## v0.1.1 bêta 20261205 - 05/12/2026
 
