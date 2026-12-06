@@ -1,3 +1,21 @@
 # Aide de MakerCraft
 
-L'aide est en cours de rédaction.
+MakerCraft est un atelier numérique libre (GPL-3.0) pour Windows 10 / 11 : on y dessine, on prépare les parcours d'usinage et on pilote la machine, dans un seul logiciel. Cette aide accompagne la version test 0.1.2 bêta 20261206. Elle s'écrit au fil des versions : les pages manquantes arrivent avec les prochaines.
+
+## Bien démarrer
+
+Commencez avec l'émulateur intégré, sans machine réelle : il répond comme une carte Grbl et permet de tout essayer sans risque. Ne branchez la vraie machine qu'une fois à l'aise, et gardez toujours l'arrêt d'urgence à portée de main.
+
+La touche **F1** et le menu **Aide** ouvrent la page qui correspond à l'écran en cours. Dans les assistants, l'ampoule en haut à droite de chaque étape donne une aide courte et renvoie ici. Cette aide se lit en ligne, sur [makercraft.fe-be.fr/aide](https://makercraft.fe-be.fr/aide/). Si un dossier `aide` se trouve à côté de `makercraft.exe`, MakerCraft l'ouvre en priorité, sans connexion.
+
+## Les ateliers
+
+- **Atelier CNC** : fraisage 2,5D, du dessin au G-code. On choisit la machine et le brut, on dessine ou on importe (DXF, DWG), on crée les parcours (découpe, poche, perçage, gravure), on vérifie en simulation, puis on usine.
+- **Atelier Machines** : la fiche de chaque machine, le pilotage (axes, déplacement manuel, broche, envoi d'un programme), le zéro table guidé et les résultats de calibrage.
+- **Atelier Outils** : le magasin des fraises, chacune avec son numéro T (celui du G-code) et son étiquette, la [réception d'un outil](outils-reception.md), la fiche outil, la casse, l'inventaire, les accessoires (pinces, écrous, brides...), les achats et les statistiques.
+
+## Vos retours
+
+C'est une préversion : vos remarques font avancer le logiciel. Écrivez dans les [discussions GitHub](https://github.com/FeBeSoft/makercraft/discussions), ouvrez une [issue](https://github.com/FeBeSoft/makercraft/issues/new/choose) pour un bug, ou envoyez un mail à [makercraft@fe-be.fr](mailto:makercraft@fe-be.fr).
+
+Le site du projet : [makercraft.fe-be.fr](https://makercraft.fe-be.fr/).
