@@ -98,6 +98,10 @@ nouvelle fiche outil et atelier Accessoires. Notes complètes :
   dans la liste ; il est coupé, et le nom complet s'affiche au survol.
 - Outils : dans les statistiques, la valeur des tuiles ne chevauche plus leur titre.
 
+### Retiré
+- L'exécutable autonome `makercraft-outils` (bibliothèque d'outils) : tout ce qu'il faisait est
+  dans l'atelier Outils de MakerCraft. Son code est archivé hors du dépôt.
+
 *Added: a standard assistant window (movable, blurred background, help bulb) and a six-step
 tool reception assistant (shape table, dimensioned drawing, AI pre-fill by copy-paste or direct
 request, recommended ER11 collet, PDF tool sheet made with Typst and a QR code); suppliers stored
@@ -105,7 +109,7 @@ in the purchase database; new Options page for assistants, AI and documents.*
 
 *Changed: new tool sheet (tiles, tabs, large picture) with a compact variant; Accessories
 workshop with families, thumbnails, "used by" and purchase list; Statistics tabs moved to the
-bottom like spreadsheet sheets.*
+bottom like spreadsheet sheets. Removed: the standalone makercraft-outils.exe.*
 
 ## v0.1.1 bêta 20261205 - 05/12/2026
 

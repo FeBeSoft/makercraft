@@ -24,7 +24,7 @@ body:
       options:
         - CNC - Fraisage 2,5D
         - Machines
-        - Bibliothèque d'outils (makercraft-outils)
+        - Outils (magasin, accessoires, stock)
         - Options / À propos
         - Autre / Other
     validations:

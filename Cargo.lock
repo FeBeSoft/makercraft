@@ -4514,15 +4514,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "makercraft-outils"
-version = "0.1.2"
-dependencies = [
- "eframe",
- "makercraft-tooldb",
- "winresource",
-]
-
-[[package]]
 name = "makercraft-send"
 version = "0.1.2"
 dependencies = [

@@ -67,14 +67,6 @@ Les projets sont enregistrés en `.mkc`. Un exemple est fourni : `exemple-porte-
   <img src="images/machines-pilotage.png" alt="Atelier Machines - pilotage" width="440">
 </p>
 
-### Bibliothèque d'outils (`makercraft-outils.exe`)
-
-Le profil de la Genmitsu 3018-PRO, les 11 outils de l'atelier avec leur pince ER11, et des valeurs de coupe éprouvées pour l'OSB, le MDF, le contreplaqué, la mousse et l'acrylique.
-
-<p align="center">
-  <img src="images/bibliotheque-outils.png" alt="Bibliothèque d'outils" width="700">
-</p>
-
 ## En cours
 
 - **Machines** : calibrage avec assistants (zéro table, équerrage, planéité du martyr), réglages Grbl (lecture, explication, sauvegarde), entretien et journal, caméra, palpage.
@@ -134,7 +126,7 @@ MakerCraft is a free (GPL-3.0) workbench for makers and technology classes. This
 Prérequis : Rust ≥ 1.95 (MSVC sous Windows), Git.
 
 ```
-cargo build --release -p makercraft -p makercraft-outils   # -> target\release\
+cargo build --release -p makercraft   # -> target\release\
 cargo test
 cargo xtask ci          # fmt + clippy + tests, avant chaque commit
 ```
@@ -142,7 +134,7 @@ cargo xtask ci          # fmt + clippy + tests, avant chaque commit
 ```
 crates/core/   noyau sans métier : geom, ext-api (contrat d'extension, commandes, hôte)
 crates/ext/    extensions : machine, c2d, cam, dao (CadCraft), cao (SolidCraft), mkc (projet), tooldb
-apps/          makercraft (application), makercraft-outils (bibliothèque d'outils), c2d_to_nc,
+apps/          makercraft (application), c2d_to_nc, outils-dev (bac à sable, hors zip),
                makercraft-send (console et envoi de G-code), makercraft-cli, makercraft-c2d
 banque/        banque d'outils, de matériaux et de machines (TOML, compilée en SQLite)
 ```
