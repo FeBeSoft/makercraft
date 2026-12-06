@@ -35,25 +35,25 @@ pub fn panel<R>(ui: &mut Ui, pal: &Palette, r: egui::Rect, title: Option<&str>, 
     egui::ScrollArea::both().id_salt(("panel-defil", id)).auto_shrink([false, false]).show(&mut c, add).inner
 }
 
-/// Partage `zone` en deux volets côte à côte ; la séparation se tire à la souris. `ratio` est la
-/// part du volet de gauche, gardée entre 25 et 85 %.
-pub fn split(ui: &mut Ui, pal: &Palette, zone: egui::Rect, ratio: &mut f32, id: &str) -> (egui::Rect, egui::Rect) {
+/// Partage `zone` en deux volets l'un sur l'autre ; la séparation se tire à la souris. `ratio`
+/// est la part du volet du haut, gardée entre 25 et 90 %.
+pub fn vsplit(ui: &mut Ui, pal: &Palette, zone: egui::Rect, ratio: &mut f32, id: &str) -> (egui::Rect, egui::Rect) {
     const GAP: f32 = 12.0;
-    let x = zone.left() + zone.width() * ratio.clamp(0.25, 0.85);
-    let poignee = egui::Rect::from_center_size(egui::pos2(x, zone.center().y), vec2(GAP, zone.height()));
-    let resp = ui.interact(poignee, ui.scope_id().with(("split", id)), Sense::drag());
+    let y = zone.top() + zone.height() * ratio.clamp(0.25, 0.9);
+    let poignee = egui::Rect::from_center_size(egui::pos2(zone.center().x, y), vec2(zone.width(), GAP));
+    let resp = ui.interact(poignee, ui.scope_id().with(("vsplit", id)), Sense::drag());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, true, "Séparation des volets"));
     if resp.dragged()
         && let Some(pos) = resp.interact_pointer_pos()
     {
-        *ratio = ((pos.x - zone.left()) / zone.width()).clamp(0.25, 0.85);
+        *ratio = ((pos.y - zone.top()) / zone.height()).clamp(0.25, 0.9);
     }
-    let resp = resp.on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
+    let resp = resp.on_hover_cursor(egui::CursorIcon::ResizeVertical);
     let c = if resp.hovered() || resp.dragged() { pal.orange } else { pal.card_line };
     let mid = poignee.center();
-    ui.painter().line_segment([mid - vec2(0.0, 18.0), mid + vec2(0.0, 18.0)], Stroke::new(3.0, c));
-    let x = zone.left() + zone.width() * *ratio;
-    (egui::Rect::from_min_max(zone.min, egui::pos2(x - GAP / 2.0, zone.bottom())), egui::Rect::from_min_max(egui::pos2(x + GAP / 2.0, zone.top()), zone.max))
+    ui.painter().line_segment([mid - vec2(18.0, 0.0), mid + vec2(18.0, 0.0)], Stroke::new(3.0, c));
+    let y = zone.top() + zone.height() * *ratio;
+    (egui::Rect::from_min_max(zone.min, egui::pos2(zone.right(), y - GAP / 2.0)), egui::Rect::from_min_max(egui::pos2(zone.left(), y + GAP / 2.0), zone.max))
 }
 
 /// Titre de section en petites capitales discrètes (« DOCUMENT », « CALQUES »...).

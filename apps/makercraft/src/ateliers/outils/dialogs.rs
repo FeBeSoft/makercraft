@@ -46,7 +46,7 @@ impl Outils {
         let fournisseurs = self.suppliers.iter().map(|s| s.name.clone()).collect();
         let modeles = bibliotheque::modeles(&super::accessoires::dossier_bibliotheque());
         let outils = self.items.iter().filter(|i| !i.end_of_stock).map(|i| (i.number, i.collet_mm)).collect();
-        self.dialog = Some(Dialog::Accessory(Box::new((FicheAccessoire::new(a, fournisseurs, modeles, outils, page_aide()), Fenetre::new("outils-accessoire")))));
+        self.dialog = Some(Dialog::Accessory(Box::new((FicheAccessoire::new(a, fournisseurs, modeles, outils, page_aide()).bibliotheque(super::accessoires::dossier_bibliotheque()), Fenetre::new("outils-accessoire")))));
     }
 
     pub(super) fn ouvrir_inventaire(&mut self) {

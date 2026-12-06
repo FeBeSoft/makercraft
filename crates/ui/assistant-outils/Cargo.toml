@@ -12,6 +12,7 @@ makercraft-assistant-ui.workspace = true
 makercraft-tooldb.workspace = true
 eframe.workspace = true
 rfd.workspace = true
+image.workspace = true
 
 [lints]
 workspace = true

@@ -76,6 +76,8 @@ enum Action {
     Ribbon(&'static str),
     /// Choix dans une liste déroulante du ruban : identifiant et rang choisi.
     RibbonChoice(&'static str, usize),
+    /// Saisie dans un champ du ruban : (identifiant, texte).
+    RibbonText(&'static str, String),
     /// Aide sur la rubrique en cours (F1, menu Aide).
     Help,
     Quit,
@@ -332,6 +334,13 @@ impl App {
                     let mut req = Vec::new();
                     self.machines.choose(id, i, &self.prefs, &mut req);
                     self.machines_requests(req);
+                } else if id.starts_with("outils.") {
+                    self.outils.choose(id, i);
+                }
+            }
+            Action::RibbonText(id, t) => {
+                if id.starts_with("outils.") {
+                    self.outils.text(id, &t);
                 }
             }
             Action::Help => self.open_help(ctx),
@@ -577,6 +586,9 @@ impl App {
             }
             if let Some((id, i)) = self.ribbon.picked.take() {
                 actions.push(Action::RibbonChoice(id, i));
+            }
+            if let Some((id, t)) = self.ribbon.edited.take() {
+                actions.push(Action::RibbonText(id, t));
             }
         }
     }

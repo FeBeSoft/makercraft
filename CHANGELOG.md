@@ -74,6 +74,15 @@ nouvelle fiche outil et atelier Accessoires. Notes complètes :
   reception`), fausses données, thème clair / sombre, faux émulateur. Jamais livré dans le zip.
 
 ### Modifié
+- Outils : fenêtre fluide (taille minimale 1280 x 720) ; en-tête, tuiles et onglets de la fiche
+  restent en place, seules les zones de contenu défilent. Les commandes de l'outil (Accessible,
+  Modifier, Casse, Étiquette) passent à droite du numéro. Casse, Modifier l'outil, Inventaire et
+  Modifier l'accessoire s'ouvrent dans la fenêtre standard des assistants, Nouvel accessoire en
+  trois étapes (fiche avec image, stock, achat). Atelier Accessoires revu : famille choisie dans
+  le ruban, composition à gauche, informations au centre, aperçu à droite, commandes dans le
+  ruban seulement. Stock en deux volets réglables (stock 75 %, derniers mouvements dessous).
+  Statistiques : période (Tout ; année scolaire, trimestre, 30 jours ; dates du ... au ...),
+  machine et bilan dans le ruban seulement. Boutons du ruban de l'atelier en relief.
 - Outils : les onglets Activité / Outils / Casses des Statistiques passent tout en bas de la
   fenêtre, à la manière des feuilles d'un classeur Excel.
 - Outils : l'ancienne fenêtre de réception est remplacée par le nouvel assistant.

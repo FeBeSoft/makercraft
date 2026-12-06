@@ -101,7 +101,8 @@ pub struct Outils {
     /// Outils de l'atelier 3018 pas encore au magasin : « Importer l'atelier » ne se montre que
     /// s'il en reste.
     import_restant: u32,
-    /// Part du volet Stock dans la page Stock de l'atelier (le reste : derniers mouvements).
+    /// Part du volet Stock (en hauteur) dans la page Stock de l'atelier (le reste : derniers
+    /// mouvements).
     stock_split: f32,
 }
 
@@ -135,7 +136,7 @@ impl Default for Outils {
             acc_purchase: Vec::new(),
             suppliers: Vec::new(),
             import_restant: 0,
-            stock_split: 0.66,
+            stock_split: 0.75,
         }
     }
 }
@@ -209,6 +210,7 @@ impl Outils {
                 self.orders = orders;
                 self.moves = moves;
                 self.import_restant = db.profile_missing(WORKSHOP_PROFILE).unwrap_or(0);
+                self.stats.machines = db.cut_machines().unwrap_or_default();
                 self.error = None;
                 if self.sel.is_none_or(|n| !self.items.iter().any(|i| i.number == n)) {
                     self.sel = self.items.first().map(|i| i.number);
@@ -268,6 +270,7 @@ impl Outils {
     pub fn ribbon(&self) -> Vec<Tab> {
         let on = self.db.is_some() && !self.eleve();
         let sel = on && self.sel.is_some();
+        let acc = on && self.acc_sel.is_some();
         Page::ALL
             .into_iter()
             .map(|p| {
@@ -278,7 +281,7 @@ impl Outils {
                             items: {
                                 let mut v = vec![
                                     Item::large("outils.reception", "Nouvel outil", Icon::New).tone(Tone::Component).enabled(on).tip("Assistant de réception d'un outil acheté"),
-                                    Item::large("outils.accessoire", "Nouvel accessoire", Icon::Stock).enabled(on),
+                                    Item::large("outils.accessoire", "Nouvel accessoire", Icon::Stock).tone(Tone::Component).enabled(on),
                                 ];
                                 if self.import_restant > 0 {
                                     v.push(
@@ -307,21 +310,28 @@ impl Outils {
                             label: "Familles",
                             items: ACCESSORY_FAMILIES.iter().enumerate().map(|(i, f)| Item::small(FAMILY_IDS[i], f, Icon::Stock).checked(self.family == i)).collect(),
                         },
-                        Group { label: "Ajouter", items: vec![Item::large("outils.accessoire", "Nouvel accessoire", Icon::New).enabled(on)] },
+                        Group {
+                            label: "Accessoire",
+                            items: vec![
+                                Item::large("outils.accessoire", "Nouvel accessoire", Icon::New).tone(Tone::Component).enabled(on),
+                                Item::large("outils.acc.modifier", "Modifier", Icon::IdCard).enabled(acc),
+                            ],
+                        },
+                        Group {
+                            label: "Stock",
+                            items: vec![
+                                Item::small("outils.acc.plus", "Entrée (+1)", Icon::New).enabled(acc),
+                                Item::small("outils.acc.moins", "Sortie (-1)", Icon::Warn).enabled(acc && self.acc_choisi().is_some_and(|a| a.qty > 0)),
+                                Item::small("outils.acc.achat", "À la liste d'achat", Icon::Cart).enabled(acc).tip("Ajoute un exemplaire à la liste d'achat"),
+                            ],
+                        },
                     ],
                     Page::Magasin => vec![Group { label: "Inventaire", items: vec![Item::large("outils.inventaire", "Lancer un inventaire", Icon::Journal).enabled(on && !self.items.is_empty())] }],
                     Page::Achats => vec![Group { label: "Liste d'achat", items: vec![Item::large("outils.commander", "Commander", Icon::Cart).tone(Tone::Component).enabled(on && !self.purchase.is_empty()).tip("Une commande par fournisseur, d'après la liste")] }],
-                    Page::Statistiques => vec![
-                        Group {
-                            label: "Période",
-                            items: Period::ALL.iter().enumerate().map(|(i, p)| Item::small(PERIOD_IDS[i], p.label(), Icon::Journal).checked(self.stats.period == *p).enabled(on)).collect(),
-                        },
-                        Group {
-                            label: "Bilan",
-                            items: vec![Item::large("outils.bilan", "Bilan de la période", Icon::Export).tone(Tone::Component).enabled(on).tip("CSV et page à imprimer ou enregistrer en PDF")],
-                        },
-                    ],
+                    Page::Statistiques => self.stats_ribbon(on),
                 };
+                // boutons en relief dans tout le ruban de l'atelier (demande de Manu, 06/12)
+                let groups = groups.into_iter().map(|g| Group { items: g.items.into_iter().map(|it| if it.field.is_some() { it } else { it.raised() }).collect(), ..g }).collect();
                 Tab::new(p.label(), groups)
             })
             .collect()
@@ -371,6 +381,23 @@ impl Outils {
                 self.page = Page::Statistiques;
             }
             "outils.etiquette" => self.save_label(req),
+            "outils.acc.modifier" => {
+                if let Some(a) = self.acc_choisi() {
+                    self.ouvrir_accessoire(a);
+                }
+            }
+            "outils.acc.plus" | "outils.acc.moins" => {
+                if let Some(a) = self.acc_choisi() {
+                    let qty = if id == "outils.acc.plus" { a.qty + 1 } else { a.qty.saturating_sub(1) };
+                    let b = Accessory { qty, ..a };
+                    self.apply(req, format!("{} : {} en stock", b.name, b.qty), |db| db.save_accessory(&b).map(|_| ()));
+                }
+            }
+            "outils.acc.achat" => {
+                if let Some(a) = self.acc_choisi() {
+                    self.apply(req, format!("{} ajouté à la liste d'achat", a.name), |db| db.want_accessory(a.id, 1));
+                }
+            }
             "outils.inventaire" => self.ouvrir_inventaire(),
             "outils.commander" => {
                 let mut by: Vec<(String, Vec<(u32, u32)>)> = Vec::new();
@@ -391,6 +418,7 @@ impl Outils {
             }
             f if FAMILY_IDS.contains(&f) => {
                 self.family = FAMILY_IDS.iter().position(|x| *x == f).unwrap_or(0);
+                self.acc_sel = None;
                 self.page = Page::Accessoires;
             }
             _ => {}
@@ -535,14 +563,14 @@ impl Outils {
         self.fiche_ui(&mut r, pal, req, compacte);
     }
 
-    /// Stock de l'atelier : le stock à gauche (deux tiers), les derniers mouvements à droite,
-    /// séparation réglable ; chaque volet remplit sa part et défile seul.
+    /// Stock de l'atelier : le stock en haut (trois quarts de la hauteur), les derniers
+    /// mouvements dessous, séparation réglable ; chaque volet remplit sa part et défile seul.
     fn stock_page(&mut self, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>) {
         ui.label(RichText::new("Stock de l'atelier").font(theme::bold(20.0)).color(pal.orange));
         ui.add_space(8.0);
         let zone = ui.available_rect_before_wrap();
         ui.allocate_rect(zone, Sense::hover());
-        let (gauche, droite) = widgets::split(ui, pal, zone, &mut self.stock_split, "outils-stock");
+        let (gauche, droite) = widgets::vsplit(ui, pal, zone, &mut self.stock_split, "outils-stock");
         let mut pupils = None;
         widgets::panel(ui, pal, gauche, Some("Stock"), "outils-stock", |ui| {
             egui::Grid::new("outils-stock-g").num_columns(10).striped(true).spacing([14.0, 5.0]).show(ui, |ui| {
@@ -665,12 +693,6 @@ fn move_line(m: &Move) -> String {
 }
 
 const PUPILS_TIP: &str = "L'outil pourra être proposé aux élèves dans l'atelier Tutorat (t169)";
-
-/// Case « Accessible aux élèves » de la fiche ; renvoie le nouvel état quand on la coche.
-fn pupils_box(ui: &mut Ui, pupils: bool) -> Option<bool> {
-    let mut on = pupils;
-    ui.checkbox(&mut on, "Accessible aux élèves").on_hover_text(PUPILS_TIP).changed().then_some(on)
-}
 
 /// Écran du mode élève : l'atelier est réservé au prof.
 fn closed(ui: &mut Ui, pal: &Palette) {

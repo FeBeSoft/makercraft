@@ -4377,6 +4377,7 @@ name = "makercraft-assistant-outils"
 version = "0.1.2"
 dependencies = [
  "eframe",
+ "image",
  "makercraft-assistant-ui",
  "makercraft-tooldb",
  "rfd",

@@ -1354,6 +1354,9 @@ fn clone_item(i: &Item) -> Item {
         width: i.width,
         variants: i.variants.clone(),
         menu: i.menu,
+        raised: i.raised,
+        cell: i.cell,
+        field: i.field.clone(),
     }
 }
 

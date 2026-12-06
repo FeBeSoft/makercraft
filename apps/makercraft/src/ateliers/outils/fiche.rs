@@ -1,7 +1,9 @@
 //! Fiche d'un outil du magasin, en deux variantes arrêtées avec Manu (06/12/2026) :
 //! A, par défaut : en-tête, cinq tuiles, onglets Généralités / Paramètres d'usinage /
 //! Historique, image à droite dans Généralités (photo de l'outil, sinon son dessin coté) ;
-//! B, compacte : vignette et case « Élèves » dans le bandeau du titre, puis les cartes.
+//! B, compacte : vignette dans le bandeau du titre, puis les cartes.
+//! Dans les deux, les commandes de l'outil (Accessible, Modifier, Casse, Étiquette) sont à
+//! droite de la ligne du numéro (demande de Manu, 06/12).
 //! La coche « Affichage compact », en bas à gauche de l'atelier, choisit la variante ; le choix
 //! est gardé dans les préférences.
 
@@ -15,7 +17,7 @@ use makercraft_assistant_ui::Style;
 use makercraft_tooldb::{CutParams, Move, State, StockItem, Tool};
 
 use super::images;
-use super::{Outils, Request, hours, mm, move_line, pupils_box, wear_bar};
+use super::{Outils, PUPILS_TIP, Request, hours, mm, move_line, wear_bar};
 use crate::icons::Icon;
 use crate::prefs::Prefs;
 use crate::theme::{self, Palette};
@@ -130,20 +132,6 @@ impl Outils {
         dessin::outil(&p, r.shrink(12.0), f.profil, &valeurs(t, it), &codes, None, &st);
     }
 
-    fn boutons(&mut self, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>, it: &StockItem) {
-        ui.horizontal_wrapped(|ui| {
-            if widgets::button(ui, pal, Some(Icon::IdCard), "Modifier", Kind::Plain, true).clicked() {
-                self.ouvrir_fiche(it.clone());
-            }
-            if widgets::button(ui, pal, Some(Icon::Warn), "Casse / remplacement", Kind::Danger, it.count(State::Service) + it.count(State::Use) + it.count(State::Neuf) > 0).clicked() {
-                self.ouvrir_casse(it.number);
-            }
-            if widgets::button(ui, pal, Some(Icon::Export), "Étiquette", Kind::Plain, true).clicked() {
-                self.save_label(req);
-            }
-        });
-    }
-
     fn infos(ui: &mut Ui, pal: &Palette, it: &StockItem) {
         egui::Grid::new(("outils-kv", it.number)).num_columns(2).spacing([16.0, 4.0]).show(ui, |ui| {
             let tiret = |s: &str| if s.is_empty() { "-".to_owned() } else { s.to_owned() };
@@ -189,17 +177,45 @@ impl Outils {
         }
     }
 
-    /// En-tête de la fiche : numéro, nom, géométrie, filet orange, fin de stock.
-    fn entete(ui: &mut Ui, pal: &Palette, it: &StockItem, tool: Option<&Tool>) {
+    /// En-tête de la fiche : (vignette), numéro, nom, géométrie ; à droite de la ligne, les
+    /// commandes de l'outil (Accessible, Modifier, Casse, Étiquette) ; filet orange, fin de stock.
+    fn entete(&mut self, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>, it: &StockItem, tool: Option<&Tool>, vignette: bool) {
         ui.horizontal(|ui| {
+            if vignette {
+                let (vr, _) = ui.allocate_exact_size(vec2(56.0, 56.0), Sense::hover());
+                self.image_outil(ui, pal, vr, it, tool, false);
+            }
             ui.label(RichText::new(format!("T{}", it.number)).font(theme::bold(26.0)).color(pal.orange));
             ui.vertical(|ui| {
-                ui.label(RichText::new(&it.name).font(theme::bold(18.0)));
+                let mut job = egui::text::LayoutJob::simple_singleline(it.name.clone(), theme::bold(18.0), pal.text);
+                job.wrap.max_width = (ui.available_width() - 470.0).max(120.0);
+                job.wrap.max_rows = 1;
+                job.wrap.break_anywhere = true;
+                ui.label(job).on_hover_text(&it.name);
                 let mut g = Self::geometrie(tool);
                 if !it.perso_no.is_empty() {
                     g.push_str(&format!(" · n° perso {}", it.perso_no));
                 }
                 ui.label(RichText::new(g).color(pal.weak));
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                if widgets::button(ui, pal, Some(Icon::Export), "Étiquette", Kind::Plain, true).on_hover_text("Étiquette imprimable (SVG 50 x 25 mm)").clicked() {
+                    self.save_label(req);
+                }
+                let vivants = it.count(State::Service) + it.count(State::Use) + it.count(State::Neuf);
+                if widgets::button(ui, pal, Some(Icon::Warn), "Casse...", Kind::Danger, vivants > 0).on_hover_text("Casse ou remplacement").clicked() {
+                    self.ouvrir_casse(it.number);
+                }
+                if widgets::button(ui, pal, Some(Icon::IdCard), "Modifier", Kind::Plain, true).clicked() {
+                    self.ouvrir_fiche(it.clone());
+                }
+                ui.add_space(4.0);
+                let mut on = it.pupils;
+                if widgets::switch(ui, pal, &mut on, "Accessible aux élèves").on_hover_text(PUPILS_TIP).changed() {
+                    self.set_pupils(req, it.number, on);
+                }
+                ui.label(RichText::new(if it.pupils { "Accessible" } else { "Réservé" }).color(if it.pupils { pal.text } else { pal.weak })).on_hover_text(PUPILS_TIP);
             });
         });
         let r = ui.available_rect_before_wrap();
@@ -220,7 +236,7 @@ impl Outils {
     /// défile (et seulement si son contenu ne tient pas). L'aperçu de l'outil n'est que dans
     /// l'onglet Généralités, ancré à droite.
     fn fiche_a(&mut self, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>, it: &StockItem, tool: Option<&Tool>) {
-        Self::entete(ui, pal, it, tool);
+        self.entete(ui, pal, req, it, tool, false);
         let tw = ((ui.available_width() - 4.0 * 8.0) / 5.0).max(60.0);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
@@ -255,12 +271,6 @@ impl Outils {
                         Self::compteurs(ui, pal, it);
                         ui.add_space(6.0);
                         Self::infos(ui, pal, it);
-                        ui.add_space(4.0);
-                        if let Some(on) = pupils_box(ui, it.pupils) {
-                            self.set_pupils(req, it.number, on);
-                        }
-                        ui.add_space(6.0);
-                        self.boutons(ui, pal, req, it);
                     });
                 });
                 if img_w > 0.0 {
@@ -281,32 +291,13 @@ impl Outils {
 
     /// Fiche B, compacte : le bandeau du titre reste en place, les cartes défilent dessous.
     fn fiche_b(&mut self, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>, it: &StockItem, tool: Option<&Tool>) {
-        ui.horizontal(|ui| {
-            let (vr, _) = ui.allocate_exact_size(vec2(56.0, 56.0), Sense::hover());
-            self.image_outil(ui, pal, vr, it, tool, false);
-            ui.label(RichText::new(format!("T{}", it.number)).font(theme::bold(24.0)).color(pal.orange));
-            ui.vertical(|ui| {
-                ui.label(RichText::new(&it.name).font(theme::bold(17.0)));
-                ui.label(RichText::new(Self::geometrie(tool)).color(pal.weak));
-            });
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if let Some(on) = pupils_box(ui, it.pupils) {
-                    self.set_pupils(req, it.number, on);
-                }
-            });
-        });
-        let r = ui.available_rect_before_wrap();
-        ui.painter().hline(r.x_range(), r.top() + 2.0, Stroke::new(2.0, pal.orange));
-        ui.add_space(10.0);
-        Self::fin_de_stock(ui, pal, it);
+        self.entete(ui, pal, req, it, tool, true);
         let (_, mut z) = Self::reste(ui);
         egui::ScrollArea::both().id_salt("fiche-compacte").auto_shrink([false, false]).show(&mut z, |ui| {
             widgets::card(ui, pal, Some("Magasin"), |ui| {
                 Self::compteurs(ui, pal, it);
                 ui.add_space(6.0);
                 Self::infos(ui, pal, it);
-                ui.add_space(6.0);
-                self.boutons(ui, pal, req, it);
             });
             ui.add_space(10.0);
             widgets::card(ui, pal, Some("Historique"), |ui| self.historique(ui, pal, it.number));

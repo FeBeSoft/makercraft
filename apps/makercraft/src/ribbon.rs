@@ -81,11 +81,54 @@ pub struct Item {
     pub variants: Vec<Variant>,
     /// Un clic (gauche ou droit) ouvre la liste des variantes au lieu de lancer la commande.
     pub menu: bool,
+    /// Bouton en relief (fond, filet et ombre ; plein orange pour une commande de composant).
+    pub raised: bool,
+    /// Place dans une grille de petits boutons : (rangée, colonne, colonnes couvertes). Un
+    /// groupe dont une commande a une place est disposé en grille (trois rangées au plus).
+    pub cell: Option<(u8, u8, u8)>,
+    /// Champ de saisie : texte affiché ; le libellé le précède. Une saisie arrive par
+    /// `Ribbon::edited`.
+    pub field: Option<String>,
 }
 
 impl Item {
     pub fn large(id: &'static str, label: &'static str, icon: Icon) -> Self {
-        Self { id, label, icon, large: true, enabled: true, checked: None, tone: Tone::Plain, tip: String::new(), choices: Vec::new(), selected: 0, width: 0.0, more: false, variants: Vec::new(), menu: false }
+        Self {
+            id,
+            label,
+            icon,
+            large: true,
+            enabled: true,
+            checked: None,
+            tone: Tone::Plain,
+            tip: String::new(),
+            choices: Vec::new(),
+            selected: 0,
+            width: 0.0,
+            more: false,
+            variants: Vec::new(),
+            menu: false,
+            raised: false,
+            cell: None,
+            field: None,
+        }
+    }
+
+    /// Champ de saisie d'une ligne, précédé de son libellé, large de `width` px.
+    pub fn field(id: &'static str, label: &'static str, text: &str, width: f32) -> Self {
+        Self { large: false, field: Some(text.to_owned()), width, ..Self::large(id, label, Icon::Journal) }
+    }
+
+    /// Bouton en relief.
+    pub fn raised(mut self) -> Self {
+        self.raised = true;
+        self
+    }
+
+    /// Place dans la grille du groupe : rangée, colonne, colonnes couvertes.
+    pub fn cell(mut self, row: u8, col: u8, span: u8) -> Self {
+        self.cell = Some((row, col, span.max(1)));
+        self
     }
 
     /// Liste déroulante dans une colonne de petits boutons.
@@ -160,6 +203,8 @@ pub struct Ribbon {
     pub collapsed: bool,
     /// Dernier choix fait dans une liste déroulante : (identifiant, rang).
     pub picked: Option<(&'static str, usize)>,
+    /// Dernière saisie dans un champ : (identifiant, texte).
+    pub edited: Option<(&'static str, String)>,
     /// Décalage du défilement horizontal des groupes (px).
     pub scroll: f32,
     /// Largeur occupée par les groupes au dernier affichage (px).
@@ -287,7 +332,67 @@ impl Ribbon {
             let start = x;
             let vis: Vec<&Item> = g.items.iter().filter(|it| !it.more).collect();
             let has_more = g.items.iter().any(|it| it.more);
-            let mut i = 0;
+            let mut i = if vis.iter().any(|it| it.cell.is_some()) {
+                // grille de petits boutons et de champs
+                let font = theme::regular(12.5);
+                let width_of = |it: &Item| {
+                    let lw = p.layout_no_wrap(it.label.to_owned(), font.clone(), pal.text).size().x;
+                    if it.field.is_some() {
+                        lw + it.width + 14.0
+                    } else if !it.choices.is_empty() {
+                        it.width
+                    } else {
+                        lw + 36.0
+                    }
+                };
+                let cells: Vec<(&Item, (u8, u8, u8))> = vis.iter().filter_map(|it| it.cell.map(|c| (*it, c))).collect();
+                let ncols = cells.iter().map(|(_, (_, c, s))| usize::from(c + s)).max().unwrap_or(1);
+                let rows = cells.iter().map(|(_, (r, _, _))| usize::from(*r) + 1).max().unwrap_or(1);
+                let mut colw = vec![0.0_f32; ncols];
+                for (it, (_, c, s)) in &cells {
+                    if *s == 1 {
+                        colw[usize::from(*c)] = colw[usize::from(*c)].max(width_of(it));
+                    }
+                }
+                for (it, (_, c, s)) in &cells {
+                    let (c, s) = (usize::from(*c), usize::from(*s));
+                    if s > 1 {
+                        let have: f32 = colw[c..c + s].iter().sum::<f32>() + 2.0 * (s - 1) as f32;
+                        let need = width_of(it);
+                        if need > have {
+                            for w in &mut colw[c..c + s] {
+                                *w += (need - have) / s as f32;
+                            }
+                        }
+                    }
+                }
+                let ch = rows as f32 * SMALL_H + rows.saturating_sub(1) as f32 * 2.0;
+                let y0 = top + ((GROUP_H - 8.0) - ch) / 2.0;
+                for (it, (r, c, s)) in &cells {
+                    let (c, s) = (usize::from(*c), usize::from(*s));
+                    let x0 = x + colw[..c].iter().sum::<f32>() + 2.0 * c as f32;
+                    let w = colw[c..c + s].iter().sum::<f32>() + 2.0 * (s - 1) as f32;
+                    let br = Rect::from_min_size(pos2(x0, y0 + f32::from(*r) * (SMALL_H + 2.0)), vec2(w, SMALL_H));
+                    if it.field.is_some() {
+                        if let Some(t) = field(&mut child, &p, pal, br, it) {
+                            self.edited = Some((it.id, t));
+                        }
+                    } else if !it.choices.is_empty() {
+                        if let Some(k) = choice(&mut child, &p, pal, br, it) {
+                            self.picked = Some((it.id, k));
+                        }
+                    } else {
+                        let (c, _) = button(&child, &p, pal, br, it, false, self.shown(it));
+                        if c {
+                            clicked = Some(self.shown(it).0);
+                        }
+                    }
+                }
+                x += colw.iter().sum::<f32>() + 2.0 * ncols as f32;
+                vis.len()
+            } else {
+                0
+            };
             while i < vis.len() {
                 let it = vis[i];
                 if it.large {
@@ -536,6 +641,18 @@ fn choice(ui: &mut Ui, p: &egui::Painter, pal: &Palette, r: Rect, it: &Item) -> 
     picked
 }
 
+/// Champ de saisie du ruban (libellé puis champ) ; renvoie le texte quand il change.
+fn field(ui: &mut Ui, p: &egui::Painter, pal: &Palette, r: Rect, it: &Item) -> Option<String> {
+    let tc = if it.enabled { pal.weak } else { pal.dim };
+    p.text(pos2(r.left() + 6.0, r.center().y), Align2::LEFT_CENTER, it.label, theme::regular(12.5), tc);
+    let area = Rect::from_min_max(pos2(r.right() - it.width, r.top() + 1.0), pos2(r.right(), r.bottom() - 1.0));
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area).layout(egui::Layout::left_to_right(Align::Center)));
+    let mut t = it.field.clone().unwrap_or_default();
+    let resp = child.add_enabled(it.enabled, egui::TextEdit::singleline(&mut t).id_salt(("ruban-champ", it.id)).hint_text("JJ/MM/AAAA").desired_width(it.width - 8.0));
+    let resp = if it.tip.is_empty() { resp } else { resp.on_hover_text(&it.tip) };
+    resp.changed().then_some(t)
+}
+
 /// Dessine un bouton du ruban ; renvoie vrai s'il a été cliqué.
 /// Bouton du ruban, montrant `shown` (identifiant, libellé) ; renvoie (clic, clic droit sur un
 /// bouton à variantes).
@@ -548,7 +665,23 @@ fn button(ui: &Ui, p: &egui::Painter, pal: &Palette, r: Rect, it: &Item, large: 
     });
     let accent = tone_color(pal, it.tone);
     let on = it.checked == Some(true);
-    if on {
+    // relief : ombre portée, fond, filet ; plein orange pour une commande de composant
+    let plein = it.raised && it.enabled && it.tone == Tone::Component;
+    if it.raised && it.enabled {
+        let survol = resp.hovered();
+        let (fond, filet) = if plein {
+            (if survol { theme::mix(pal.orange, Color32::WHITE, 0.12) } else { pal.orange }, theme::mix(pal.orange, Color32::BLACK, 0.25))
+        } else if on {
+            (theme::mix(pal.bar, pal.blue, if survol { 0.32 } else { 0.24 }), theme::mix(pal.bar, pal.blue, 0.6))
+        } else {
+            (if survol { pal.hover } else { theme::mix(pal.bar, pal.text, 0.07) }, pal.bar_line)
+        };
+        let ombre = r.translate(vec2(0.0, if resp.is_pointer_button_down_on() { 0.5 } else { 1.5 }));
+        p.rect_filled(ombre, CornerRadius::same(7), Color32::from_black_alpha(if pal.dark { 120 } else { 45 }));
+        p.rect_filled(r, CornerRadius::same(7), fond);
+        p.rect_stroke(r, CornerRadius::same(7), Stroke::new(1.0, filet), egui::StrokeKind::Inside);
+        p.hline((r.left() + 6.0)..=(r.right() - 6.0), r.top() + 1.5, Stroke::new(1.0, theme::alpha(Color32::WHITE, if plein { 0.35 } else { 0.08 })));
+    } else if on {
         p.rect_filled(r, CornerRadius::same(7), theme::mix(pal.bar, pal.blue, 0.2));
         p.rect_stroke(r, CornerRadius::same(7), Stroke::new(1.0, theme::mix(pal.bar, pal.blue, 0.5)), egui::StrokeKind::Inside);
     } else if it.enabled && resp.hovered() {
@@ -556,6 +689,8 @@ fn button(ui: &Ui, p: &egui::Painter, pal: &Palette, r: Rect, it: &Item, large: 
     }
     let (icon_c, text_c) = if !it.enabled {
         (theme::alpha(pal.dim, 0.7), pal.dim)
+    } else if plein {
+        (pal.on_orange, pal.on_orange)
     } else if on {
         (pal.blue, pal.text)
     } else {

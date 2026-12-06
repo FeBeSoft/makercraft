@@ -8,7 +8,8 @@
 use eframe::egui::{self, Align2, Color32, CornerRadius, RichText, Sense, Stroke, Ui, pos2, vec2};
 use makercraft_tooldb::{CauseCount, CutEntry, RealLife, State};
 
-use super::{Outils, Page, Request, fr_date, hours, mm, school_year, wear_color};
+use super::{Outils, PERIOD_IDS, Page, Request, fr_date, hours, mm, school_year, wear_color};
+use crate::ribbon::{Group, Item, Tone};
 use crate::ateliers::machines::equip::today;
 use crate::icons::Icon;
 use crate::theme::{self, Palette};
@@ -34,7 +35,7 @@ impl Period {
             Self::Trimestre => "Trimestre",
             Self::Jours30 => "30 jours",
             Self::Tout => "Tout",
-            Self::Dates => "Dates...",
+            Self::Dates => "Dates",
         }
     }
 }
@@ -44,6 +45,8 @@ impl Period {
 pub struct StatsView {
     pub period: Period,
     machine: Option<String>,
+    /// Machines qui ont du temps de coupe noté (filtre Machine du ruban).
+    pub(super) machines: Vec<String>,
     /// Bornes de la période « Dates », en JJ/MM/AAAA.
     from_txt: String,
     to_txt: String,
@@ -63,6 +66,11 @@ impl StatsView {
         self.period = p;
     }
 }
+
+/// Identifiants des champs et de la liste du ruban.
+const DATE_DU: &str = "outils.date.du";
+const DATE_AU: &str = "outils.date.au";
+const MACHINE_ID: &str = "outils.machine";
 
 const MONTHS: [&str; 12] = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."];
 const MONTHS_LONG: [&str; 12] = ["Janvier", "Février", "Mars", "Avril", "Mai", "Juin", "Juillet", "Août", "Septembre", "Octobre", "Novembre", "Décembre"];
@@ -199,7 +207,6 @@ struct Stats {
     title: String,
     year_label: String,
     year_start: String,
-    machines: Vec<String>,
     has_prev: bool,
     cut: f64,
     prev_cut: f64,
@@ -221,7 +228,6 @@ struct Stats {
 }
 
 enum Act {
-    Machine(Option<String>),
     Go(Go),
     Life(u32, f64),
     EditBudget,
@@ -229,6 +235,61 @@ enum Act {
 }
 
 impl Outils {
+    /// Groupes du ruban de la page Statistiques : période en trois rangées (« Tout » ; année
+    /// scolaire, trimestre, 30 jours ; dates du ... au ...), machine, bilan.
+    pub(super) fn stats_ribbon(&self, on: bool) -> Vec<Group> {
+        let v = &self.stats;
+        let bouton = |p: Period| {
+            let i = Period::ALL.iter().position(|x| *x == p).unwrap_or(0);
+            Item::small(PERIOD_IDS[i], p.label(), Icon::Journal).checked(v.period == p).enabled(on)
+        };
+        let mut choix = vec![("Toutes les machines".to_owned(), true)];
+        choix.extend(v.machines.iter().map(|m| (m.clone(), true)));
+        let rang = v.machine.as_ref().and_then(|m| v.machines.iter().position(|x| x == m)).map_or(0, |k| k + 1);
+        vec![
+            Group {
+                label: "Période",
+                items: vec![
+                    bouton(Period::Tout).cell(0, 0, 3),
+                    bouton(Period::Annee).cell(1, 0, 1),
+                    bouton(Period::Trimestre).cell(1, 1, 1),
+                    bouton(Period::Jours30).cell(1, 2, 1),
+                    bouton(Period::Dates).cell(2, 0, 1),
+                    Item::field(DATE_DU, "du", &v.from_txt, 104.0).enabled(on).cell(2, 1, 1).tip("Début, en JJ/MM/AAAA"),
+                    Item::field(DATE_AU, "au", &v.to_txt, 104.0).enabled(on).cell(2, 2, 1).tip("Fin, en JJ/MM/AAAA"),
+                ],
+            },
+            Group {
+                label: "Machine",
+                items: vec![Item::choice(MACHINE_ID, "Machine", Icon::Play, choix, rang, 200.0).enabled(on).tip("le filtre porte sur le temps de coupe ; casses et dépenses restent celles de tout l'atelier")],
+            },
+            Group {
+                label: "Bilan",
+                items: vec![Item::large("outils.bilan", "Bilan de la période", Icon::Export).tone(Tone::Component).enabled(on).tip("CSV et page à imprimer ou enregistrer en PDF")],
+            },
+        ]
+    }
+
+    /// Choix dans une liste du ruban (filtre Machine).
+    pub fn choose(&mut self, id: &str, i: usize) {
+        if id == MACHINE_ID {
+            self.stats.machine = i.checked_sub(1).and_then(|k| self.stats.machines.get(k).cloned());
+            self.page = Page::Statistiques;
+        }
+    }
+
+    /// Saisie dans un champ du ruban (dates de la période) : la période passe à « Dates ».
+    pub fn text(&mut self, id: &str, t: &str) {
+        let champ = match id {
+            DATE_DU => &mut self.stats.from_txt,
+            DATE_AU => &mut self.stats.to_txt,
+            _ => return,
+        };
+        t.clone_into(champ);
+        self.stats.set_period(Period::Dates);
+        self.page = Page::Statistiques;
+    }
+
     /// Bornes de la période choisie et son titre ; `None` si les dates saisies sont illisibles.
     fn stats_range(&self) -> Option<(String, String, String)> {
         let now = today();
@@ -319,12 +380,10 @@ impl Outils {
         let new_count = live.iter().map(|i| i.count(State::Neuf)).sum();
         let below = live.iter().filter(|i| i.below_threshold()).map(|i| i.number).collect();
         let alerts = self.alerts(db, &now);
-        let machines = db.cut_machines().unwrap_or_default();
         Some(Stats {
             title: format!("{title} · du {} au {}", fr_date(&from), fr_date(&shown_to)),
             year_label: format!("{}-{}", &ys[0..4], &ye[0..4]),
             year_start: ys,
-            machines,
             has_prev,
             cut,
             prev_cut,
@@ -420,7 +479,7 @@ impl Outils {
         let mut acts = Vec::new();
         ui.spacing_mut().item_spacing = vec2(14.0, 14.0);
         // barre de filtres, fixe en haut
-        self.filter_bar(ui, pal, st.as_ref(), &mut acts);
+        self.filter_bar(ui, pal, st.as_ref());
         match &st {
             None => widgets::status_line(ui, pal, Icon::Warn, pal.warn, "Dates illisibles : écris-les en JJ/MM/AAAA, la première avant la seconde."),
             Some(st) => {
@@ -460,7 +519,6 @@ impl Outils {
         }
         for a in acts {
             match a {
-                Act::Machine(m) => self.stats.machine = m,
                 Act::Go(Go::Achats) => self.page = Page::Achats,
                 Act::Go(Go::Tool(n)) => {
                     self.sel = Some(n);
@@ -486,7 +544,7 @@ impl Outils {
         }
     }
 
-    fn filter_bar(&mut self, ui: &mut Ui, pal: &Palette, st: Option<&Stats>, acts: &mut Vec<Act>) {
+    fn filter_bar(&self, ui: &mut Ui, pal: &Palette, st: Option<&Stats>) {
         egui::Frame::new().fill(pal.panel).stroke(Stroke::new(1.0, pal.card_line)).corner_radius(CornerRadius::same(14)).inner_margin(egui::Margin::symmetric(18, 14)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
@@ -497,36 +555,14 @@ impl Outils {
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
                     ui.label(RichText::new("Statistiques de l'atelier").font(theme::bold(22.0)).color(pal.text));
-                    let sub = st.map_or_else(String::new, |s| if s.has_prev { format!("{} · comparé à la même période un an plus tôt", s.title) } else { s.title.clone() });
+                    let mut sub = st.map_or_else(String::new, |s| if s.has_prev { format!("{} · comparé à la même période un an plus tôt", s.title) } else { s.title.clone() });
+                    if let Some(m) = &self.stats.machine {
+                        sub.push_str(&format!(" · temps de coupe de {m}"));
+                    }
                     ui.label(RichText::new(sub).size(13.0).color(pal.weak));
                 });
             });
-            // période et bilan sont dans le ruban ; ici seulement ce que le ruban n'a pas
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(10.0, 8.0);
-                if self.stats.period == Period::Dates {
-                    ui.label(RichText::new("du").color(pal.weak));
-                    ui.add(egui::TextEdit::singleline(&mut self.stats.from_txt).hint_text("JJ/MM/AAAA").desired_width(96.0));
-                    ui.label(RichText::new("au").color(pal.weak));
-                    ui.add(egui::TextEdit::singleline(&mut self.stats.to_txt).hint_text("JJ/MM/AAAA").desired_width(96.0));
-                }
-                ui.add_space(12.0);
-                ui.label(RichText::new("Machine").size(13.0).color(pal.weak));
-                let machines = st.map(|s| s.machines.clone()).unwrap_or_default();
-                let cur = self.stats.machine.clone().unwrap_or_else(|| "Toutes les machines".to_owned());
-                let _ = egui::ComboBox::from_id_salt("stats-machine").selected_text(cur).width(200.0).show_ui(ui, |ui| {
-                    if ui.selectable_label(self.stats.machine.is_none(), "Toutes les machines").clicked() {
-                        acts.push(Act::Machine(None));
-                    }
-                    for m in machines {
-                        if ui.selectable_label(self.stats.machine.as_deref() == Some(m.as_str()), &m).clicked() {
-                            acts.push(Act::Machine(Some(m)));
-                        }
-                    }
-                })
-                .response
-                .on_hover_text("Le filtre porte sur le temps de coupe ; casses et dépenses restent celles de tout l'atelier.");
-            });
+            // période, machine et bilan sont dans le ruban, pas ici
         });
     }
 
@@ -607,7 +643,8 @@ impl Outils {
                         let mut f = r;
                         f.set_width(r.width() * (*bar).clamp(0.0, 1.0) as f32);
                         ui.painter().rect_filled(f, CornerRadius::same(3), *bar_col);
-                        ui.horizontal(|ui| {
+                        // la note passe à la ligne plutôt que de faire déborder la tuile
+                        ui.horizontal_wrapped(|ui| {
                             ui.spacing_mut().item_spacing.x = 8.0;
                             ui.label(RichText::new(delta).size(12.5).strong().color(*delta_col));
                             if i == 2 {
@@ -680,6 +717,7 @@ fn tile_frame(ui: &mut Ui, pal: &Palette, w: f32, add: impl FnOnce(&mut Ui)) {
         .inner_margin(egui::Margin::symmetric(18, 14))
         .show(ui, |ui| {
             ui.set_width((w - 38.0).max(80.0));
+            ui.set_max_width((w - 38.0).max(80.0));
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
                 add(ui);

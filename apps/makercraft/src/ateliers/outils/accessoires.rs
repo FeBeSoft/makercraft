@@ -1,14 +1,14 @@
-//! Atelier Accessoires (maquette validée le 06/12/2026) : familles à gauche, vignettes au
-//! centre, détail de l'accessoire choisi à droite, liste d'achat en bas ; fiche accessoire
-//! avec la liste des fournisseurs de la base (« Ajouter un fournisseur... » en tête) et
-//! « Utilisé par », calculé d'après les pinces requises par les outils du magasin.
+//! Atelier Accessoires (revu avec Manu le 06/12/2026) : la famille se choisit dans le ruban ;
+//! à gauche, la liste de ce qui la compose (les pinces ER11 par exemple), comme la liste des
+//! outils ; au centre, les informations de l'accessoire choisi ; à droite, son aperçu. Les
+//! commandes (nouvel accessoire, modifier, stock, liste d'achat) sont dans le ruban seulement.
 //!
 //! Images : celle de l'accessoire, sinon le modèle SolidCraft de la bibliothèque pour sa
 //! famille (ER11.sc pour les pinces). Vue 3D = aperçu de SolidCraft, 2D = mise en plan.
 
 use std::path::PathBuf;
 
-use eframe::egui::{self, Align2, CornerRadius, RichText, ScrollArea, Sense, Stroke, Ui, vec2};
+use eframe::egui::{self, Align2, CornerRadius, RichText, ScrollArea, Sense, Ui, vec2};
 use makercraft_tooldb::{ACCESSORY_FAMILIES, Accessory, StockItem, bibliotheque};
 
 use super::images::{self, est_sc};
@@ -42,11 +42,11 @@ impl Outils {
     /// sinon une icône. Renvoie faux si rien n'a pu être affiché.
     fn image_acc(&mut self, ui: &Ui, pal: &Palette, r: egui::Rect, a: &Accessory, plan: bool) -> bool {
         let p = ui.painter_at(r);
-        p.rect_filled(r, CornerRadius::same(8), if plan { egui::Color32::WHITE } else { pal.panel });
+        p.rect_filled(r, CornerRadius::same(10), if plan { egui::Color32::WHITE } else { pal.panel });
         let m = modele(a);
         let tex = if plan { self.images.plan(ui.ctx(), &m) } else { self.images.get(ui.ctx(), &m) };
         if let Some(t) = tex {
-            images::peindre(&p, r.shrink(6.0), &t);
+            images::peindre(&p, r.shrink(8.0), &t);
             return true;
         }
         let s = r.width().min(r.height()) * 0.35;
@@ -54,199 +54,154 @@ impl Outils {
         false
     }
 
+    /// Accessoires de la famille choisie dans le ruban.
+    fn famille_courante(&self) -> Vec<Accessory> {
+        let family = ACCESSORY_FAMILIES.get(self.family).copied().unwrap_or("");
+        self.accessories.iter().filter(|a| a.family == family).cloned().collect()
+    }
+
+    /// Accessoire choisi (dans la famille affichée).
+    pub(super) fn acc_choisi(&self) -> Option<Accessory> {
+        let id = self.acc_sel?;
+        self.accessories.iter().find(|a| a.id == id).cloned()
+    }
+
     pub(super) fn accessories_page(&mut self, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>) {
         let full = ui.available_rect_before_wrap();
         ui.allocate_rect(full, Sense::hover());
-        let bas_h = if self.acc_purchase.is_empty() { 0.0 } else { (36.0 + 24.0 * self.acc_purchase.len().min(5) as f32).min(full.height() * 0.3) };
-        let haut = egui::Rect::from_min_max(full.min, egui::pos2(full.right(), full.bottom() - bas_h - if bas_h > 0.0 { 12.0 } else { 0.0 }));
-        let fam = egui::Rect::from_min_size(haut.min, vec2(210.0, haut.height()));
-        let det_w = 320.0_f32.min(haut.width() * 0.32);
-        let det = egui::Rect::from_min_max(egui::pos2(haut.right() - det_w, haut.top()), haut.max);
-        let mil = egui::Rect::from_min_max(egui::pos2(fam.right() + 14.0, haut.top()), egui::pos2(det.left() - 14.0, haut.bottom()));
-        // familles
-        let mut f = ui.new_child(egui::UiBuilder::new().max_rect(fam));
-        f.painter().rect_filled(fam, CornerRadius::same(10), pal.panel);
-        f.add_space(10.0);
-        f.horizontal(|ui| {
-            ui.add_space(12.0);
-            ui.label(RichText::new("FAMILLES").font(theme::bold(10.5)).color(pal.dim).extra_letter_spacing(0.9));
-        });
-        f.add_space(4.0);
-        for (i, nom) in ACCESSORY_FAMILIES.iter().enumerate() {
-            let n = self.accessories.iter().filter(|a| a.family == *nom).count();
-            let bas = self.accessories.iter().any(|a| a.family == *nom && a.threshold > 0 && a.qty < a.threshold);
-            let (r, resp) = f.allocate_exact_size(vec2(fam.width() - 16.0, 34.0), Sense::click());
-            let r = r.translate(vec2(8.0, 0.0));
-            resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, self.family == i, *nom));
-            let p = f.painter();
-            if self.family == i {
-                p.rect_filled(r, CornerRadius::same(7), theme::alpha(pal.orange, 0.16));
-            } else if resp.hovered() {
-                p.rect_filled(r, CornerRadius::same(7), pal.hover);
-            }
-            p.text(r.left_center() + vec2(10.0, 0.0), Align2::LEFT_CENTER, *nom, if self.family == i { theme::bold(13.5) } else { theme::regular(13.5) }, pal.text);
-            p.text(r.right_center() - vec2(10.0, 0.0), Align2::RIGHT_CENTER, n.to_string(), theme::regular(12.0), pal.weak);
-            if bas {
-                p.circle_filled(r.right_center() - vec2(30.0, 0.0), 3.5, pal.warn);
-            }
-            if resp.clicked() {
-                self.family = i;
-                self.acc_sel = None;
-            }
-        }
-        // vignettes
-        let family = ACCESSORY_FAMILIES.get(self.family).copied().unwrap_or("");
-        let list: Vec<Accessory> = self.accessories.iter().filter(|a| a.family == family).cloned().collect();
+        let list = self.famille_courante();
         if self.acc_sel.is_none_or(|id| !list.iter().any(|a| a.id == id)) {
             self.acc_sel = list.first().map(|a| a.id);
         }
-        let mut m = ui.new_child(egui::UiBuilder::new().max_rect(mil));
-        m.horizontal(|ui| {
-            ui.label(RichText::new(family).font(theme::bold(20.0)).color(pal.orange));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if widgets::button(ui, pal, Some(Icon::New), "Nouvel accessoire", Kind::Component, true).clicked() {
-                    self.ouvrir_accessoire(Accessory { family: family.to_owned(), qty: 1, ..Accessory::default() });
-                }
-            });
+        let gauche = egui::Rect::from_min_size(full.min, vec2(300.0_f32.min(full.width() * 0.32), full.height()));
+        let ap_w = if full.width() > 900.0 { ((full.width() - gauche.width()) * 0.3).min(300.0) } else { 0.0 };
+        let droite = egui::Rect::from_min_max(egui::pos2(full.right() - ap_w, full.top()), full.max);
+        let centre = egui::Rect::from_min_max(egui::pos2(gauche.right() + 14.0, full.top()), egui::pos2(if ap_w > 0.0 { droite.left() - 14.0 } else { full.right() }, full.bottom()));
+        // composition de la famille, comme la liste des outils
+        let family = ACCESSORY_FAMILIES.get(self.family).copied().unwrap_or("");
+        let mut l = ui.new_child(egui::UiBuilder::new().max_rect(gauche));
+        l.painter().rect_filled(gauche, CornerRadius::same(10), pal.panel);
+        l.add_space(10.0);
+        l.horizontal(|ui| {
+            ui.add_space(12.0);
+            ui.label(RichText::new(family).font(theme::bold(15.0)).color(pal.orange));
+            ui.label(RichText::new(format!("· {}", list.len())).color(pal.weak));
         });
-        m.add_space(8.0);
-        ScrollArea::vertical().id_salt("acc-vignettes").auto_shrink([false, false]).show(&mut m, |ui| {
+        l.add_space(6.0);
+        ScrollArea::vertical().id_salt("acc-liste").auto_shrink([false, false]).show(&mut l, |ui| {
             if list.is_empty() {
-                ui.label(RichText::new("Rien dans cette famille pour l'instant.").color(pal.weak));
-            }
-            let (cw, ch) = (150.0, 178.0);
-            let par_ligne = ((ui.available_width() + 10.0) / (cw + 10.0)).floor().max(1.0) as usize;
-            for ligne in list.chunks(par_ligne) {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 10.0;
-                    for a in ligne {
-                        let (r, resp) = ui.allocate_exact_size(vec2(cw, ch), Sense::click());
-                        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, self.acc_sel == Some(a.id), &a.name));
-                        let on = self.acc_sel == Some(a.id);
-                        let p = ui.painter().clone();
-                        p.rect_filled(r, CornerRadius::same(10), pal.card);
-                        p.rect_stroke(r, CornerRadius::same(10), Stroke::new(if on { 2.0 } else { 1.0 }, if on { pal.orange } else if resp.hovered() { pal.line2 } else { pal.card_line }), egui::StrokeKind::Inside);
-                        let ir = egui::Rect::from_min_size(r.min + vec2(8.0, 8.0), vec2(cw - 16.0, 110.0));
-                        self.image_acc(ui, pal, ir, a, false);
-                        let mut job = egui::text::LayoutJob::simple_singleline(a.name.clone(), theme::bold(12.5), pal.text);
-                        job.wrap.max_width = cw - 16.0;
-                        job.wrap.max_rows = 1;
-                        job.wrap.break_anywhere = true;
-                        p.galley(egui::pos2(r.left() + 8.0, ir.bottom() + 8.0), p.layout_job(job), pal.text);
-                        let bas = a.threshold > 0 && a.qty < a.threshold;
-                        p.text(egui::pos2(r.left() + 8.0, r.bottom() - 10.0), Align2::LEFT_BOTTOM, format!("{} en stock", a.qty), theme::regular(11.5), if bas { pal.warn } else { pal.weak });
-                        if resp.on_hover_text(&a.name).clicked() {
-                            self.acc_sel = Some(a.id);
-                        }
-                    }
+                ui.horizontal_wrapped(|ui| {
+                    ui.add_space(12.0);
+                    ui.label(RichText::new("Rien dans cette famille : « Nouvel accessoire » dans le ruban.").color(pal.weak));
                 });
-                ui.add_space(10.0);
             }
-            ui.label(RichText::new("Bibliothèque en ligne des pièces à imprimer (makercraft.fe-be.fr) : à venir.").size(12.0).color(pal.weak));
+            let mut clicked = None;
+            for a in &list {
+                let on = self.acc_sel == Some(a.id);
+                let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 42.0), Sense::click());
+                let r = r.shrink2(vec2(6.0, 0.0));
+                let p = ui.painter();
+                if on {
+                    p.rect_filled(r, CornerRadius::same(6), theme::alpha(pal.blue, 0.18));
+                } else if resp.hovered() {
+                    p.rect_filled(r, CornerRadius::same(6), pal.hover);
+                }
+                let mut job = egui::text::LayoutJob::simple_singleline(a.name.clone(), theme::regular(13.0), pal.text);
+                job.wrap.max_width = (r.width() - 20.0).max(20.0);
+                job.wrap.max_rows = 1;
+                job.wrap.break_anywhere = true;
+                p.galley(r.left_top() + vec2(10.0, 6.0), p.layout_job(job), pal.text);
+                let bas = a.threshold > 0 && a.qty < a.threshold;
+                p.text(r.left_top() + vec2(10.0, 23.0), Align2::LEFT_TOP, format!("{} en stock", a.qty), theme::regular(11.5), if bas { pal.warn } else { pal.weak });
+                resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, &a.name));
+                if resp.on_hover_text(&a.name).clicked() {
+                    clicked = Some(a.id);
+                }
+            }
+            if clicked.is_some() {
+                self.acc_sel = clicked;
+            }
         });
-        // détail
-        let mut d = ui.new_child(egui::UiBuilder::new().max_rect(det));
         let sel = self.acc_sel.and_then(|id| list.iter().find(|a| a.id == id)).cloned();
-        ScrollArea::vertical().id_salt("acc-detail").auto_shrink([false, false]).show(&mut d, |ui| {
-            let Some(a) = sel else {
+        // informations
+        let mut c = ui.new_child(egui::UiBuilder::new().max_rect(centre));
+        ScrollArea::both().id_salt("acc-detail").auto_shrink([false, false]).show(&mut c, |ui| match &sel {
+            None => {
                 ui.label(RichText::new("Aucun accessoire choisi.").color(pal.weak));
-                return;
-            };
-            self.detail_acc(ui, pal, req, &a);
+            }
+            Some(a) => self.detail_acc(ui, pal, req, a),
         });
-        // liste d'achat
-        if bas_h > 0.0 {
-            let br = egui::Rect::from_min_max(egui::pos2(full.left(), full.bottom() - bas_h), full.max);
-            let mut b = ui.new_child(egui::UiBuilder::new().max_rect(br));
-            widgets::card(&mut b, pal, Some("Liste d'achat des accessoires"), |ui| {
-                ScrollArea::vertical().id_salt("acc-achat").auto_shrink([false, true]).show(ui, |ui| self.lignes_achat_acc(ui, pal, req));
-            });
+        // aperçu
+        if ap_w > 0.0
+            && let Some(a) = &sel
+        {
+            let m = modele(a);
+            let sc = est_sc(&m) && m.is_file();
+            let mut d = ui.new_child(egui::UiBuilder::new().max_rect(droite));
+            if sc {
+                d.horizontal(|ui| {
+                    ui.selectable_value(&mut self.acc_plan, false, "Vue 3D");
+                    ui.selectable_value(&mut self.acc_plan, true, "Mise en plan");
+                });
+                d.add_space(4.0);
+            }
+            let plan = sc && self.acc_plan;
+            let top = d.cursor().top();
+            let ir = egui::Rect::from_min_size(egui::pos2(droite.left(), top), vec2(ap_w, ap_w.min(droite.bottom() - top)));
+            if !self.image_acc(&d, pal, ir, a, plan) && plan {
+                d.allocate_rect(ir, Sense::hover());
+                d.label(RichText::new("Mise en plan absente du fichier : SolidCraft ne l'y range pas encore en image.").size(12.0).color(pal.weak));
+            }
         }
     }
 
-    fn detail_acc(&mut self, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>, a: &Accessory) {
-        let w = ui.available_width();
-        let m = modele(a);
-        let sc = est_sc(&m) && m.is_file();
-        if sc {
+    fn detail_acc(&mut self, ui: &mut Ui, pal: &Palette, _req: &mut Vec<Request>, a: &Accessory) {
+        widgets::card(ui, pal, None, |ui| {
+            ui.label(RichText::new(&a.name).font(theme::bold(18.0)));
+            ui.label(RichText::new(&a.family).color(pal.weak));
+            ui.add_space(8.0);
+            let bas = a.threshold > 0 && a.qty < a.threshold;
             ui.horizontal(|ui| {
-                ui.selectable_value(&mut self.acc_plan, false, "Vue 3D");
-                ui.selectable_value(&mut self.acc_plan, true, "Mise en plan");
+                ui.label(RichText::new(a.qty.to_string()).font(theme::bold(26.0)).color(if bas { pal.warn } else { pal.text }));
+                ui.label(RichText::new(if bas { "en stock, sous le seuil" } else { "en stock" }).color(if bas { pal.warn } else { pal.weak }));
             });
-        }
-        let plan = sc && self.acc_plan;
-        let (ir, _) = ui.allocate_exact_size(vec2(w, w * 0.75), Sense::hover());
-        if !self.image_acc(ui, pal, ir, a, plan) && plan {
-            ui.label(RichText::new("Mise en plan absente du fichier : SolidCraft ne l'y range pas encore en image.").size(12.0).color(pal.weak));
-        }
-        if sc {
-            let chemin = m.display().to_string();
-            if ui.link("Ouvrir le modèle dans SolidCraft (.sc)").on_hover_text(&chemin).clicked() {
-                ui.ctx().open_url(egui::OpenUrl::new_tab(format!("file:///{}", chemin.replace('\\', "/"))));
-            }
-        }
-        ui.add_space(6.0);
-        ui.label(RichText::new(&a.name).font(theme::bold(17.0)));
-        ui.label(RichText::new(&a.family).color(pal.weak));
-        ui.add_space(8.0);
-        let bas = a.threshold > 0 && a.qty < a.threshold;
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(a.qty.to_string()).font(theme::bold(24.0)).color(if bas { pal.warn } else { pal.text }));
-            ui.label(RichText::new("en stock").color(pal.weak));
-            if widgets::button(ui, pal, None, "-1", Kind::Plain, a.qty > 0).clicked() {
-                let b = Accessory { qty: a.qty - 1, ..a.clone() };
-                self.apply(req, format!("{} : {} en stock", b.name, b.qty), |db| db.save_accessory(&b).map(|_| ()));
-            }
-            if widgets::button(ui, pal, None, "+1", Kind::Plain, true).clicked() {
-                let b = Accessory { qty: a.qty + 1, ..a.clone() };
-                self.apply(req, format!("{} : {} en stock", b.name, b.qty), |db| db.save_accessory(&b).map(|_| ()));
-            }
+            ui.add_space(6.0);
+            egui::Grid::new(("acc-kv", a.id)).num_columns(2).spacing([16.0, 5.0]).show(ui, |ui| {
+                let tiret = |s: &str| if s.is_empty() { "-".to_owned() } else { s.to_owned() };
+                let mut rows = vec![
+                    ("Référence", tiret(&a.maker_ref)),
+                    ("Fournisseur", tiret(&a.supplier)),
+                    ("Prix", if a.price_eur > 0.0 { format!("{} €", mm(a.price_eur)) } else { "-".to_owned() }),
+                    ("Seuil", if a.threshold > 0 { format!("{} minimum", a.threshold) } else { "pas de suivi".to_owned() }),
+                ];
+                if let Some(dm) = a.diameter_mm {
+                    rows.push(("Ø", format!("{} mm", mm(dm))));
+                }
+                if !a.note.is_empty() {
+                    rows.push(("Remarque", a.note.clone()));
+                }
+                for (k, v) in rows {
+                    ui.label(RichText::new(k).color(pal.weak));
+                    ui.label(v);
+                    ui.end_row();
+                }
+            });
         });
-        ui.add_space(6.0);
-        egui::Grid::new(("acc-kv", a.id)).num_columns(2).spacing([14.0, 4.0]).show(ui, |ui| {
-            let tiret = |s: &str| if s.is_empty() { "-".to_owned() } else { s.to_owned() };
-            let mut rows = vec![
-                ("Référence", tiret(&a.maker_ref)),
-                ("Fournisseur", tiret(&a.supplier)),
-                ("Prix", if a.price_eur > 0.0 { format!("{} €", mm(a.price_eur)) } else { "-".to_owned() }),
-                ("Seuil", if a.threshold > 0 { format!("{} minimum", a.threshold) } else { "pas de suivi".to_owned() }),
-            ];
-            if let Some(dm) = a.diameter_mm {
-                rows.push(("Ø", format!("{} mm", mm(dm))));
-            }
-            if !a.note.is_empty() {
-                rows.push(("Remarque", a.note.clone()));
-            }
-            for (k, v) in rows {
-                ui.label(RichText::new(k).color(pal.weak));
-                ui.label(v);
-                ui.end_row();
-            }
-        });
-        ui.add_space(8.0);
-        ui.label(RichText::new("Utilisé par").font(theme::bold(13.0)));
-        let outils = utilise_par(a, &self.items);
-        if outils.is_empty() {
-            ui.label(RichText::new(if a.diameter_mm.is_some() { "Aucun outil du magasin." } else { "Calculé pour les pinces (Ø de queue des outils)." }).size(12.0).color(pal.weak));
-        }
-        let mut aller = None;
-        for it in outils {
-            if ui.link(format!("T{} {}", it.number, it.name)).clicked() {
-                aller = Some(it.number);
-            }
-        }
-        if let Some(n) = aller {
-            self.sel = Some(n);
-            self.page = super::Page::Outils;
-        }
         ui.add_space(10.0);
-        ui.horizontal_wrapped(|ui| {
-            if widgets::button(ui, pal, Some(Icon::IdCard), "Modifier", Kind::Plain, true).clicked() {
-                self.ouvrir_accessoire(a.clone());
+        widgets::card(ui, pal, Some("Utilisé par"), |ui| {
+            let outils = utilise_par(a, &self.items);
+            if outils.is_empty() {
+                ui.label(RichText::new(if a.diameter_mm.is_some() { "Aucun outil du magasin." } else { "Calculé pour les pinces (Ø de queue des outils)." }).size(12.0).color(pal.weak));
             }
-            if widgets::button(ui, pal, Some(Icon::New), "À la liste d'achat", Kind::Plain, true).on_hover_text("Ajoute un exemplaire à la liste d'achat").clicked() {
-                let id = a.id;
-                self.apply(req, format!("{} ajouté à la liste d'achat", a.name), |db| db.want_accessory(id, 1));
+            let mut aller = None;
+            for it in outils {
+                if ui.link(format!("T{} {}", it.number, it.name)).clicked() {
+                    aller = Some(it.number);
+                }
+            }
+            if let Some(n) = aller {
+                self.sel = Some(n);
+                self.page = super::Page::Outils;
             }
         });
     }
