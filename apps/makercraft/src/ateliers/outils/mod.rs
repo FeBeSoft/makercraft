@@ -98,6 +98,11 @@ pub struct Outils {
     acc_plan: bool,
     acc_purchase: Vec<AccessoryLine>,
     suppliers: Vec<Supplier>,
+    /// Outils de l'atelier 3018 pas encore au magasin : « Importer l'atelier » ne se montre que
+    /// s'il en reste.
+    import_restant: u32,
+    /// Part du volet Stock dans la page Stock de l'atelier (le reste : derniers mouvements).
+    stock_split: f32,
 }
 
 impl Default for Outils {
@@ -129,6 +134,8 @@ impl Default for Outils {
             acc_plan: false,
             acc_purchase: Vec::new(),
             suppliers: Vec::new(),
+            import_restant: 0,
+            stock_split: 0.66,
         }
     }
 }
@@ -201,6 +208,7 @@ impl Outils {
                 self.purchase = purchase;
                 self.orders = orders;
                 self.moves = moves;
+                self.import_restant = db.profile_missing(WORKSHOP_PROFILE).unwrap_or(0);
                 self.error = None;
                 if self.sel.is_none_or(|n| !self.items.iter().any(|i| i.number == n)) {
                     self.sel = self.items.first().map(|i| i.number);
@@ -258,13 +266,20 @@ impl Outils {
                     Page::Accueil => vec![
                         Group {
                             label: "Réception",
-                            items: vec![
-                                Item::large("outils.reception", "Nouvel outil", Icon::New).tone(Tone::Component).enabled(on).tip("Assistant de réception d'un outil acheté"),
-                                Item::large("outils.accessoire", "Nouvel accessoire", Icon::Stock).enabled(on),
-                                Item::large("outils.import_atelier", "Importer l'atelier 3018", Icon::Open)
-                                    .enabled(on)
-                                    .tip("Les 11 fraises de l'atelier 3018, avec leurs numéros 1 à 11 (T du G-code)"),
-                            ],
+                            items: {
+                                let mut v = vec![
+                                    Item::large("outils.reception", "Nouvel outil", Icon::New).tone(Tone::Component).enabled(on).tip("Assistant de réception d'un outil acheté"),
+                                    Item::large("outils.accessoire", "Nouvel accessoire", Icon::Stock).enabled(on),
+                                ];
+                                if self.import_restant > 0 {
+                                    v.push(
+                                        Item::large("outils.import_atelier", "Importer l'atelier 3018", Icon::Open)
+                                            .enabled(on)
+                                            .tip("Les 11 fraises de l'atelier 3018, avec leurs numéros 1 à 11 (T du G-code)"),
+                                    );
+                                }
+                                v
+                            },
                         },
                         Group { label: "Incident", items: vec![Item::large("outils.casse", "Casse ou remplacement", Icon::Warn).tone(Tone::Danger).enabled(sel).tip("Saisie en direct par le prof")] },
                     ],
@@ -454,12 +469,14 @@ impl Outils {
             if self.items.is_empty() {
                 ui.add_space(10.0);
                 ui.label(RichText::new("  Magasin vide : « Nouvel outil » pour réceptionner le premier,").color(pal.weak));
-                ui.horizontal(|ui| {
-                    ui.add_space(8.0);
-                    if ui.button("ou importer l'atelier 3018").on_hover_text("Les 11 fraises de l'atelier, numéros 1 à 11").clicked() {
-                        import = true;
-                    }
-                });
+                if self.import_restant > 0 {
+                    ui.horizontal(|ui| {
+                        ui.add_space(8.0);
+                        if ui.button("ou importer l'atelier 3018").on_hover_text("Les 11 fraises de l'atelier, numéros 1 à 11").clicked() {
+                            import = true;
+                        }
+                    });
+                }
             }
             let mut clicked = None;
             for it in &self.items {
@@ -504,52 +521,55 @@ impl Outils {
         if import {
             self.import_workshop(req);
         }
+        // la fiche gère elle-même ses parties fixes et sa zone qui défile
         let mut r = ui.new_child(egui::UiBuilder::new().max_rect(right));
-        ScrollArea::vertical().id_salt("outils-fiche").auto_shrink([false, false]).show(&mut r, |ui| self.fiche_ui(ui, pal, req, compacte));
+        self.fiche_ui(&mut r, pal, req, compacte);
     }
 
+    /// Stock de l'atelier : le stock à gauche (deux tiers), les derniers mouvements à droite,
+    /// séparation réglable ; chaque volet remplit sa part et défile seul.
     fn stock_page(&mut self, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>) {
+        ui.label(RichText::new("Stock de l'atelier").font(theme::bold(20.0)).color(pal.orange));
+        ui.add_space(8.0);
+        let zone = ui.available_rect_before_wrap();
+        ui.allocate_rect(zone, Sense::hover());
+        let (gauche, droite) = widgets::split(ui, pal, zone, &mut self.stock_split, "outils-stock");
         let mut pupils = None;
-        ScrollArea::vertical().id_salt("outils-stock").auto_shrink([false, false]).show(ui, |ui| {
-            ui.label(RichText::new("Stock de l'atelier").font(theme::bold(20.0)).color(pal.orange));
-            ui.add_space(8.0);
-            widgets::card(ui, pal, None, |ui| {
-                egui::Grid::new("outils-stock-g").num_columns(10).striped(true).spacing([14.0, 5.0]).show(ui, |ui| {
-                    for h in ["T", "Outil", "Neufs", "En service", "Usés", "Rebut", "Seuil", "Coupe", "Usure"] {
-                        ui.label(RichText::new(h).size(12.0).color(pal.weak));
+        widgets::panel(ui, pal, gauche, Some("Stock"), "outils-stock", |ui| {
+            egui::Grid::new("outils-stock-g").num_columns(10).striped(true).spacing([14.0, 5.0]).show(ui, |ui| {
+                for h in ["T", "Outil", "Neufs", "En service", "Usés", "Rebut", "Seuil", "Coupe", "Usure"] {
+                    ui.label(RichText::new(h).size(12.0).color(pal.weak));
+                }
+                ui.label(RichText::new("Élèves").size(12.0).color(pal.weak)).on_hover_text(PUPILS_TIP);
+                ui.end_row();
+                for it in self.items.iter().filter(|i| !i.end_of_stock) {
+                    ui.label(format!("T{}", it.number));
+                    ui.label(&it.name);
+                    let n = RichText::new(it.count(State::Neuf).to_string());
+                    ui.label(if it.below_threshold() { n.color(pal.warn).strong() } else { n });
+                    ui.label(it.count(State::Service).to_string());
+                    ui.label(it.count(State::Use).to_string());
+                    ui.label(it.count(State::Rebut).to_string());
+                    ui.label(it.threshold.to_string());
+                    ui.label(hours(it.total_min));
+                    wear_bar(ui, pal, it.wear(), 120.0, 8.0);
+                    let mut on = it.pupils;
+                    let r = ui.checkbox(&mut on, "").on_hover_text(PUPILS_TIP);
+                    r.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, format!("T{} accessible aux élèves", it.number)));
+                    if r.changed() {
+                        pupils = Some((it.number, on));
                     }
-                    ui.label(RichText::new("Élèves").size(12.0).color(pal.weak)).on_hover_text(PUPILS_TIP);
                     ui.end_row();
-                    for it in self.items.iter().filter(|i| !i.end_of_stock) {
-                        ui.label(format!("T{}", it.number));
-                        ui.label(&it.name);
-                        let n = RichText::new(it.count(State::Neuf).to_string());
-                        ui.label(if it.below_threshold() { n.color(pal.warn).strong() } else { n });
-                        ui.label(it.count(State::Service).to_string());
-                        ui.label(it.count(State::Use).to_string());
-                        ui.label(it.count(State::Rebut).to_string());
-                        ui.label(it.threshold.to_string());
-                        ui.label(hours(it.total_min));
-                        wear_bar(ui, pal, it.wear(), 120.0, 8.0);
-                        let mut on = it.pupils;
-                        let r = ui.checkbox(&mut on, "").on_hover_text(PUPILS_TIP);
-                        r.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, format!("T{} accessible aux élèves", it.number)));
-                        if r.changed() {
-                            pupils = Some((it.number, on));
-                        }
-                        ui.end_row();
-                    }
-                });
-            });
-            ui.add_space(10.0);
-            widgets::card(ui, pal, Some("Derniers mouvements"), |ui| {
-                if self.moves.is_empty() {
-                    ui.label(RichText::new("Aucun mouvement.").color(pal.weak));
-                }
-                for m in &self.moves {
-                    ui.label(move_line(m));
                 }
             });
+        });
+        widgets::panel(ui, pal, droite, Some("Derniers mouvements"), "outils-mouvements", |ui| {
+            if self.moves.is_empty() {
+                ui.label(RichText::new("Aucun mouvement.").color(pal.weak));
+            }
+            for m in &self.moves {
+                ui.label(move_line(m));
+            }
         });
         if let Some((n, on)) = pupils {
             self.set_pupils(req, n, on);

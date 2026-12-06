@@ -392,6 +392,26 @@ impl ToolDb {
         Ok(number)
     }
 
+    /// Numéro ou outil du profil déjà au magasin.
+    fn profile_tool_taken(&self, number: u32, tool_id: &str) -> Result<bool> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM perso.stock_item WHERE number=?1 OR (tool_id=?2 AND end_of_stock=0))",
+            params![number, tool_id],
+            |r| r.get(0),
+        )?)
+    }
+
+    /// Outils du profil qui ne sont pas encore au magasin (0 : l'import est déjà fait).
+    pub fn profile_missing(&self, profile: &str) -> Result<u32> {
+        let mut n = 0;
+        for pt in self.profile_tools(profile)? {
+            if !self.profile_tool_taken(pt.number, &pt.tool.id)? {
+                n += 1;
+            }
+        }
+        Ok(n)
+    }
+
     /// Importe les outils numérotés d'un atelier (profil de la banque) : chaque outil garde son
     /// numéro d'atelier comme numéro de magasin (T du G-code), avec un exemplaire en service.
     /// Un numéro déjà pris ou un outil déjà au magasin est laissé tel quel. Renvoie le nombre
@@ -400,12 +420,7 @@ impl ToolDb {
         let note = format!("inventaire de l'atelier {profile}");
         let mut added = 0;
         for pt in self.profile_tools(profile)? {
-            let taken: bool = self.conn.query_row(
-                "SELECT EXISTS(SELECT 1 FROM perso.stock_item WHERE number=?1 OR (tool_id=?2 AND end_of_stock=0))",
-                params![pt.number, pt.tool.id],
-                |r| r.get(0),
-            )?;
-            if taken {
+            if self.profile_tool_taken(pt.number, &pt.tool.id)? {
                 continue;
             }
             self.conn.execute(
@@ -831,8 +846,10 @@ pub(crate) mod tests {
     #[test]
     fn workshop_inventory_keeps_its_numbers() {
         let db = db();
+        assert_eq!(db.profile_missing("genmitsu-3018-pro").unwrap(), 11);
         let n = db.import_profile("genmitsu-3018-pro", "2026-12-05").unwrap();
         assert_eq!(n, 11);
+        assert_eq!(db.profile_missing("genmitsu-3018-pro").unwrap(), 0);
         let items = db.stock_items().unwrap();
         assert_eq!(items.iter().map(|i| i.number).collect::<Vec<_>>(), (1..=11).collect::<Vec<_>>());
         assert_eq!(items[1].tool_id, "atelier-3018-02");

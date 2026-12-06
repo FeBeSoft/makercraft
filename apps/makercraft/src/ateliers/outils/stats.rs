@@ -221,13 +221,11 @@ struct Stats {
 }
 
 enum Act {
-    Period(Period),
     Machine(Option<String>),
     Go(Go),
     Life(u32, f64),
     EditBudget,
     Budget(Option<f64>),
-    Export,
 }
 
 impl Outils {
@@ -427,6 +425,7 @@ impl Outils {
             None => widgets::status_line(ui, pal, Icon::Warn, pal.warn, "Dates illisibles : écris-les en JJ/MM/AAAA, la première avant la seconde."),
             Some(st) => {
                 // onglets tout en bas de la fenêtre, façon feuilles d'un classeur Excel
+                // tuiles et onglets restent en place ; seul le contenu de la feuille défile
                 let full = ui.available_rect_before_wrap();
                 let bar = egui::Rect::from_min_max(pos2(full.left(), full.bottom() - SHEET_H), full.max);
                 let body = egui::Rect::from_min_max(full.min, pos2(full.right(), bar.top() - 6.0));
@@ -441,10 +440,12 @@ impl Outils {
                     self.stats.tab = t;
                 }
                 let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(body));
-                egui::ScrollArea::vertical().id_salt("outils-stats").auto_shrink([false, false]).show(&mut cui, |ui| {
+                cui.spacing_mut().item_spacing = vec2(14.0, 14.0);
+                let w = body.width();
+                self.tiles(&mut cui, pal, st, w, &mut acts);
+                egui::ScrollArea::both().id_salt("outils-stats").auto_shrink([false, false]).show(&mut cui, |ui| {
                     ui.spacing_mut().item_spacing = vec2(14.0, 14.0);
                     let w = ui.available_width();
-                    self.tiles(ui, pal, st, w, &mut acts);
                     let gap = 14.0;
                     let two = w >= 980.0;
                     let (lw, rw) = if two { let l = ((w - gap) * 0.62).floor(); (l, w - gap - l) } else { (w, w) };
@@ -459,7 +460,6 @@ impl Outils {
         }
         for a in acts {
             match a {
-                Act::Period(p) => self.stats.set_period(p),
                 Act::Machine(m) => self.stats.machine = m,
                 Act::Go(Go::Achats) => self.page = Page::Achats,
                 Act::Go(Go::Tool(n)) => {
@@ -482,7 +482,6 @@ impl Outils {
                         self.apply(req, msg, |db| db.set_budget(&ys, v));
                     }
                 }
-                Act::Export => self.export_report(req),
             }
         }
     }
@@ -501,18 +500,10 @@ impl Outils {
                     let sub = st.map_or_else(String::new, |s| if s.has_prev { format!("{} · comparé à la même période un an plus tôt", s.title) } else { s.title.clone() });
                     ui.label(RichText::new(sub).size(13.0).color(pal.weak));
                 });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if widgets::button(ui, pal, Some(Icon::Export), "Bilan", Kind::Component, st.is_some()).on_hover_text("Bilan de la période : CSV et page à imprimer ou à enregistrer en PDF depuis le navigateur").clicked() {
-                        acts.push(Act::Export);
-                    }
-                });
             });
+            // période et bilan sont dans le ruban ; ici seulement ce que le ruban n'a pas
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = vec2(10.0, 8.0);
-                ui.label(RichText::new("Période").size(13.0).color(pal.weak));
-                if let Some(p) = segmented(ui, pal, &Period::ALL.map(Period::label), Period::ALL.iter().position(|p| *p == self.stats.period).unwrap_or(0)) {
-                    acts.push(Act::Period(Period::ALL[p]));
-                }
                 if self.stats.period == Period::Dates {
                     ui.label(RichText::new("du").color(pal.weak));
                     ui.add(egui::TextEdit::singleline(&mut self.stats.from_txt).hint_text("JJ/MM/AAAA").desired_width(96.0));
@@ -702,33 +693,6 @@ fn head(ui: &mut Ui, pal: &Palette, title: &str, sub: &str) {
         ui.label(RichText::new(title).font(theme::bold(16.0)).color(pal.text));
         ui.label(RichText::new(sub).size(12.5).color(pal.weak));
     });
-}
-
-/// Sélecteur segmenté ; renvoie l'index cliqué.
-fn segmented(ui: &mut Ui, pal: &Palette, items: &[&str], sel: usize) -> Option<usize> {
-    let mut out = None;
-    egui::Frame::new().fill(pal.panel).stroke(Stroke::new(1.0, pal.card_line)).corner_radius(CornerRadius::same(10)).inner_margin(egui::Margin::same(3)).show(ui, |ui| {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
-            for (i, t) in items.iter().enumerate() {
-                let font = if i == sel { theme::bold(13.0) } else { theme::regular(13.0) };
-                let tw = ui.painter().layout_no_wrap((*t).to_owned(), font.clone(), pal.text).size().x;
-                let (r, resp) = ui.allocate_exact_size(vec2(tw + 24.0, 32.0), Sense::click());
-                resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, i == sel, *t));
-                let p = ui.painter();
-                if i == sel {
-                    p.rect_filled(r, CornerRadius::same(8), pal.orange);
-                } else if resp.hovered() {
-                    p.rect_filled(r, CornerRadius::same(8), pal.hover);
-                }
-                p.text(r.center(), Align2::CENTER_CENTER, *t, font, if i == sel { pal.on_orange } else { pal.text });
-                if resp.clicked() {
-                    out = Some(i);
-                }
-            }
-        });
-    });
-    out
 }
 
 /// Deux blocs côte à côte (`widths` : gauche, droite, côte à côte ou l'un sous l'autre).

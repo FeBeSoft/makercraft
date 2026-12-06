@@ -1,6 +1,6 @@
 //! Fiche d'un outil du magasin, en deux variantes arrêtées avec Manu (06/12/2026) :
 //! A, par défaut : en-tête, cinq tuiles, onglets Généralités / Paramètres d'usinage /
-//! Historique, grande image à droite (photo de l'outil, sinon son dessin coté) ;
+//! Historique, image à droite dans Généralités (photo de l'outil, sinon son dessin coté) ;
 //! B, compacte : vignette et case « Élèves » dans le bandeau du titre, puis les cartes.
 //! La coche « Affichage compact », en bas à gauche de l'atelier, choisit la variante ; le choix
 //! est gardé dans les préférences.
@@ -190,7 +190,8 @@ impl Outils {
         }
     }
 
-    fn fiche_a(&mut self, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>, it: &StockItem, tool: Option<&Tool>) {
+    /// En-tête de la fiche : numéro, nom, géométrie, filet orange, fin de stock.
+    fn entete(ui: &mut Ui, pal: &Palette, it: &StockItem, tool: Option<&Tool>) {
         ui.horizontal(|ui| {
             ui.label(RichText::new(format!("T{}", it.number)).font(theme::bold(26.0)).color(pal.orange));
             ui.vertical(|ui| {
@@ -206,14 +207,23 @@ impl Outils {
         ui.painter().hline(r.x_range(), r.top() + 2.0, Stroke::new(2.0, pal.orange));
         ui.add_space(10.0);
         Self::fin_de_stock(ui, pal, it);
-        let large = ui.available_width();
-        let img_w = if large > 760.0 { (large * 0.34).min(360.0) } else { 0.0 };
-        let gauche = large - img_w - if img_w > 0.0 { 14.0 } else { 0.0 };
-        let haut = ui.cursor().min;
-        let mut col = ui.new_child(egui::UiBuilder::new().max_rect(egui::Rect::from_min_size(haut, vec2(gauche, f32::INFINITY))));
-        // cinq tuiles
-        let tw = (gauche - 4.0 * 8.0) / 5.0;
-        col.horizontal(|ui| {
+    }
+
+    /// Zone restante de `ui`, réservée, avec un Ui enfant qui la remplit.
+    fn reste(ui: &mut Ui) -> (egui::Rect, Ui) {
+        let zone = ui.available_rect_before_wrap();
+        ui.allocate_rect(zone, Sense::hover());
+        let enfant = ui.new_child(egui::UiBuilder::new().max_rect(zone));
+        (zone, enfant)
+    }
+
+    /// Fiche A. En-tête, tuiles et onglets restent en place ; seule la zone sous les onglets
+    /// défile (et seulement si son contenu ne tient pas). L'aperçu de l'outil n'est que dans
+    /// l'onglet Généralités, ancré à droite.
+    fn fiche_a(&mut self, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>, it: &StockItem, tool: Option<&Tool>) {
+        Self::entete(ui, pal, it, tool);
+        let tw = ((ui.available_width() - 4.0 * 8.0) / 5.0).max(60.0);
+        ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
             tuile(ui, pal, "Stock", &format!("{} / {}", it.count(State::Neuf), it.usable()), "neufs / utilisables", it.below_threshold(), tw);
             tuile(ui, pal, "Usure", &format!("{:.0} %", it.wear() * 100.0), "exemplaire en service", it.wear() > 0.85, tw);
@@ -221,8 +231,8 @@ impl Outils {
             tuile(ui, pal, "Seuil", &it.threshold.to_string(), if it.below_threshold() { "à commander" } else { "neufs minimum" }, it.below_threshold(), tw);
             tuile(ui, pal, "Prix", &format!("{} €", mm(it.price_eur)), "unitaire TTC", false, tw);
         });
-        col.add_space(10.0);
-        col.horizontal(|ui| {
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
             for (k, t) in ONGLETS.iter().enumerate() {
                 if onglet(ui, pal, t, self.fiche_tab == k) {
@@ -230,38 +240,47 @@ impl Outils {
                 }
             }
         });
-        let lr = col.available_rect_before_wrap();
-        col.painter().hline(lr.x_range(), lr.top(), Stroke::new(1.0, pal.card_line));
-        col.add_space(8.0);
+        let lr = ui.available_rect_before_wrap();
+        ui.painter().hline(lr.x_range(), lr.top(), Stroke::new(1.0, pal.card_line));
+        ui.add_space(8.0);
+        let (zone, mut z) = Self::reste(ui);
         match self.fiche_tab {
             0 => {
-                widgets::card(&mut col, pal, Some("Magasin"), |ui| {
-                    Self::compteurs(ui, pal, it);
-                    ui.add_space(6.0);
-                    Self::infos(ui, pal, it);
-                    ui.add_space(4.0);
-                    if let Some(on) = pupils_box(ui, it.pupils) {
-                        self.set_pupils(req, it.number, on);
-                    }
-                    ui.add_space(6.0);
-                    self.boutons(ui, pal, req, it);
+                // aperçu : deux tiers de l'ancienne largeur, ancré en haut à droite
+                let img_w = if zone.width() > 640.0 { (zone.width() * 0.23).min(240.0) } else { 0.0 };
+                let marge = if img_w > 0.0 { 14.0 } else { 0.0 };
+                let gauche = egui::Rect::from_min_max(zone.min, egui::pos2(zone.right() - img_w - marge, zone.bottom()));
+                let mut g = z.new_child(egui::UiBuilder::new().max_rect(gauche));
+                egui::ScrollArea::both().id_salt("fiche-generalites").auto_shrink([false, false]).show(&mut g, |ui| {
+                    widgets::card(ui, pal, Some("Magasin"), |ui| {
+                        Self::compteurs(ui, pal, it);
+                        ui.add_space(6.0);
+                        Self::infos(ui, pal, it);
+                        ui.add_space(4.0);
+                        if let Some(on) = pupils_box(ui, it.pupils) {
+                            self.set_pupils(req, it.number, on);
+                        }
+                        ui.add_space(6.0);
+                        self.boutons(ui, pal, req, it);
+                    });
+                });
+                if img_w > 0.0 {
+                    let ir = egui::Rect::from_min_size(egui::pos2(zone.right() - img_w, zone.top()), vec2(img_w, (img_w * 1.9).min(zone.height())));
+                    self.image_outil(&mut z, pal, ir, it, tool, true);
+                }
+            }
+            1 => {
+                egui::ScrollArea::both().id_salt("fiche-params-defil").auto_shrink([false, false]).show(&mut z, |ui| self.params_ui(ui, pal, it));
+            }
+            _ => {
+                egui::ScrollArea::both().id_salt("fiche-historique").auto_shrink([false, false]).show(&mut z, |ui| {
+                    widgets::card(ui, pal, Some("Historique"), |ui| self.historique(ui, pal, it.number));
                 });
             }
-            1 => self.params_ui(&mut col, pal, it),
-            _ => {
-                widgets::card(&mut col, pal, Some("Historique"), |ui| self.historique(ui, pal, it.number));
-            }
-        }
-        let bas = col.min_rect().bottom();
-        if img_w > 0.0 {
-            let ir = egui::Rect::from_min_size(egui::pos2(haut.x + gauche + 14.0, haut.y), vec2(img_w, img_w * 1.25));
-            self.image_outil(ui, pal, ir, it, tool, true);
-            ui.allocate_rect(egui::Rect::from_min_max(haut, egui::pos2(ir.right(), bas.max(ir.bottom()))), Sense::hover());
-        } else {
-            ui.allocate_rect(egui::Rect::from_min_max(haut, egui::pos2(haut.x + gauche, bas)), Sense::hover());
         }
     }
 
+    /// Fiche B, compacte : le bandeau du titre reste en place, les cartes défilent dessous.
     fn fiche_b(&mut self, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>, it: &StockItem, tool: Option<&Tool>) {
         ui.horizontal(|ui| {
             let (vr, _) = ui.allocate_exact_size(vec2(56.0, 56.0), Sense::hover());
@@ -281,15 +300,18 @@ impl Outils {
         ui.painter().hline(r.x_range(), r.top() + 2.0, Stroke::new(2.0, pal.orange));
         ui.add_space(10.0);
         Self::fin_de_stock(ui, pal, it);
-        widgets::card(ui, pal, Some("Magasin"), |ui| {
-            Self::compteurs(ui, pal, it);
-            ui.add_space(6.0);
-            Self::infos(ui, pal, it);
-            ui.add_space(6.0);
-            self.boutons(ui, pal, req, it);
+        let (_, mut z) = Self::reste(ui);
+        egui::ScrollArea::both().id_salt("fiche-compacte").auto_shrink([false, false]).show(&mut z, |ui| {
+            widgets::card(ui, pal, Some("Magasin"), |ui| {
+                Self::compteurs(ui, pal, it);
+                ui.add_space(6.0);
+                Self::infos(ui, pal, it);
+                ui.add_space(6.0);
+                self.boutons(ui, pal, req, it);
+            });
+            ui.add_space(10.0);
+            widgets::card(ui, pal, Some("Historique"), |ui| self.historique(ui, pal, it.number));
         });
-        ui.add_space(10.0);
-        widgets::card(ui, pal, Some("Historique"), |ui| self.historique(ui, pal, it.number));
     }
 
     /// Paramètres de coupe proposés par matière, pour une machine de la banque.

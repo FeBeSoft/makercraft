@@ -32,7 +32,7 @@ fn main() -> eframe::Result {
         .with_title("MakerCraft")
         .with_app_id("fr.fe-be.makercraft")
         .with_inner_size([1360.0, 860.0])
-        .with_min_inner_size([1024.0, 680.0])
+        .with_min_inner_size([1280.0, 720.0])
         .with_drag_and_drop(true);
     if let Ok(icon) = eframe::icon_data::from_png_bytes(app::ICON_PNG) {
         viewport = viewport.with_icon(icon);

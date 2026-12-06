@@ -22,6 +22,40 @@ pub fn card<R>(ui: &mut Ui, pal: &Palette, title: Option<&str>, add: impl FnOnce
         .inner
 }
 
+/// Carte qui remplit exactement `r` : titre en haut, puis contenu qui défile dans les deux sens
+/// si besoin. C'est la carte qui porte les barres de défilement, jamais la fenêtre.
+pub fn panel<R>(ui: &mut Ui, pal: &Palette, r: egui::Rect, title: Option<&str>, id: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let p = ui.painter();
+    p.rect_filled(r, CornerRadius::same(12), pal.card);
+    p.rect_stroke(r, CornerRadius::same(12), Stroke::new(1.0, pal.card_line), egui::StrokeKind::Inside);
+    let mut c = ui.new_child(egui::UiBuilder::new().max_rect(r.shrink(16.0)).id_salt(("panel", id)));
+    if let Some(t) = title {
+        section_title(&mut c, pal, t);
+    }
+    egui::ScrollArea::both().id_salt(("panel-defil", id)).auto_shrink([false, false]).show(&mut c, add).inner
+}
+
+/// Partage `zone` en deux volets côte à côte ; la séparation se tire à la souris. `ratio` est la
+/// part du volet de gauche, gardée entre 25 et 85 %.
+pub fn split(ui: &mut Ui, pal: &Palette, zone: egui::Rect, ratio: &mut f32, id: &str) -> (egui::Rect, egui::Rect) {
+    const GAP: f32 = 12.0;
+    let x = zone.left() + zone.width() * ratio.clamp(0.25, 0.85);
+    let poignee = egui::Rect::from_center_size(egui::pos2(x, zone.center().y), vec2(GAP, zone.height()));
+    let resp = ui.interact(poignee, ui.scope_id().with(("split", id)), Sense::drag());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, true, "Séparation des volets"));
+    if resp.dragged()
+        && let Some(pos) = resp.interact_pointer_pos()
+    {
+        *ratio = ((pos.x - zone.left()) / zone.width()).clamp(0.25, 0.85);
+    }
+    let resp = resp.on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
+    let c = if resp.hovered() || resp.dragged() { pal.orange } else { pal.card_line };
+    let mid = poignee.center();
+    ui.painter().line_segment([mid - vec2(0.0, 18.0), mid + vec2(0.0, 18.0)], Stroke::new(3.0, c));
+    let x = zone.left() + zone.width() * *ratio;
+    (egui::Rect::from_min_max(zone.min, egui::pos2(x - GAP / 2.0, zone.bottom())), egui::Rect::from_min_max(egui::pos2(x + GAP / 2.0, zone.top()), zone.max))
+}
+
 /// Titre de section en petites capitales discrètes (« DOCUMENT », « CALQUES »...).
 pub fn section_title(ui: &mut Ui, pal: &Palette, t: &str) {
     ui.label(RichText::new(t.to_uppercase()).font(theme::bold(11.5)).color(pal.weak).extra_letter_spacing(0.9));
