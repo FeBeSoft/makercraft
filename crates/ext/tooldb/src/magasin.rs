@@ -72,6 +72,10 @@ pub struct StockItem {
     /// Plus réapprovisionné ; `replaced_by` donne le numéro de son remplaçant s'il y en a un.
     pub end_of_stock: bool,
     pub replaced_by: Option<u32>,
+    /// Numéro personnel facultatif (en plus du numéro T donné par MakerCraft).
+    pub perso_no: String,
+    /// Photo de l'outil (chemin d'un fichier image), vide si aucune.
+    pub photo: String,
 }
 
 impl StockItem {
@@ -175,6 +179,31 @@ pub struct Accessory {
     pub name: String,
     pub qty: u32,
     pub note: String,
+    pub maker_ref: String,
+    /// Nom du fournisseur (table `supplier`), vide si inconnu.
+    pub supplier: String,
+    /// Prix unitaire TTC.
+    pub price_eur: f64,
+    /// Quantité minimale avant réappro (0 : pas de suivi).
+    pub threshold: u32,
+    /// Quantité ajoutée à la main à la liste d'achat.
+    pub wanted: u32,
+    /// Ø nominal pour une pince (mm), si c'en est une.
+    pub diameter_mm: Option<f64>,
+    /// Image ou modèle SolidCraft (.sc) de l'accessoire, vide si aucun.
+    pub image: String,
+}
+
+/// Ligne d'accessoire de la liste d'achat.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AccessoryLine {
+    pub id: i64,
+    pub family: String,
+    pub name: String,
+    pub supplier: String,
+    pub qty: u32,
+    pub reason: String,
+    pub price_eur: f64,
 }
 
 /// Familles d'accessoires, dans l'ordre de l'atelier.
@@ -203,12 +232,16 @@ pub struct Reception {
     pub qty: u32,
     pub threshold: u32,
     pub collet_mm: Option<f64>,
+    /// Numéro personnel facultatif.
+    pub perso_no: String,
+    /// Photo de l'outil (chemin), vide si aucune.
+    pub photo: String,
 }
 
 /// Durée de vie par défaut d'un exemplaire (minutes de coupe), à ajuster par outil.
 pub const DEFAULT_LIFE_MIN: f64 = 600.0;
 
-const ITEM_COLS: &str = "number,tool_id,name,maker_ref,supplier,price_eur,threshold,n_neuf,n_service,n_use,n_rebut,collet_mm,note,pupils,life_min,service_min,total_min,end_of_stock,replaced_by";
+const ITEM_COLS: &str = "number,tool_id,name,maker_ref,supplier,price_eur,threshold,n_neuf,n_service,n_use,n_rebut,collet_mm,note,pupils,life_min,service_min,total_min,end_of_stock,replaced_by,perso_no,photo";
 
 fn row_item(r: &rusqlite::Row<'_>) -> rusqlite::Result<StockItem> {
     Ok(StockItem {
@@ -228,6 +261,8 @@ fn row_item(r: &rusqlite::Row<'_>) -> rusqlite::Result<StockItem> {
         total_min: r.get(16)?,
         end_of_stock: r.get(17)?,
         replaced_by: r.get(18)?,
+        perso_no: r.get(19)?,
+        photo: r.get(20)?,
     })
 }
 
@@ -268,6 +303,30 @@ impl ToolDb {
                 self.conn.execute_batch(&format!("ALTER TABLE perso.stock_move ADD COLUMN {col} {def}"))?;
             }
         }
+        let add_cols = |table: &str, cols: &[(&str, &str)]| -> Result<()> {
+            for (col, def) in cols {
+                let has: bool = self.conn.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1, 'perso') WHERE name=?2)", [table, col], |r| r.get(0))?;
+                if !has {
+                    self.conn.execute_batch(&format!("ALTER TABLE perso.{table} ADD COLUMN {col} {def}"))?;
+                }
+            }
+            Ok(())
+        };
+        // colonnes de la 0.1.2 : numéro personnel et photo de l'outil ; achat des accessoires
+        add_cols("stock_item", &[("perso_no", "TEXT NOT NULL DEFAULT ''"), ("photo", "TEXT NOT NULL DEFAULT ''")])?;
+        add_cols(
+            "accessory",
+            &[
+                ("maker_ref", "TEXT NOT NULL DEFAULT ''"),
+                ("supplier", "TEXT NOT NULL DEFAULT ''"),
+                ("price_eur", "REAL NOT NULL DEFAULT 0"),
+                ("threshold", "INTEGER NOT NULL DEFAULT 0"),
+                ("wanted", "INTEGER NOT NULL DEFAULT 0"),
+                ("diameter_mm", "REAL"),
+                ("image", "TEXT NOT NULL DEFAULT ''"),
+            ],
+        )?;
+        self.init_suppliers()?;
         self.init_stats()
     }
 
@@ -311,6 +370,7 @@ impl ToolDb {
             return Err(stock_err("quantité reçue nulle"));
         }
         self.tool(&r.tool_id)?;
+        self.ensure_supplier(&r.supplier)?;
         let number = match self.number_for(&r.tool_id, &r.maker_ref)? {
             Some(n) => {
                 if r.price_eur > 0.0 {
@@ -321,9 +381,9 @@ impl ToolDb {
             None => {
                 let n = self.next_number()?;
                 self.conn.execute(
-                    "INSERT INTO perso.stock_item(number,tool_id,name,maker_ref,supplier,price_eur,threshold,collet_mm,life_min)
-                     VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
-                    params![n, r.tool_id, r.name, r.maker_ref.trim(), r.supplier, r.price_eur, r.threshold, r.collet_mm, DEFAULT_LIFE_MIN],
+                    "INSERT INTO perso.stock_item(number,tool_id,name,maker_ref,supplier,price_eur,threshold,collet_mm,life_min,perso_no,photo)
+                     VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+                    params![n, r.tool_id, r.name, r.maker_ref.trim(), r.supplier, r.price_eur, r.threshold, r.collet_mm, DEFAULT_LIFE_MIN, r.perso_no.trim(), r.photo],
                 )?;
                 n
             }
@@ -362,10 +422,11 @@ impl ToolDb {
     /// Met à jour les champs modifiables d'une fiche (pas les quantités, qui passent par les
     /// mouvements, ni le numéro).
     pub fn update_stock_item(&self, it: &StockItem) -> Result<()> {
+        self.ensure_supplier(&it.supplier)?;
         let n = self.conn.execute(
             "UPDATE perso.stock_item SET name=?2, maker_ref=?3, supplier=?4, price_eur=?5, threshold=?6,
-                 collet_mm=?7, note=?8, pupils=?9, life_min=?10, end_of_stock=?11, replaced_by=?12 WHERE number=?1",
-            params![it.number, it.name, it.maker_ref.trim(), it.supplier, it.price_eur, it.threshold, it.collet_mm, it.note, it.pupils, it.life_min, it.end_of_stock, it.replaced_by],
+                 collet_mm=?7, note=?8, pupils=?9, life_min=?10, end_of_stock=?11, replaced_by=?12, perso_no=?13, photo=?14 WHERE number=?1",
+            params![it.number, it.name, it.maker_ref.trim(), it.supplier, it.price_eur, it.threshold, it.collet_mm, it.note, it.pupils, it.life_min, it.end_of_stock, it.replaced_by, it.perso_no.trim(), it.photo],
         )?;
         if n == 0 { Err(Error::NotFound(format!("outil T{} du magasin", it.number))) } else { Ok(()) }
     }
@@ -525,20 +586,86 @@ impl ToolDb {
     }
 
     pub fn accessories(&self) -> Result<Vec<Accessory>> {
-        let mut st = self.conn.prepare("SELECT id, family, name, qty, note FROM perso.accessory ORDER BY family, name")?;
-        let rows = st.query_map([], |r| Ok(Accessory { id: r.get(0)?, family: r.get(1)?, name: r.get(2)?, qty: r.get(3)?, note: r.get(4)? }))?;
+        let mut st = self.conn.prepare(
+            "SELECT id, family, name, qty, note, maker_ref, supplier, price_eur, threshold, wanted, diameter_mm, image
+               FROM perso.accessory ORDER BY family, name",
+        )?;
+        let rows = st.query_map([], |r| {
+            Ok(Accessory {
+                id: r.get(0)?,
+                family: r.get(1)?,
+                name: r.get(2)?,
+                qty: r.get(3)?,
+                note: r.get(4)?,
+                maker_ref: r.get(5)?,
+                supplier: r.get(6)?,
+                price_eur: r.get(7)?,
+                threshold: r.get(8)?,
+                wanted: r.get(9)?,
+                diameter_mm: r.get(10)?,
+                image: r.get(11)?,
+            })
+        })?;
         Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
-    /// Ajoute (id 0) ou met à jour un accessoire ; renvoie son id.
+    /// Ajoute (id 0) ou met à jour un accessoire ; renvoie son id. Le fournisseur rejoint la
+    /// liste des fournisseurs s'il n'y est pas encore.
     pub fn save_accessory(&self, a: &Accessory) -> Result<i64> {
+        self.ensure_supplier(&a.supplier)?;
         if a.id == 0 {
-            self.conn.execute("INSERT INTO perso.accessory(family,name,qty,note) VALUES(?1,?2,?3,?4)", params![a.family, a.name, a.qty, a.note])?;
+            self.conn.execute(
+                "INSERT INTO perso.accessory(family,name,qty,note,maker_ref,supplier,price_eur,threshold,wanted,diameter_mm,image)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+                params![a.family, a.name, a.qty, a.note, a.maker_ref.trim(), a.supplier.trim(), a.price_eur, a.threshold, a.wanted, a.diameter_mm, a.image],
+            )?;
             Ok(self.conn.last_insert_rowid())
         } else {
-            self.conn.execute("UPDATE perso.accessory SET family=?2, name=?3, qty=?4, note=?5 WHERE id=?1", params![a.id, a.family, a.name, a.qty, a.note])?;
+            self.conn.execute(
+                "UPDATE perso.accessory SET family=?2, name=?3, qty=?4, note=?5, maker_ref=?6, supplier=?7, price_eur=?8,
+                     threshold=?9, wanted=?10, diameter_mm=?11, image=?12 WHERE id=?1",
+                params![a.id, a.family, a.name, a.qty, a.note, a.maker_ref.trim(), a.supplier.trim(), a.price_eur, a.threshold, a.wanted, a.diameter_mm, a.image],
+            )?;
             Ok(a.id)
         }
+    }
+
+    /// Pince ER11 du Ø demandé (à 0,01 mm près), d'après le Ø noté ou le nom (« ER11 3,175 »).
+    pub fn collet_for(&self, d: f64) -> Result<Option<Accessory>> {
+        let txt = format!("{d:.3}").trim_end_matches('0').trim_end_matches('.').to_owned();
+        let names = [txt.clone(), txt.replace('.', ",")];
+        Ok(self.accessories()?.into_iter().filter(|a| a.family == ACCESSORY_FAMILIES[0]).find(|a| match a.diameter_mm {
+            Some(x) => (x - d).abs() < 0.01,
+            None => names.iter().any(|n| a.name.split([' ', '\u{a0}']).any(|w| w == n)),
+        }))
+    }
+
+    /// Ajoute `qty` exemplaires d'un accessoire à la liste d'achat.
+    pub fn want_accessory(&self, id: i64, qty: u32) -> Result<()> {
+        let n = self.conn.execute("UPDATE perso.accessory SET wanted=wanted+?2 WHERE id=?1", params![id, qty])?;
+        if n == 0 { Err(Error::NotFound(format!("accessoire {id}"))) } else { Ok(()) }
+    }
+
+    /// Accessoires à acheter : sous leur seuil, ou ajoutés à la main.
+    pub fn accessory_purchase_list(&self) -> Result<Vec<AccessoryLine>> {
+        let mut out = Vec::new();
+        for a in self.accessories()? {
+            let low = a.threshold.saturating_sub(a.qty);
+            let qty = low.max(a.wanted);
+            if qty == 0 {
+                continue;
+            }
+            let reason = if a.wanted >= low { "ajouté à la liste".to_owned() } else { format!("{} en stock, seuil {}", a.qty, a.threshold) };
+            out.push(AccessoryLine { id: a.id, family: a.family, name: a.name, supplier: a.supplier, qty, reason, price_eur: a.price_eur });
+        }
+        out.sort_by(|a, b| a.supplier.cmp(&b.supplier).then(a.name.cmp(&b.name)));
+        Ok(out)
+    }
+
+    /// Accessoires reçus : la quantité augmente et la demande manuelle est soldée.
+    pub fn receive_accessory(&self, id: i64, qty: u32) -> Result<()> {
+        let n = self.conn.execute("UPDATE perso.accessory SET qty=qty+?2, wanted=MAX(0, wanted-?2) WHERE id=?1", params![id, qty])?;
+        if n == 0 { Err(Error::NotFound(format!("accessoire {id}"))) } else { Ok(()) }
     }
 
     pub fn delete_accessory(&self, id: i64) -> Result<()> {
@@ -698,7 +825,7 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn reception(qty: u32, maker_ref: &str) -> Reception {
-        Reception { tool_id: "flat-2f-3.175".into(), name: "Fraise plate 3,175".into(), maker_ref: maker_ref.into(), supplier: "Sorotec".into(), price_eur: 12.5, qty, threshold: 2, collet_mm: Some(3.175) }
+        Reception { tool_id: "flat-2f-3.175".into(), name: "Fraise plate 3,175".into(), maker_ref: maker_ref.into(), supplier: "Sorotec".into(), price_eur: 12.5, qty, threshold: 2, collet_mm: Some(3.175), ..Reception::default() }
     }
 
     #[test]
@@ -780,9 +907,18 @@ pub(crate) mod tests {
     #[test]
     fn accessories_are_kept() {
         let db = db();
-        let id = db.save_accessory(&Accessory { id: 0, family: "Pinces ER11".into(), name: "ER11 5 mm".into(), qty: 1, note: "reçue le 02/12".into() }).unwrap();
-        db.save_accessory(&Accessory { id, family: "Pinces ER11".into(), name: "ER11 5 mm".into(), qty: 2, note: String::new() }).unwrap();
+        let id = db.save_accessory(&Accessory { id: 0, family: "Pinces ER11".into(), name: "ER11 5 mm".into(), qty: 1, note: "reçue le 02/12".into(), ..Accessory::default() }).unwrap();
+        db.save_accessory(&Accessory { id, family: "Pinces ER11".into(), name: "ER11 5 mm".into(), qty: 2, supplier: "Sorotec".into(), threshold: 3, ..Accessory::default() }).unwrap();
         assert_eq!(db.accessories().unwrap()[0].qty, 2);
+        assert_eq!(db.collet_for(5.0).unwrap().map(|a| a.id), Some(id), "trouvée par son nom");
+        assert!(db.collet_for(3.175).unwrap().is_none());
+        assert_eq!(db.suppliers().unwrap().iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["Sorotec"]);
+        let l = db.accessory_purchase_list().unwrap();
+        assert_eq!((l.len(), l[0].qty), (1, 1), "seuil 3, 2 en stock");
+        db.want_accessory(id, 4).unwrap();
+        assert_eq!(db.accessory_purchase_list().unwrap()[0].qty, 4);
+        db.receive_accessory(id, 4).unwrap();
+        assert!(db.accessory_purchase_list().unwrap().is_empty());
         db.delete_accessory(id).unwrap();
         assert!(db.accessories().unwrap().is_empty());
     }

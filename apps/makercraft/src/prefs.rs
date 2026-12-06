@@ -88,6 +88,16 @@ pub struct Prefs {
     pub extensions_menu: bool,
     /// Dernière variante utilisée de chaque commande du ruban (bouton -> variante).
     pub ribbon_variants: BTreeMap<String, String>,
+    /// Assistants : fond, aide, mémoire des valeurs, prix HT, accessoire absent, seuil.
+    pub assistants: makercraft_assistant_ui::Reglages,
+    /// IA de préremplissage (réception d'outil) ; la clé est dans le coffre de Windows.
+    pub ia: makercraft_assistant_reception::ia::ReglagesIa,
+    /// Fiches et documents PDF (modèles Typst, papier, enregistrement automatique, QR).
+    pub fiches: makercraft_fiches::Reglages,
+    /// Valeurs retenues de la dernière réception d'outil.
+    pub memoire_reception: makercraft_assistant_reception::Memoire,
+    /// Atelier Outils : fiche outil compacte (variante B) au lieu de la fiche complète.
+    pub fiche_compacte: bool,
 }
 
 impl Default for Prefs {
@@ -111,6 +121,11 @@ impl Default for Prefs {
             check_updates: false,
             extensions_menu: false,
             ribbon_variants: BTreeMap::new(),
+            assistants: Default::default(),
+            ia: Default::default(),
+            fiches: Default::default(),
+            memoire_reception: Default::default(),
+            fiche_compacte: false,
         }
     }
 }

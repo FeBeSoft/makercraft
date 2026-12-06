@@ -46,8 +46,31 @@ Rubriques : **Ajouté**, **Modifié**, **Corrigé**, **Retiré**, **Amont** (pro
 - Outils : la fenêtre Casse demande la cause (plongée trop rapide, avance trop forte, pince mal
   serrée, collision avec une bride, matière inadaptée, autre). Le temps de coupe de l'exemplaire
   cassé ou usé est gardé avec le mouvement, pour la durée de vie réelle.
+- Assistants : fenêtre standard commune à tous les assistants (crate `assistant-ui`). Colonne des
+  étapes à pastilles (les étapes inutiles ne s'affichent pas), consigne, ampoule d'aide avec lien
+  vers la page d'aide, illustration à droite, pied Retour / Annuler / Suivant. La fenêtre s'ouvre
+  au centre et se déplace ; l'appli est floutée derrière (ou voilée, ou nette : Options).
+- Outils : nouvel assistant de réception d'un outil (t172, t175), en six étapes : type d'outil
+  (achat ou déjà en stock, IA ou non, forme, référence, photo), préremplissage par IA (requête
+  directe si elle est réglée, sinon copier-coller ; lien glissé-déposé), dimensions (champs tirés
+  de la table des formes, dessin coté 2D aux codes D1, L1, R1... ou vue en relief), référence et
+  achat, montage et stock (pince ER11 préconisée, proposée à la liste d'achat si elle manque),
+  vérification avec numéro personnel facultatif et aperçu de la fiche PDF en plein écran.
+- Outils : fournisseurs rangés dans la base des achats (repris des noms déjà saisis), avec
+  « Ajouter... » en tête de liste. Accessoires : référence, fournisseur, prix, seuil, Ø de pince.
+- Fiches PDF : moteur Typst embarqué (crate `fiches`), modèle `fiche-outil.typ` remplaçable,
+  QR code, format A4 / A5 / A6, enregistrement automatique à la réception.
+- Options : page « Assistants et documents » (onglets Assistants, IA, Fiches et documents). La
+  clé du service d'IA est rangée dans le coffre de Windows. Prix TTC par défaut, HT au choix avec
+  le taux de TVA.
+- Aide : page « Réception d'un outil », avec la table des formes.
+- Développement : bac à sable des assistants (`cargo run -p outils-dev --bin bac-a-sable --
+  reception`), fausses données, thème clair / sombre, faux émulateur. Jamais livré dans le zip.
 
 ### Modifié
+- Outils : les onglets Activité / Outils / Casses des Statistiques passent tout en bas de la
+  fenêtre, à la manière des feuilles d'un classeur Excel.
+- Outils : l'ancienne fenêtre de réception est remplacée par le nouvel assistant.
 - Machines : dans l'onglet Fiche du ruban, « Bibliothèque d'outils » et « Liste d'achat » ouvrent
   l'atelier Outils (onglet Outils ou Achats) ; ils restent grisés en mode élève.
 - Outils : la case « Accessible aux élèves » quitte le ruban. Elle est dans la fiche de l'outil

@@ -8,6 +8,7 @@
 //! Les données sont dans la base personnelle de la banque d'outils (`makercraft_tooldb`).
 
 mod dialogs;
+mod reception;
 mod stats;
 
 use eframe::egui::{self, Align2, Color32, CornerRadius, RichText, ScrollArea, Sense, Stroke, Ui, vec2};
@@ -25,6 +26,8 @@ use crate::widgets::{self, Kind};
 /// Ce que l'atelier demande à l'application.
 pub enum Request {
     Status(String),
+    /// Valeurs à retenir pour la prochaine réception d'outil (préférences).
+    Memoire(makercraft_assistant_reception::Memoire),
 }
 
 /// Onglets du ruban, dans l'ordre.
@@ -73,6 +76,10 @@ pub struct Outils {
     stats: StatsView,
     /// Page à ouvrir dans le navigateur (bilan enregistré).
     open_url: Option<String>,
+    /// Assistant de réception demandé par le ruban (ouvert à l'affichage suivant).
+    reception_wanted: bool,
+    /// Assistant de réception ouvert, dans la fenêtre standard des assistants.
+    reception: Option<Box<(makercraft_assistant_reception::Reception, makercraft_assistant_ui::Fenetre)>>,
 }
 
 impl Default for Outils {
@@ -94,6 +101,8 @@ impl Default for Outils {
             dialog: None,
             stats: StatsView::default(),
             open_url: None,
+            reception_wanted: false,
+            reception: None,
         }
     }
 }
@@ -280,7 +289,7 @@ impl Outils {
             return;
         }
         match id {
-            "outils.reception" => self.dialog = Some(Dialog::Wizard(Box::default())),
+            "outils.reception" => self.reception_wanted = true,
             "outils.accessoire" => {
                 self.page = Page::Accessoires;
                 let family = ACCESSORY_FAMILIES.get(self.family).copied().unwrap_or("Pinces ER11").to_owned();
@@ -382,6 +391,7 @@ impl Outils {
             Page::Statistiques => self.stats_page(ui, pal, req),
         }
         self.dialog_ui(ui.ctx(), pal, req);
+        self.reception_ui(ui.ctx(), pal, prefs, req);
         if let Some(u) = self.open_url.take() {
             ui.ctx().open_url(egui::OpenUrl::new_tab(u));
         }

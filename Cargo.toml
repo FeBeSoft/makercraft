@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/core/*", "crates/ext/*", "apps/*", "xtask"]
+members = ["crates/core/*", "crates/ext/*", "crates/ui/*", "apps/*", "xtask"]
 
 [workspace.package]
 version = "0.1.1"
@@ -21,6 +21,10 @@ makercraft-tooldb = { path = "crates/ext/tooldb" }
 makercraft-dao = { path = "crates/ext/dao" }
 makercraft-cao = { path = "crates/ext/cao" }
 makercraft-mkc = { path = "crates/ext/mkc" }
+makercraft-fiches = { path = "crates/ext/fiches" }
+# --- assistants (fenêtre commune et une crate par assistant) ---
+makercraft-assistant-ui = { path = "crates/ui/assistant-ui" }
+makercraft-assistant-reception = { path = "crates/ui/assistant-reception" }
 
 # --- fondations ---
 thiserror = "2"

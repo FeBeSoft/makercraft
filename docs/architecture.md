@@ -18,11 +18,15 @@
 | L3 | `ext/cam` | FAO 2.5D : découpe, poche, perçage, gravure ; G-code Grbl ASCII ; aperçu SVG | 🟡 v0.1 (laser, attaches, V-carve vrai à faire) |
 | L3 | `ext/tooldb` | banque d'outils (`banque/*.toml` compilée en SQLite) : catalogue, classes de machine, calcul Sorotec, valeurs perso ; profils de machines réelles (`banque/profils`, 3018 Pro : courses, pinces, outils 1 à 11, valeurs d'atelier) | ✅ |
 | L3 | `ext/machine` | transports (série, TCP, émulateur), protocole Grbl 1.1/grblHAL, contrôleur et streaming, codes d'erreur | ✅ v0.1 (aperçu G-code à faire) |
+| L3 | `ext/fiches` | fiches imprimables : modèles Typst (`typst-as-lib`, Typst 0.14 car krilla 0.8 est remplacé par la révision de craft-libs), PDF, aperçu en images, QR code | 🟡 fiche outil |
+| L4 | `ui/assistant-ui` | fenêtre standard des assistants : étapes, aide, fond flouté (capture d'écran et flou sur processeur), champs communs ; trait `Assistant` | ✅ |
+| L4 | `ui/assistant-reception` | assistant de réception d'un outil ; table des formes `formes.toml`, dessin coté 2D / relief, IA (copier-coller ou requête directe, clé dans le coffre Windows) | 🟡 |
 | L4 | `ui/shell` | egui : coquille commune aux applis (prévue quand une 2e appli à ateliers existera) | à faire |
 | app | `makercraft` | **application de bureau** : atelier CNC (fraisage 2,5D : Machine > Brut > Dessin > Parcours > Simulation > Usinage), Machines ; Laser, PCB, usinage 3D et gravure à venir ; hôte d'extensions | 🟡 |
 | app | `makercraft-cli` | lister / exécuter les commandes | ✅ |
 | app | `makercraft-send` | console Grbl et envoi de fichiers G-code | ✅ |
 | app | `makercraft-c2d` | projet `.c2d` → G-code Grbl (un fichier par outil) | ✅ |
+| app | `outils-dev` | binaire `bac-a-sable` : essai d'un assistant (`bac-a-sable reception`) avec de fausses données ; jamais distribué | ✅ |
 | app | `c2d_to_nc` | fenêtre egui : glisser un `.c2d`, vérifications, export des `.nc` à côté du projet | ✅ |
 
 Règle : une couche ne dépend que des couches inférieures ; le noyau ne connaît aucune extension.

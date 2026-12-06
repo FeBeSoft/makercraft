@@ -431,7 +431,7 @@ impl eframe::App for App {
         if self.options.open {
             match self.options.ui(&ctx, pal, &self.host, self.logo.as_ref()) {
                 options::Outcome::Apply(p) => {
-                    self.prefs = p;
+                    self.prefs = *p;
                     self.save_prefs();
                     self.status = "Options enregistrées".to_owned();
                 }
@@ -614,6 +614,12 @@ impl App {
         for r in req {
             match r {
                 outils::Request::Status(s) => self.status = s,
+                outils::Request::Memoire(m) => {
+                    if self.prefs.memoire_reception != m {
+                        self.prefs.memoire_reception = m;
+                        self.save_prefs();
+                    }
+                }
             }
         }
     }

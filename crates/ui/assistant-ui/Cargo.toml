@@ -1,0 +1,15 @@
+[package]
+name = "makercraft-assistant-ui"
+description = "Fenêtre standard des assistants de MakerCraft : étapes, aide en bulle, fond flouté"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+
+[dependencies]
+eframe.workspace = true
+serde.workspace = true
+
+[lints]
+workspace = true

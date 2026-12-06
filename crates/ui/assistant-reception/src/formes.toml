@@ -1,0 +1,139 @@
+# Formes d'outils de l'assistant de réception.
+#
+# Chaque forme liste ses cotes (codes de la table [cote]) : le formulaire de l'étape Dimensions
+# et les cotes du dessin en découlent. Une cote calculée (calculs) n'est pas saisie ; une règle
+# compare deux cotes (a op b x facteur) et affiche son message si elle n'est pas respectée.
+# Ajouter une forme ne demande pas de code, seulement le dessin si son profil est nouveau.
+# Cette table n'est pas affichée dans MakerCraft : elle est décrite dans l'aide.
+
+[cote.D1]
+nom = "Ø de coupe"
+unite = "mm"
+min = 0.1
+max = 40.0
+defaut = 3.175
+
+[cote.D2]
+nom = "Ø de queue"
+unite = "mm"
+min = 1.0
+max = 20.0
+defaut = 3.175
+
+[cote.D3]
+nom = "Ø de pointe"
+unite = "mm"
+min = 0.0
+max = 10.0
+defaut = 0.1
+
+[cote.L1]
+nom = "Longueur totale"
+unite = "mm"
+min = 5.0
+max = 200.0
+defaut = 38.0
+
+[cote.L2]
+nom = "Longueur de coupe"
+unite = "mm"
+min = 0.2
+max = 100.0
+defaut = 12.0
+
+[cote.R1]
+nom = "Rayon de bout"
+unite = "mm"
+min = 0.0
+max = 20.0
+defaut = 0.5
+
+[cote.A]
+nom = "Angle de pointe"
+unite = "°"
+min = 1.0
+max = 179.0
+defaut = 60.0
+
+[cote.Z]
+nom = "Nombre de dents"
+unite = ""
+min = 1.0
+max = 8.0
+defaut = 2.0
+entier = true
+
+[[forme]]
+id = "plate"
+nom = "Fraise plate"
+type = "flat"
+profil = "plate"
+cotes = ["D1", "L2", "L1", "D2", "Z"]
+regles = [{ a = "L2", op = "<", b = "L1", message = "La longueur de coupe L2 doit rester plus petite que la longueur totale L1." }]
+
+[[forme]]
+id = "boule"
+nom = "Fraise boule"
+type = "ballnose"
+profil = "boule"
+cotes = ["D1", "R1", "L2", "L1", "D2", "Z"]
+calculs = [{ code = "R1", de = "D1", facteur = 0.5 }]
+regles = [{ a = "L2", op = "<", b = "L1", message = "La longueur de coupe L2 doit rester plus petite que la longueur totale L1." }]
+
+[[forme]]
+id = "torique"
+nom = "Fraise torique"
+type = "bullnose"
+profil = "torique"
+cotes = ["D1", "R1", "L2", "L1", "D2", "Z"]
+regles = [
+    { a = "L2", op = "<", b = "L1", message = "La longueur de coupe L2 doit rester plus petite que la longueur totale L1." },
+    { a = "R1", op = "<=", b = "D1", facteur = 0.5, message = "Le rayon de bout R1 ne peut pas dépasser la moitié du Ø de coupe D1." },
+]
+
+[[forme]]
+id = "v"
+nom = "Fraise en V (chanfrein)"
+type = "vbit"
+profil = "v"
+cotes = ["A", "D1", "D3", "L2", "L1", "D2", "Z"]
+defauts = { A = 60.0, D1 = 6.0, D2 = 6.0, L2 = 6.0, L1 = 40.0 }
+regles = [
+    { a = "D3", op = "<", b = "D1", message = "Le Ø de pointe D3 doit rester plus petit que le Ø de coupe D1." },
+    { a = "L2", op = "<", b = "L1", message = "La longueur de coupe L2 doit rester plus petite que la longueur totale L1." },
+]
+
+[[forme]]
+id = "graveur"
+nom = "Pointe à graver"
+type = "engraver"
+profil = "graveur"
+cotes = ["A", "D3", "L1", "D2", "Z"]
+defauts = { A = 30.0, D3 = 0.1, Z = 1.0, L1 = 38.0 }
+regles = [{ a = "D3", op = "<", b = "D2", message = "Le Ø de pointe D3 doit rester plus petit que le Ø de queue D2." }]
+
+[[forme]]
+id = "foret"
+nom = "Foret"
+type = "drill"
+profil = "foret"
+cotes = ["D1", "A", "L2", "L1", "D2"]
+defauts = { A = 118.0, D1 = 3.0, D2 = 3.0, L2 = 20.0, L1 = 45.0 }
+regles = [{ a = "L2", op = "<", b = "L1", message = "La longueur de coupe L2 doit rester plus petite que la longueur totale L1." }]
+
+[[forme]]
+id = "lamer"
+nom = "Foret à lamer"
+type = "counterbore"
+profil = "plate"
+cotes = ["D1", "L2", "L1", "D2", "Z"]
+defauts = { D1 = 6.0, D2 = 6.0 }
+regles = [{ a = "L2", op = "<", b = "L1", message = "La longueur de coupe L2 doit rester plus petite que la longueur totale L1." }]
+
+[[forme]]
+id = "forme"
+nom = "Fraise de forme"
+type = "form"
+profil = "plate"
+cotes = ["D1", "L2", "L1", "D2", "Z"]
+regles = [{ a = "L2", op = "<", b = "L1", message = "La longueur de coupe L2 doit rester plus petite que la longueur totale L1." }]

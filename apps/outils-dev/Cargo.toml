@@ -1,0 +1,22 @@
+[package]
+name = "outils-dev"
+description = "Outils de développement de MakerCraft, jamais distribués (bac à sable des assistants)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[[bin]]
+name = "bac-a-sable"
+path = "src/main.rs"
+
+[dependencies]
+makercraft-assistant-ui.workspace = true
+makercraft-assistant-reception.workspace = true
+makercraft-fiches.workspace = true
+makercraft-tooldb.workspace = true
+eframe.workspace = true
+
+[lints]
+workspace = true

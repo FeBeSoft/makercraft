@@ -27,6 +27,7 @@ pub const TOPICS: &[(&str, &str)] = &[
     ("machines.reglages", "index.html"),
     ("machines.entretien", "index.html"),
     ("outils.accueil", "index.html"),
+    ("outils.reception", "outils-reception.html"),
     ("outils.outils", "index.html"),
     ("outils.accessoires", "index.html"),
     ("outils.magasin", "index.html"),
