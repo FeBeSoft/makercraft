@@ -7,12 +7,15 @@
 //!
 //! Les données sont dans la base personnelle de la banque d'outils (`makercraft_tooldb`).
 
+mod accessoires;
 mod dialogs;
+mod fiche;
+mod images;
 mod reception;
 mod stats;
 
-use eframe::egui::{self, Align2, Color32, CornerRadius, RichText, ScrollArea, Sense, Stroke, Ui, vec2};
-use makercraft_tooldb::{Accessory, Move, Order, PurchaseLine, State, StockItem, Tool, ToolDb, ACCESSORY_FAMILIES};
+use eframe::egui::{self, Align2, Color32, CornerRadius, RichText, ScrollArea, Sense, Ui, vec2};
+use makercraft_tooldb::{Accessory, AccessoryLine, Move, Order, PurchaseLine, State, StockItem, Supplier, Tool, ToolDb, ACCESSORY_FAMILIES};
 
 use self::dialogs::{Casse, Dialog, Inventory};
 use self::stats::{Period, StatsView};
@@ -28,6 +31,8 @@ pub enum Request {
     Status(String),
     /// Valeurs à retenir pour la prochaine réception d'outil (préférences).
     Memoire(makercraft_assistant_reception::Memoire),
+    /// Coche « Affichage compact » de la fiche outil (préférences).
+    FicheCompacte(bool),
 }
 
 /// Onglets du ruban, dans l'ordre.
@@ -80,6 +85,17 @@ pub struct Outils {
     reception_wanted: bool,
     /// Assistant de réception ouvert, dans la fenêtre standard des assistants.
     reception: Option<Box<(makercraft_assistant_reception::Reception, makercraft_assistant_ui::Fenetre)>>,
+    /// Photos et images des accessoires, en cache.
+    images: images::Images,
+    /// Onglet de la fiche outil A (Généralités, Paramètres d'usinage, Historique).
+    fiche_tab: usize,
+    /// Classe de machine des paramètres d'usinage, et leur calcul pour l'outil affiché.
+    fiche_machine: String,
+    params: Option<fiche::Params>,
+    /// Accessoire choisi, accessoires à acheter, fournisseurs de la base.
+    acc_sel: Option<i64>,
+    acc_purchase: Vec<AccessoryLine>,
+    suppliers: Vec<Supplier>,
 }
 
 impl Default for Outils {
@@ -103,6 +119,13 @@ impl Default for Outils {
             open_url: None,
             reception_wanted: false,
             reception: None,
+            images: images::Images::default(),
+            fiche_tab: 0,
+            fiche_machine: String::new(),
+            params: None,
+            acc_sel: None,
+            acc_purchase: Vec::new(),
+            suppliers: Vec::new(),
         }
     }
 }
@@ -162,10 +185,13 @@ impl Outils {
     fn reload(&mut self) {
         let Some(db) = &self.db else { return };
         let res = (|| -> makercraft_tooldb::Result<_> {
-            Ok((db.stock_items()?, db.tools()?, db.accessories()?, db.purchase_list()?, db.orders()?, db.moves(None, 40)?))
+            Ok((db.stock_items()?, db.tools()?, db.accessories()?, db.purchase_list()?, db.orders()?, db.moves(None, 40)?, db.accessory_purchase_list()?, db.suppliers()?))
         })();
+        self.params = None;
         match res {
-            Ok((items, tools, acc, purchase, orders, moves)) => {
+            Ok((items, tools, acc, purchase, orders, moves, acc_purchase, suppliers)) => {
+                self.acc_purchase = acc_purchase;
+                self.suppliers = suppliers;
                 self.items = items;
                 self.tools = tools;
                 self.accessories = acc;
@@ -293,7 +319,7 @@ impl Outils {
             "outils.accessoire" => {
                 self.page = Page::Accessoires;
                 let family = ACCESSORY_FAMILIES.get(self.family).copied().unwrap_or("Pinces ER11").to_owned();
-                self.dialog = Some(Dialog::Accessory(Accessory { family, qty: 1, ..Accessory::default() }));
+                self.dialog = Some(Dialog::Accessory(Box::new(accessoires::FicheAcc::new(Accessory { family, qty: 1, ..Accessory::default() }))));
             }
             "outils.casse" => {
                 if let Some(n) = self.sel {
@@ -384,7 +410,7 @@ impl Outils {
             return;
         }
         match self.page {
-            Page::Accueil | Page::Outils => self.tools_page(ui, pal, req),
+            Page::Accueil | Page::Outils => self.tools_page(ui, pal, req, prefs.fiche_compacte),
             Page::Accessoires => self.accessories_page(ui, pal, req),
             Page::Magasin => self.stock_page(ui, pal, req),
             Page::Achats => self.purchase_page(ui, pal, req),
@@ -398,11 +424,19 @@ impl Outils {
     }
 
     /// Liste à gauche, fiche à droite.
-    fn tools_page(&mut self, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>) {
+    fn tools_page(&mut self, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>, compacte: bool) {
         let full = ui.available_rect_before_wrap();
         let left = egui::Rect::from_min_size(full.min, vec2(330.0_f32.min(full.width() * 0.4), full.height()));
         let right = egui::Rect::from_min_max(egui::pos2(left.right() + 14.0, full.top()), full.max);
         ui.allocate_rect(full, Sense::hover());
+        // coche « Affichage compact » en bas à gauche, sous la liste
+        let coche = egui::Rect::from_min_max(egui::pos2(left.left(), left.bottom() - 30.0), left.max);
+        let left = egui::Rect::from_min_max(left.min, egui::pos2(left.right(), coche.top() - 6.0));
+        let mut cu = ui.new_child(egui::UiBuilder::new().max_rect(coche.shrink2(vec2(8.0, 0.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
+        let mut c = compacte;
+        if cu.checkbox(&mut c, "Affichage compact").on_hover_text("Fiche outil réduite : vignette, case Élèves dans le titre").changed() {
+            req.push(Request::FicheCompacte(c));
+        }
         let mut l = ui.new_child(egui::UiBuilder::new().max_rect(left));
         l.painter().rect_filled(left, CornerRadius::same(10), pal.panel);
         l.add_space(8.0);
@@ -468,125 +502,7 @@ impl Outils {
             self.import_workshop(req);
         }
         let mut r = ui.new_child(egui::UiBuilder::new().max_rect(right));
-        ScrollArea::vertical().id_salt("outils-fiche").auto_shrink([false, false]).show(&mut r, |ui| self.fiche_ui(ui, pal, req));
-    }
-
-    fn fiche_ui(&mut self, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>) {
-        let Some(it) = self.selected().cloned() else {
-            ui.label(RichText::new("Aucun outil choisi.").color(pal.weak));
-            return;
-        };
-        let tool = self.tool_of(&it).cloned();
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(format!("T{}", it.number)).font(theme::bold(24.0)).color(pal.orange));
-            ui.label(RichText::new(&it.name).font(theme::bold(17.0)));
-            if let Some(t) = &tool {
-                let mut g = format!("Ø {} · {} dent(s)", mm(t.diameter_mm), t.flutes);
-                if let Some(q) = t.shank_mm {
-                    g.push_str(&format!(" · queue {}", mm(q)));
-                }
-                ui.label(RichText::new(g).color(pal.weak));
-            }
-        });
-        let r = ui.available_rect_before_wrap();
-        ui.painter().hline(r.x_range(), r.top() + 2.0, Stroke::new(2.0, pal.orange));
-        ui.add_space(10.0);
-        if it.end_of_stock {
-            let rep = it.replaced_by.map(|n| format!(" Remplacé par T{n}.")).unwrap_or_default();
-            widgets::status_line(ui, pal, Icon::Warn, pal.warn, &format!("Fin de stock : plus réapprovisionné, numéro jamais redonné.{rep}"));
-            ui.add_space(6.0);
-        }
-        widgets::card(ui, pal, Some("Magasin"), |ui| {
-            ui.horizontal(|ui| {
-                for s in State::ALL {
-                    ui.vertical(|ui| {
-                        ui.set_width(90.0);
-                        ui.label(RichText::new(it.count(s).to_string()).font(theme::bold(22.0)));
-                        ui.label(RichText::new(s.label()).size(12.0).color(pal.weak));
-                    });
-                }
-            });
-            ui.add_space(6.0);
-            wear_bar(ui, pal, it.wear(), ui.available_width(), 9.0);
-            ui.label(RichText::new(format!("Usure probable de l'exemplaire en service : {:.0} % ({} sur {} estimées) · {} de coupe en tout", it.wear() * 100.0, hours(it.service_min), hours(it.life_min), hours(it.total_min))).size(12.0).color(pal.weak));
-            ui.add_space(6.0);
-            egui::Grid::new("outils-kv").num_columns(2).spacing([16.0, 4.0]).show(ui, |ui| {
-                let rows = [
-                    ("Seuil de réappro", format!("{} neuf(s) minimum{}", it.threshold, if it.below_threshold() { " · à commander" } else { "" })),
-                    ("Référence", if it.maker_ref.is_empty() { "-".to_owned() } else { it.maker_ref.clone() }),
-                    ("Fournisseur", if it.supplier.is_empty() { "-".to_owned() } else { it.supplier.clone() }),
-                    ("Prix", format!("{} €", mm(it.price_eur))),
-                    ("Pince requise", it.collet_mm.map_or("-".to_owned(), |c| format!("ER11 {} mm", mm(c)))),
-                    ("Remarque", if it.note.is_empty() { "-".to_owned() } else { it.note.clone() }),
-                ];
-                for (k, v) in rows {
-                    ui.label(RichText::new(k).color(pal.weak));
-                    ui.label(v);
-                    ui.end_row();
-                }
-            });
-            ui.add_space(4.0);
-            if let Some(on) = pupils_box(ui, it.pupils) {
-                self.set_pupils(req, it.number, on);
-            }
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                if widgets::button(ui, pal, Some(Icon::IdCard), "Modifier", Kind::Plain, true).clicked() {
-                    self.dialog = Some(Dialog::Edit(Box::new(it.clone())));
-                }
-                if widgets::button(ui, pal, Some(Icon::Warn), "Casse / remplacement", Kind::Danger, it.count(State::Service) + it.count(State::Use) + it.count(State::Neuf) > 0).clicked() {
-                    self.dialog = Some(Dialog::Casse(Casse::new(it.number)));
-                }
-                if widgets::button(ui, pal, Some(Icon::Export), "Étiquette", Kind::Plain, true).clicked() {
-                    self.save_label(req);
-                }
-            });
-        });
-        ui.add_space(10.0);
-        widgets::card(ui, pal, Some("Historique"), |ui| {
-            let moves: Vec<&Move> = self.moves.iter().filter(|m| m.number == it.number).collect();
-            if moves.is_empty() {
-                ui.label(RichText::new("Aucun mouvement récent.").color(pal.weak));
-            }
-            for m in moves {
-                ui.label(move_line(m));
-            }
-        });
-    }
-
-    fn accessories_page(&mut self, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>) {
-        let family = ACCESSORY_FAMILIES.get(self.family).copied().unwrap_or("");
-        ui.label(RichText::new(family).font(theme::bold(20.0)).color(pal.orange));
-        ui.add_space(8.0);
-        let list: Vec<Accessory> = self.accessories.iter().filter(|a| a.family == family).cloned().collect();
-        widgets::card(ui, pal, None, |ui| {
-            if list.is_empty() {
-                ui.label(RichText::new("Rien dans cette famille pour l'instant.").color(pal.weak));
-            }
-            egui::Grid::new("outils-acc").num_columns(4).spacing([16.0, 6.0]).show(ui, |ui| {
-                for a in &list {
-                    ui.label(&a.name);
-                    ui.label(format!("{} en stock", a.qty));
-                    ui.label(RichText::new(&a.note).color(pal.weak));
-                    ui.horizontal(|ui| {
-                        if widgets::button(ui, pal, None, "-1", Kind::Plain, a.qty > 0).clicked() {
-                            let b = Accessory { qty: a.qty - 1, ..a.clone() };
-                            self.apply(req, format!("{} : {} en stock", b.name, b.qty), |db| db.save_accessory(&b).map(|_| ()));
-                        }
-                        if widgets::button(ui, pal, None, "+1", Kind::Plain, true).clicked() {
-                            let b = Accessory { qty: a.qty + 1, ..a.clone() };
-                            self.apply(req, format!("{} : {} en stock", b.name, b.qty), |db| db.save_accessory(&b).map(|_| ()));
-                        }
-                        if widgets::button(ui, pal, None, "Modifier", Kind::Plain, true).clicked() {
-                            self.dialog = Some(Dialog::Accessory(a.clone()));
-                        }
-                    });
-                    ui.end_row();
-                }
-            });
-        });
-        ui.add_space(8.0);
-        ui.label(RichText::new("Bibliothèque en ligne des pièces à imprimer (makercraft.fe-be.fr) : à venir.").size(12.0).color(pal.weak));
+        ScrollArea::vertical().id_salt("outils-fiche").auto_shrink([false, false]).show(&mut r, |ui| self.fiche_ui(ui, pal, req, compacte));
     }
 
     fn stock_page(&mut self, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>) {
@@ -656,6 +572,13 @@ impl Outils {
                         ui.end_row();
                     }
                 });
+            });
+            ui.add_space(10.0);
+            widgets::card(ui, pal, Some("Accessoires"), |ui| {
+                if self.acc_purchase.is_empty() {
+                    ui.label(RichText::new("Aucun accessoire à acheter.").color(pal.weak));
+                }
+                self.lignes_achat_acc(ui, pal, req);
             });
             ui.add_space(10.0);
             widgets::card(ui, pal, Some("Commandes"), |ui| {

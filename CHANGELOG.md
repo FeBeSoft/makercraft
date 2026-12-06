@@ -71,6 +71,16 @@ Rubriques : **Ajouté**, **Modifié**, **Corrigé**, **Retiré**, **Amont** (pro
 - Outils : les onglets Activité / Outils / Casses des Statistiques passent tout en bas de la
   fenêtre, à la manière des feuilles d'un classeur Excel.
 - Outils : l'ancienne fenêtre de réception est remplacée par le nouvel assistant.
+- Outils : nouvelle fiche outil. En-tête, cinq tuiles (stock, usure, coupe, seuil, prix), onglets
+  Généralités / Paramètres d'usinage / Historique et grande image à droite (photo de l'outil, sinon
+  son dessin coté). La coche « Affichage compact », en bas à gauche, passe à une fiche réduite avec
+  vignette et case Élèves dans le titre ; le choix est retenu.
+- Outils : atelier Accessoires refait. Familles à gauche, vignettes au centre (image, aperçu d'un
+  modèle SolidCraft .sc ou dessin de la pince), détail à droite avec « Utilisé par » (outils qui
+  demandent cette pince) et « À la liste d'achat », liste d'achat des accessoires en bas.
+- Outils : fiche accessoire avec seuil, Ø de pince, référence, fournisseur choisi dans la base
+  (« Ajouter un fournisseur... » en tête), prix, image ou modèle .sc. La page Achats liste aussi
+  les accessoires à acheter, avec un bouton « Reçu ».
 - Machines : dans l'onglet Fiche du ruban, « Bibliothèque d'outils » et « Liste d'achat » ouvrent
   l'atelier Outils (onglet Outils ou Achats) ; ils restent grisés en mode élève.
 - Outils : la case « Accessible aux élèves » quitte le ruban. Elle est dans la fiche de l'outil

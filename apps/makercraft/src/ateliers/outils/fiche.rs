@@ -1,0 +1,343 @@
+//! Fiche d'un outil du magasin, en deux variantes arrêtées avec Manu (06/12/2026) :
+//! A, par défaut : en-tête, cinq tuiles, onglets Généralités / Paramètres d'usinage /
+//! Historique, grande image à droite (photo de l'outil, sinon son dessin coté) ;
+//! B, compacte : vignette et case « Élèves » dans le bandeau du titre, puis les cartes.
+//! La coche « Affichage compact », en bas à gauche de l'atelier, choisit la variante ; le choix
+//! est gardé dans les préférences.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use eframe::egui::{self, Align2, CornerRadius, RichText, Sense, Stroke, Ui, vec2};
+use makercraft_assistant_reception::dessin::{self, Vue};
+use makercraft_assistant_reception::formes::Formes;
+use makercraft_assistant_ui::Style;
+use makercraft_tooldb::{CutParams, Move, State, StockItem, Tool};
+
+use super::dialogs::{Casse, Dialog};
+use super::images;
+use super::{Outils, Request, hours, mm, move_line, pupils_box, wear_bar};
+use crate::icons::Icon;
+use crate::prefs::Prefs;
+use crate::theme::{self, Palette};
+use crate::widgets::{self, Kind};
+
+/// Onglets de la fiche A.
+const ONGLETS: [&str; 3] = ["Généralités", "Paramètres d'usinage", "Historique"];
+
+/// Paramètres de coupe calculés pour un outil et une machine, par matière.
+pub(super) struct Params {
+    numero: u32,
+    machine: String,
+    lignes: Vec<(String, Option<CutParams>)>,
+}
+
+/// Cotes de l'outil pour son dessin (codes de la table des formes).
+fn valeurs(t: &Tool, it: &StockItem) -> BTreeMap<String, f64> {
+    let d1 = t.diameter_mm.max(0.1);
+    let mut v = BTreeMap::new();
+    v.insert("D1".to_owned(), d1);
+    v.insert("D2".to_owned(), t.shank_mm.unwrap_or(d1));
+    v.insert("L2".to_owned(), t.flute_length_mm.unwrap_or(d1 * 3.0));
+    let l1 = it.note.strip_prefix("longueur totale ").and_then(|s| s.trim_end_matches(" mm").replace(',', ".").parse::<f64>().ok());
+    v.insert("L1".to_owned(), l1.unwrap_or(38.0));
+    v.insert("A".to_owned(), t.angle_deg.unwrap_or(60.0));
+    v.insert("D3".to_owned(), t.tip_diameter_mm.unwrap_or(0.1));
+    v.insert("R1".to_owned(), if t.kind == "ballnose" { d1 / 2.0 } else { 0.5 });
+    v.insert("Z".to_owned(), f64::from(t.flutes));
+    v
+}
+
+/// Photo de l'outil : celle de la fiche, sinon `photos/T<n>.*` du dossier des outils.
+fn photo(it: &StockItem) -> PathBuf {
+    if !it.photo.is_empty() {
+        return PathBuf::from(&it.photo);
+    }
+    let dir = Prefs::dir().join("outils").join("photos");
+    ["png", "jpg", "jpeg", "webp"].iter().map(|e| dir.join(format!("T{}.{e}", it.number))).find(|p| p.is_file()).unwrap_or_default()
+}
+
+fn tuile(ui: &mut Ui, pal: &Palette, titre: &str, valeur: &str, sous: &str, alerte: bool, w: f32) {
+    let (r, _) = ui.allocate_exact_size(vec2(w, 74.0), Sense::hover());
+    let p = ui.painter();
+    p.rect_filled(r, CornerRadius::same(8), pal.card);
+    p.rect_stroke(r, CornerRadius::same(8), Stroke::new(1.0, if alerte { pal.warn } else { pal.card_line }), egui::StrokeKind::Inside);
+    p.text(r.left_top() + vec2(12.0, 9.0), Align2::LEFT_TOP, titre, theme::regular(11.5), pal.weak);
+    p.text(r.left_top() + vec2(12.0, 26.0), Align2::LEFT_TOP, valeur, theme::bold(20.0), if alerte { pal.warn } else { pal.text });
+    p.text(r.left_bottom() + vec2(12.0, -8.0), Align2::LEFT_BOTTOM, sous, theme::regular(11.0), pal.weak);
+}
+
+fn onglet(ui: &mut Ui, pal: &Palette, t: &str, on: bool) -> bool {
+    let font = if on { theme::bold(13.5) } else { theme::regular(13.5) };
+    let g = ui.painter().layout_no_wrap(t.to_owned(), font, if on { pal.text } else { pal.weak });
+    let (r, resp) = ui.allocate_exact_size(vec2(g.size().x + 24.0, 32.0), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, on, t));
+    let p = ui.painter();
+    if resp.hovered() && !on {
+        p.rect_filled(r.shrink2(vec2(0.0, 3.0)), CornerRadius::same(6), pal.hover);
+    }
+    p.galley(egui::pos2(r.left() + 12.0, r.center().y - g.size().y / 2.0), g, pal.text);
+    if on {
+        p.rect_filled(egui::Rect::from_min_max(egui::pos2(r.left() + 4.0, r.bottom() - 2.0), egui::pos2(r.right() - 4.0, r.bottom())), CornerRadius::same(1), pal.orange);
+    }
+    resp.clicked()
+}
+
+impl Outils {
+    /// Fiche de l'outil choisi, variante A ou B.
+    pub(super) fn fiche_ui(&mut self, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>, compacte: bool) {
+        let Some(it) = self.selected().cloned() else {
+            ui.label(RichText::new("Aucun outil choisi.").color(pal.weak));
+            return;
+        };
+        let tool = self.tool_of(&it).cloned();
+        if compacte {
+            self.fiche_b(ui, pal, req, &it, tool.as_ref());
+        } else {
+            self.fiche_a(ui, pal, req, &it, tool.as_ref());
+        }
+    }
+
+    fn geometrie(t: Option<&Tool>) -> String {
+        let Some(t) = t else { return String::new() };
+        let mut g = format!("Ø {} · {} dent(s)", mm(t.diameter_mm), t.flutes);
+        if let Some(q) = t.shank_mm {
+            g.push_str(&format!(" · queue {}", mm(q)));
+        }
+        g
+    }
+
+    fn fin_de_stock(ui: &mut Ui, pal: &Palette, it: &StockItem) {
+        if it.end_of_stock {
+            let rep = it.replaced_by.map(|n| format!(" Remplacé par T{n}.")).unwrap_or_default();
+            widgets::status_line(ui, pal, Icon::Warn, pal.warn, &format!("Fin de stock : plus réapprovisionné, numéro jamais redonné.{rep}"));
+            ui.add_space(6.0);
+        }
+    }
+
+    /// Image de l'outil dans `r` : photo, sinon dessin coté de sa forme.
+    fn image_outil(&mut self, ui: &mut Ui, pal: &Palette, r: egui::Rect, it: &StockItem, tool: Option<&Tool>, cotes: bool) {
+        let p = ui.painter_at(r);
+        p.rect_filled(r, CornerRadius::same(10), pal.panel);
+        if let Some(tex) = self.images.get(ui.ctx(), &photo(it)) {
+            images::peindre(&p, r.shrink(10.0), &tex);
+            return;
+        }
+        let Some(t) = tool else { return };
+        let formes = Formes::integrees();
+        let Some(f) = formes.par_type(&t.kind).and_then(|i| formes.forme.get(i)) else { return };
+        let st = if pal.dark { Style::SOMBRE } else { Style::CLAIR };
+        let codes: Vec<String> = if cotes { f.cotes.clone() } else { Vec::new() };
+        dessin::outil(&p, r.shrink(12.0), f.profil, &valeurs(t, it), &codes, Vue::Plan(None), &st);
+    }
+
+    fn boutons(&mut self, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>, it: &StockItem) {
+        ui.horizontal_wrapped(|ui| {
+            if widgets::button(ui, pal, Some(Icon::IdCard), "Modifier", Kind::Plain, true).clicked() {
+                self.dialog = Some(Dialog::Edit(Box::new(it.clone())));
+            }
+            if widgets::button(ui, pal, Some(Icon::Warn), "Casse / remplacement", Kind::Danger, it.count(State::Service) + it.count(State::Use) + it.count(State::Neuf) > 0).clicked() {
+                self.dialog = Some(Dialog::Casse(Casse::new(it.number)));
+            }
+            if widgets::button(ui, pal, Some(Icon::Export), "Étiquette", Kind::Plain, true).clicked() {
+                self.save_label(req);
+            }
+        });
+    }
+
+    fn infos(ui: &mut Ui, pal: &Palette, it: &StockItem) {
+        egui::Grid::new(("outils-kv", it.number)).num_columns(2).spacing([16.0, 4.0]).show(ui, |ui| {
+            let tiret = |s: &str| if s.is_empty() { "-".to_owned() } else { s.to_owned() };
+            let rows = [
+                ("Numéro personnel", tiret(&it.perso_no)),
+                ("Seuil de réappro", format!("{} neuf(s) minimum{}", it.threshold, if it.below_threshold() { " · à commander" } else { "" })),
+                ("Référence", tiret(&it.maker_ref)),
+                ("Fournisseur", tiret(&it.supplier)),
+                ("Prix", format!("{} €", mm(it.price_eur))),
+                ("Pince requise", it.collet_mm.map_or("-".to_owned(), |c| format!("ER11 {} mm", mm(c)))),
+                ("Remarque", tiret(&it.note)),
+            ];
+            for (k, v) in rows {
+                ui.label(RichText::new(k).color(pal.weak));
+                ui.label(v);
+                ui.end_row();
+            }
+        });
+    }
+
+    fn compteurs(ui: &mut Ui, pal: &Palette, it: &StockItem) {
+        ui.horizontal(|ui| {
+            for s in State::ALL {
+                ui.vertical(|ui| {
+                    ui.set_width(90.0);
+                    ui.label(RichText::new(it.count(s).to_string()).font(theme::bold(22.0)));
+                    ui.label(RichText::new(s.label()).size(12.0).color(pal.weak));
+                });
+            }
+        });
+        ui.add_space(6.0);
+        wear_bar(ui, pal, it.wear(), ui.available_width(), 9.0);
+        ui.label(RichText::new(format!("Usure probable de l'exemplaire en service : {:.0} % ({} sur {} estimées) · {} de coupe en tout", it.wear() * 100.0, hours(it.service_min), hours(it.life_min), hours(it.total_min))).size(12.0).color(pal.weak));
+    }
+
+    fn historique(&self, ui: &mut Ui, pal: &Palette, n: u32) {
+        let moves: Vec<&Move> = self.moves.iter().filter(|m| m.number == n).collect();
+        if moves.is_empty() {
+            ui.label(RichText::new("Aucun mouvement récent.").color(pal.weak));
+        }
+        for m in moves {
+            ui.label(move_line(m));
+        }
+    }
+
+    fn fiche_a(&mut self, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>, it: &StockItem, tool: Option<&Tool>) {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(format!("T{}", it.number)).font(theme::bold(26.0)).color(pal.orange));
+            ui.vertical(|ui| {
+                ui.label(RichText::new(&it.name).font(theme::bold(18.0)));
+                let mut g = Self::geometrie(tool);
+                if !it.perso_no.is_empty() {
+                    g.push_str(&format!(" · n° perso {}", it.perso_no));
+                }
+                ui.label(RichText::new(g).color(pal.weak));
+            });
+        });
+        let r = ui.available_rect_before_wrap();
+        ui.painter().hline(r.x_range(), r.top() + 2.0, Stroke::new(2.0, pal.orange));
+        ui.add_space(10.0);
+        Self::fin_de_stock(ui, pal, it);
+        let large = ui.available_width();
+        let img_w = if large > 760.0 { (large * 0.34).min(360.0) } else { 0.0 };
+        let gauche = large - img_w - if img_w > 0.0 { 14.0 } else { 0.0 };
+        let haut = ui.cursor().min;
+        let mut col = ui.new_child(egui::UiBuilder::new().max_rect(egui::Rect::from_min_size(haut, vec2(gauche, f32::INFINITY))));
+        // cinq tuiles
+        let tw = (gauche - 4.0 * 8.0) / 5.0;
+        col.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            tuile(ui, pal, "Stock", &format!("{} / {}", it.count(State::Neuf), it.usable()), "neufs / utilisables", it.below_threshold(), tw);
+            tuile(ui, pal, "Usure", &format!("{:.0} %", it.wear() * 100.0), "exemplaire en service", it.wear() > 0.85, tw);
+            tuile(ui, pal, "Coupe", &hours(it.total_min), "en tout", false, tw);
+            tuile(ui, pal, "Seuil", &it.threshold.to_string(), if it.below_threshold() { "à commander" } else { "neufs minimum" }, it.below_threshold(), tw);
+            tuile(ui, pal, "Prix", &format!("{} €", mm(it.price_eur)), "unitaire TTC", false, tw);
+        });
+        col.add_space(10.0);
+        col.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            for (k, t) in ONGLETS.iter().enumerate() {
+                if onglet(ui, pal, t, self.fiche_tab == k) {
+                    self.fiche_tab = k;
+                }
+            }
+        });
+        let lr = col.available_rect_before_wrap();
+        col.painter().hline(lr.x_range(), lr.top(), Stroke::new(1.0, pal.card_line));
+        col.add_space(8.0);
+        match self.fiche_tab {
+            0 => {
+                widgets::card(&mut col, pal, Some("Magasin"), |ui| {
+                    Self::compteurs(ui, pal, it);
+                    ui.add_space(6.0);
+                    Self::infos(ui, pal, it);
+                    ui.add_space(4.0);
+                    if let Some(on) = pupils_box(ui, it.pupils) {
+                        self.set_pupils(req, it.number, on);
+                    }
+                    ui.add_space(6.0);
+                    self.boutons(ui, pal, req, it);
+                });
+            }
+            1 => self.params_ui(&mut col, pal, it),
+            _ => {
+                widgets::card(&mut col, pal, Some("Historique"), |ui| self.historique(ui, pal, it.number));
+            }
+        }
+        let bas = col.min_rect().bottom();
+        if img_w > 0.0 {
+            let ir = egui::Rect::from_min_size(egui::pos2(haut.x + gauche + 14.0, haut.y), vec2(img_w, img_w * 1.25));
+            self.image_outil(ui, pal, ir, it, tool, true);
+            ui.allocate_rect(egui::Rect::from_min_max(haut, egui::pos2(ir.right(), bas.max(ir.bottom()))), Sense::hover());
+        } else {
+            ui.allocate_rect(egui::Rect::from_min_max(haut, egui::pos2(haut.x + gauche, bas)), Sense::hover());
+        }
+    }
+
+    fn fiche_b(&mut self, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>, it: &StockItem, tool: Option<&Tool>) {
+        ui.horizontal(|ui| {
+            let (vr, _) = ui.allocate_exact_size(vec2(56.0, 56.0), Sense::hover());
+            self.image_outil(ui, pal, vr, it, tool, false);
+            ui.label(RichText::new(format!("T{}", it.number)).font(theme::bold(24.0)).color(pal.orange));
+            ui.vertical(|ui| {
+                ui.label(RichText::new(&it.name).font(theme::bold(17.0)));
+                ui.label(RichText::new(Self::geometrie(tool)).color(pal.weak));
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if let Some(on) = pupils_box(ui, it.pupils) {
+                    self.set_pupils(req, it.number, on);
+                }
+            });
+        });
+        let r = ui.available_rect_before_wrap();
+        ui.painter().hline(r.x_range(), r.top() + 2.0, Stroke::new(2.0, pal.orange));
+        ui.add_space(10.0);
+        Self::fin_de_stock(ui, pal, it);
+        widgets::card(ui, pal, Some("Magasin"), |ui| {
+            Self::compteurs(ui, pal, it);
+            ui.add_space(6.0);
+            Self::infos(ui, pal, it);
+            ui.add_space(6.0);
+            self.boutons(ui, pal, req, it);
+        });
+        ui.add_space(10.0);
+        widgets::card(ui, pal, Some("Historique"), |ui| self.historique(ui, pal, it.number));
+    }
+
+    /// Paramètres de coupe proposés par matière, pour une machine de la banque.
+    fn params_ui(&mut self, ui: &mut Ui, pal: &Palette, it: &StockItem) {
+        let Some(db) = &self.db else { return };
+        let machines = db.machines().unwrap_or_default();
+        if self.fiche_machine.is_empty() || !machines.iter().any(|m| m.id == self.fiche_machine) {
+            self.fiche_machine = machines.first().map(|m| m.id.clone()).unwrap_or_default();
+        }
+        let a_jour = self.params.as_ref().is_some_and(|p| p.numero == it.number && p.machine == self.fiche_machine);
+        if !a_jour {
+            let lignes = db.materials().unwrap_or_default().into_iter().map(|(cle, nom)| (nom, db.suggest(&it.tool_id, &cle, &self.fiche_machine).ok().flatten())).collect();
+            self.params = Some(Params { numero: it.number, machine: self.fiche_machine.clone(), lignes });
+        }
+        widgets::card(ui, pal, Some("Paramètres d'usinage"), |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Classe de machine").color(pal.weak));
+                let nom = machines.iter().find(|m| m.id == self.fiche_machine).map_or("-", |m| m.name.as_str());
+                egui::ComboBox::from_id_salt("fiche-machine").width(260.0).selected_text(nom).show_ui(ui, |ui| {
+                    for m in &machines {
+                        ui.selectable_value(&mut self.fiche_machine, m.id.clone(), &m.name);
+                    }
+                });
+            });
+            ui.add_space(6.0);
+            let Some(p) = &self.params else { return };
+            if p.lignes.iter().all(|(_, c)| c.is_none()) {
+                ui.label(RichText::new("Pas de calcul pour ce type d'outil : les valeurs se règlent dans la bibliothèque d'outils.").color(pal.weak));
+                return;
+            }
+            egui::Grid::new("fiche-params").num_columns(6).striped(true).spacing([14.0, 5.0]).show(ui, |ui| {
+                for h in ["Matière", "Rotation", "Avance", "Plongée", "Passe", "Recouvrement"] {
+                    ui.label(RichText::new(h).size(12.0).color(pal.weak));
+                }
+                ui.end_row();
+                for (nom, c) in &p.lignes {
+                    let Some(c) = c else { continue };
+                    ui.label(nom);
+                    ui.label(format!("{:.0} tr/min", c.rpm));
+                    ui.label(format!("{:.0} mm/min", c.feed_mm_min));
+                    ui.label(format!("{:.0} mm/min", c.plunge_mm_min));
+                    ui.label(format!("{} mm", mm(c.stepdown_mm)));
+                    ui.label(c.stepover_mm.map_or("-".to_owned(), |s| format!("{} mm", mm(s))));
+                    ui.end_row();
+                }
+            });
+            ui.add_space(4.0);
+            ui.label(RichText::new("Valeurs proposées par la banque (vos valeurs éprouvées d'abord, sinon le calcul). À ajuster au premier essai.").size(12.0).color(pal.weak));
+        });
+    }
+}

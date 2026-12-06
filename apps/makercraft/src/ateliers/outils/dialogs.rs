@@ -2,7 +2,7 @@
 //! inventaire. La réception d'un outil passe par l'assistant standard (`reception.rs`).
 
 use eframe::egui::{self, Align2, DragValue, RichText, vec2};
-use makercraft_tooldb::{ACCESSORY_FAMILIES, Accessory, BREAK_CAUSES, MoveKind, StockItem};
+use makercraft_tooldb::{BREAK_CAUSES, MoveKind, StockItem};
 
 use super::{Outils, Request};
 use crate::ateliers::machines::equip::today;
@@ -14,7 +14,7 @@ use crate::widgets::{self, Kind};
 pub(super) enum Dialog {
     Casse(Casse),
     Edit(Box<StockItem>),
-    Accessory(Accessory),
+    Accessory(Box<super::accessoires::FicheAcc>),
     Inventory(Inventory),
 }
 
@@ -44,7 +44,7 @@ impl Inventory {
     }
 }
 
-fn window(title: &str) -> egui::Window<'_> {
+pub(super) fn window(title: &str) -> egui::Window<'_> {
     egui::Window::new(title).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0)).default_width(560.0)
 }
 
@@ -54,7 +54,7 @@ impl Outils {
         self.dialog = match d {
             Dialog::Casse(c) => self.casse_ui(ctx, pal, req, c).map(Dialog::Casse),
             Dialog::Edit(e) => self.edit_ui(ctx, pal, req, e).map(Dialog::Edit),
-            Dialog::Accessory(a) => self.accessory_ui(ctx, pal, req, a).map(Dialog::Accessory),
+            Dialog::Accessory(a) => self.fiche_acc_ui(ctx, pal, req, a).map(Dialog::Accessory),
             Dialog::Inventory(i) => self.inventory_ui(ctx, pal, req, i).map(Dialog::Inventory),
         };
     }
@@ -166,52 +166,6 @@ impl Outils {
             }
         }
         (!close).then_some(e)
-    }
-
-    fn accessory_ui(&mut self, ctx: &egui::Context, pal: &Palette, req: &mut Vec<Request>, mut a: Accessory) -> Option<Accessory> {
-        let mut close = false;
-        let mut save = false;
-        let mut delete = false;
-        window(if a.id == 0 { "Nouvel accessoire" } else { "Accessoire" }).show(ctx, |ui| {
-            egui::Grid::new("outils-accessoire").num_columns(2).spacing([16.0, 6.0]).show(ui, |ui| {
-                ui.label("Famille");
-                egui::ComboBox::from_id_salt("acc-famille").selected_text(a.family.clone()).show_ui(ui, |ui| {
-                    for f in ACCESSORY_FAMILIES {
-                        ui.selectable_value(&mut a.family, f.to_owned(), f);
-                    }
-                });
-                ui.end_row();
-                ui.label("Nom");
-                ui.text_edit_singleline(&mut a.name);
-                ui.end_row();
-                ui.label("Quantité");
-                ui.add(DragValue::new(&mut a.qty).range(0..=500));
-                ui.end_row();
-                ui.label("Remarque");
-                ui.text_edit_singleline(&mut a.note);
-                ui.end_row();
-            });
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                save = widgets::button(ui, pal, Some(Icon::Save), "Enregistrer", Kind::Component, !a.name.trim().is_empty()).clicked();
-                close = widgets::button(ui, pal, None, "Annuler", Kind::Plain, true).clicked();
-                if a.id != 0 {
-                    delete = widgets::button(ui, pal, Some(Icon::Trash), "Supprimer", Kind::Danger, true).clicked();
-                }
-            });
-        });
-        if save || delete {
-            let b = Accessory { name: a.name.trim().to_owned(), ..a.clone() };
-            let ok = if delete {
-                self.apply(req, format!("{} supprimé", b.name), |db| db.delete_accessory(b.id))
-            } else {
-                self.apply(req, format!("{} enregistré", b.name), |db| db.save_accessory(&b).map(|_| ()))
-            };
-            if ok {
-                return None;
-            }
-        }
-        (!close).then_some(a)
     }
 
     fn inventory_ui(&mut self, ctx: &egui::Context, pal: &Palette, req: &mut Vec<Request>, mut inv: Inventory) -> Option<Inventory> {

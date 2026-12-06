@@ -614,6 +614,10 @@ impl App {
         for r in req {
             match r {
                 outils::Request::Status(s) => self.status = s,
+                outils::Request::FicheCompacte(c) => {
+                    self.prefs.fiche_compacte = c;
+                    self.save_prefs();
+                }
                 outils::Request::Memoire(m) => {
                     if self.prefs.memoire_reception != m {
                         self.prefs.memoire_reception = m;
