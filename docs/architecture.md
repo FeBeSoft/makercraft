@@ -10,7 +10,7 @@
 | L1 | `core/ext-api` | `Extension`, `Registry`, `CommandSpec`, `Host` (ordre des dépendances) | ✅ base |
 | L2 | `core/scene` | scène neutre 2D/3D (polylignes, maillages) → rendu wgpu | à faire |
 | L2 | `core/io` | registre d'importeurs/exporteurs | à faire |
-| L3 | `ext/dao` | adaptateur CadCraft 0.20.1 : `Sketch` = moteur de dessin `cadcraft-engine` (commandes à invites, accroches, sélection, annuler), DXF/DWG par `cadcraft-io`, liste d'affichage `cadcraft-render` ; contours par calque | 🟡 dessin éditable |
+| L3 | `ext/dao` | adaptateur CadCraft 0.21.0 : `Sketch` = moteur de dessin `cadcraft-engine` (commandes à invites, accroches, sélection, annuler), DXF/DWG par `cadcraft-io`, liste d'affichage `cadcraft-render` ; contours par calque | 🟡 dessin éditable |
 | L3 | `ext/cao` | adaptateur SolidCraft 0.41.0 : lecture STEP et mesures (`solidcraft-kernel`) ; vue 3D en lecture seule (`view3d`, rendu sur processeur de `solidcraft-viewport`) | 🟡 STEP, vue 3D |
 | L3 | `ext/mkc` | projet `.mkc` : archive zip (`makercraft.json` + dessin CadCraft `.dxf`/`.dwg` + modèle SolidCraft `.sc`) ; machine, brut, brides, parcours | ✅ format 1 |
 | L3 | `ext/c2d` | lecture des projets Carbide Create `.c2d` (formes, calques, outils, parcours) ; commande `c2d.info` | ✅ |

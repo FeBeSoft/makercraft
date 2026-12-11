@@ -11,7 +11,7 @@
 name = "cadcraft"
 url = "https://github.com/storytold/cadcraft"
 path = "../upstream/cadcraft"
-pinned = "v0.20.1"   # crate lié : cadcraft-dxf (extension dao)
+pinned = "v0.21.0"   # crates liés : cadcraft-* (extension dao) ; DXF par craft-dxf (storytold/craft-libs) (extension dao)
 kind = "dependency"
 license = "MIT OR Apache-2.0"
 

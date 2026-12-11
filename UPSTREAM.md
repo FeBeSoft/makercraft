@@ -5,7 +5,7 @@ Ne jamais y modifier de fichier.
 
 | Projet | Licence | Usage | Version épinglée |
 |---|---|---|---|
-| CadCraft | MIT/Apache | dépendance Rust : `cadcraft-dxf` (extension dao) | v0.20.1 |
+| CadCraft | MIT/Apache | dépendances Rust : `cadcraft-*` (extension dao), DXF par `craft-dxf` (storytold/craft-libs) | v0.21.0 |
 | SolidCraft | MIT/Apache | dépendance Rust : `solidcraft-kernel` (extension cao) | v0.61.0 |
 | LaserGRBL | GPLv3 | portage C# → Rust (machine, cam laser) | v7.14.1 |
 | Candle | GPLv3 | portage C++ → Rust (G-code, heightmap) | c04e6f2 |

@@ -17,19 +17,19 @@ use std::collections::BTreeMap;
 use std::f64::consts::TAU;
 use std::path::Path;
 
-use cadcraft_dxf::Tag;
+use craft_dxf::Tag;
 use makercraft_ext_api::{CommandSpec, ExtError, Extension, Registry, Value, json};
 use makercraft_geom::{Bounds2, Vec2};
 
 /// Version de CadCraft greffée (doit suivre le tag de `Cargo.toml`).
-pub const CADCRAFT_VERSION: &str = "0.20.1";
+pub const CADCRAFT_VERSION: &str = "0.21.0";
 
 #[derive(Debug, thiserror::Error)]
 pub enum DaoError {
     #[error("{0} : {1}")]
     Io(String, std::io::Error),
     #[error("DXF illisible : {0}")]
-    Dxf(#[from] cadcraft_dxf::DxfError),
+    Dxf(#[from] craft_dxf::DxfError),
     #[error("aucune section ENTITIES dans ce DXF")]
     NoEntities,
 }
@@ -160,8 +160,8 @@ struct PendingPoly {
 
 /// Lit un DXF (ASCII ou binaire) depuis des octets.
 pub fn read_dxf_bytes(bytes: &[u8]) -> Result<Drawing, DaoError> {
-    let tags = cadcraft_dxf::parse(bytes)?;
-    let sections = cadcraft_dxf::sections(&tags);
+    let tags = craft_dxf::parse(bytes)?;
+    let sections = craft_dxf::sections(&tags);
     let mut d = Drawing { mm_per_unit: 1.0, ..Drawing::default() };
     if let Some(h) = sections.iter().find(|s| s.name == "HEADER") {
         let mut it = h.tags.iter();
@@ -178,7 +178,7 @@ pub fn read_dxf_bytes(bytes: &[u8]) -> Result<Drawing, DaoError> {
     let k = d.mm_per_unit;
     let p = |x: f64, y: f64| Vec2::new(x * k, y * k);
     let mut poly: Option<PendingPoly> = None;
-    for (kind, tags) in cadcraft_dxf::records(&ents.tags) {
+    for (kind, tags) in craft_dxf::records(&ents.tags) {
         match kind.trim() {
             "LINE" => {
                 let pts = vec![p(num(&tags, 10), num(&tags, 20)), p(num(&tags, 11), num(&tags, 21))];

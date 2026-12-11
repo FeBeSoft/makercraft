@@ -15,6 +15,8 @@ Rubriques : **Ajouté**, **Modifié**, **Corrigé**, **Retiré**, **Amont** (pro
 
 - SolidCraft v0.51.2 vers v0.61.0 (noyau réorganisé en routeur, sans effet sur l'extension cao ;
   nouveau champ `motion_slot` des lignes du viewport).
+- CadCraft v0.20.1 vers v0.21.0. La lecture DXF passe par `craft-dxf` (dépôt storytold/craft-libs),
+  le crate `cadcraft-dxf` n'existant plus ; patchs krilla et hayro alignés sur la révision de CadCraft.
 
 ## v0.1.2 bêta 20261206 - 06/12/2026
 
