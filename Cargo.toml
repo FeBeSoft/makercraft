@@ -61,11 +61,11 @@ cadcraft-geom     = { git = "https://github.com/storytold/cadcraft", tag = "v0.2
 cadcraft-engine   = { git = "https://github.com/storytold/cadcraft", tag = "v0.20.1" }
 cadcraft-io       = { git = "https://github.com/storytold/cadcraft", tag = "v0.20.1" }
 cadcraft-render   = { git = "https://github.com/storytold/cadcraft", tag = "v0.20.1" }
-solidcraft-kernel = { git = "https://github.com/tangency-labs/solidcraft", tag = "v0.51.2" }
-solidcore-record  = { git = "https://github.com/tangency-labs/solidcraft", tag = "v0.51.2" }
-solidcore-tess    = { git = "https://github.com/tangency-labs/solidcraft", tag = "v0.51.2" }
-solidcraft-io     = { git = "https://github.com/tangency-labs/solidcraft", tag = "v0.51.2" }
-solidcraft-viewport = { git = "https://github.com/tangency-labs/solidcraft", tag = "v0.51.2" }
+solidcraft-kernel = { git = "https://github.com/tangency-labs/solidcraft", tag = "v0.61.0" }
+solidcore-record  = { git = "https://github.com/tangency-labs/solidcraft", tag = "v0.61.0" }
+solidcore-tess    = { git = "https://github.com/tangency-labs/solidcraft", tag = "v0.61.0" }
+solidcraft-io     = { git = "https://github.com/tangency-labs/solidcraft", tag = "v0.61.0" }
+solidcraft-viewport = { git = "https://github.com/tangency-labs/solidcraft", tag = "v0.61.0" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

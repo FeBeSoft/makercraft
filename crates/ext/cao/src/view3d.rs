@@ -122,7 +122,7 @@ impl Scene3 {
             if l.points.len() < 2 {
                 continue;
             }
-            s.lines.push(SceneLine { points: l.points.iter().map(|p| v(*p)).collect(), color: rgb(l.rgb), alpha: 1.0, width: l.width, on_top: l.on_top });
+            s.lines.push(SceneLine { points: l.points.iter().map(|p| v(*p)).collect(), color: rgb(l.rgb), alpha: 1.0, width: l.width, on_top: l.on_top, motion_slot: 0 });
         }
         s.radius = self.bounds().diagonal() / 2.0;
         s

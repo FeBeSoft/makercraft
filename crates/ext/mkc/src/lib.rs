@@ -42,7 +42,7 @@ const GCODE_DEPENDS: [&str; 5] = [MACHINE_PART, BRUT_PART, PARCOURS_PART, "dessi
 pub const PART_VERSION: u64 = 1;
 /// Versions des natifs écrits (à garder en accord avec le Cargo.toml du dépôt).
 pub const CADCRAFT_VERSION: &str = "0.20.1";
-pub const SOLIDCRAFT_VERSION: &str = "0.51.2";
+pub const SOLIDCRAFT_VERSION: &str = "0.61.0";
 
 /// Machine choisie (étape 1).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

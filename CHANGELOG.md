@@ -11,6 +11,11 @@ Rubriques : **Ajouté**, **Modifié**, **Corrigé**, **Retiré**, **Amont** (pro
 
 ## Non publié
 
+### Amont
+
+- SolidCraft v0.51.2 vers v0.61.0 (noyau réorganisé en routeur, sans effet sur l'extension cao ;
+  nouveau champ `motion_slot` des lignes du viewport).
+
 ## v0.1.2 bêta 20261206 - 06/12/2026
 
 Quatrième version test, centrée sur l'atelier Outils : assistant de réception, fiches PDF,
