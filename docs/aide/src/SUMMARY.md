@@ -4,6 +4,7 @@
 
 # Atelier CNC
 
+- [Texte et boîte à entures](cnc-texte.md)
 - [Parcours](cnc-parcours.md)
 
 # Atelier Outils

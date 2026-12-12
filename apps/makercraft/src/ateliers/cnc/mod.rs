@@ -15,6 +15,7 @@ mod panels;
 mod props;
 mod select_frame;
 pub mod sketch_view;
+mod texte;
 pub mod toolpaths;
 pub mod view3d;
 mod echanges;
@@ -152,6 +153,9 @@ pub struct Cnc {
     explode_confirm: bool,
     /// Boîte Étoile / Oblong ouverte.
     shape: Option<ShapeDialog>,
+    /// Derniers réglages des fenêtres Texte et Boîte à entures.
+    dernier_texte: Option<makercraft_dao::text::TextSpec>,
+    derniere_boite: Option<makercraft_dao::fingers::BoxSpec>,
     /// Contour en cours de renommage : (ancien nom, saisie).
     pub(crate) renaming: Option<(String, String)>,
     /// Contour à supprimer, en attente de confirmation.
@@ -229,6 +233,8 @@ impl Default for Cnc {
             origin_3d: true,
             explode_confirm: false,
             shape: None,
+            dernier_texte: None,
+            derniere_boite: None,
             renaming: None,
             delete_contour: None,
             restore_layer: None,
@@ -776,6 +782,8 @@ impl Cnc {
                                 Variant::new("cnc.cmd.point.multiple", "Plusieurs points (Entrée termine)", "Points", Icon::PointMulti),
                             ]),
                             draw("cnc.cmd.spline", "Spline", Icon::Spline).more(),
+                            draw("cnc.texte", "Texte", Icon::Text).tip("Texte à graver ou à découper : droit, sur un cercle ou le long d'un tracé"),
+                            draw("cnc.boite", "Boîte", Icon::FingerBox).more().tip("Boîte à entures : panneaux à tenons, à l'épaisseur réelle de la plaque"),
                             draw("cnc.etoile", "Étoile", Icon::Star).more().tip("Étoile : branches, rayons, rotation"),
                             draw("cnc.oblong", "Oblong", Icon::Oblong).more().tip("Oblong (rainure, boutonnière) : longueur, largeur"),
                         ],
@@ -1097,6 +1105,8 @@ impl Cnc {
                     self.relief = Some((id == "cnc.degagement_t", self.relief.map_or(1.5875, |r| r.1)));
                 }
             }
+            "cnc.texte" => self.ouvrir_texte(),
+            "cnc.boite" => self.ouvrir_boite(),
             "cnc.etoile" | "cnc.oblong" => {
                 self.step = Step::Dessin;
                 let s = self.stock_rect();
@@ -1716,6 +1726,39 @@ mod tests {
         assert!(c.project.grid.count() > 1);
         c.command("cnc.grille.une", &mut req);
         assert_eq!(c.project.grid.count(), 1);
+    }
+
+    #[test]
+    fn a_text_is_placed_on_its_own_contour() {
+        let mut c = Cnc::default();
+        let mut req = Vec::new();
+        c.command("cnc.texte", &mut req);
+        let Some((fenetres::Ouverte::Texte(mut t), _)) = c.fenetre.take() else { panic!("fenêtre") };
+        assert!(makercraft_assistant_ui::Assistant::terminer(t.as_mut()).is_err());
+        t.spec.text = "Zoé".into();
+        assert!(makercraft_assistant_ui::Assistant::terminer(t.as_mut()).is_ok());
+        c.poser_texte(*t, &mut req);
+        assert_eq!(c.sketch.current_layer(), "Texte Zoé");
+        assert!(c.sketch.contours("Texte Zoé", 0.01).len() >= 4);
+        assert_eq!(c.dernier_texte.as_ref().map(|t| t.text.as_str()), Some("Zoé"));
+    }
+
+    #[test]
+    fn a_box_sets_the_stock_and_its_cut() {
+        let mut c = Cnc::default();
+        let mut req = Vec::new();
+        c.project.stock.size = [400.0, 300.0, 5.0];
+        c.command("cnc.boite", &mut req);
+        let Some((fenetres::Ouverte::Boite(mut b), _)) = c.fenetre.take() else { panic!("fenêtre") };
+        assert_eq!(b.spec.thickness, 5.0);
+        b.spec.thickness = 5.2;
+        assert!(makercraft_assistant_ui::Assistant::terminer(b.as_mut()).is_ok());
+        c.poser_boite(*b, &mut req);
+        assert_eq!(c.project.stock.size[2], 5.2);
+        assert_eq!(c.sketch.contours("Boîte", 0.01).iter().filter(|p| p.closed).count(), 6);
+        let Some((fenetres::Ouverte::Parcours(p), _)) = &c.fenetre else { panic!("parcours") };
+        assert_eq!((p.tp.kind, p.tp.depth, p.tp.layers.clone()), (PathKind::ContourExterieur, 5.2, vec!["Boîte".to_owned()]));
+        assert!(p.tp.tabs.enabled && p.tp.relief.kind != makercraft_mkc::ReliefKind::Aucun);
     }
 
     #[test]

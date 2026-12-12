@@ -112,6 +112,9 @@ pub enum Icon {
     Star,
     /// Trou oblong (rainure à bouts ronds).
     Oblong,
+    Text,
+    /// Panneau à tenons droits.
+    FingerBox,
     Rotate,
     Mirror,
     Scale,
@@ -568,6 +571,14 @@ pub fn paint(p: &Painter, r: Rect, icon: Icon, c: Color32) {
         }
         Icon::Oblong => {
             p.rect_stroke(Rect::from_min_max(at(r, 0.08, 0.32), at(r, 0.92, 0.68)), CornerRadius::same((r.height() * 0.18) as u8), s, StrokeKind::Middle);
+        }
+        Icon::Text => {
+            line(p, r, &[(0.12, 0.88), (0.5, 0.12), (0.88, 0.88)], s);
+            line(p, r, &[(0.26, 0.6), (0.74, 0.6)], s);
+        }
+        Icon::FingerBox => {
+            let pts = [(0.1, 0.3), (0.3, 0.3), (0.3, 0.12), (0.5, 0.12), (0.5, 0.3), (0.7, 0.3), (0.7, 0.12), (0.9, 0.12), (0.9, 0.88), (0.1, 0.88), (0.1, 0.3)];
+            line(p, r, &pts, s);
         }
         Icon::Rotate => {
             let pts: Vec<Pos2> = (0..=20).map(|i| { let a = std::f32::consts::PI * (0.25 + 1.5 * i as f32 / 20.0); at(r, 0.5 + 0.36 * a.cos(), 0.5 - 0.36 * a.sin()) }).collect();

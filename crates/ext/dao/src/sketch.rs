@@ -178,6 +178,37 @@ impl Sketch {
         Ok(self.drawing().and_then(|d| d.model.handles().into_iter().find(|h| !before.contains(h))))
     }
 
+    /// Pose des tracés (texte, panneaux) sur le calque `layer`, créé au besoin et rendu courant,
+    /// en une seule étape d'annulation. Renvoie leurs identifiants.
+    pub fn add_strokes(&mut self, label: &str, layer: &str, strokes: &[crate::text::Stroke]) -> Result<Vec<doc::Handle>, String> {
+        let selection = self.session.selection();
+        let st = self.session.state_mut().map_err(|e| e.to_string())?;
+        let snap = cadcraft_engine::Snapshot { label: label.into(), doc: st.doc.clone(), selection };
+        self.set_current_layer(layer);
+        let common = self.session.current_common();
+        let st = self.session.state_mut().map_err(|e| e.to_string())?;
+        let d = std::sync::Arc::make_mut(&mut st.doc);
+        let mut out = Vec::with_capacity(strokes.len());
+        for s in strokes {
+            let vertices = s.points.iter().map(|p| cgeom::PolyVertex::new(cgeom::Vec2::new(p.x, p.y))).collect();
+            let kind = doc::EntityKind::LwPolyline(doc::LwPolyline { vertices, closed: s.closed, const_width: 0.0, elevation: 0.0, plinegen: false });
+            out.push(d.add(&doc::Space::Model, common.clone(), kind).map_err(|e| e.to_string())?);
+        }
+        st.push_undo(snap);
+        st.revision += 1;
+        Ok(out)
+    }
+
+    /// Nom de calque libre tiré de `wish` (caractères interdits retirés, numéro ajouté au besoin).
+    pub fn free_layer_name(&self, wish: &str) -> String {
+        let clean: String = wish.chars().map(|c| if c.is_control() || "<>/\\\":;?*|=`,".contains(c) { ' ' } else { c }).take(40).collect();
+        let clean = clean.split_whitespace().collect::<Vec<_>>().join(" ");
+        let clean = if clean.is_empty() { "Contour".to_owned() } else { clean };
+        let names: Vec<String> = self.layers().into_iter().map(|l| l.name.to_lowercase()).collect();
+        let free = |n: &String| !names.contains(&n.to_lowercase());
+        std::iter::once(clean.clone()).chain((2..).map(|i| format!("{clean} {i}"))).find(free).unwrap_or(clean)
+    }
+
     /// Modifie des objets en une seule étape d'annulation (`f` sur chaque objet `hs`).
     fn edit_entities(&mut self, label: &str, hs: &[doc::Handle], mut f: impl FnMut(&mut doc::EntityKind)) -> Result<(), String> {
         let selection = self.session.selection();
@@ -396,6 +427,18 @@ impl Sketch {
             .collect()
     }
 
+    /// Tracé d'un objet, s'il n'en donne qu'un (ligne, arc, cercle, polyligne, courbe).
+    pub fn path_of(&self, h: doc::Handle, tolerance: f64) -> Option<Path2> {
+        let d = self.drawing()?;
+        let e = d.model.get(h)?;
+        let opts = render::Options { tolerance, text: false, linetypes: false, ..render::Options::default() };
+        let list = render::build_entities(d, std::iter::once(e.as_ref()), &opts);
+        let mut it = list.prims.iter().filter(|p| p.kind == render::Kind::Polyline && p.len > 1);
+        let p = it.next().filter(|_| it.next().is_none())?;
+        let pts = list.verts.get(p.start as usize..(p.start + p.len) as usize)?.iter().map(|v| Vec2::new(v.x, v.y)).collect();
+        Some(close_path(&e.common.layer, pts))
+    }
+
     /// Tous les tracés usinables, calque par calque (sans les lignes de construction ni les cotes).
     pub fn all_contours(&self, tolerance: f64) -> Vec<Path2> {
         self.layers().iter().filter(|l| !is_reference_layer(&l.name)).flat_map(|l| self.contours(&l.name, tolerance)).collect()
@@ -601,6 +644,21 @@ pub fn flatten_bulges(v: &[cgeom::PolyVertex], closed: bool, tol: f64) -> Vec<cg
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn strokes_come_and_go_in_one_step() {
+        let mut s = Sketch::new();
+        let name = s.free_layer_name("Texte : Zoé");
+        assert_eq!(name, "Texte Zoé");
+        let t = |x: f64, closed| crate::text::Stroke { points: vec![Vec2::new(x, 0.0), Vec2::new(x + 5.0, 0.0), Vec2::new(x, 5.0)], closed };
+        let hs = s.add_strokes("Texte", &name, &[t(0.0, true), t(10.0, false)]).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!((hs.len(), s.current_layer()), (2, name.clone()));
+        let c = s.contours(&name, 0.01);
+        assert_eq!(c.iter().map(|p| p.closed).collect::<Vec<_>>(), [true, false]);
+        assert_eq!(s.free_layer_name("texte zoé"), "texte zoé 2");
+        assert!(s.session.undo().is_ok());
+        assert_eq!(s.objects(), 0);
+    }
+
     #[test]
     fn dogbone_on_each_corner_of_a_square() {
         use super::cgeom::{PolyVertex, Vec2};

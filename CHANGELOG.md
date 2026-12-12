@@ -13,6 +13,10 @@ Rubriques : **Ajouté**, **Modifié**, **Corrigé**, **Retiré**, **Amont** (pro
 
 ### Ajouté
 
+- Atelier CNC : texte à usiner, en sept polices à trait unique (accents compris) ou dans une police
+  du poste, écrit droit, autour d'un cercle ou le long d'un tracé.
+- Atelier CNC : boîte à entures, encoches à l'épaisseur mesurée de la plaque, dessus posé, assemblé
+  ou absent ; la découpe avec angles dégagés est proposée dans la foulée.
 - Atelier Machines : liens vers le constructeur et la page de la machine, logo au choix.
 - Atelier CNC : « Choisir » ouvre une fenêtre avec les machines de l'atelier et les modèles courants.
 - Atelier CNC : ponts d'attache sur les découpes (4 mm de large, 2 mm de haut par défaut), placés

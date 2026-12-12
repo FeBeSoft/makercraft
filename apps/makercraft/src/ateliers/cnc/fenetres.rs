@@ -4,8 +4,9 @@
 use eframe::egui;
 use makercraft_assistant_parcours::{Bibliotheque, ChoixMachine, Confirmation, Contexte, Copies, LigneOrdre, MachineDispo, Ordre, Parcours};
 use makercraft_assistant_ui::{Assistant, Fenetre, Issue, Style};
-use makercraft_mkc::{Grid, PathKind, PathTool, Project, Toolpath};
+use makercraft_mkc::{Grid, PathKind, PathTool, Project, ReliefKind, Toolpath};
 
+use super::texte::{Boite, Texte};
 use super::{Cnc, Request, Step, gamme, outillage, toolpaths};
 use crate::aide;
 use crate::theme::Palette;
@@ -19,6 +20,8 @@ pub(super) enum Ouverte {
     /// Parcours à supprimer.
     Supprimer(usize, Box<Confirmation>),
     Machine(Box<ChoixMachine>),
+    Texte(Box<Texte>),
+    Boite(Box<Boite>),
 }
 
 /// Ce que l'annulation remet en place à l'étape Parcours.
@@ -134,6 +137,66 @@ impl Cnc {
         let ctx = self.contexte();
         self.step = Step::Outils;
         self.ouvrir(Ouverte::Bibliotheque(Box::new(Bibliotheque::new(ctx))), "cnc-bibliotheque");
+    }
+
+    /// Texte à usiner ; un tracé sélectionné lui sert de ligne.
+    pub(super) fn ouvrir_texte(&mut self) {
+        self.step = Step::Dessin;
+        let s = self.stock_rect();
+        let centre = makercraft_geom::Vec2::new((s[0] + s[2]) / 2.0, (s[1] + s[3]) / 2.0);
+        let trace = match self.sketch.session.selection().as_slice() {
+            [h] => self.sketch.path_of(*h, 0.02).map(|p| (p.points, p.closed)),
+            _ => None,
+        };
+        let t = Texte::new(self.dernier_texte.clone(), centre, trace);
+        self.ouvrir(Ouverte::Texte(Box::new(t)), "cnc-texte");
+    }
+
+    /// Pose le texte sur un contour à son nom.
+    pub(super) fn poser_texte(&mut self, t: Texte, req: &mut Vec<Request>) {
+        self.dernier_texte = Some(t.spec.clone());
+        let calque = self.sketch.free_layer_name(&format!("Texte {}", t.spec.text));
+        match self.sketch.add_strokes("Texte", &calque, &t.traces()) {
+            Ok(h) => {
+                self.sketch.session.set_selection(h);
+                req.push(Request::Status(format!("Texte posé sur le contour « {calque} »")));
+            }
+            Err(e) => req.push(Request::Status(e)),
+        }
+    }
+
+    pub(super) fn ouvrir_boite(&mut self) {
+        self.step = Step::Dessin;
+        let fraise = self.project.toolpaths.iter().find(|t| t.kind == PathKind::ContourExterieur).map_or(3.175, |t| t.tool.diameter);
+        let b = Boite::new(self.derniere_boite, self.project.stock.size, fraise);
+        self.ouvrir(Ouverte::Boite(Box::new(b)), "cnc-boite");
+    }
+
+    /// Pose les panneaux, met l'épaisseur mesurée au brut et propose la découpe.
+    pub(super) fn poser_boite(&mut self, b: Boite, req: &mut Vec<Request>) {
+        self.derniere_boite = Some(b.spec);
+        let s = self.stock_rect();
+        let mut v = b.panneaux().0;
+        for p in v.iter_mut().flat_map(|t| &mut t.points) {
+            *p = *p + makercraft_geom::Vec2::new(s[0], s[1]);
+        }
+        let calque = self.sketch.free_layer_name("Boîte");
+        match self.sketch.add_strokes("Boîte à entures", &calque, &v) {
+            Ok(h) => {
+                self.sketch.session.set_selection(h);
+                self.project.stock.size[2] = b.spec.thickness;
+                req.push(Request::Status(format!("{} panneaux posés sur le contour « {calque} »", v.len())));
+                if b.decouper {
+                    let mut tp = self.modele_parcours(PathKind::ContourExterieur);
+                    tp.name = format!("Découpe {calque}");
+                    tp.relief.kind = ReliefKind::Diagonal;
+                    let ctx = self.contexte();
+                    self.step = Step::Parcours;
+                    self.ouvrir(Ouverte::Parcours(Box::new(Parcours::nouveau(tp, ctx))), "cnc-parcours");
+                }
+            }
+            Err(e) => req.push(Request::Status(e)),
+        }
     }
 
     /// Choix de la machine : celles de l'atelier, puis les modèles de la banque.
@@ -257,6 +320,8 @@ impl Cnc {
             Ouverte::Copies(a) => a.as_mut(),
             Ouverte::Supprimer(_, a) => a.as_mut(),
             Ouverte::Machine(a) => a.as_mut(),
+            Ouverte::Texte(a) => a.as_mut(),
+            Ouverte::Boite(a) => a.as_mut(),
         };
         let issue = f.show(ctx, a, &st, &self.assistants);
         match issue {
@@ -279,6 +344,8 @@ impl Cnc {
                         self.prendre_machine(&id, req);
                     }
                 }
+                Ouverte::Texte(a) => self.poser_texte(*a, req),
+                Ouverte::Boite(a) => self.poser_boite(*a, req),
                 Ouverte::Copies(c) => {
                     self.retenir("copies sur la plaque");
                     self.project.grid = c.grille;

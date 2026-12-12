@@ -9,8 +9,10 @@
 //! Entités lues : LINE, LWPOLYLINE (avec arrondis « bulge »), POLYLINE/VERTEX, CIRCLE, ARC,
 //! POINT. Les autres (textes, cotes, splines, blocs) sont comptées et signalées, pas dessinées.
 
+pub mod fingers;
 pub mod shapes;
 pub mod sketch;
+pub mod text;
 pub use sketch::{LayerInfo, Sketch};
 
 use std::collections::BTreeMap;

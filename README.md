@@ -164,6 +164,8 @@ Interopérabilité : MakerCraft lit les fichiers d'autres logiciels dans le resp
 - Emil Ernerfeldt et les contributeurs d'[egui / eframe](https://github.com/emilk/egui)
 - les concepteurs de la suite Galaad, qui a équipé tant d'ateliers de technologie
 - les équipes de Rust, serde, rusqlite, geo et boostvoronoi
+- A. V. Hershey (National Bureau of Standards) et James Hurt pour les polices Hershey, Windell H. Oskay (Evil Mad Scientist) pour les polices EMS, Ellen Wasbo pour les versions lissées, les auteurs de Relief SingleLine : polices à trait unique, licences dans `crates/ext/dao/fonts/`
+- COPO (gbulleryahen-hash, GPL-3.0) pour le regroupement de ces polices et l'idée de la boîte à entures
 
 ## Liens / Links
 

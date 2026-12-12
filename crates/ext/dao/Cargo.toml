@@ -12,11 +12,13 @@ makercraft-ext-api.workspace = true
 craft-dxf.workspace = true
 cadcraft-doc.workspace = true
 cadcraft-color.workspace = true
+cadcraft-fonts.workspace = true
 cadcraft-geom.workspace = true
 cadcraft-engine.workspace = true
 cadcraft-io.workspace = true
 cadcraft-render.workspace = true
 thiserror.workspace = true
+geo.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
