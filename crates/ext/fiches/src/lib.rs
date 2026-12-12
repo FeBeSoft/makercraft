@@ -1,5 +1,5 @@
 //! Fiches imprimables de MakerCraft : fiche outil (assistant de réception, fiche de l'atelier
-//! Outils), puis fiche accessoire et étiquettes.
+//! Outils), fiche accessoire et étiquette d'outil.
 //!
 //! Le moteur est Typst, embarqué comme bibliothèque (crate `typst-as-lib`, Apache-2.0) : une
 //! fiche est un modèle `.typ` qui reçoit ses données en JSON (`sys.inputs.donnees`). Un modèle
@@ -19,6 +19,57 @@ use typst::layout::PagedDocument;
 pub const MODELE_FICHE_OUTIL: &str = include_str!("../modeles/fiche-outil.typ");
 /// Nom de fichier du modèle de fiche outil dans le dossier des modèles.
 pub const FICHIER_FICHE_OUTIL: &str = "fiche-outil.typ";
+/// Modèle livré de l'étiquette d'outil (50 x 25 mm).
+pub const MODELE_ETIQUETTE: &str = include_str!("../modeles/etiquette.typ");
+pub const FICHIER_ETIQUETTE: &str = "etiquette.typ";
+/// Modèle livré de la fiche accessoire.
+pub const MODELE_FICHE_ACCESSOIRE: &str = include_str!("../modeles/fiche-accessoire.typ");
+pub const FICHIER_FICHE_ACCESSOIRE: &str = "fiche-accessoire.typ";
+
+/// Modèles livrés : nom de fichier et contenu.
+pub const MODELES: [(&str, &str); 3] = [(FICHIER_FICHE_OUTIL, MODELE_FICHE_OUTIL), (FICHIER_ETIQUETTE, MODELE_ETIQUETTE), (FICHIER_FICHE_ACCESSOIRE, MODELE_FICHE_ACCESSOIRE)];
+
+/// Pose les modèles livrés dans `dossier` pour les adapter. Un fichier déjà présent est laissé
+/// tel quel ; renvoie les noms des fichiers écrits.
+pub fn copier_modeles(dossier: &Path) -> Result<Vec<&'static str>> {
+    std::fs::create_dir_all(dossier)?;
+    let mut ecrits = Vec::new();
+    for (nom, contenu) in MODELES {
+        let p = dossier.join(nom);
+        if !p.exists() {
+            std::fs::write(&p, contenu)?;
+            ecrits.push(nom);
+        }
+    }
+    Ok(ecrits)
+}
+
+/// Modèles du dossier qui diffèrent du modèle livré.
+pub fn modeles_modifies(dossier: &Path) -> Vec<&'static str> {
+    if dossier.as_os_str().is_empty() {
+        return Vec::new();
+    }
+    let net = |t: &str| t.replace("\r\n", "\n");
+    MODELES.iter().filter(|(nom, contenu)| std::fs::read(dossier.join(nom)).is_ok_and(|o| net(&String::from_utf8_lossy(&o)) != net(contenu))).map(|(nom, _)| *nom).collect()
+}
+
+/// Remet le modèle livré. Le fichier modifié est gardé à côté, dans `<nom>.ancien` (puis
+/// `.ancien2`...) ; renvoie son chemin.
+pub fn retablir_modele(dossier: &Path, nom: &str) -> Result<PathBuf> {
+    let Some((_, contenu)) = MODELES.iter().find(|(n, _)| *n == nom) else {
+        return Err(Error::Modele(format!("modèle inconnu : {nom}")));
+    };
+    let p = dossier.join(nom);
+    let mut garde = dossier.join(format!("{nom}.ancien"));
+    let mut i = 2;
+    while garde.exists() {
+        garde = dossier.join(format!("{nom}.ancien{i}"));
+        i += 1;
+    }
+    std::fs::rename(&p, &garde)?;
+    std::fs::write(&p, contenu)?;
+    Ok(garde)
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -139,14 +190,59 @@ pub struct Image {
     pub ext: String,
 }
 
+/// Données d'une étiquette d'outil (50 x 25 mm).
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
+pub struct Etiquette {
+    pub numero: u32,
+    pub perso: String,
+    pub nom: String,
+    /// Ø de coupe et de queue, déjà mis en forme (« Ø 3,175 · queue 3,175 »).
+    pub cotes: String,
+    /// « ER11 3,175 », ou vide.
+    pub pince: String,
+}
+
+/// Données d'une fiche accessoire.
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
+pub struct FicheAccessoire {
+    pub nom: String,
+    pub famille: String,
+    /// Lignes libellé / valeur : stock, référence, fournisseur, prix, seuil, Ø...
+    pub lignes: Vec<(String, String)>,
+    /// Outils du magasin qui s'en servent (« T4 Fraise plate... »).
+    pub outils: Vec<String>,
+    pub remarque: String,
+    /// Date AAAA-MM-JJ.
+    pub date: String,
+}
+
 /// Compile la fiche outil : modèle personnel s'il existe, sinon modèle livré.
 pub fn fiche_outil(f: &FicheOutil, photo: Option<Image>, r: &Reglages, logiciel: &str) -> Result<Document> {
-    let perso = (!r.dossier_modeles.as_os_str().is_empty()).then(|| r.dossier_modeles.join(FICHIER_FICHE_OUTIL)).filter(|p| p.is_file());
+    compiler(FICHIER_FICHE_OUTIL, MODELE_FICHE_OUTIL, f, &texte_qr(f), photo, r, logiciel)
+}
+
+/// Compile l'étiquette d'un outil ; la taille de la page est celle du modèle (50 x 25 mm).
+pub fn etiquette(e: &Etiquette, r: &Reglages, logiciel: &str) -> Result<Document> {
+    let mut qr = format!("MakerCraft T{} {}", e.numero, e.nom);
+    if !e.cotes.is_empty() {
+        qr.push_str(&format!("\n{}", e.cotes));
+    }
+    compiler(FICHIER_ETIQUETTE, MODELE_ETIQUETTE, e, &qr, None, r, logiciel)
+}
+
+/// Compile la fiche d'un accessoire.
+pub fn fiche_accessoire(a: &FicheAccessoire, photo: Option<Image>, r: &Reglages, logiciel: &str) -> Result<Document> {
+    compiler(FICHIER_FICHE_ACCESSOIRE, MODELE_FICHE_ACCESSOIRE, a, &format!("MakerCraft {} : {}", a.famille, a.nom), photo, r, logiciel)
+}
+
+/// Compile un modèle (`livre`, ou le fichier `nom` du dossier des modèles) avec ses données.
+fn compiler<D: Serialize>(nom: &str, livre: &str, d: &D, qr: &str, photo: Option<Image>, r: &Reglages, logiciel: &str) -> Result<Document> {
+    let perso = (!r.dossier_modeles.as_os_str().is_empty()).then(|| r.dossier_modeles.join(nom)).filter(|p| p.is_file());
     let source = match &perso {
         Some(p) => std::fs::read_to_string(p)?,
-        None => MODELE_FICHE_OUTIL.to_owned(),
+        None => livre.to_owned(),
     };
-    let mut donnees = serde_json::to_value(f).map_err(|e| Error::Modele(e.to_string()))?;
+    let mut donnees = serde_json::to_value(d).map_err(|e| Error::Modele(e.to_string()))?;
     if let Some(o) = donnees.as_object_mut() {
         o.insert("papier".into(), r.papier.typst().into());
         o.insert("paysage".into(), r.paysage.into());
@@ -154,10 +250,8 @@ pub fn fiche_outil(f: &FicheOutil, photo: Option<Image>, r: &Reglages, logiciel:
         o.insert("photo".into(), photo.is_some().into());
         o.insert("photo_fichier".into(), photo.as_ref().map_or_else(String::new, |p| format!("photo.{}", p.ext.to_lowercase())).into());
         o.insert("logiciel".into(), logiciel.into());
-        o.insert("achat".into(), serde_json::Value::Array(f.achat.iter().map(|(k, v)| serde_json::json!([k, v])).collect()));
     }
-    let qr = qr_svg(&texte_qr(f)).unwrap_or_default();
-    let mut binaires: Vec<(String, Vec<u8>)> = vec![("qr.svg".to_owned(), qr.into_bytes())];
+    let mut binaires: Vec<(String, Vec<u8>)> = vec![("qr.svg".to_owned(), qr_svg(qr).unwrap_or_default().into_bytes())];
     if let Some(p) = photo {
         binaires.push((format!("photo.{}", p.ext.to_lowercase()), p.octets));
     }
@@ -178,7 +272,9 @@ pub fn fiche_outil(f: &FicheOutil, photo: Option<Image>, r: &Reglages, logiciel:
         .pages
         .iter()
         .map(|p| {
-            let px = typst_render::render(p, 2.0);
+            // un petit format (étiquette) est rendu plus fin pour rester net à l'écran
+            let echelle = (1200.0 / p.frame.width().to_pt().max(1.0)).clamp(2.0, 6.0) as f32;
+            let px = typst_render::render(p, echelle);
             Page { largeur: px.width(), hauteur: px.height(), rgba: px.data().to_vec() }
         })
         .collect();
@@ -218,11 +314,15 @@ pub fn qr_svg(texte: &str) -> Option<String> {
     Some(format!("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {n} {n}\" shape-rendering=\"crispEdges\"><rect width=\"{n}\" height=\"{n}\" fill=\"#fff\"/><path d=\"{chemin}\" fill=\"#000\"/></svg>"))
 }
 
+/// Remplace les caractères interdits dans un nom de fichier.
+pub fn nom_propre(t: &str) -> String {
+    let propre: String = t.chars().map(|c| if "<>:\"/\\|?*".contains(c) || c.is_control() { '_' } else { c }).collect();
+    propre.trim().trim_end_matches('.').to_owned()
+}
+
 /// Nom de fichier tiré du motif ({T}, {perso}, {nom}, {date}), sans caractère interdit.
 pub fn nom_fichier(motif: &str, f: &FicheOutil) -> String {
-    let t = motif.replace("{T}", &f.numero.to_string()).replace("{perso}", &f.perso).replace("{nom}", &f.nom).replace("{date}", &f.date);
-    let propre: String = t.chars().map(|c| if "<>:\"/\\|?*".contains(c) || c.is_control() { '_' } else { c }).collect();
-    let propre = propre.trim().trim_end_matches('.').to_owned();
+    let propre = nom_propre(&motif.replace("{T}", &f.numero.to_string()).replace("{perso}", &f.perso).replace("{nom}", &f.nom).replace("{date}", &f.date));
     if propre.is_empty() { format!("T{}", f.numero) } else { propre }
 }
 
@@ -273,5 +373,50 @@ mod tests {
         let p = &doc.pages[0];
         assert_eq!(p.rgba.len(), (p.largeur * p.hauteur * 4) as usize);
         assert!(p.largeur > p.hauteur, "A5 à l'italienne");
+    }
+
+    #[test]
+    fn etiquette_et_accessoire() {
+        let r = Reglages::default();
+        let e = Etiquette { numero: 12, perso: "A-03".into(), nom: "Fraise plate \"longue\" #3 à deux dents, revêtement TiAlN".into(), cotes: "Ø 3,175 · queue 3,175".into(), pince: "ER11 3,175".into() };
+        for qr in [true, false] {
+            let doc = etiquette(&e, &Reglages { qr, ..r.clone() }, "MakerCraft essai").unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!(doc.pages.len(), 1, "l'étiquette tient sur une page");
+            // 50 x 25 mm à 6 px par point
+            let p = &doc.pages[0];
+            assert!(p.largeur.abs_diff(850) <= 1 && p.hauteur.abs_diff(425) <= 1, "{} x {}", p.largeur, p.hauteur);
+        }
+        let a = FicheAccessoire {
+            nom: "Pince ER11 5 mm".into(),
+            famille: "Pinces ER11".into(),
+            lignes: vec![("En stock".into(), "2".into())],
+            outils: vec!["T4 Fraise plate".into()],
+            remarque: "Achetée <en lot>".into(),
+            date: "2026-12-12".into(),
+        };
+        let doc = fiche_accessoire(&a, None, &r, "MakerCraft essai").unwrap_or_else(|e| panic!("{e}"));
+        assert!(doc.pdf.starts_with(b"%PDF"));
+        assert_eq!(doc.pages.len(), 1);
+    }
+
+    #[test]
+    fn modeles_personnels() {
+        let d = std::env::temp_dir().join(format!("mc-fiches-modeles-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let ok = |r: Result<Vec<&'static str>>| r.unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(ok(copier_modeles(&d)).len(), 3);
+        assert!(modeles_modifies(&d).is_empty());
+        let p = d.join(FICHIER_ETIQUETTE);
+        std::fs::write(&p, "#set page(width: 30mm, height: 20mm)\nessai").unwrap_or_else(|e| panic!("{e}"));
+        // un modèle modifié n'est jamais écrasé par la copie, et il sert à la compilation
+        assert!(ok(copier_modeles(&d)).is_empty());
+        assert_eq!(modeles_modifies(&d), [FICHIER_ETIQUETTE]);
+        let r = Reglages { dossier_modeles: d.clone(), ..Reglages::default() };
+        let doc = etiquette(&Etiquette::default(), &r, "").unwrap_or_else(|e| panic!("{e}"));
+        assert!(doc.pages[0].largeur.abs_diff(510) <= 1, "30 mm à 6 px par point");
+        let garde = retablir_modele(&d, FICHIER_ETIQUETTE).unwrap_or_else(|e| panic!("{e}"));
+        assert!(garde.is_file() && modeles_modifies(&d).is_empty());
+        assert!(retablir_modele(&d, "inconnu.typ").is_err());
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

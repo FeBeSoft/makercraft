@@ -20,9 +20,11 @@
 //! L'assistant ouvre sa propre connexion à la base d'outils : il marche aussi bien dans
 //! MakerCraft que dans le bac à sable de développement.
 
+pub mod apercu;
 pub mod dessin;
 pub mod formes;
 pub mod ia;
+pub mod magasin;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -34,6 +36,7 @@ use makercraft_fiches as fiches;
 use makercraft_tooldb::{ACCESSORY_FAMILIES, Accessory, MoveKind, Reception as Entree, Supplier, Tool, ToolDb, parse_ai_answer};
 use serde::{Deserialize, Serialize};
 
+use self::apercu::Apercu;
 use self::dessin::mm;
 use self::formes::{Forme, Formes};
 use self::ia::ReglagesIa;
@@ -75,14 +78,6 @@ const PINCES: [f64; 7] = [2.0, 3.0, 3.175, 4.0, 5.0, 6.0, 6.35];
 enum Modale {
     Fournisseur(Supplier, String),
     Suggestion(String),
-}
-
-struct Apercu {
-    pages: Vec<TextureHandle>,
-    pdf: Vec<u8>,
-    temp: PathBuf,
-    garde: bool,
-    message: String,
 }
 
 /// Photo choisie et sa vignette.
@@ -433,16 +428,7 @@ impl Reception {
 
     fn fiche(&self, numero: u32) -> fiches::FicheOutil {
         let f = self.forme_courante();
-        let cotes = f
-            .cotes
-            .iter()
-            .filter_map(|c| {
-                let d = self.formes.cote.get(c)?;
-                let v = self.v(c)?;
-                let u = if d.unite.is_empty() { String::new() } else { format!(" {}", d.unite) };
-                Some(fiches::Cote { code: c.clone(), nom: d.nom.clone(), valeur: if d.entier { format!("{}", v.round() as i64) } else { format!("{}{u}", mm(v)) } })
-            })
-            .collect();
+        let cotes = magasin::cotes(f, &self.formes, &self.valeurs);
         let mut achat = Vec::new();
         if self.achat {
             if !self.reference.trim().is_empty() {
@@ -470,30 +456,11 @@ impl Reception {
         let n = self.numero_prevu().map_or(0, |x| x.0);
         match self.compiler(n) {
             Ok(doc) => {
-                let pages = doc
-                    .pages
-                    .iter()
-                    .enumerate()
-                    .map(|(i, p)| ctx.load_texture(format!("apercu-fiche-{i}"), ColorImage::from_rgba_premultiplied([p.largeur as usize, p.hauteur as usize], &p.rgba), TextureOptions::LINEAR))
-                    .collect();
-                let temp = std::env::temp_dir().join(format!("{}.pdf", fiches::nom_fichier(&self.ctx.fiches.motif, &self.fiche(n))));
-                let message = match std::fs::write(&temp, &doc.pdf) {
-                    Ok(()) => String::new(),
-                    Err(e) => format!("PDF temporaire non écrit : {e}"),
-                };
-                self.apercu = Some(Apercu { pages, pdf: doc.pdf, temp, garde: false, message });
+                let nom = fiches::nom_fichier(&self.ctx.fiches.motif, &self.fiche(n));
+                self.apercu = Some(Apercu::new(ctx, "Aperçu de la fiche", &nom, doc, self.ctx.fiches.effacer_apercu));
                 self.erreur_apercu.clear();
             }
             Err(e) => self.erreur_apercu = e.to_string(),
-        }
-    }
-
-    fn fermer_apercu(&mut self) {
-        if let Some(a) = self.apercu.take()
-            && !a.garde
-            && self.ctx.fiches.effacer_apercu
-        {
-            let _ = std::fs::remove_file(&a.temp);
         }
     }
 
@@ -898,76 +865,9 @@ impl Reception {
     }
 
     fn apercu_ui(&mut self, ctx: &egui::Context, st: &Style) {
-        if self.apercu.is_none() {
-            return;
+        if self.apercu.as_mut().is_some_and(|a| !a.show(ctx, st)) {
+            self.apercu = None;
         }
-        let n = self.numero_prevu().map_or(0, |x| x.0);
-        let nom = fiches::nom_fichier(&self.ctx.fiches.motif, &self.fiche(n));
-        let Some(a) = &mut self.apercu else { return };
-        let ecran = ctx.content_rect();
-        let mut fermer = false;
-        egui::Modal::new(egui::Id::unique("recep-apercu")).backdrop_color(Color32::from_black_alpha(200)).frame(Frame::new().fill(st.panneau).corner_radius(CornerRadius::same(10)).inner_margin(Margin::same(14))).show(ctx, |ui| {
-            ui.set_min_size(ecran.size() - vec2(60.0, 60.0));
-            ui.set_max_size(ecran.size() - vec2(60.0, 60.0));
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(format!("Aperçu de la fiche · {nom}.pdf")).strong().size(15.0));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if champs::bouton(ui, st, "Fermer", false, true).clicked() {
-                        fermer = true;
-                    }
-                    if champs::bouton(ui, st, "Imprimer", false, true).clicked() {
-                        a.garde = true;
-                        a.message = imprimer(&a.temp);
-                    }
-                    if champs::bouton(ui, st, "Enregistrer...", true, true).clicked()
-                        && let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).set_file_name(format!("{nom}.pdf")).save_file()
-                    {
-                        a.message = match std::fs::write(&p, &a.pdf) {
-                            Ok(()) => {
-                                a.garde = true;
-                                format!("Enregistrée : {}", p.display())
-                            }
-                            Err(e) => format!("Non enregistrée : {e}"),
-                        };
-                    }
-                    if !a.message.is_empty() {
-                        ui.label(RichText::new(&a.message).size(12.5).color(st.faible));
-                    }
-                });
-            });
-            ui.add_space(6.0);
-            egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
-                let larg = ui.available_width();
-                ui.vertical_centered(|ui| {
-                    for t in &a.pages {
-                        let s = t.size_vec2();
-                        let k = ((larg - 20.0) / s.x).min((ecran.height() - 150.0) / s.y).min(1.5);
-                        let (r, _) = ui.allocate_exact_size(s * k, Sense::hover());
-                        ui.painter().rect_filled(r.translate(vec2(4.0, 6.0)), CornerRadius::same(2), Color32::from_black_alpha(90));
-                        ui.painter().rect_filled(r, CornerRadius::same(2), Color32::WHITE);
-                        ui.painter().image(t.id(), r, Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)), Color32::WHITE);
-                        ui.add_space(12.0);
-                    }
-                });
-            });
-        });
-        if fermer {
-            self.fermer_apercu();
-        }
-    }
-}
-
-/// Envoie le PDF à l'imprimante par défaut (verbe « imprimer » de Windows) ; ailleurs, l'ouvre.
-fn imprimer(pdf: &Path) -> String {
-    #[cfg(target_os = "windows")]
-    let r = std::process::Command::new("powershell")
-        .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &format!("Start-Process -FilePath '{}' -Verb Print", pdf.display().to_string().replace('\'', "''"))])
-        .spawn();
-    #[cfg(not(target_os = "windows"))]
-    let r = std::process::Command::new("xdg-open").arg(pdf).spawn();
-    match r {
-        Ok(_) => "Fiche envoyée à l'imprimante (le PDF est gardé).".to_owned(),
-        Err(e) => format!("Impression impossible : {e}"),
     }
 }
 
@@ -1169,19 +1069,13 @@ impl Assistant for Reception {
         {
             let _ = fiches::enregistrer(&doc.pdf, &self.ctx.fiches.dossier_fiches(), &self.ctx.fiches.motif, &self.fiche(n));
         }
-        self.fermer_apercu();
+        self.apercu = None;
         Ok(())
     }
 
     fn par_dessus(&mut self, ctx: &egui::Context, st: &Style) {
         self.modales(ctx, st);
         self.apercu_ui(ctx, st);
-    }
-}
-
-impl Drop for Reception {
-    fn drop(&mut self) {
-        self.fermer_apercu();
     }
 }
 

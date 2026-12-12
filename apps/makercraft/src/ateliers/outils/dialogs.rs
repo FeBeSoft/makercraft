@@ -20,8 +20,8 @@ pub(super) enum Dialog {
     Inventory(Box<(Inventaire, Fenetre)>),
 }
 
-fn page_aide() -> Option<String> {
-    Some(aide::url("outils"))
+fn page_aide(rubrique: &str) -> Option<String> {
+    Some(aide::url(rubrique))
 }
 
 /// Affiche l'assistant et renvoie son état.
@@ -34,23 +34,23 @@ fn montrer<A: Assistant>(ctx: &egui::Context, pal: &Palette, reglages: &Reglages
 impl Outils {
     pub(super) fn ouvrir_casse(&mut self, numero: u32) {
         let nom = self.items.iter().find(|i| i.number == numero).map_or(String::new(), |i| i.name.clone());
-        self.dialog = Some(Dialog::Casse(Box::new((Casse::new(numero, &nom, page_aide()), Fenetre::new("outils-casse")))));
+        self.dialog = Some(Dialog::Casse(Box::new((Casse::new(numero, &nom, page_aide("outils.outils")), Fenetre::new("outils-casse")))));
     }
 
     pub(super) fn ouvrir_fiche(&mut self, it: StockItem) {
         let autres = self.items.iter().filter(|i| i.number != it.number).map(|i| (i.number, i.name.clone())).collect();
-        self.dialog = Some(Dialog::Edit(Box::new((FicheOutil::new(it, autres, page_aide()), Fenetre::new("outils-fiche")))));
+        self.dialog = Some(Dialog::Edit(Box::new((FicheOutil::new(it, autres, page_aide("outils.outils")), Fenetre::new("outils-fiche")))));
     }
 
     pub(super) fn ouvrir_accessoire(&mut self, a: Accessory) {
         let fournisseurs = self.suppliers.iter().map(|s| s.name.clone()).collect();
         let modeles = bibliotheque::modeles(&super::accessoires::dossier_bibliotheque());
         let outils = self.items.iter().filter(|i| !i.end_of_stock).map(|i| (i.number, i.collet_mm)).collect();
-        self.dialog = Some(Dialog::Accessory(Box::new((FicheAccessoire::new(a, fournisseurs, modeles, outils, page_aide()).bibliotheque(super::accessoires::dossier_bibliotheque()), Fenetre::new("outils-accessoire")))));
+        self.dialog = Some(Dialog::Accessory(Box::new((FicheAccessoire::new(a, fournisseurs, modeles, outils, page_aide("outils.accessoires")).bibliotheque(super::accessoires::dossier_bibliotheque()), Fenetre::new("outils-accessoire")))));
     }
 
     pub(super) fn ouvrir_inventaire(&mut self) {
-        self.dialog = Some(Dialog::Inventory(Box::new((Inventaire::new(&self.items, page_aide()), Fenetre::new("outils-inventaire")))));
+        self.dialog = Some(Dialog::Inventory(Box::new((Inventaire::new(&self.items, page_aide("outils.magasin")), Fenetre::new("outils-inventaire")))));
     }
 
     pub(super) fn dialog_ui(&mut self, ctx: &egui::Context, pal: &Palette, reglages: &Reglages, req: &mut Vec<Request>) {

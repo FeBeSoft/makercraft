@@ -478,6 +478,9 @@ impl Outils {
         let st = self.compute_stats();
         let mut acts = Vec::new();
         ui.spacing_mut().item_spacing = vec2(14.0, 14.0);
+        // largeur visible, prise avant la barre de filtres : un sous-titre trop long élargit la
+        // page, et la dernière tuile sortait alors de la fenêtre
+        let visible = ui.available_rect_before_wrap().intersect(ui.clip_rect());
         // barre de filtres, fixe en haut
         self.filter_bar(ui, pal, st.as_ref());
         match &st {
@@ -485,7 +488,8 @@ impl Outils {
             Some(st) => {
                 // onglets tout en bas de la fenêtre, façon feuilles d'un classeur Excel
                 // tuiles et onglets restent en place ; seul le contenu de la feuille défile
-                let full = ui.available_rect_before_wrap();
+                let mut full = ui.available_rect_before_wrap();
+                full.max.x = full.max.x.min(visible.right());
                 let bar = egui::Rect::from_min_max(pos2(full.left(), full.bottom() - SHEET_H), full.max);
                 let body = egui::Rect::from_min_max(full.min, pos2(full.right(), bar.top() - 6.0));
                 ui.allocate_rect(full, Sense::hover());
@@ -559,7 +563,7 @@ impl Outils {
                     if let Some(m) = &self.stats.machine {
                         sub.push_str(&format!(" · temps de coupe de {m}"));
                     }
-                    ui.label(RichText::new(sub).size(13.0).color(pal.weak));
+                    ui.add(egui::Label::new(RichText::new(&sub).size(13.0).color(pal.weak)).truncate()).on_hover_text(&sub);
                 });
             });
             // période, machine et bilan sont dans le ruban, pas ici
@@ -583,6 +587,9 @@ impl Outils {
             ("rien de noté un an plus tôt".to_owned(), pal.weak)
         };
         let cut_bar = if st.prev_cut > 0.0 { st.cut / st.prev_cut.max(st.cut) } else if st.cut > 0.0 { 1.0 } else { 0.0 };
+        // casses et achats ne sont pas notés par machine : les rapporter aux heures de coupe n'a de
+        // sens que pour tout l'atelier
+        let tout = self.stats.machine.is_none();
         // casses
         let d = f64::from(st.breaks) - f64::from(st.prev_breaks);
         let brk_delta = if !st.has_prev {
@@ -592,7 +599,7 @@ impl Outils {
         } else {
             format!("{} {} sur un an", if d > 0.0 { "+" } else { "-" }, d.abs())
         };
-        let brk_note = if st.breaks > 0 && st.cut > 0.0 { format!("1 tous les {}", short_h(st.cut / f64::from(st.breaks))) } else { String::new() };
+        let brk_note = if tout && st.breaks > 0 && st.cut > 0.0 { format!("1 tous les {}", short_h(st.cut / f64::from(st.breaks))) } else if tout { String::new() } else { "toutes machines".to_owned() };
         let brk_bar = f64::from(st.breaks) / f64::from(st.breaks.max(st.prev_breaks).max(1));
         // dépense
         let (spend_delta, spend_col, spend_bar) = match (year, st.budget) {
@@ -607,8 +614,8 @@ impl Outils {
             _ => (String::new(), pal.weak, 0.0),
         };
         // coût par heure de coupe
-        let cost = (st.cut > 0.0).then(|| st.spend / (st.cut / 60.0));
-        let prev_cost = (st.prev_cut > 0.0).then(|| st.prev_spend / (st.prev_cut / 60.0));
+        let cost = (tout && st.cut > 0.0).then(|| st.spend / (st.cut / 60.0));
+        let prev_cost = (tout && st.prev_cut > 0.0).then(|| st.prev_spend / (st.prev_cut / 60.0));
         let (cost_delta, cost_col) = match (cost, prev_cost) {
             (Some(c), Some(p)) => {
                 let d = c - p;
@@ -628,47 +635,54 @@ impl Outils {
             ("Temps de coupe", hours(st.cut), cut_bar, pal.orange, cut_delta.0, cut_delta.1, if st.has_prev { "à date égale".to_owned() } else { String::new() }),
             ("Casses", st.breaks.to_string(), brk_bar, pal.bad, brk_delta, up_down(d, false), brk_note),
             ("Dépense en outils", euros(st.spend), spend_bar, pal.orange, spend_delta, spend_col, String::new()),
-            ("Coût par heure de coupe", cost.map_or_else(|| "-".to_owned(), euros), cost_bar, pal.orange, cost_delta, cost_col, "achats / heures".to_owned()),
+            ("Coût par heure de coupe", cost.map_or_else(|| "-".to_owned(), euros), cost_bar, pal.orange, cost_delta, cost_col, if tout { "achats / heures" } else { "seulement pour toutes les machines" }.to_owned()),
             ("Valeur du stock neuf", euros(st.stock_value), 1.0 - below as f64 / live as f64, pal.ok, stock_delta, stock_col, plural(st.new_count, "fraise neuve", "fraises neuves")),
         ];
         let mut i = 0;
         for row in tiles.chunks(cols) {
-            ui.horizontal_top(|ui| {
-                for (label, value, bar, bar_col, delta, delta_col, note) in row {
-                    tile_frame(ui, pal, tw, |ui| {
-                        ui.label(RichText::new(*label).size(13.0).color(pal.weak));
-                        ui.label(RichText::new(value).font(theme::bold(28.0)).color(pal.text));
-                        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 6.0), Sense::hover());
-                        ui.painter().rect_filled(r, CornerRadius::same(3), pal.line2);
-                        let mut f = r;
-                        f.set_width(r.width() * (*bar).clamp(0.0, 1.0) as f32);
-                        ui.painter().rect_filled(f, CornerRadius::same(3), *bar_col);
-                        // la note passe à la ligne plutôt que de faire déborder la tuile
-                        ui.horizontal_wrapped(|ui| {
-                            ui.spacing_mut().item_spacing.x = 8.0;
-                            ui.label(RichText::new(delta).size(12.5).strong().color(*delta_col));
-                            if i == 2 {
-                                // budget de l'année, modifiable
-                                if let Some(t) = &mut self.stats.budget_txt {
-                                    let r = ui.add(egui::TextEdit::singleline(t).hint_text("budget €").desired_width(64.0));
-                                    let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                                    if ui.small_button("OK").clicked() || enter {
-                                        acts.push(Act::Budget(t.trim().trim_end_matches('€').trim().replace(',', ".").parse::<f64>().ok()));
-                                    }
-                                } else {
-                                    let txt = st.budget.map_or_else(|| format!("budget {} : à fixer", st.year_label), |b| format!("budget {}", euros(b)));
-                                    if ui.link(RichText::new(txt).size(12.5)).on_hover_text("Budget en outils de l'année scolaire").clicked() {
-                                        acts.push(Act::EditBudget);
-                                    }
+            // chaque tuile a sa place exacte dans la rangée : un contenu trop large ne pousse pas
+            // les suivantes hors de la page
+            let origine = ui.cursor().min;
+            let mut haut = 0.0_f32;
+            for (k, (label, value, bar, bar_col, delta, delta_col, note)) in row.iter().enumerate() {
+                let place = egui::Rect::from_min_size(pos2(origine.x + k as f32 * (tw + gap), origine.y), vec2(tw, ui.available_height()));
+                let mut t = ui.new_child(egui::UiBuilder::new().id_salt(("stats-tuile", i)).max_rect(place));
+                t.set_clip_rect(place.expand(1.0).intersect(ui.clip_rect()));
+                tile_frame(&mut t, pal, tw, |ui| {
+                    ui.add(egui::Label::new(RichText::new(*label).size(13.0).color(pal.weak)).truncate());
+                    ui.add(egui::Label::new(RichText::new(value).font(theme::bold(28.0)).color(pal.text)).truncate());
+                    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 6.0), Sense::hover());
+                    ui.painter().rect_filled(r, CornerRadius::same(3), pal.line2);
+                    let mut f = r;
+                    f.set_width(r.width() * (*bar).clamp(0.0, 1.0) as f32);
+                    ui.painter().rect_filled(f, CornerRadius::same(3), *bar_col);
+                    // la note passe à la ligne plutôt que de faire déborder la tuile
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        ui.label(RichText::new(delta).size(12.5).strong().color(*delta_col));
+                        if i == 2 {
+                            // budget de l'année, modifiable
+                            if let Some(t) = &mut self.stats.budget_txt {
+                                let r = ui.add(egui::TextEdit::singleline(t).hint_text("budget €").desired_width(64.0));
+                                let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                                if ui.small_button("OK").clicked() || enter {
+                                    acts.push(Act::Budget(t.trim().trim_end_matches('€').trim().replace(',', ".").parse::<f64>().ok()));
                                 }
-                            } else if !note.is_empty() {
-                                ui.label(RichText::new(note).size(12.5).color(pal.weak));
+                            } else {
+                                let txt = st.budget.map_or_else(|| format!("budget {} : à fixer", st.year_label), |b| format!("budget {}", euros(b)));
+                                if ui.link(RichText::new(txt).size(12.5)).on_hover_text("Budget en outils de l'année scolaire").clicked() {
+                                    acts.push(Act::EditBudget);
+                                }
                             }
-                        });
+                        } else if !note.is_empty() {
+                            ui.label(RichText::new(note).size(12.5).color(pal.weak));
+                        }
                     });
-                    i += 1;
-                }
-            });
+                });
+                haut = haut.max(t.min_rect().height());
+                i += 1;
+            }
+            ui.allocate_exact_size(vec2(w, haut), Sense::hover());
         }
     }
 

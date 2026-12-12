@@ -8,6 +8,7 @@
 //! Les données sont dans la base personnelle de la banque d'outils (`makercraft_tooldb`).
 
 mod accessoires;
+mod documents;
 mod dialogs;
 mod fiche;
 mod images;
@@ -104,6 +105,9 @@ pub struct Outils {
     /// Part du volet Stock (en hauteur) dans la page Stock de l'atelier (le reste : derniers
     /// mouvements).
     stock_split: f32,
+    /// Document PDF demandé, puis son aperçu.
+    doc_voulu: Option<documents::Voulu>,
+    apercu: Option<makercraft_assistant_reception::apercu::Apercu>,
 }
 
 impl Default for Outils {
@@ -137,6 +141,8 @@ impl Default for Outils {
             suppliers: Vec::new(),
             import_restant: 0,
             stock_split: 0.75,
+            doc_voulu: None,
+            apercu: None,
         }
     }
 }
@@ -300,7 +306,8 @@ impl Outils {
                             label: "Fiche",
                             items: vec![
                                 Item::large("outils.modifier", "Modifier", Icon::IdCard).enabled(sel),
-                                Item::small("outils.etiquette", "Étiquette", Icon::Export).enabled(sel).tip("Étiquette imprimable (SVG 50 x 25 mm)"),
+                                Item::small("outils.fiche_pdf", "Fiche PDF", Icon::Export).enabled(sel).tip("Aperçu de la fiche, à imprimer ou enregistrer"),
+                                Item::small("outils.etiquette", "Étiquette", Icon::Export).enabled(sel).tip("Étiquette de 50 x 25 mm, à imprimer ou enregistrer en PDF"),
                                 Item::small("outils.service", "Monter un neuf", Icon::Play).enabled(sel),
                             ],
                         },
@@ -315,6 +322,7 @@ impl Outils {
                             items: vec![
                                 Item::large("outils.accessoire", "Nouvel accessoire", Icon::New).tone(Tone::Component).enabled(on),
                                 Item::large("outils.acc.modifier", "Modifier", Icon::IdCard).enabled(acc),
+                                Item::large("outils.acc.pdf", "Fiche PDF", Icon::Export).enabled(acc).tip("Aperçu de la fiche, à imprimer ou enregistrer"),
                             ],
                         },
                         Group {
@@ -380,7 +388,9 @@ impl Outils {
                 self.stats.set_period(Period::ALL[i]);
                 self.page = Page::Statistiques;
             }
-            "outils.etiquette" => self.save_label(req),
+            "outils.fiche_pdf" => self.doc_voulu = self.sel.map(documents::Voulu::Fiche),
+            "outils.etiquette" => self.doc_voulu = self.sel.map(documents::Voulu::Etiquette),
+            "outils.acc.pdf" => self.doc_voulu = self.acc_choisi().map(|a| documents::Voulu::Accessoire(a.id)),
             "outils.acc.modifier" => {
                 if let Some(a) = self.acc_choisi() {
                     self.ouvrir_accessoire(a);
@@ -441,19 +451,6 @@ impl Outils {
         }
     }
 
-    /// Enregistre l'étiquette de l'outil choisi (t174) dans un fichier SVG à imprimer.
-    fn save_label(&mut self, req: &mut Vec<Request>) {
-        let Some(it) = self.selected().cloned() else { return };
-        let (d, q) = self.tool_of(&it).map_or((0.0, None), |t| (t.diameter_mm, t.shank_mm));
-        let svg = makercraft_tooldb::label_svg(&it, d, q);
-        let Some(path) = rfd::FileDialog::new().add_filter("Étiquette SVG", &["svg"]).set_file_name(format!("T{}.svg", it.number)).save_file() else { return };
-        let msg = match std::fs::write(&path, svg) {
-            Ok(()) => format!("Étiquette de T{} enregistrée : {} (à imprimer à 100 %)", it.number, path.display()),
-            Err(e) => format!("Étiquette non enregistrée : {e}"),
-        };
-        req.push(Request::Status(msg));
-    }
-
     pub fn ui(&mut self, ui: &mut Ui, pal: &Palette, prefs: &Prefs, req: &mut Vec<Request>) {
         self.mode = prefs.mode;
         if self.eleve() {
@@ -473,6 +470,7 @@ impl Outils {
         }
         self.dialog_ui(ui.ctx(), pal, &prefs.assistants, req);
         self.reception_ui(ui.ctx(), pal, prefs, req);
+        self.documents_ui(ui.ctx(), pal, prefs, req);
         if let Some(u) = self.open_url.take() {
             ui.ctx().open_url(egui::OpenUrl::new_tab(u));
         }

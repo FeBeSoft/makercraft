@@ -733,27 +733,6 @@ impl ToolDb {
     }
 }
 
-/// Étiquette imprimable d'un outil (SVG de 50 x 25 mm) : numéro en gros, nom, Ø et pince.
-pub fn label_svg(it: &StockItem, diameter_mm: f64, shank_mm: Option<f64>) -> String {
-    let esc = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;");
-    let mm = |v: f64| format!("{v:.3}").trim_end_matches('0').trim_end_matches('.').replace('.', ",");
-    let queue = shank_mm.map(|q| format!(" · queue {}", mm(q))).unwrap_or_default();
-    let pince = it.collet_mm.map(|c| format!("pince ER11 {}", mm(c))).unwrap_or_default();
-    format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"50mm\" height=\"25mm\" viewBox=\"0 0 50 25\" font-family=\"Segoe UI, Arial, sans-serif\">\
-<rect x=\"0.5\" y=\"0.5\" width=\"49\" height=\"24\" rx=\"2\" fill=\"#fff\" stroke=\"#000\" stroke-width=\"0.4\"/>\
-<text x=\"3\" y=\"11\" font-size=\"9\" font-weight=\"bold\">T{}</text>\
-<text x=\"3\" y=\"16\" font-size=\"3.2\">{}</text>\
-<text x=\"3\" y=\"20\" font-size=\"2.8\">Ø {}{}</text>\
-<text x=\"3\" y=\"23.3\" font-size=\"2.5\">{}</text></svg>",
-        it.number,
-        esc(&it.name),
-        mm(diameter_mm),
-        queue,
-        esc(&pince)
-    )
-}
-
 /// Champs qu'une IA peut préremplir pour l'assistant de réception (t175).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct AiDraft {
@@ -941,10 +920,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn label_and_ai_answer() {
-        let it = StockItem { number: 12, name: "Fraise <plate>".into(), collet_mm: Some(3.175), ..StockItem::default() };
-        let svg = label_svg(&it, 3.175, Some(3.175));
-        assert!(svg.contains(">T12<") && svg.contains("&lt;plate&gt;") && svg.contains("3,175"));
+    fn ai_answer() {
         let p = ai_prompt("HAM 40-5680-4-3-6", "fraise boule");
         assert!(p.contains("HAM 40-5680-4-3-6") && p.contains("longueur_coupe"));
         let d = parse_ai_answer("nom : Fraise boule HAM Ø4\ntype : boule\ndiamètre : 4,0 mm\nlongueur_coupe : inconnu\nqueue: 6\ndents : 2\n- revêtement : TA");

@@ -30,7 +30,7 @@ pub(super) fn dossier_bibliotheque() -> PathBuf {
 }
 
 /// Image ou modèle de l'accessoire : le sien, sinon celui de la bibliothèque pour sa famille.
-fn modele(a: &Accessory) -> PathBuf {
+pub(super) fn modele(a: &Accessory) -> PathBuf {
     if !a.image.is_empty() {
         return PathBuf::from(&a.image);
     }

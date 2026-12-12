@@ -70,11 +70,13 @@ pub struct Options {
     cle: String,
     /// Résultat du dernier rangement de la clé.
     cle_msg: String,
+    /// Résultat de la copie ou du rétablissement des modèles de fiches.
+    modeles_msg: String,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Self { open: false, page: Page::General, tab: 0, draft: Prefs::default(), author_tex: None, orig: Prefs::default(), cle: String::new(), cle_msg: String::new() }
+        Self { open: false, page: Page::General, tab: 0, draft: Prefs::default(), author_tex: None, orig: Prefs::default(), cle: String::new(), cle_msg: String::new(), modeles_msg: String::new() }
     }
 }
 
@@ -475,7 +477,7 @@ impl Options {
         use makercraft_fiches::Papier;
         let f = &mut self.draft.fiches;
         let chemin = |p: &Path, defaut: &str| if p.as_os_str().is_empty() { defaut.to_owned() } else { p.display().to_string() };
-        widgets::option_row(ui, pal, "Dossier des modèles", &chemin(&f.dossier_modeles, "Modèles livrés avec MakerCraft (fiche-outil.typ). Un fichier du même nom dans le dossier choisi le remplace."), |ui| {
+        widgets::option_row(ui, pal, "Dossier des modèles", &chemin(&f.dossier_modeles, "Modèles livrés avec MakerCraft. Un fichier du même nom (fiche-outil.typ, etiquette.typ, fiche-accessoire.typ) dans le dossier choisi le remplace."), |ui| {
             if widgets::button(ui, pal, Some(Icon::Open), "Choisir...", Kind::Plain, true).clicked()
                 && let Some(d) = rfd::FileDialog::new().pick_folder()
             {
@@ -485,7 +487,35 @@ impl Options {
                 f.dossier_modeles = PathBuf::new();
             }
         });
-        widgets::option_row(ui, pal, "Papier", "Format de la fiche outil.", |ui| {
+        let perso = !f.dossier_modeles.as_os_str().is_empty();
+        let aide = if perso { "Pose les modèles livrés dans le dossier ; ceux qui y sont déjà ne sont pas touchés." } else { "Choisissez d'abord un dossier des modèles." };
+        let mut msg = None;
+        widgets::option_row(ui, pal, "Adapter les modèles", aide, |ui| {
+            if widgets::button(ui, pal, None, "Copier les modèles livrés", Kind::Plain, perso).clicked() {
+                msg = Some(match makercraft_fiches::copier_modeles(&f.dossier_modeles) {
+                    Ok(v) if v.is_empty() => "Les modèles étaient déjà dans le dossier.".to_owned(),
+                    Ok(v) => format!("Copié : {}.", v.join(", ")),
+                    Err(e) => format!("Modèles non copiés : {e}"),
+                });
+            }
+        });
+        for nom in makercraft_fiches::modeles_modifies(&f.dossier_modeles) {
+            widgets::option_row(ui, pal, nom, "Modifié par rapport au modèle livré.", |ui| {
+                if widgets::button(ui, pal, None, "Revenir au modèle d'origine", Kind::Plain, true).on_hover_text("Votre version est gardée à côté, avec l'extension .ancien").clicked() {
+                    msg = Some(match makercraft_fiches::retablir_modele(&f.dossier_modeles, nom) {
+                        Ok(p) => format!("{nom} rétabli ; votre version est dans {}.", p.display()),
+                        Err(e) => format!("{nom} non rétabli : {e}"),
+                    });
+                }
+            });
+        }
+        if let Some(m) = msg {
+            self.modeles_msg = m;
+        }
+        if !self.modeles_msg.is_empty() {
+            ui.label(RichText::new(&self.modeles_msg).size(12.0).color(pal.weak));
+        }
+        widgets::option_row(ui, pal, "Papier", "Format des fiches outil et accessoire ; l'étiquette garde sa taille de 50 x 25 mm.", |ui| {
             egui::ComboBox::from_id_salt("fi-papier").width(120.0).selected_text(f.papier.libelle()).show_ui(ui, |ui| {
                 for p in Papier::TOUS {
                     ui.selectable_value(&mut f.papier, p, p.libelle());

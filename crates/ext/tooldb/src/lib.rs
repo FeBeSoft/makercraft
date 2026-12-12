@@ -754,7 +754,7 @@ mod tests {
         assert_eq!(p.class, "cnc3018");
         assert_eq!(p.travel_mm, [300.0, 180.0, 45.0]);
         assert_eq!(p.spindle_rpm_max, 20000.0);
-        assert_eq!(p.collets_mm, vec![3.175, 4.0, 6.0]);
+        assert_eq!(p.collets_mm, vec![3.175, 4.0, 5.0, 6.0]);
         assert_eq!((p.tab_height_mm, p.tab_spacing_mm), (2.0, 50.0));
         assert!(p.models.iter().any(|(r, f)| r == "table" && f == "3018 - Table.sc"));
         assert!(p.fits([0.0, 0.0, 0.0], [300.0, 180.0, 45.0]));

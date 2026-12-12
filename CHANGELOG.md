@@ -11,6 +11,29 @@ Rubriques : **Ajouté**, **Modifié**, **Corrigé**, **Retiré**, **Amont** (pro
 
 ## Non publié
 
+### Ajouté
+
+- Atelier Outils : « Fiche PDF » pour un outil du magasin et pour un accessoire, avec le même aperçu
+  que la réception (imprimer, enregistrer). Seules les cotes connues de la banque y figurent.
+- Modèles `etiquette.typ` et `fiche-accessoire.typ`. Options > Fiches et documents : « Copier les
+  modèles livrés » sans toucher aux fichiers présents, « Revenir au modèle d'origine » qui garde la
+  version modifiée à côté.
+- Aide : pages Fiche outil et étiquette, Accessoires, Stock et achats, Statistiques ; F1 et les
+  fenêtres de l'atelier y mènent.
+- `cargo xtask paquet` : dossier et zip d'une version, aide compilée comprise. Refuse d'écraser une
+  version existante sans `--remplacer`.
+- Profil Genmitsu 3018 Pro : pince ER11 de 5 mm.
+
+### Modifié
+
+- L'étiquette 50 x 25 mm est un PDF avec aperçu et QR code ; elle remplace le fichier SVG.
+- Statistiques : avec une machine choisie, le coût par heure de coupe ne s'affiche plus, les achats
+  et les casses n'étant pas notés par machine.
+
+### Corrigé
+
+- Statistiques : la dernière tuile n'est plus rognée à droite.
+
 ### Amont
 
 - SolidCraft v0.51.2 vers v0.61.0 (noyau réorganisé en routeur, sans effet sur l'extension cao ;

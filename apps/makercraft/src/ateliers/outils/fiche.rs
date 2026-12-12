@@ -2,7 +2,7 @@
 //! A, par défaut : en-tête, cinq tuiles, onglets Généralités / Paramètres d'usinage /
 //! Historique, image à droite dans Généralités (photo de l'outil, sinon son dessin coté) ;
 //! B, compacte : vignette dans le bandeau du titre, puis les cartes.
-//! Dans les deux, les commandes de l'outil (Accessible, Modifier, Casse, Étiquette) sont à
+//! Dans les deux, les commandes de l'outil (Accessible, Modifier, Casse, Fiche PDF, Étiquette) sont à
 //! droite de la ligne du numéro (demande de Manu, 06/12).
 //! La coche « Affichage compact », en bas à gauche de l'atelier, choisit la variante ; le choix
 //! est gardé dans les préférences.
@@ -12,10 +12,12 @@ use std::path::PathBuf;
 
 use eframe::egui::{self, Align2, CornerRadius, RichText, Sense, Stroke, Ui, vec2};
 use makercraft_assistant_reception::dessin;
+use makercraft_assistant_reception::magasin::longueur_totale;
 use makercraft_assistant_reception::formes::Formes;
 use makercraft_assistant_ui::Style;
 use makercraft_tooldb::{CutParams, Move, State, StockItem, Tool};
 
+use super::documents::Voulu;
 use super::images;
 use super::{Outils, PUPILS_TIP, Request, hours, mm, move_line, wear_bar};
 use crate::icons::Icon;
@@ -40,8 +42,7 @@ fn valeurs(t: &Tool, it: &StockItem) -> BTreeMap<String, f64> {
     v.insert("D1".to_owned(), d1);
     v.insert("D2".to_owned(), t.shank_mm.unwrap_or(d1));
     v.insert("L2".to_owned(), t.flute_length_mm.unwrap_or(d1 * 3.0));
-    let l1 = it.note.strip_prefix("longueur totale ").and_then(|s| s.trim_end_matches(" mm").replace(',', ".").parse::<f64>().ok());
-    v.insert("L1".to_owned(), l1.unwrap_or(38.0));
+    v.insert("L1".to_owned(), longueur_totale(it).unwrap_or(38.0));
     v.insert("A".to_owned(), t.angle_deg.unwrap_or(60.0));
     v.insert("D3".to_owned(), t.tip_diameter_mm.unwrap_or(0.1));
     v.insert("R1".to_owned(), if t.kind == "ballnose" { d1 / 2.0 } else { 0.5 });
@@ -50,7 +51,7 @@ fn valeurs(t: &Tool, it: &StockItem) -> BTreeMap<String, f64> {
 }
 
 /// Photo de l'outil : celle de la fiche, sinon `photos/T<n>.*` du dossier des outils.
-fn photo(it: &StockItem) -> PathBuf {
+pub(super) fn photo(it: &StockItem) -> PathBuf {
     if !it.photo.is_empty() {
         return PathBuf::from(&it.photo);
     }
@@ -178,7 +179,7 @@ impl Outils {
     }
 
     /// En-tête de la fiche : (vignette), numéro, nom, géométrie ; à droite de la ligne, les
-    /// commandes de l'outil (Accessible, Modifier, Casse, Étiquette) ; filet orange, fin de stock.
+    /// commandes de l'outil (Accessible, Modifier, Casse, Fiche PDF, Étiquette) ; filet orange, fin de stock.
     fn entete(&mut self, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>, it: &StockItem, tool: Option<&Tool>, vignette: bool) {
         ui.horizontal(|ui| {
             if vignette {
@@ -188,7 +189,7 @@ impl Outils {
             ui.label(RichText::new(format!("T{}", it.number)).font(theme::bold(26.0)).color(pal.orange));
             ui.vertical(|ui| {
                 let mut job = egui::text::LayoutJob::simple_singleline(it.name.clone(), theme::bold(18.0), pal.text);
-                job.wrap.max_width = (ui.available_width() - 470.0).max(120.0);
+                job.wrap.max_width = (ui.available_width() - 580.0).max(120.0);
                 job.wrap.max_rows = 1;
                 job.wrap.break_anywhere = true;
                 ui.label(job).on_hover_text(&it.name);
@@ -200,8 +201,11 @@ impl Outils {
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
-                if widgets::button(ui, pal, Some(Icon::Export), "Étiquette", Kind::Plain, true).on_hover_text("Étiquette imprimable (SVG 50 x 25 mm)").clicked() {
-                    self.save_label(req);
+                if widgets::button(ui, pal, Some(Icon::Export), "Étiquette", Kind::Plain, true).on_hover_text("Étiquette de 50 x 25 mm, à imprimer ou enregistrer en PDF").clicked() {
+                    self.doc_voulu = Some(Voulu::Etiquette(it.number));
+                }
+                if widgets::button(ui, pal, Some(Icon::Export), "Fiche PDF", Kind::Plain, true).on_hover_text("Aperçu de la fiche, à imprimer ou enregistrer").clicked() {
+                    self.doc_voulu = Some(Voulu::Fiche(it.number));
                 }
                 let vivants = it.count(State::Service) + it.count(State::Use) + it.count(State::Neuf);
                 if widgets::button(ui, pal, Some(Icon::Warn), "Casse...", Kind::Danger, vivants > 0).on_hover_text("Casse ou remplacement").clicked() {
