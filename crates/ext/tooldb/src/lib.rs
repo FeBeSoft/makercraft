@@ -95,6 +95,10 @@ pub struct Profile {
     /// Classe de machine (`machines.toml`) utilisée pour le calcul.
     pub class: String,
     pub source: String,
+    /// Constructeur, son site et la page de la machine (vides si inconnus).
+    pub maker: String,
+    pub maker_url: String,
+    pub page_url: String,
     /// Courses X, Y, Z (mm).
     pub travel_mm: [f64; 3],
     pub controller: String,
@@ -297,6 +301,9 @@ fn hash_of(conn: &Connection) -> Option<String> {
 impl ToolDb {
     /// Ouvre `<dir>/tools.db`, en (re)copiant la banque intégrée si absente ou périmée.
     pub fn open(dir: &Path) -> Result<Self> {
+        // deux ouvertures en même temps se disputeraient le fichier provisoire
+        static OPENING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _one_at_a_time = OPENING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         fs::create_dir_all(dir)?;
         let path = dir.join("tools.db");
         let embedded_hash = {
@@ -513,7 +520,8 @@ impl ToolDb {
             .conn
             .query_row(
                 "SELECT id,name,class,source,travel_x,travel_y,travel_z,controller,connection,table_desc,
-                        spindle,spindle_power_w,spindle_rpm_max,tab_height_mm,tab_spacing_mm
+                        spindle,spindle_power_w,spindle_rpm_max,tab_height_mm,tab_spacing_mm,
+                        maker,maker_url,page_url
                    FROM profile WHERE id=?1",
                 [id],
                 |r| {
@@ -532,6 +540,9 @@ impl ToolDb {
                         collets_mm: Vec::new(),
                         tab_height_mm: r.get(13)?,
                         tab_spacing_mm: r.get(14)?,
+                        maker: r.get(15)?,
+                        maker_url: r.get(16)?,
+                        page_url: r.get(17)?,
                         models: Vec::new(),
                     })
                 },
@@ -754,6 +765,7 @@ mod tests {
         assert_eq!(p.class, "cnc3018");
         assert_eq!(p.travel_mm, [300.0, 180.0, 45.0]);
         assert_eq!(p.spindle_rpm_max, 20000.0);
+        assert!(p.maker.contains("SainSmart") && p.page_url.starts_with("https://"));
         assert_eq!(p.collets_mm, vec![3.175, 4.0, 5.0, 6.0]);
         assert_eq!((p.tab_height_mm, p.tab_spacing_mm), (2.0, 50.0));
         assert!(p.models.iter().any(|(r, f)| r == "table" && f == "3018 - Table.sc"));

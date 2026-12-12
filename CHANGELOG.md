@@ -13,6 +13,8 @@ Rubriques : **Ajouté**, **Modifié**, **Corrigé**, **Retiré**, **Amont** (pro
 
 ### Ajouté
 
+- Atelier Machines : liens vers le constructeur et la page de la machine, logo au choix.
+- Atelier CNC : « Choisir » ouvre une fenêtre avec les machines de l'atelier et les modèles courants.
 - Atelier CNC : ponts d'attache sur les découpes (4 mm de large, 2 mm de haut par défaut), placés
   tout seuls ou à la main dans la vue 2D. Un fichier `.mkc` avec ponts demande cette version.
 - Atelier CNC : copies de la pièce en colonnes et rangées, « Remplir la plaque », pièce après pièce
@@ -41,6 +43,10 @@ Rubriques : **Ajouté**, **Modifié**, **Corrigé**, **Retiré**, **Amont** (pro
 
 ### Modifié
 
+- Atelier Machines : le ruban ne garde que ce qui touche à la machine ; bibliothèque d'outils et
+  liste d'achat sont dans l'atelier Outils.
+- Vue 3D du pilotage : la broche est un cylindre, dessiné seulement quand la machine est connectée
+  (un rectangle blanc restait posé sur l'origine).
 - Atelier CNC : l'ordre de la liste est l'ordre d'usinage. Un outil repris plus loin est remonté ;
   les anciens projets sont rangés par outil à l'ouverture, comme ils étaient usinés.
 - G-code : les numéros T sont ceux du magasin.

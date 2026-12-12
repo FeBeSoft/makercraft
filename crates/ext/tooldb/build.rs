@@ -83,6 +83,13 @@ struct Profile {
     name: String,
     class: String,
     source: String,
+    /// Constructeur, son site et la page de la machine (facultatifs).
+    #[serde(default)]
+    maker: String,
+    #[serde(default)]
+    maker_url: String,
+    #[serde(default)]
+    page_url: String,
     travel_mm: [f64; 3],
     controller: String,
     connection: String,
@@ -188,7 +195,8 @@ fn main() -> Res<()> {
                               source TEXT, travel_x REAL, travel_y REAL, travel_z REAL,
                               controller TEXT, connection TEXT, table_desc TEXT,
                               spindle TEXT, spindle_power_w REAL, spindle_rpm_max REAL,
-                              tab_height_mm REAL, tab_spacing_mm REAL);
+                              tab_height_mm REAL, tab_spacing_mm REAL,
+                              maker TEXT NOT NULL, maker_url TEXT NOT NULL, page_url TEXT NOT NULL);
          CREATE TABLE profile_collet(profile TEXT NOT NULL, diameter_mm REAL NOT NULL);
          CREATE TABLE profile_model(profile TEXT NOT NULL, role TEXT NOT NULL, file TEXT NOT NULL);
          CREATE TABLE profile_tool(profile TEXT NOT NULL, number INTEGER NOT NULL, tool_id TEXT NOT NULL,
@@ -291,10 +299,10 @@ fn check_profile(p: &Profile, machines: &Machines, materials: &Materials, tools:
 
 fn insert_profile(tx: &rusqlite::Transaction<'_>, p: &Profile, tools: &[(String, Tool)]) -> Res<()> {
     tx.execute(
-        "INSERT INTO profile VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)",
+        "INSERT INTO profile VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)",
         params![p.id, p.name, p.class, p.source, p.travel_mm[0], p.travel_mm[1], p.travel_mm[2],
                 p.controller, p.connection, p.table, p.spindle.name, p.spindle.power_w,
-                p.spindle.rpm_max, p.tabs.height_mm, p.tabs.spacing_mm],
+                p.spindle.rpm_max, p.tabs.height_mm, p.tabs.spacing_mm, p.maker, p.maker_url, p.page_url],
     )?;
     for c in &p.collets_mm {
         tx.execute("INSERT INTO profile_collet VALUES(?1,?2)", params![p.id, c])?;

@@ -6,6 +6,10 @@ use eframe::egui::{Align2, Color32, CornerRadius, Pos2, Rect, Shape, Stroke, Str
 use super::equip::Reference;
 use crate::theme::{self, Palette};
 
+/// Rayon du corps de broche dessiné (mm) et nombre de bandes de son dégradé.
+const SPINDLE_R: f64 = 12.0;
+const STRIPS: u32 = 12;
+
 /// Ce que la vue montre.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum View {
@@ -134,14 +138,27 @@ fn iso(p: &eframe::egui::Painter, pal: &Palette, rect: Rect, s: &Scene) {
         let e = at(w[0] + d[0], w[1] + d[1], m + d[2]);
         p.arrow(o, e - o, Stroke::new(2.0, c));
     }
-    // outil : pointe, fraise et corps de broche
+    // position inconnue hors connexion : pas d'outil, plutôt qu'un outil faux posé sur l'origine
+    if !s.connected {
+        return;
+    }
+    // outil : pointe, fraise et corps de broche (cylindre)
     let t = on_table(s, s.mpos);
     let z = t[2].max(m);
     let tip = at(t[0], t[1], z);
     p.line_segment([at(t[0], t[1], m), tip], Stroke::new(1.0, theme::alpha(pal.blue, 0.45)));
     p.line_segment([at(t[0], t[1], z + 18.0), tip], Stroke::new(3.0, pal.weak));
-    let body = [at(t[0] - 12.0, t[1] + 12.0, z + 18.0), at(t[0] + 12.0, t[1] - 12.0, z + 18.0), at(t[0] + 12.0, t[1] - 12.0, z + 70.0), at(t[0] - 12.0, t[1] + 12.0, z + 70.0)];
-    p.add(Shape::convex_polygon(body.to_vec(), theme::alpha(pal.text, 0.75), Stroke::new(1.0, pal.weak)));
+    let (low, high) = (z + 18.0, z + 70.0);
+    let side = |deg: f64, z: f64| at(t[0] + SPINDLE_R * deg.to_radians().cos(), t[1] + SPINDLE_R * deg.to_radians().sin(), z);
+    // moitié tournée vers l'observateur, de gauche à droite, éclairée par la gauche
+    for i in 0..STRIPS {
+        let (a, b) = (135.0 + 180.0 * f64::from(i) / f64::from(STRIPS), 135.0 + 180.0 * f64::from(i + 1) / f64::from(STRIPS));
+        let light = (f64::from(i) / f64::from(STRIPS - 1) - 0.3).abs();
+        let v = (178.0 - 110.0 * light) as u8;
+        p.add(Shape::convex_polygon(vec![side(a, low), side(b, low), side(b, high), side(a, high)], Color32::from_rgb(v, v, v.saturating_add(6)), Stroke::NONE));
+    }
+    let top: Vec<Pos2> = (0..24).map(|i| side(f64::from(i) * 15.0, high)).collect();
+    p.add(Shape::convex_polygon(top, Color32::from_gray(150), Stroke::new(1.0, Color32::from_gray(95))));
     p.circle_filled(tip, 3.5, pal.blue);
 }
 

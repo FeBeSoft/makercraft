@@ -704,7 +704,7 @@ impl Cnc {
         let mut tabs = Vec::new();
         for step in Step::ALL {
             let groups = match step {
-                Step::Machine => vec![project_clone(&project), Group { label: "Machine", items: vec![Item::large("cnc.etape.machine", "Choisir", Icon::Machines).tone(Tone::Component).tip("Machine, courses et contrôleur (panneau de gauche)")] }],
+                Step::Machine => vec![project_clone(&project), Group { label: "Machine", items: vec![Item::large("cnc.machine.choisir", "Choisir", Icon::Machines).tone(Tone::Component).tip("Machines de l'atelier et modèles de la banque")] }],
                 Step::Brut => vec![
                     Group { label: "Brut", items: vec![Item::large("cnc.brut_dessin", "Ajuster au dessin", Icon::Stock).tone(Tone::Component).enabled(self.sketch.objects() > 0).tip("Brut = encombrement du dessin + 10 mm autour")] },
                     Group {
@@ -966,6 +966,7 @@ impl Cnc {
             "cnc.enregistrer_sous" => self.save(true, req),
             "cnc.ajuster" => self.view2d.reset(),
             "cnc.vue3d" => self.view3d.home(),
+            "cnc.machine.choisir" => self.ouvrir_machines(req),
             "cnc.etape.machine" => self.step = Step::Machine,
             "cnc.brut_dessin" => {
                 if self.fit_stock_to_drawing() {
@@ -1715,6 +1716,19 @@ mod tests {
         assert!(c.project.grid.count() > 1);
         c.command("cnc.grille.une", &mut req);
         assert_eq!(c.project.grid.count(), 1);
+    }
+
+    #[test]
+    fn the_machine_is_chosen_in_a_window() {
+        let mut c = Cnc::default();
+        let mut req = Vec::new();
+        c.command("cnc.machine.choisir", &mut req);
+        assert!(c.fenetre.is_some() && c.step == Step::Machine, "{:?}", req.len());
+        c.prendre_machine("genmitsu-3018-pro", &mut req);
+        assert_eq!((c.project.machine.tooldb_id.as_str(), c.project.machine.travel), ("genmitsu-3018-pro", [300.0, 180.0, 45.0]));
+        // un modèle courant garde les courses du projet
+        c.prendre_machine("defonceuse", &mut req);
+        assert_eq!((c.project.machine.tooldb_id.as_str(), c.project.machine.travel), ("defonceuse", [300.0, 180.0, 45.0]));
     }
 
     #[test]

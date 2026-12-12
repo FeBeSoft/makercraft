@@ -8,6 +8,7 @@
 mod bibliotheque;
 mod confirmation;
 mod copies;
+mod machine;
 mod ordre;
 mod outils;
 mod parcours;
@@ -15,6 +16,7 @@ mod parcours;
 pub use bibliotheque::Bibliotheque;
 pub use confirmation::Confirmation;
 pub use copies::Copies;
+pub use machine::{ChoixMachine, MachineDispo};
 pub use ordre::{LigneOrdre, Ordre};
 pub use outils::{Calque, Contexte, Coupe, OutilDispo, proposer};
 pub use parcours::Parcours;

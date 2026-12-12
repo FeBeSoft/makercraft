@@ -27,7 +27,7 @@ pub fn show(c: &mut Cnc, ui: &mut Ui, pal: &Palette, units: Units, req: &mut Vec
     });
     let _ = units;
     match c.step {
-        Step::Machine => machine(c, ui, pal),
+        Step::Machine => machine(c, ui, pal, req),
         Step::Brut => stock(c, ui, pal),
         Step::Dessin => drawing(c, ui, pal, req),
         Step::Outils => arbre::outils(c, ui, pal, req),
@@ -47,32 +47,17 @@ fn num(ui: &mut Ui, label: &str, v: &mut f64, range: std::ops::RangeInclusive<f6
 
 // ---------------------------------------------------------------------- 1 Machine
 
-fn machine(c: &mut Cnc, ui: &mut Ui, pal: &Palette) {
+fn machine(c: &mut Cnc, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>) {
     let machines = c.tooldb().and_then(|db| db.machines().map_err(|e| e.to_string()));
     let profils = c.tooldb().and_then(|db| db.profiles().map_err(|e| e.to_string())).unwrap_or_default();
+    let mut choisir = false;
     widgets::card(ui, pal, Some("Machine"), |ui| {
         match &machines {
             Ok(list) => {
-                let cur = c.project.machine.name.clone();
-                egui::ComboBox::from_id_salt("cnc-machine").width(ui.available_width()).selected_text(cur).show_ui(ui, |ui| {
-                    // les machines de l'atelier d'abord : courses, pinces, outils et essais connus
-                    for p in &profils {
-                        if ui.selectable_label(c.project.machine.tooldb_id == p.id, &p.name).clicked() {
-                            let m = &mut c.project.machine;
-                            (m.tooldb_id, m.name, m.travel) = (p.id.clone(), p.name.clone(), p.travel_mm);
-                            m.controller.clone_from(&p.controller);
-                        }
-                    }
-                    if !profils.is_empty() {
-                        ui.separator();
-                    }
-                    for m in list {
-                        if ui.selectable_label(c.project.machine.tooldb_id == m.id, &m.name).clicked() {
-                            c.project.machine.tooldb_id = m.id.clone();
-                            c.project.machine.name = m.name.clone();
-                        }
-                    }
-                });
+                if widgets::button(ui, pal, Some(Icon::Machines), "Choisir la machine...", widgets::Kind::Plain, true).clicked() {
+                    choisir = true;
+                }
+                ui.add_space(4.0);
                 let id = c.project.machine.tooldb_id.as_str();
                 let classe = profils.iter().find(|p| p.id == id).map_or(id, |p| p.class.as_str());
                 if let Some(m) = list.iter().find(|m| m.id == classe) {
@@ -87,6 +72,9 @@ fn machine(c: &mut Cnc, ui: &mut Ui, pal: &Palette) {
             ui.text_edit_singleline(&mut c.project.machine.name);
         });
     });
+    if choisir {
+        c.ouvrir_machines(req);
+    }
     widgets::card(ui, pal, Some("Courses"), |ui| {
         let t = &mut c.project.machine.travel;
         num(ui, "X", &mut t[0], 10.0..=5000.0, " mm");

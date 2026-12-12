@@ -2,7 +2,7 @@
 //! standard des assistants), et annulation des changements de parcours.
 
 use eframe::egui;
-use makercraft_assistant_parcours::{Bibliotheque, Confirmation, Contexte, Copies, LigneOrdre, Ordre, Parcours};
+use makercraft_assistant_parcours::{Bibliotheque, ChoixMachine, Confirmation, Contexte, Copies, LigneOrdre, MachineDispo, Ordre, Parcours};
 use makercraft_assistant_ui::{Assistant, Fenetre, Issue, Style};
 use makercraft_mkc::{Grid, PathKind, PathTool, Project, Toolpath};
 
@@ -18,6 +18,7 @@ pub(super) enum Ouverte {
     Copies(Box<Copies>),
     /// Parcours à supprimer.
     Supprimer(usize, Box<Confirmation>),
+    Machine(Box<ChoixMachine>),
 }
 
 /// Ce que l'annulation remet en place à l'étape Parcours.
@@ -135,6 +136,49 @@ impl Cnc {
         self.ouvrir(Ouverte::Bibliotheque(Box::new(Bibliotheque::new(ctx))), "cnc-bibliotheque");
     }
 
+    /// Choix de la machine : celles de l'atelier, puis les modèles de la banque.
+    pub(super) fn ouvrir_machines(&mut self, req: &mut Vec<Request>) {
+        let lues = self.tooldb().and_then(|db| Ok((db.profiles().map_err(|e| e.to_string())?, db.machines().map_err(|e| e.to_string())?)));
+        let (profils, modeles) = match lues {
+            Ok(v) => v,
+            Err(e) => {
+                req.push(Request::Status(format!("Banque de machines illisible : {e}")));
+                return;
+            }
+        };
+        let num = makercraft_cam::gcode::num;
+        let mut v: Vec<MachineDispo> = profils
+            .iter()
+            .map(|p| {
+                let t = p.travel_mm;
+                MachineDispo { id: p.id.clone(), nom: p.name.clone(), detail: format!("Courses {} x {} x {} mm, broche jusqu'à {:.0} tr/min, {}", num(t[0]), num(t[1]), num(t[2]), p.spindle_rpm_max, p.controller), atelier: true }
+            })
+            .collect();
+        v.extend(modeles.iter().map(|m| MachineDispo { id: m.id.clone(), nom: m.name.clone(), detail: format!("Broche de {:.0} à {:.0} tr/min, outils jusqu'à {} mm", m.rpm_min, m.rpm_max, num(m.max_diameter_mm)), atelier: false }));
+        self.step = Step::Machine;
+        let c = ChoixMachine::new(v, &self.project.machine.tooldb_id, Some(aide::url("cnc")));
+        self.ouvrir(Ouverte::Machine(Box::new(c)), "cnc-machines");
+    }
+
+    /// Prend une machine de l'atelier (avec ses courses) ou un modèle de la banque.
+    pub(super) fn prendre_machine(&mut self, id: &str, req: &mut Vec<Request>) {
+        let trouve = self.tooldb().map(|db| (db.profile(id).ok(), db.machine(id).ok()));
+        let m = &mut self.project.machine;
+        match trouve {
+            Ok((Some(p), _)) => {
+                (m.tooldb_id, m.name, m.travel) = (p.id, p.name, p.travel_mm);
+                m.controller = p.controller;
+            }
+            Ok((None, Some(x))) => (m.tooldb_id, m.name) = (x.id, x.name),
+            Ok((None, None)) => return,
+            Err(e) => {
+                req.push(Request::Status(format!("Banque de machines illisible : {e}")));
+                return;
+            }
+        }
+        req.push(Request::Status(format!("Machine du projet : {}", self.project.machine.name)));
+    }
+
     pub(super) fn ouvrir_copies(&mut self) {
         let l = toolpaths::layout(&self.project, &self.sketch);
         let mut p = self.project.clone();
@@ -212,6 +256,7 @@ impl Cnc {
             Ouverte::Ordre(_, a) => a.as_mut(),
             Ouverte::Copies(a) => a.as_mut(),
             Ouverte::Supprimer(_, a) => a.as_mut(),
+            Ouverte::Machine(a) => a.as_mut(),
         };
         let issue = f.show(ctx, a, &st, &self.assistants);
         match issue {
@@ -229,6 +274,11 @@ impl Cnc {
             Issue::Termine => match o {
                 Ouverte::Parcours(a) => self.poser_parcours(a.tp, a.rang, req),
                 Ouverte::Supprimer(i, _) => self.supprimer_parcours(i, req),
+                Ouverte::Machine(a) => {
+                    if let Some(id) = a.choisie {
+                        self.prendre_machine(&id, req);
+                    }
+                }
                 Ouverte::Copies(c) => {
                     self.retenir("copies sur la plaque");
                     self.project.grid = c.grille;

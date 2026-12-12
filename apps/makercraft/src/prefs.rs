@@ -154,6 +154,10 @@ impl Prefs {
     }
 
     pub fn dir() -> PathBuf {
+        // les tests ne touchent pas aux données de l'utilisateur
+        if cfg!(test) {
+            return std::env::temp_dir().join(format!("makercraft-tests-{}", std::process::id()));
+        }
         let base = std::env::var_os("APPDATA").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")));
         base.unwrap_or_else(|| PathBuf::from(".")).join("FeBe").join("MakerCraft")
     }

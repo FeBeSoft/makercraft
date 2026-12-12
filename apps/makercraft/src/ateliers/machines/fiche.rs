@@ -1,6 +1,8 @@
 //! Onglet Fiche, sur le modèle de l'image de référence du 16/11 : Identité (photo, contrôleur,
 //! liaison) | Caractéristiques et Équipements (présent, état) | Calibrage et Outils de la machine.
 
+use std::path::PathBuf;
+
 use eframe::egui::{self, Align2, Color32, CornerRadius, DragValue, Rect, Response, RichText, ScrollArea, Sense, Stroke, StrokeKind, TextureHandle, Ui, pos2, vec2};
 
 use super::equip::{Item, Plan};
@@ -52,24 +54,27 @@ fn feature(ui: &mut Ui, pal: &Palette, icon: Icon, title: &str, add: impl FnOnce
     });
 }
 
-impl Machines {
-    /// Photo de la machine en texture (chargée une fois, réduite à 800 px).
-    fn photo(&mut self, ctx: &egui::Context) -> Option<TextureHandle> {
-        let path = self.equipment.photo.clone()?;
-        if let Some((p, t)) = &self.photo_tex
-            && *p == path
-        {
-            return t.clone();
-        }
-        let tex = image::open(&path).ok().map(|img| {
-            let img = img.thumbnail(800, 800).to_rgba8();
-            let size = [img.width() as usize, img.height() as usize];
-            ctx.load_texture("machine-photo", egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw()), egui::TextureOptions::LINEAR)
-        });
-        self.photo_tex = Some((path, tex.clone()));
-        tex
-    }
+/// Image de l'utilisateur : fichier et texture (aucune s'il est illisible).
+pub(super) type Picture = Option<(PathBuf, Option<TextureHandle>)>;
 
+/// Image en texture, chargée une fois et réduite à `max` pixels.
+fn picture(cache: &mut Picture, path: Option<&PathBuf>, max: u32, ctx: &egui::Context) -> Option<TextureHandle> {
+    let path = path?;
+    if let Some((p, t)) = cache
+        && p == path
+    {
+        return t.clone();
+    }
+    let tex = image::open(path).ok().map(|img| {
+        let img = img.thumbnail(max, max).to_rgba8();
+        let size = [img.width() as usize, img.height() as usize];
+        ctx.load_texture("machine-image", egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw()), egui::TextureOptions::LINEAR)
+    });
+    *cache = Some((path.clone(), tex.clone()));
+    tex
+}
+
+impl Machines {
     pub(super) fn fiche_ui(&mut self, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>) {
         let Some(p) = self.profile().cloned() else {
             widgets::card(ui, pal, Some("Fiche machine"), |ui| {
@@ -79,8 +84,10 @@ impl Machines {
             return;
         };
         let edit = self.rights().edit_fiche;
+        let outils = self.mode != crate::prefs::Mode::Eleve;
         let before = self.equipment.clone();
-        let photo = self.photo(ui.ctx());
+        let photo = picture(&mut self.photo_tex, self.equipment.photo.as_ref(), 800, ui.ctx());
+        let logo = picture(&mut self.logo_tex, self.equipment.logo.as_ref(), 400, ui.ctx());
         ScrollArea::vertical().id_salt("mach-fiche").auto_shrink([false, false]).show(ui, |ui| {
             let total = ui.available_width();
             let left_w = (total * 0.24).clamp(240.0, 320.0);
@@ -125,6 +132,26 @@ impl Machines {
                         ui.label(RichText::new(link).size(13.5));
                         if let Some(f) = &self.firmware {
                             ui.label(RichText::new(f).size(12.5).color(pal.weak));
+                        }
+                        ui.add_space(8.0);
+                        if let Some(t) = &logo {
+                            let s = t.size_vec2();
+                            let k = (160.0 / s.x).min(44.0 / s.y).min(1.0);
+                            ui.add(egui::Image::new((t.id(), s * k)));
+                        }
+                        if !p.maker.is_empty() {
+                            ui.label(RichText::new(format!("Constructeur : {}", p.maker)).size(13.5));
+                        }
+                        for (page, texte) in [(false, "Site du constructeur"), (true, "Page de la machine")] {
+                            if let Some(u) = self.link(page) {
+                                ui.hyperlink_to(RichText::new(texte).size(13.5), &u).on_hover_text(&u);
+                            }
+                        }
+                        if self.edit_links && edit {
+                            for (texte, v, banque) in [("Site du constructeur", &mut self.equipment.maker_url, &p.maker_url), ("Page de la machine", &mut self.equipment.page_url, &p.page_url)] {
+                                ui.label(RichText::new(texte).size(12.0).color(pal.weak));
+                                ui.add(egui::TextEdit::singleline(v).hint_text(banque.as_str()).desired_width(f32::INFINITY));
+                            }
                         }
                     });
                 });
@@ -175,7 +202,9 @@ impl Machines {
                             ui.label(RichText::new(format!("Pinces ER11 {} mm", list.join(" et "))).size(14.0));
                         }
                         ui.add_space(4.0);
-                        ui.add_enabled(false, egui::Link::new("Ouvrir la bibliothèque d'outils")).on_disabled_hover_text("La bibliothèque rejoindra Machines & Outils (t082c)");
+                        if ui.add_enabled(outils, egui::Link::new("Ouvrir l'atelier Outils")).clicked() {
+                            req.push(Request::Outils);
+                        }
                     });
                 });
             });

@@ -38,6 +38,11 @@ pub struct Equipment {
     pub plans: [Plan; 6],
     /// Photo de la machine (fichier de l'utilisateur).
     pub photo: Option<PathBuf>,
+    /// Logo du constructeur (fichier de l'utilisateur), son site et la page de la machine ;
+    /// vides : ceux de la banque.
+    pub logo: Option<PathBuf>,
+    pub maker_url: String,
+    pub page_url: String,
     /// Épaisseur de la planche martyr (mm).
     pub spoilboard_mm: f64,
     /// Corrections de calibrage (équerrage, planéité) appliquées d'office.
@@ -60,6 +65,9 @@ impl Default for Equipment {
             camera: false,
             plans: [Plan::Non; 6],
             photo: None,
+            logo: None,
+            maker_url: String::new(),
+            page_url: String::new(),
             spoilboard_mm: 8.0,
             corrections: true,
             calibration: BTreeMap::new(),

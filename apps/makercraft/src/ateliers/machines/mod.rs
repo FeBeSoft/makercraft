@@ -47,6 +47,8 @@ pub enum Request {
     Port(String, u32),
     /// Mémoriser les équipements déclarés d'une machine (identifiant du profil).
     Equipment(String, Equipment),
+    /// Ouvrir la bibliothèque de l'atelier Outils.
+    Outils,
 }
 
 /// Onglets de la page Machines.
@@ -202,7 +204,12 @@ pub struct Machines {
     view: vue::View,
     console_open: bool,
     /// Photo de la machine : fichier et texture (aucune si illisible).
-    photo_tex: Option<(PathBuf, Option<egui::TextureHandle>)>,
+    photo_tex: fiche::Picture,
+    logo_tex: fiche::Picture,
+    /// Adresses du constructeur en cours de modification dans la fiche.
+    edit_links: bool,
+    /// Page web à ouvrir au prochain affichage.
+    open_url: Option<String>,
     /// Zéro table en coordonnées machine : coin avant gauche, Z au dessus du martyr (la cale
     /// glissée sous l'outil est déduite).
     table_origin: [f64; 3],
@@ -257,6 +264,9 @@ impl Default for Machines {
             view: vue::View::Iso,
             console_open: true,
             photo_tex: None,
+            logo_tex: None,
+            edit_links: false,
+            open_url: None,
             table_origin: [0.0; 3],
             shim_mm: 0.10,
             zero_step: None,
@@ -713,7 +723,6 @@ impl Machines {
             ],
         );
         let later = "à venir";
-        let outils_on = self.mode != Mode::Eleve;
         let mut accueil = Some(accueil);
         self.pages()
             .into_iter()
@@ -722,8 +731,21 @@ impl Machines {
                 Page::Fiche => Tab::new(
                     page.tab_label(),
                     vec![
-                        Group { label: "Fiche", items: vec![Item::large("machine.photo", "Changer la photo", Icon::IdCard).enabled(r.edit_fiche).tip("Photo de la machine (fichier image)"), Item::small("machine.documentation", "Documentation", Icon::Book).enabled(false).tip(later)] },
-                        Group { label: "Outils", items: vec![Item::small("machine.bibliotheque", "Bibliothèque d'outils", Icon::Library).enabled(outils_on).tip("Ouvre l'atelier Outils"), Item::small("machine.achats", "Liste d'achat", Icon::Cart).enabled(outils_on).tip("Ouvre la liste d'achat de l'atelier Outils")] },
+                        Group {
+                            label: "Fiche",
+                            items: vec![
+                                Item::large("machine.photo", "Changer la photo", Icon::IdCard).enabled(r.edit_fiche).tip("Photo de la machine (fichier image)"),
+                                Item::small("machine.logo", "Logo du constructeur", Icon::IdCard).enabled(r.edit_fiche).tip("Image de ton choix, affichée dans la fiche"),
+                            ],
+                        },
+                        Group {
+                            label: "Constructeur",
+                            items: vec![
+                                Item::large("machine.documentation", "Page de la machine", Icon::Book).enabled(self.link(true).is_some()).tip("Notices et logiciels, dans le navigateur"),
+                                Item::small("machine.constructeur", "Site", Icon::Info).enabled(self.link(false).is_some()).tip("Site du constructeur, dans le navigateur"),
+                                Item::small("machine.liens", "Modifier les adresses", Icon::Sliders).checked(self.edit_links).enabled(r.edit_fiche),
+                            ],
+                        },
                     ],
                 ),
                 Page::Calibrage => Tab::new(
@@ -784,6 +806,13 @@ impl Machines {
         if let Some(p) = self.pages().get(i) {
             self.page = *p;
         }
+    }
+
+    /// Page de la machine, ou site du constructeur : adresse de la fiche, sinon celle de la banque.
+    fn link(&self, page: bool) -> Option<String> {
+        let own = if page { &self.equipment.page_url } else { &self.equipment.maker_url };
+        let bank = self.profile().map_or("", |p| if page { &p.page_url } else { &p.maker_url });
+        web_address(if own.trim().is_empty() { bank } else { own })
     }
 
     /// Choisit la photo de la machine (boîte de dialogue) ; vrai si elle a changé.
@@ -882,6 +911,15 @@ impl Machines {
                     self.save_equipment(req);
                 }
             }
+            "machine.logo" if r.edit_fiche => {
+                if let Some(f) = rfd::FileDialog::new().add_filter("Image", &["jpg", "jpeg", "png", "webp", "bmp"]).pick_file() {
+                    self.equipment.logo = Some(f);
+                    self.save_equipment(req);
+                }
+            }
+            "machine.liens" if r.edit_fiche => self.edit_links = !self.edit_links,
+            "machine.documentation" => self.open_url = self.link(true),
+            "machine.constructeur" => self.open_url = self.link(false),
             "machine.zero_guide" if !running && r.edit_fiche => {
                 self.page = Page::Calibrage;
                 if self.connected() {
@@ -924,7 +962,9 @@ impl Machines {
         if !self.rights().expert_tabs && self.page.expert() {
             self.page = Page::Pilotage;
         }
-        let _ = prefs;
+        if let Some(u) = self.open_url.take() {
+            ui.ctx().open_url(egui::OpenUrl::new_tab(u));
+        }
         ui.horizontal(|ui| {
             let (ir, _) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::hover());
             crate::icons::paint(ui.painter(), ir, Icon::Gantry, pal.orange);
@@ -993,6 +1033,18 @@ impl Machines {
 }
 
 /// Nombre entier avec espace des milliers (20 000).
+fn web_address(s: &str) -> Option<String> {
+    let s = s.trim();
+    if s.is_empty() || s.contains(char::is_whitespace) {
+        return None;
+    }
+    match s.split_once("://") {
+        Some(("http" | "https", _)) => Some(s.to_owned()),
+        Some(_) => None,
+        None => Some(format!("https://{s}")),
+    }
+}
+
 fn thousands(v: f64) -> String {
     let d = format!("{:.0}", v.abs());
     let mut out = String::new();
@@ -1151,6 +1203,20 @@ mod tests {
         m.command("machine.arret", &mut Vec::new());
         assert_eq!(m.zero_step, None);
         m.disconnect();
+    }
+
+    #[test]
+    fn only_web_addresses_are_opened() {
+        assert_eq!(web_address(" www.exemple.fr/cnc ").as_deref(), Some("https://www.exemple.fr/cnc"));
+        assert_eq!(web_address("http://exemple.fr").as_deref(), Some("http://exemple.fr"));
+        for s in ["", "file:///C:/x.exe", "deux mots"] {
+            assert_eq!(web_address(s), None, "{s}");
+        }
+        // l'adresse de la fiche passe avant celle de la banque
+        let mut m = Machines::from_prefs(&Prefs::default());
+        assert!(m.link(true).is_some_and(|u| u.contains("sainsmart")));
+        m.equipment.page_url = "exemple.fr".into();
+        assert_eq!(m.link(true).as_deref(), Some("https://exemple.fr"));
     }
 
     #[test]

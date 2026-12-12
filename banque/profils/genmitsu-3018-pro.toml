@@ -8,6 +8,10 @@ id = "genmitsu-3018-pro"
 name = "Genmitsu 3018-PRO (atelier)"
 class = "cnc3018"
 source = "Documentation Atelier CNC - Genmitsu 3018-PRO (Manu)"
+# Constructeur et page de la machine (notices, logiciels), relevés le 12/12/2026
+maker = "SainSmart (Genmitsu)"
+maker_url = "https://www.sainsmart.com"
+page_url = "https://docs.sainsmart.com/3018pro"
 travel_mm = [300, 180, 45]
 controller = "Grbl 1.1"
 connection = "USB (CH340)"
