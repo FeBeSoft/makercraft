@@ -16,7 +16,9 @@ Rubriques : **Ajouté**, **Modifié**, **Corrigé**, **Retiré**, **Amont** (pro
 - Atelier CNC : ponts d'attache sur les découpes (4 mm de large, 2 mm de haut par défaut), placés
   tout seuls ou à la main dans la vue 2D. Un fichier `.mkc` avec ponts demande cette version.
 - Atelier CNC : copies de la pièce en colonnes et rangées, « Remplir la plaque », pièce après pièce
-  ou parcours après parcours. Les ponts d'une copie voisine sont épargnés.
+  ou parcours après parcours. L'écart vaut le diamètre de la fraise du contour : deux pièces
+  voisines partagent la même saignée, coupée en un seul passage. Les ponts d'une copie voisine sont
+  épargnés.
 - Aide : page Parcours.
 - Atelier Outils : « Fiche PDF » pour un outil du magasin et pour un accessoire, avec le même aperçu
   que la réception (imprimer, enregistrer). Seules les cotes connues de la banque y figurent.

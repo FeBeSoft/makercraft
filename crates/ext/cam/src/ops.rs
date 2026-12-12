@@ -324,6 +324,18 @@ impl ProfilePlan {
 
     /// Mouvements de la découpe.
     pub fn steps(&self, h: Heights, warnings: &mut Vec<String>) -> Vec<Step> {
+        self.steps_beside(h, &[], warnings)
+    }
+
+    /// Mouvements d'une copie de la découpe quand celles décalées de `done` sont déjà faites : là où
+    /// les deux trajets se confondent, la saignée existe, l'outil n'y repasse pas.
+    pub fn steps_beside(&self, h: Heights, done: &[Vec2], warnings: &mut Vec<String>) -> Vec<Step> {
+        let cut_before: Vec<(&Ring, Vec2)> = self
+            .tracks
+            .iter()
+            .filter_map(|t| if let Track::Closed { ring, .. } = t { Some(ring) } else { None })
+            .flat_map(|r| done.iter().map(move |o| (r, *o)))
+            .collect();
         let mut pen = Pen::new(h);
         let cut = &self.cut;
         let levels = depth_levels(cut.start_depth, cut.end_depth, cut.stepdown);
@@ -339,8 +351,12 @@ impl ProfilePlan {
                         warnings.push("ponts trop nombreux : ils couvrent tout un contour, qui sera découpé sans pont".to_owned());
                         Tabbed::plain(ring)
                     });
-                    for d in &levels {
-                        tabbed.follow(&mut pen, -d, -self.top_depth, cut);
+                    for part in tabbed.parts(&cut_before, cut) {
+                        for d in &levels {
+                            for p in &part {
+                                tabbed.follow_part(&mut pen, *p, -d, -self.top_depth, cut);
+                            }
+                        }
                     }
                 }
             }

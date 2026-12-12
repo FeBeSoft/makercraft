@@ -22,7 +22,7 @@ MakerCraft place les ponts tout seul, deux au moins par contour, sur les bords d
 
 La carte **Copies sur la plaque** répète le dessin et tous ses parcours en colonnes et en rangées. Le dessin reste la pièce en bas à gauche : placez-le dans ce coin du brut avant de remplir. **Remplir la plaque** calcule le nombre de copies qui tiennent.
 
-L'écart entre deux pièces vaut le diamètre du plus gros outil de découpe plus 2 mm. Décochez **Écart selon l'outil** pour le fixer vous-même. Si l'écart est trop petit, ou si des copies sortent du brut, un avertissement s'affiche.
+L'écart entre deux pièces vaut le diamètre de la fraise du contour extérieur. Deux pièces voisines partagent alors le même trait de coupe, et la fraise n'y passe qu'une fois. Décochez **Écart selon l'outil** pour l'agrandir ; chaque pièce a dans ce cas son propre tour. Si des copies sortent du brut, un avertissement s'affiche.
 
 Par défaut, chaque parcours est fait sur toutes les pièces avant de passer au suivant. Avec **Finir chaque pièce avant la suivante**, une pièce est terminée avant d'attaquer sa voisine, ce qui permet d'arrêter en route sans perdre les premières. Dans les deux cas, chaque outil n'est monté qu'une fois.
 

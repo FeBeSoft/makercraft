@@ -538,12 +538,12 @@ fn grid(c: &mut Cnc, ui: &mut Ui, pal: &Palette) {
         });
         let mut auto = g.gap.is_none();
         ui.horizontal(|ui| {
-            if ui.checkbox(&mut auto, "Écart selon l'outil").on_hover_text("Diamètre du plus gros outil de découpe + 2 mm").changed() {
+            if ui.checkbox(&mut auto, "Écart selon l'outil").on_hover_text("Diamètre de la fraise du contour extérieur : deux pièces voisines partagent le même trait de coupe").changed() {
                 g.gap = if auto { None } else { Some((layout.gap * 100.0).round() / 100.0) };
             }
             match &mut g.gap {
                 Some(v) => {
-                    ui.add(DragValue::new(v).range(0.0..=500.0).speed(0.1).max_decimals(3).suffix(" mm"));
+                    ui.add(DragValue::new(v).range(layout.margin..=500.0).speed(0.1).max_decimals(3).suffix(" mm"));
                 }
                 None => {
                     ui.label(RichText::new(format!("{:.2} mm", layout.gap)).color(pal.weak));

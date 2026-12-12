@@ -219,7 +219,8 @@ impl TabSettings {
 pub struct Grid {
     pub columns: u32,
     pub rows: u32,
-    /// Écart entre deux copies (mm) ; absent : diamètre du plus gros outil de découpe + 2 mm.
+    /// Écart entre deux copies (mm) ; absent : diamètre de la fraise du contour extérieur, pour que
+    /// deux pièces voisines partagent la même saignée.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gap: Option<f64>,
     /// Avec un même outil, finir une pièce avant de passer à la suivante.

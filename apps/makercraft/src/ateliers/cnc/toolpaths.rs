@@ -116,7 +116,7 @@ pub struct Layout {
     pub gap: f64,
     pub pitch: [f64; 2],
     /// Place à garder autour des pièces pour l'outil de découpe.
-    margin: f64,
+    pub margin: f64,
     /// Décalage de chaque copie ; la première est le dessin lui-même.
     pub offsets: Vec<Vec2>,
 }
@@ -139,7 +139,9 @@ impl Layout {
             })
             .fold(0.0, f64::max);
         let tool = if widest(true) > 0.0 { widest(true) } else { widest(false) };
-        let gap = project.grid.gap.unwrap_or(tool + 2.0).max(0.0);
+        // contour extérieur : deux pièces voisines partagent la même saignée, d'un seul passage
+        let shared = used.iter().any(|(t, _)| t.kind == PathKind::ContourExterieur);
+        let gap = project.grid.gap.unwrap_or(if shared { margin } else { tool + 2.0 }).max(0.0);
         let pitch = [piece[2] - piece[0] + gap, piece[3] - piece[1] + gap];
         let (cols, rows) = (project.grid.columns.max(1), project.grid.rows.max(1));
         let mut offsets = Vec::new();
@@ -163,6 +165,12 @@ impl Layout {
         )
     }
 
+    /// Voisines de la copie `k` déjà usinées quand vient son tour : décalages depuis cette copie.
+    fn done_before(&self, k: usize) -> Vec<Vec2> {
+        let near = |d: &Vec2| d.x.abs() < self.pitch[0] * 1.5 && d.y.abs() < self.pitch[1] * 1.5;
+        self.offsets[..k].iter().map(|o| *o - self.offsets[k]).filter(near).collect()
+    }
+
     /// Décalages d'une copie à ses voisines (la copie elle-même comprise).
     fn neighbours(&self, project: &Project) -> Vec<Vec2> {
         let span = |n: u32| if n > 1 { vec![0.0, -1.0, 1.0] } else { vec![0.0] };
@@ -175,7 +183,7 @@ impl Layout {
         if self.offsets.len() < 2 {
             return out;
         }
-        if self.gap < self.margin - 1e-9 {
+        if self.gap < self.margin - 0.01 {
             out.push(format!("Copies trop serrées : {:.2} mm d'écart pour un outil qui en demande {:.2}, il entamerait la pièce voisine", self.gap, self.margin));
         }
         let (ox, oy) = stock_offset(project);
@@ -219,35 +227,75 @@ fn shifted(steps: &[Step], o: Vec2) -> impl Iterator<Item = Step> + '_ {
     })
 }
 
+/// Une opération et ses mouvements, différents d'une copie à l'autre quand une découpe voisine est
+/// déjà faite.
+struct Repeated {
+    op: Operation,
+    /// Variantes des mouvements, et celle de chaque copie.
+    steps: Vec<Vec<Step>>,
+    which: Vec<usize>,
+}
+
+impl Repeated {
+    fn new(op: Operation, p: Prepared, layout: &Layout, h: Heights) -> Self {
+        let mut variants: Vec<(Vec<Vec2>, Vec<Step>)> = Vec::new();
+        let mut which = Vec::with_capacity(layout.offsets.len());
+        match p {
+            Prepared::Cutout(plan) => {
+                for k in 0..layout.offsets.len() {
+                    let done = layout.done_before(k);
+                    let same = |v: &Vec<Vec2>| v.len() == done.len() && done.iter().all(|d| v.iter().any(|e| (*d - *e).length() < 1e-6));
+                    let i = variants.iter().position(|(v, _)| same(v)).unwrap_or_else(|| {
+                        // les remarques sont celles de la première copie, déjà notées
+                        let steps = plan.steps_beside(h, &done, &mut Vec::new());
+                        variants.push((done, steps));
+                        variants.len() - 1
+                    });
+                    which.push(i);
+                }
+            }
+            Prepared::Steps(s) => {
+                variants.push((Vec::new(), s));
+                which.resize(layout.offsets.len(), 0);
+            }
+        }
+        Self { op, steps: variants.into_iter().map(|v| v.1).collect(), which }
+    }
+
+    fn copy(&self, k: usize, o: Vec2) -> impl Iterator<Item = Step> + '_ {
+        shifted(&self.steps[self.which[k]], o)
+    }
+}
+
 /// Répète les opérations d'un outil sur toutes les copies : parcours par parcours, ou pièce par
 /// pièce.
-fn repeat(ops: Vec<Operation>, offsets: &[Vec2], piece_by_piece: bool) -> Vec<Operation> {
+fn repeat(ops: &[Repeated], offsets: &[Vec2], piece_by_piece: bool) -> Vec<Operation> {
     let n = offsets.len();
     if n < 2 {
-        return ops;
+        return ops.iter().map(|r| Operation { steps: r.copy(0, Vec2::ZERO).collect(), ..r.op.clone() }).collect();
     }
     if piece_by_piece {
         return offsets
             .iter()
             .enumerate()
             .flat_map(|(k, o)| {
-                ops.iter().map(move |op| Operation {
-                    name: format!("{} - pièce {}/{n}", op.name, k + 1),
-                    steps: shifted(&op.steps, *o).collect(),
-                    warnings: if k == 0 { op.warnings.clone() } else { Vec::new() },
-                    ..op.clone()
+                ops.iter().map(move |r| Operation {
+                    name: format!("{} - pièce {}/{n}", r.op.name, k + 1),
+                    steps: r.copy(k, *o).collect(),
+                    warnings: if k == 0 { r.op.warnings.clone() } else { Vec::new() },
+                    ..r.op.clone()
                 })
             })
             .collect();
     }
-    ops.into_iter()
-        .map(|op| {
-            let mut steps = Vec::with_capacity(n * (op.steps.len() + 1));
+    ops.iter()
+        .map(|r| {
+            let mut steps = Vec::new();
             for (k, o) in offsets.iter().enumerate() {
                 steps.push(Step::Comment(format!("pièce {}/{n}", k + 1)));
-                steps.extend(shifted(&op.steps, *o));
+                steps.extend(r.copy(k, *o));
             }
-            Operation { steps, ..op }
+            Operation { steps, ..r.op.clone() }
         })
         .collect()
 }
@@ -286,24 +334,22 @@ pub fn build(project: &Project, sketch: &Sketch, title: &str) -> Built {
         }
     }
 
-    let mut groups: Vec<ToolGroup> = Vec::new();
+    let mut groups: Vec<(ToolGroup, Vec<Repeated>)> = Vec::new();
     for ((p, (tp, _)), info) in prepared.into_iter().zip(&used).zip(&mut paths) {
-        let steps = match p {
-            Prepared::Cutout(plan) => plan.steps(h, &mut info.warnings),
-            Prepared::Steps(s) => s,
-        };
-        let op = Operation { name: tp.name.clone(), kind: tp.kind.label().to_owned(), rpm: tp.rpm, steps, warnings: info.warnings.clone() };
-        let same = |g: &&mut ToolGroup| (g.tool.diameter - tp.tool.diameter).abs() < 1e-9 && g.tool.name == tp.tool.name;
+        if let Prepared::Cutout(plan) = &p {
+            plan.steps(h, &mut info.warnings);
+        }
+        let op = Operation { name: tp.name.clone(), kind: tp.kind.label().to_owned(), rpm: tp.rpm, steps: Vec::new(), warnings: info.warnings.clone() };
+        let op = Repeated::new(op, p, &layout, h);
+        let same = |g: &&mut (ToolGroup, Vec<Repeated>)| (g.0.tool.diameter - tp.tool.diameter).abs() < 1e-9 && g.0.tool.name == tp.tool.name;
         if let Some(g) = groups.iter_mut().find(same) {
-            g.ops.push(op);
+            g.1.push(op);
         } else {
             let number = groups.len() as i64 + 1;
-            groups.push(ToolGroup::new(tool_of(tp, number), vec![op]));
+            groups.push((ToolGroup::new(tool_of(tp, number), Vec::new()), vec![op]));
         }
     }
-    for g in &mut groups {
-        g.ops = repeat(std::mem::take(&mut g.ops), &layout.offsets, project.grid.piece_by_piece);
-    }
+    let groups = groups.into_iter().map(|(g, ops)| ToolGroup { ops: repeat(&ops, &layout.offsets, project.grid.piece_by_piece), ..g }).collect();
 
     let mut copies: Vec<Contour> = Vec::new();
     let mut seen: Vec<&String> = Vec::new();
@@ -516,13 +562,14 @@ mod tests {
         let lengths = |j: &Job| j.groups[0].stats(j.heights).cut_length;
         p.grid = Grid { columns: 3, rows: 2, ..Grid::default() };
         let six = build(&p, &s, "essai");
-        // pièce de 40 x 30, outil de 3,175 + 2 mm
-        assert!((six.layout.pitch[0] - 45.175).abs() < 1e-6 && (six.layout.pitch[1] - 35.175).abs() < 1e-6, "{:?}", six.layout);
+        // pièce de 40 x 30, outil de 3,175
+        assert!((six.layout.pitch[0] - 43.175).abs() < 1e-6 && (six.layout.pitch[1] - 33.175).abs() < 1e-6, "{:?}", six.layout);
         assert_eq!(six.layout.offsets.len(), 6);
         assert_eq!(six.copies.len(), 5);
         assert!(six.job.warnings.is_empty(), "{:?}", six.job.warnings);
         assert_eq!(six.job.groups[0].ops.len(), 2);
-        assert!(lengths(&six.job) > 5.0 * lengths(&one.job));
+        // les bords communs ne sont coupés qu'une fois
+        assert!(lengths(&six.job) > 4.0 * lengths(&one.job) && lengths(&six.job) < 5.5 * lengths(&one.job));
         p.grid.piece_by_piece = true;
         let pieces = build(&p, &s, "essai");
         let names: Vec<&str> = pieces.job.groups[0].ops.iter().map(|o| o.name.as_str()).collect();
@@ -534,6 +581,49 @@ mod tests {
         p.grid = Grid { columns: 5, rows: 3, gap: Some(1.0), piece_by_piece: false };
         let bad = build(&p, &s, "essai");
         assert_eq!(bad.job.warnings.len(), 2, "{:?}", bad.job.warnings);
+    }
+
+    /// Remarque de Manu (12/12/2026) : deux pièces voisines, un seul passage entre elles.
+    #[test]
+    fn a_shared_edge_is_cut_once() {
+        let s = square_sketch();
+        let mut p = cutout(false);
+        p.toolpaths[0].depth = 3.0;
+        p.toolpaths[0].stepdown = 1.0;
+        for piece_by_piece in [false, true] {
+            p.grid = Grid { columns: 3, rows: 2, gap: None, piece_by_piece };
+            let b = build(&p, &s, "essai");
+            assert!(b.job.warnings.is_empty(), "{:?}", b.job.warnings);
+            // passages au fond, au milieu de chaque côté de chaque pièce
+            let passes = |q: Vec2| {
+                let mut n = 0;
+                for op in &b.job.groups[0].ops {
+                    let mut last: Option<Vec3> = None;
+                    for m in op.moves() {
+                        let c = m.target();
+                        let a = last.replace(c).unwrap_or(c);
+                        let (d, v) = (c.xy() - a.xy(), q - a.xy());
+                        let l = d.length();
+                        if matches!(m, Move::Feed(..)) && (a.z + 3.0).abs() < 1e-6 && (c.z + 3.0).abs() < 1e-6 && l > 1e-9 && (d.cross(v) / l).abs() < 1e-3 && (0.0..l).contains(&(d.dot(v) / l)) {
+                            n += 1;
+                        }
+                    }
+                }
+                n
+            };
+            let r = 3.175 / 2.0;
+            for o in &b.layout.offsets {
+                for q in [Vec2::new(20.0 - r, 33.0), Vec2::new(60.0 + r, 33.0), Vec2::new(39.0, 20.0 - r), Vec2::new(39.0, 50.0 + r)] {
+                    assert_eq!(passes(q + *o), 1, "{:?}", q + *o);
+                }
+            }
+        }
+        // écart plus grand : chaque pièce a son propre tour
+        p.grid = Grid { columns: 2, rows: 1, gap: Some(10.0), piece_by_piece: false };
+        let two = build(&p, &s, "essai").job;
+        p.grid = Grid::default();
+        let one = build(&p, &s, "essai").job;
+        assert!((two.groups[0].stats(two.heights).cut_length - 2.0 * one.groups[0].stats(one.heights).cut_length).abs() < 1e-6);
     }
 
     /// Aucune copie ne doit couper les ponts de sa voisine.

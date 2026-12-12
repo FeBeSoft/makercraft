@@ -143,6 +143,80 @@ impl Ring {
     }
 }
 
+/// Deux trajets à moins de cela l'un de l'autre n'en font qu'un (mm).
+const SAME: f64 = 0.02;
+
+impl Ring {
+    /// Parties de la boucle qui suivent `other` décalée de `o` : (début, fin), dans le désordre.
+    pub fn shared(&self, other: &Self, o: Vec2) -> Vec<(f64, f64)> {
+        let mut out = Vec::new();
+        for i in 0..self.pts.len() {
+            let a = self.pts[i];
+            let len = self.at[i + 1] - self.at[i];
+            if len < 1e-9 {
+                continue;
+            }
+            let u = (self.next(i) - a) * (1.0 / len);
+            for j in 0..other.pts.len() {
+                let (c, d) = (other.pts[j] + o - a, other.next(j) + o - a);
+                // abscisse le long de `u`, écart en travers
+                let (c, d) = ((c.dot(u), u.cross(c)), (d.dot(u), u.cross(d)));
+                let (c, d) = if c.0 <= d.0 { (c, d) } else { (d, c) };
+                let (lo, hi) = (c.0.max(0.0), d.0.min(len));
+                if hi - lo < 1e-6 {
+                    continue;
+                }
+                let across = |t: f64| c.1 + (d.1 - c.1) * (t - c.0) / (d.0 - c.0);
+                if across(lo).abs() <= SAME && across(hi).abs() <= SAME {
+                    out.push((self.at[i] + lo, self.at[i] + hi));
+                }
+            }
+        }
+        out
+    }
+}
+
+/// Ce qui reste d'une boucle de longueur `l` une fois `done` retiré : des trajets d'un seul tenant,
+/// en deux morceaux quand ils passent par l'origine. Une partie faite de moins de `min` mm ne vaut
+/// pas une remontée : elle est repassée.
+fn remaining(mut done: Vec<(f64, f64)>, l: f64, min: f64) -> Vec<Vec<(f64, f64)>> {
+    const JOIN: f64 = 1e-3;
+    done.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut merged: Vec<(f64, f64)> = Vec::new();
+    for (a, b) in done {
+        match merged.last_mut() {
+            Some(m) if a <= m.1 + JOIN => m.1 = m.1.max(b),
+            _ => merged.push((a, b)),
+        }
+    }
+    // une partie à cheval sur l'origine compte pour sa longueur entière
+    let wrap = match (merged.first(), merged.last()) {
+        (Some(a), Some(b)) if merged.len() > 1 && a.0 <= JOIN && b.1 >= l - JOIN => a.1 - a.0 + b.1 - b.0,
+        _ => 0.0,
+    };
+    let n = merged.len();
+    let mut k = 0;
+    merged.retain(|(a, b)| {
+        k += 1;
+        b - a >= min || ((k == 1 || k == n) && wrap >= min)
+    });
+    let mut free: Vec<Vec<(f64, f64)>> = Vec::new();
+    let mut at = 0.0;
+    for (a, b) in merged.into_iter().chain(std::iter::once((l, l))) {
+        if a - at > JOIN {
+            free.push(vec![(at, a)]);
+        }
+        at = b;
+    }
+    let crosses = |f: &[Vec<(f64, f64)>]| f.len() > 1 && f[0][0].0 == 0.0 && f[f.len() - 1][0].1 == l;
+    if crosses(&free)
+        && let Some(last) = free.pop()
+    {
+        free[0].insert(0, last[0]);
+    }
+    free
+}
+
 /// Écart le plus court entre deux abscisses d'une boucle de longueur `l`.
 pub(crate) fn gap(a: f64, b: f64, l: f64) -> f64 {
     let d = (a - b).rem_euclid(l);
@@ -236,13 +310,28 @@ impl Tabbed {
         Some(Self { ring: if start == 0.0 { ring.clone() } else { ring.from(start) }, spans: merged })
     }
 
-    /// Suit la boucle à `z` en passant au-dessus des ponts (`top`, négatif comme `z`).
-    pub(crate) fn follow(&self, pen: &mut Pen, z: f64, top: f64, cut: &Cut) {
-        let Some(&start) = self.ring.pts.first() else { return };
+    /// Trajets qui restent à faire quand les boucles `done` (avec leur décalage) sont déjà
+    /// découpées par le même outil à la même profondeur.
+    pub(crate) fn parts(&self, done: &[(&Ring, Vec2)], cut: &Cut) -> Vec<Vec<(f64, f64)>> {
+        let shared = done.iter().flat_map(|(r, o)| self.ring.shared(r, *o)).collect();
+        remaining(shared, self.ring.length(), cut.tool_radius * 4.0)
+    }
+
+    /// Suit toute la boucle à `z` en passant au-dessus des ponts (`top`, négatif comme `z`).
+    #[cfg(test)]
+    fn follow(&self, pen: &mut Pen, z: f64, top: f64, cut: &Cut) {
+        self.follow_part(pen, (0.0, self.ring.length()), z, top, cut);
+    }
+
+    /// Suit la boucle de l'abscisse `from` à l'abscisse `to`.
+    pub(crate) fn follow_part(&self, pen: &mut Pen, (from, to): (f64, f64), z: f64, top: f64, cut: &Cut) {
+        if self.ring.pts.is_empty() {
+            return;
+        }
         let lifted = z < top - 1e-6;
-        pen.approach(start);
+        pen.approach(self.ring.point(from));
         let mut level = z;
-        if lifted && self.spans.first().is_some_and(|s| s.0 <= 1e-6) {
+        if lifted && self.spans.iter().any(|s| s.0 <= from + 1e-6 && s.1 > from + 1e-6) {
             level = top;
         }
         pen.plunge(level, cut.plunge);
@@ -250,25 +339,32 @@ impl Tabbed {
         let mut marks: Vec<(f64, f64)> = Vec::new();
         if lifted {
             for (a, b) in &self.spans {
-                if *a > 1e-6 {
+                if *a > from + 1e-6 && *a < to - 1e-6 {
                     marks.push((*a, top));
                 }
-                if *b < self.ring.length() - 1e-6 {
+                if *b > from + 1e-6 && *b < to - 1e-6 {
                     marks.push((*b, z));
                 }
             }
         }
         let mut next = marks.into_iter().peekable();
         for i in 0..self.ring.pts.len() {
-            let end = self.ring.at[i + 1];
+            let end = self.ring.at[i + 1].min(to);
+            if end <= from + 1e-9 {
+                continue;
+            }
             while let Some((s, h)) = next.next_if(|m| m.0 <= end) {
                 let p = self.ring.point(s);
                 pen.feed(Vec3::new(p.x, p.y, level), cut.feed);
                 pen.plunge(h, cut.plunge);
                 level = h;
             }
-            let q = self.ring.next(i);
+            let last = self.ring.at[i + 1] > to + 1e-9;
+            let q = if last { self.ring.point(to) } else { self.ring.next(i) };
             pen.feed(Vec3::new(q.x, q.y, level), cut.feed);
+            if last {
+                break;
+            }
         }
     }
 }
@@ -367,6 +463,31 @@ mod tests {
         }
         // passe au-dessus des ponts : boucle entière
         assert!((low_length(&run(&t, -2.0, -3.0), -2.0) - 120.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_shared_edge_is_found_and_left_out() {
+        let r = rect(40.0, 20.0);
+        // même pièce juste à droite : le bord droit, de 40 à 60
+        let s = r.shared(&r, Vec2::new(40.0, 0.0));
+        assert_eq!(s.len(), 1, "{s:?}");
+        assert!((s[0].0 - 40.0).abs() < 1e-9 && (s[0].1 - 60.0).abs() < 1e-9);
+        assert!(r.shared(&r, Vec2::new(40.1, 0.0)).is_empty());
+        let t = Tabbed::plain(&r);
+        // ce qui reste passe par l'origine, d'un seul tenant
+        assert_eq!(t.parts(&[(&r, Vec2::new(40.0, 0.0))], &CUT), [vec![(60.0, 120.0), (0.0, 40.0)]]);
+        assert_eq!(t.parts(&[], &CUT), [vec![(0.0, 120.0)]]);
+        let mut pen = Pen::new(Heights { safe_z: 10.0, clear_z: 1.0 });
+        for p in [(60.0, 120.0), (0.0, 40.0)] {
+            t.follow_part(&mut pen, p, -5.0, 0.0, &CUT);
+        }
+        assert!((low_length(&pen.steps, -5.0) - 100.0).abs() < 1e-6);
+        assert_eq!(pen.steps.iter().filter(|s| matches!(s, Step::Move(Move::Rapid(_)))).count(), 2);
+        // 3 mm communs ne valent pas une remontée
+        assert_eq!(t.parts(&[(&r, Vec2::new(40.0, 17.0))], &CUT).len(), 1);
+        assert_eq!(t.parts(&[(&r, Vec2::new(40.0, 17.0))], &CUT)[0], [(0.0, 120.0)]);
+        // boucle déjà entièrement faite
+        assert!(t.parts(&[(&r, Vec2::ZERO)], &CUT).is_empty());
     }
 
     #[test]
