@@ -180,9 +180,16 @@ pub fn calques(s: &Sketch) -> Vec<Calque> {
                 p.iter().for_each(|q| b.include(*q));
                 (b.max.x - b.min.x).min(b.max.y - b.min.y)
             };
+            let mut trous: Vec<(f64, usize)> = Vec::new();
+            for d in fermes.iter().filter_map(|p| diametre(p)) {
+                match trous.iter_mut().find(|t| (t.0 - d).abs() < 0.03) {
+                    Some(t) => t.1 += 1,
+                    None => trous.push((d, 1)),
+                }
+            }
             let cercles: Option<Vec<f64>> = fermes.iter().map(|p| diametre(p)).collect();
             let cercle = cercles.and_then(|d| d.first().copied().filter(|a| d.iter().all(|b| (a - b).abs() < 0.02)));
-            Calque { nom: l.name, fermes: fermes.len(), ouverts: v.len() - fermes.len(), largeur_min: fermes.iter().map(|p| largeur(p)).min_by(f64::total_cmp), cercle }
+            Calque { nom: l.name, fermes: fermes.len(), ouverts: v.len() - fermes.len(), largeur_min: fermes.iter().map(|p| largeur(p)).min_by(f64::total_cmp), cercle, trous }
         })
         .collect()
 }

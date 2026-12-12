@@ -49,7 +49,8 @@ pub const PARCOURS_PONTS_VERSION: u64 = 2;
 /// Version de `projet/parcours.json` avec une profondeur de départ, ou un ordre qui reprend un
 /// outil plus tard (avant elle, les parcours d'un même outil étaient toujours usinés ensemble).
 pub const PARCOURS_ORDRE_VERSION: u64 = 3;
-/// Version de `parcours.json` avec un sens d'usinage, un balayage ou des finitions.
+/// Version de `parcours.json` avec un sens d'usinage, un balayage, des finitions, des réglages de
+/// perçage, des hauteurs propres ou un surfaçage.
 pub const PARCOURS_FINITION_VERSION: u64 = 4;
 /// Versions des natifs écrits (à garder en accord avec le Cargo.toml du dépôt).
 pub const CADCRAFT_VERSION: &str = "0.21.0";
@@ -157,10 +158,12 @@ pub enum PathKind {
     Poche,
     Percage,
     Gravure,
+    /// Dresse le dessus du brut : ne suit aucun calque.
+    Surfacage,
 }
 
 impl PathKind {
-    pub const ALL: [Self; 6] = [Self::ContourExterieur, Self::ContourInterieur, Self::SurLeTrait, Self::Poche, Self::Percage, Self::Gravure];
+    pub const ALL: [Self; 7] = [Self::ContourExterieur, Self::ContourInterieur, Self::SurLeTrait, Self::Poche, Self::Percage, Self::Gravure, Self::Surfacage];
     pub fn label(self) -> &'static str {
         match self {
             Self::ContourExterieur => "Contour extérieur",
@@ -169,6 +172,7 @@ impl PathKind {
             Self::Poche => "Poche",
             Self::Percage => "Perçage",
             Self::Gravure => "Gravure",
+            Self::Surfacage => "Surfaçage",
         }
     }
 
@@ -240,6 +244,53 @@ impl Default for TabSettings {
 impl TabSettings {
     fn is_default(&self) -> bool {
         *self == Self::default()
+    }
+}
+
+/// Débord d'un surfaçage autour du brut, par défaut (mm).
+pub const OVERHANG: f64 = 13.0;
+
+/// Perçage : remontées, pénétrations de plus en plus courtes, trous choisis.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DrillSettings {
+    /// Brise-copeaux (petit recul sur place) au lieu du débourrage (sortie du trou).
+    pub chip_break: bool,
+    /// Recul du brise-copeaux, ou distance au fond à la redescente (mm).
+    pub back: f64,
+    /// Ce que perd chaque pénétration sur la précédente (mm) ; 0 : toutes égales.
+    pub decrease: f64,
+    /// Pénétration la plus courte (mm).
+    pub min_peck: f64,
+    /// Descendre de la hauteur de la pointe en plus, pour un trou traversant.
+    pub tip_through: bool,
+    /// Ne percer que les cercles de ce diamètre (mm).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub only: Option<f64>,
+}
+
+impl Default for DrillSettings {
+    fn default() -> Self {
+        Self { chip_break: false, back: 0.5, decrease: 0.0, min_peck: 0.5, tip_through: false, only: None }
+    }
+}
+
+impl DrillSettings {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Profondeurs successives de `start` à `end`, la première pénétration valant `first`.
+    pub fn levels(&self, start: f64, end: f64, first: f64) -> Vec<f64> {
+        let mut out = Vec::new();
+        let (mut d, mut peck) = (start.max(0.0), first);
+        while first > 1e-3 && d + peck < end - 1e-6 && out.len() < 10_000 {
+            d += peck;
+            out.push(d);
+            peck = (peck - self.decrease.max(0.0)).max(self.min_peck.max(0.05).min(first));
+        }
+        out.push(end);
+        out
     }
 }
 
@@ -338,9 +389,29 @@ pub struct Toolpath {
     pub raster: Option<f64>,
     #[serde(skip_serializing_if = "FinishSettings::is_default")]
     pub finish: FinishSettings,
+    #[serde(skip_serializing_if = "DrillSettings::is_default")]
+    pub drill: DrillSettings,
+    /// Hauteur des déplacements entre deux zones du parcours, et début de la plongée (mm au-dessus
+    /// du brut) ; absentes : la hauteur de sécurité du projet, et 1 mm.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retract: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub approach: Option<f64>,
+    /// Débord d'un surfaçage autour du brut (mm) ; absent : [`OVERHANG`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub overhang: Option<f64>,
 }
 
 impl Toolpath {
+    /// Hauteur de la pointe à ajouter pour qu'un foret débouche (mm).
+    pub fn tip(&self) -> f64 {
+        if self.kind != PathKind::Percage || !self.drill.tip_through || self.tool.kind != "drill" {
+            return 0.0;
+        }
+        let angle = if self.tool.angle > 1.0 { self.tool.angle } else { 118.0 };
+        self.tool.diameter / 2.0 / (angle.min(179.0) / 2.0).to_radians().tan()
+    }
+
     /// Type de parcours qui peut laisser une surépaisseur et la reprendre.
     pub fn can_finish(&self) -> bool {
         matches!(self.kind, PathKind::ContourExterieur | PathKind::ContourInterieur | PathKind::Poche)
@@ -348,7 +419,13 @@ impl Toolpath {
 
     /// Réglages qu'une version sans finitions ignorerait en usinant autre chose.
     fn has_strategy(&self) -> bool {
-        self.climb || self.raster.is_some() || !self.finish.is_default()
+        self.climb
+            || self.raster.is_some()
+            || !self.finish.is_default()
+            || !self.drill.is_default()
+            || self.retract.is_some()
+            || self.approach.is_some()
+            || self.kind == PathKind::Surfacage
     }
 }
 
@@ -381,6 +458,10 @@ impl Default for Toolpath {
             climb: false,
             raster: None,
             finish: FinishSettings::default(),
+            drill: DrillSettings::default(),
+            retract: None,
+            approach: None,
+            overhang: None,
         }
     }
 }
@@ -925,6 +1006,20 @@ mod tests {
         f.project.toolpaths[0].finish = FinishSettings { side_stock: 0.3, side: true, side_feed: Some(400.0), ..FinishSettings::default() };
         assert!(version(&f).is_some_and(|(v, _)| v == PARCOURS_FINITION_VERSION));
         assert_eq!(open(&bytes_of(&f)).project, f.project);
+    }
+
+    #[test]
+    fn pecks_get_shorter_and_the_tip_goes_through() {
+        let d = DrillSettings { decrease: 1.0, min_peck: 0.5, ..DrillSettings::default() };
+        assert_eq!(d.levels(0.0, 7.0, 3.0), [3.0, 5.0, 6.0, 6.5, 7.0]);
+        assert_eq!(DrillSettings::default().levels(0.0, 7.0, 3.0), [3.0, 6.0, 7.0]);
+        assert_eq!(d.levels(0.0, 2.0, 3.0), [2.0]);
+        let mut t = Toolpath { kind: PathKind::Percage, tool: PathTool { kind: "drill".into(), diameter: 4.0, angle: 90.0, ..PathTool::default() }, ..Toolpath::default() };
+        assert_eq!(t.tip(), 0.0);
+        t.drill.tip_through = true;
+        assert!((t.tip() - 2.0).abs() < 1e-9);
+        t.tool.kind = "flat".into();
+        assert_eq!(t.tip(), 0.0);
     }
 
     #[test]

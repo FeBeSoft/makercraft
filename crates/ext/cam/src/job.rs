@@ -98,7 +98,7 @@ pub fn tool_label(t: &Tool) -> String {
 /// Construit le travail à partir d'un projet Carbide Create. `only` : ne garder que les parcours
 /// dont le nom contient ce texte (sans tenir compte de la casse).
 pub fn job_from_c2d(pr: &Project, title: &str, only: Option<&str>) -> Job {
-    let h = Heights { safe_z: pr.stock.retract.clamp(2.0, 50.0), clear_z: 1.0 };
+    let h = Heights::new(pr.stock.retract.clamp(2.0, 50.0), 1.0);
     let mut warnings = Vec::new();
     if pr.stock.zero_z.abs() > 1e-9 {
         warnings.push(format!("zéro Z du projet = {} : le G-code suppose le zéro sur le DESSUS du brut", pr.stock.zero_z));

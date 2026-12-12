@@ -562,10 +562,13 @@ impl Cnc {
         let n = self.project.toolpaths.iter().filter(|t| t.kind == kind).count() + 1;
         let mut tp = Toolpath { name: format!("{} {n}", kind.label()), kind, layers: vec![self.sketch.current_layer()], ..Toolpath::default() };
         tp.depth = match kind {
-            PathKind::Gravure => 0.5,
+            PathKind::Gravure | PathKind::Surfacage => 0.5,
             PathKind::Poche => 2.0,
             _ => self.project.stock.size[2],
         };
+        if kind == PathKind::Surfacage {
+            tp.layers.clear();
+        }
         // une pièce détourée reste tenue par ses ponts ; leurs cotes sont celles de la machine
         tp.tabs.enabled = kind == PathKind::ContourExterieur;
         let machine = self.project.machine.tooldb_id.clone();
@@ -855,6 +858,7 @@ impl Cnc {
                             Item::small("cnc.parcours.trait", "Sur le trait", Icon::Line),
                             Item::small("cnc.parcours.gravure", "Gravure", Icon::Engrave),
                             Item::large("cnc.parcours.percage", "Perçage", Icon::Drill).tone(Tone::Component),
+                            Item::large("cnc.parcours.surfacer", "Surfaçage", Icon::Stock).tone(Tone::Component).tip("Dresse le dessus du brut, sans calque à choisir"),
                         ],
                     },
                     Group {
@@ -971,6 +975,7 @@ impl Cnc {
             "cnc.parcours.poche" => self.creer_parcours(PathKind::Poche),
             "cnc.parcours.percage" => self.creer_parcours(PathKind::Percage),
             "cnc.parcours.gravure" => self.creer_parcours(PathKind::Gravure),
+            "cnc.parcours.surfacer" => self.creer_parcours(PathKind::Surfacage),
             "cnc.outils" => self.ouvrir_bibliotheque(),
             "cnc.grille" => self.ouvrir_copies(),
             "cnc.parcours.ordre" => self.ouvrir_ordre(),

@@ -74,6 +74,15 @@ pub struct Heights {
     pub safe_z: f64,
     /// Approche rapide juste au-dessus du brut avant de plonger.
     pub clear_z: f64,
+    /// Déplacements entre deux zones d'une même opération ; elle commence et finit à `safe_z`.
+    pub travel_z: f64,
+}
+
+impl Heights {
+    /// Hauteurs d'un travail : tous les déplacements à `safe_z`.
+    pub fn new(safe_z: f64, clear_z: f64) -> Self {
+        Self { safe_z, clear_z, travel_z: safe_z }
+    }
 }
 
 /// Construit une trajectoire en évitant les mouvements inutiles.
@@ -123,8 +132,9 @@ impl Pen {
         {
             return;
         }
-        self.lift();
-        self.rapid(Vec3::new(xy.x, xy.y, self.h.safe_z));
+        let travel = if self.pos.is_some() { self.h.travel_z.clamp(self.h.clear_z, self.h.safe_z.max(self.h.clear_z)) } else { self.h.safe_z };
+        self.up_to(travel);
+        self.rapid(Vec3::new(xy.x, xy.y, travel));
         self.rapid(Vec3::new(xy.x, xy.y, self.h.clear_z));
     }
 
@@ -234,7 +244,7 @@ mod tests {
 
     #[test]
     fn pen_avoids_useless_moves() {
-        let mut p = Pen::new(Heights { safe_z: 10.0, clear_z: 1.0 });
+        let mut p = Pen::new(Heights::new(10.0, 1.0));
         p.approach(Vec2::new(5.0, 5.0));
         p.plunge(-2.0, 300.0);
         p.feed(Vec3::new(5.0, 5.0, -2.0), 800.0);

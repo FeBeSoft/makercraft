@@ -48,6 +48,9 @@ fn avant(p: &Project, a: &Toolpath, b: &Toolpath) -> Option<String> {
             _ => "Après les usinages dans la masse : cette découpe traverse la plaque".to_owned(),
         });
     }
+    if a.kind == PathKind::Surfacage && b.kind != PathKind::Surfacage {
+        return Some("Après le surfaçage, qui donne le dessus de la planche".to_owned());
+    }
     let commun = a.layers.iter().any(|l| b.layers.contains(l));
     if a.start_depth < b.start_depth - EPS && a.depth >= b.start_depth - EPS && (commun || a.kind == PathKind::Poche) {
         return Some(format!("Après « {} », qui creuse jusqu'à sa profondeur de départ", a.name));
@@ -61,10 +64,11 @@ fn avant(p: &Project, a: &Toolpath, b: &Toolpath) -> Option<String> {
 /// Place habituelle d'un type de parcours.
 fn rang(t: &Toolpath) -> u8 {
     match t.kind {
-        PathKind::Percage => 0,
-        PathKind::Poche => 1,
-        PathKind::Gravure => 2,
-        _ => 3,
+        PathKind::Surfacage => 0,
+        PathKind::Percage => 1,
+        PathKind::Poche => 2,
+        PathKind::Gravure => 3,
+        _ => 4,
     }
 }
 
@@ -82,6 +86,7 @@ fn raison(p: &Project, place: &[usize], i: usize) -> String {
         return "Même outil que le précédent : pas de changement".to_owned();
     }
     match t.kind {
+        PathKind::Surfacage => "En premier : il donne le dessus de la planche",
         PathKind::Percage => "Tôt : la plaque est encore entière et bien tenue",
         PathKind::Poche => "Avant toute découpe : le brut est encore rigide",
         PathKind::Gravure => "Avant toute découpe : la surface ne bouge pas",

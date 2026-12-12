@@ -422,7 +422,7 @@ mod tests {
 
     /// Longueurs parcourues en avance sous `z`, et points bas rencontrés dans les ponts.
     fn run(t: &Tabbed, z: f64, top: f64) -> Vec<Step> {
-        let mut pen = Pen::new(Heights { safe_z: 10.0, clear_z: 1.0 });
+        let mut pen = Pen::new(Heights { safe_z: 10.0, clear_z: 1.0, travel_z: 10.0 });
         t.follow(&mut pen, z, top, &CUT);
         pen.steps
     }
@@ -477,7 +477,7 @@ mod tests {
         // ce qui reste passe par l'origine, d'un seul tenant
         assert_eq!(t.parts(&[(&r, Vec2::new(40.0, 0.0))], &CUT), [vec![(60.0, 120.0), (0.0, 40.0)]]);
         assert_eq!(t.parts(&[], &CUT), [vec![(0.0, 120.0)]]);
-        let mut pen = Pen::new(Heights { safe_z: 10.0, clear_z: 1.0 });
+        let mut pen = Pen::new(Heights { safe_z: 10.0, clear_z: 1.0, travel_z: 10.0 });
         for p in [(60.0, 120.0), (0.0, 40.0)] {
             t.follow_part(&mut pen, p, -5.0, 0.0, &CUT);
         }

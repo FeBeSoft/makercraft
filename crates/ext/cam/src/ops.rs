@@ -11,6 +11,14 @@ use makercraft_geom::{Vec2, Vec3};
 use crate::tabs::{Ring, Tabbed, Tabs, auto_places, gap};
 use crate::{Heights, Pen, Step, depth_levels};
 
+/// Région du plan, trous compris.
+pub type Region = MultiPolygon<f64>;
+
+/// Région rectangulaire entre deux coins opposés.
+pub fn rectangle(a: Vec2, b: Vec2) -> Region {
+    ring_region(&[a, Vec2::new(b.x, a.y), b, Vec2::new(a.x, b.y)])
+}
+
 /// Réglages communs d'une opération.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Cut {
@@ -401,14 +409,14 @@ pub fn profile(h: Heights, items: &[(&Contour, Side)], cut: &Cut, warnings: &mut
     ProfilePlan::new(items, cut, None, warnings).steps(h, warnings)
 }
 
-/// Le segment `a`-`b` reste-t-il dans la région, sans couper de bord ?
+/// Le segment `a`-`b` reste-t-il dans la région, sans couper de bord ? Longer un bord est permis.
 fn stays_inside(rings: &[Vec<Vec2>], a: Vec2, b: Vec2) -> bool {
     let d = b - a;
     if d.length() < 1e-9 {
         return true;
     }
     let mid = a + d * 0.5;
-    let mut inside = false;
+    let (mut inside, mut on_edge) = (false, false);
     for r in rings {
         for i in 0..r.len() {
             let (p, q) = (r[i], r[(i + 1) % r.len()]);
@@ -416,8 +424,13 @@ fn stays_inside(rings: &[Vec<Vec2>], a: Vec2, b: Vec2) -> bool {
                 inside = !inside;
             }
             let e = q - p;
+            let l = e.length();
+            if l > 1e-12 {
+                let along = (mid - p).dot(e) / l;
+                on_edge |= (-1e-6..=l + 1e-6).contains(&along) && (mid - p).cross(e).abs() / l < 1e-6;
+            }
             let det = d.cross(e);
-            if det.abs() > 1e-12 {
+            if det.abs() > 1e-9 * d.length() * l {
                 let (t, u) = ((p - a).cross(e) / det, (p - a).cross(d) / det);
                 if (1e-6..=1.0 - 1e-6).contains(&t) && (0.0..=1.0).contains(&u) {
                     return false;
@@ -425,7 +438,7 @@ fn stays_inside(rings: &[Vec<Vec2>], a: Vec2, b: Vec2) -> bool {
             }
         }
     }
-    inside
+    inside || on_edge
 }
 
 /// Lignes parallèles qui couvrent une région, enchaînées en aller-retour : chaque chaîne se suit
@@ -550,24 +563,52 @@ pub fn pocket(h: Heights, regions: &[MultiPolygon<f64>], cut: &Cut, stepover: f6
 /// Perçage en plongée à chaque point, avec débourrage tous les `peck` mm (0 = d'une traite).
 /// `start` : profondeur déjà creusée ; l'outil y descend quand même en plongée lente.
 pub fn drill(h: Heights, points: &[Vec2], start: f64, depth: f64, peck: f64, plunge: f64) -> Vec<Step> {
+    let levels = if peck > 1e-3 { depth_levels(start.max(0.0), depth, peck) } else { vec![depth] };
+    drill_levels(h, points, &levels, Retreat::Clear { above: 0.5 }, plunge)
+}
+
+/// Ce que fait le foret entre deux pénétrations.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Retreat {
+    /// Débourrage : il sort du trou, puis redescend vite à `above` mm du fond.
+    Clear { above: f64 },
+    /// Brise-copeaux : il recule de `back` mm sur place.
+    Break { back: f64 },
+}
+
+/// Perçage par pénétrations successives jusqu'aux profondeurs `levels` (positives).
+pub fn drill_levels(h: Heights, points: &[Vec2], levels: &[f64], retreat: Retreat, plunge: f64) -> Vec<Step> {
     let mut pen = Pen::new(h);
     for &p in points {
         pen.approach(p);
-        if peck > 1e-3 {
-            let mut done = start.max(0.0);
-            while done < depth - 1e-6 {
-                let next = (done + peck).min(depth);
-                if done > start.max(0.0) {
-                    // redescend vite jusqu'à 0,5 mm au-dessus du fond déjà percé
-                    pen.rapid_down_to(-(done - 0.5).max(0.0));
+        let mut done: Option<f64> = None;
+        for &next in levels {
+            match (done, retreat) {
+                (Some(d), Retreat::Clear { above }) => {
+                    pen.up_to(h.clear_z);
+                    pen.rapid_down_to(-(d - above.max(0.0)).max(0.0));
                 }
-                pen.plunge(-next, plunge);
-                pen.up_to(h.clear_z);
-                done = next;
+                (Some(d), Retreat::Break { back }) => pen.up_to((back.max(0.0) - d).min(h.clear_z)),
+                (None, _) => {}
             }
-        } else {
-            pen.plunge(-depth, plunge);
-            pen.up_to(h.clear_z);
+            pen.plunge(-next, plunge);
+            done = Some(next);
+        }
+        pen.up_to(h.clear_z);
+    }
+    pen.lift();
+    pen.steps
+}
+
+/// Surfaçage : dresse une région entière en lignes à `angle` degrés, sans tour de bord. Le centre
+/// de l'outil va jusqu'aux bords de la région.
+pub fn surface(h: Heights, region: &Region, cut: &Cut, stepover: f64, angle: f64) -> Vec<Step> {
+    let mut pen = Pen::new(h);
+    let lines = raster(region, stepover.clamp(0.05, (cut.tool_radius * 2.0).max(0.05)), angle);
+    for (k, d) in depth_levels(cut.start_depth, cut.end_depth, cut.stepdown).iter().enumerate() {
+        // une passe sur deux repart de là où la précédente a fini
+        for l in &lines {
+            follow_open(&mut pen, l, -d, cut, k % 2 == 1 && lines.len() == 1);
         }
     }
     pen.lift();
@@ -596,7 +637,7 @@ mod tests {
     use super::*;
     use crate::Move;
 
-    const H: Heights = Heights { safe_z: 10.0, clear_z: 1.0 };
+    const H: Heights = Heights { safe_z: 10.0, clear_z: 1.0, travel_z: 10.0 };
 
     fn square(x0: f64, y0: f64, s: f64) -> Contour {
         Contour { points: vec![Vec2::new(x0, y0), Vec2::new(x0 + s, y0), Vec2::new(x0 + s, y0 + s), Vec2::new(x0, y0 + s)], closed: true }
@@ -743,6 +784,10 @@ mod tests {
             let mut w = Vec::new();
             let steps = pocket(H, &regs, &cut(1.5, 1.0, 1.0), 1.5, Clearing::Raster { angle }, &mut w);
             assert!(w.is_empty(), "{w:?}");
+            // une reprise (deux points à Z10) de part et d'autre de l'îlot et à ses coins, pas à
+            // chacune des 18 lignes et plus
+            let lifts = steps.iter().filter(|s| matches!(s, Step::Move(Move::Rapid(p)) if p.z == 10.0)).count();
+            assert!(lifts <= 20, "{lifts} remontées à {angle} degrés");
             for p in [Vec2::new(0.1, 15.0), Vec2::new(15.0, 29.9), Vec2::new(11.9, 15.0), Vec2::new(5.0, 5.0), Vec2::new(25.0, 13.0), Vec2::new(15.0, 18.1)] {
                 assert!(cuts_at(&steps, p, 1.5, 0.0), "matière restée en {p:?} à {angle} degrés");
             }
@@ -779,6 +824,35 @@ mod tests {
         let pts = vec![Vec2::new(10.0, 0.0), Vec2::new(1.0, 0.0), Vec2::new(5.0, 0.0)];
         assert_eq!(nearest_order(pts, Vec2::ZERO, |p| *p), vec![Vec2::new(1.0, 0.0), Vec2::new(5.0, 0.0), Vec2::new(10.0, 0.0)]);
         assert!(nearest_order(Vec::<Vec2>::new(), Vec2::ZERO, |p| *p).is_empty());
+    }
+
+    #[test]
+    fn chips_are_broken_without_leaving_the_hole() {
+        let levels = [3.0, 5.0, 6.0];
+        let rapids = |r: Retreat| drill_levels(H, &[Vec2::new(5.0, 5.0)], &levels, r, 300.0).iter().filter_map(|s| if let Step::Move(Move::Rapid(p)) = s { Some(p.z) } else { None }).collect::<Vec<_>>();
+        assert_eq!(rapids(Retreat::Break { back: 0.5 }), [10.0, 1.0, -2.5, -4.5, 1.0, 10.0]);
+        assert_eq!(rapids(Retreat::Clear { above: 0.5 }), [10.0, 1.0, 1.0, -2.5, 1.0, -4.5, 1.0, 10.0]);
+    }
+
+    #[test]
+    fn low_travel_only_between_two_cuts_of_the_same_operation() {
+        let h = Heights { travel_z: 2.0, ..H };
+        let z: Vec<f64> = drill_levels(h, &[Vec2::ZERO, Vec2::new(9.0, 0.0)], &[1.0], Retreat::Clear { above: 0.5 }, 300.0).iter().filter_map(|s| if let Step::Move(m) = s { Some(m.target().z) } else { None }).collect();
+        assert_eq!(z, [10.0, 1.0, -1.0, 1.0, 2.0, 2.0, 1.0, -1.0, 1.0, 10.0]);
+    }
+
+    #[test]
+    fn facing_covers_the_whole_board() {
+        // planche de 60 x 40, zone débordant de 5 mm, fraise de 6
+        let zone = rectangle(Vec2::new(-2.0, -2.0), Vec2::new(62.0, 42.0));
+        for angle in [0.0, 90.0] {
+            let s = surface(H, &zone, &cut(3.0, 1.0, 0.5), 4.0, angle);
+            for p in [Vec2::new(0.0, 0.0), Vec2::new(60.0, 40.0), Vec2::new(30.0, 20.0), Vec2::new(0.0, 40.0), Vec2::new(60.0, 0.0)] {
+                assert!(cuts_at(&s, p, 3.0, -0.9), "{p:?} à {angle}");
+            }
+            // une seule entrée : l'outil ne se relève pas entre les deux passes
+            assert_eq!(s.iter().filter(|s| matches!(s, Step::Move(Move::Rapid(_)))).count(), 3);
+        }
     }
 
     #[test]

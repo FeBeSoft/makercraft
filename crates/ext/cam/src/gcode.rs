@@ -333,7 +333,7 @@ mod tests {
             stock_size: (290.0, 170.0, 9.0),
             stock_corner: (0.0, 0.0),
             machine: "Shapeoko 3".into(),
-            heights: Heights { safe_z: 10.0, clear_z: 1.0 },
+            heights: Heights::new(10.0, 1.0),
             groups: vec![ToolGroup::new(tool.clone(), vec![op.clone()]), ToolGroup::new(Tool { number: 2, ..tool }, vec![op])],
             design: vec![],
             warnings: vec![],

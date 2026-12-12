@@ -33,6 +33,7 @@ pub(super) fn icone(kind: PathKind) -> Icon {
         PathKind::Poche => Icon::Pocket,
         PathKind::Percage => Icon::Drill,
         PathKind::Gravure => Icon::Engrave,
+        PathKind::Surfacage => Icon::Stock,
     }
 }
 

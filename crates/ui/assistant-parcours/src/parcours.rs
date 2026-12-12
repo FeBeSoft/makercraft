@@ -3,7 +3,7 @@
 
 use eframe::egui::{self, Color32, Painter, Rect, RichText, Stroke, Ui, Vec2, pos2, vec2};
 use makercraft_assistant_ui::{Aide, Assistant, Etape, Style, champs};
-use makercraft_mkc::{PathKind, Toolpath};
+use makercraft_mkc::{OVERHANG, PathKind, Toolpath};
 
 use crate::bibliotheque::correspond;
 use crate::outils::{Contexte, Coupe, cote, ligne_outil, proposer};
@@ -46,7 +46,7 @@ impl Parcours {
         if self.outil_choisi {
             return;
         }
-        match proposer(self.tp.kind, &self.ctx, &self.tp.layers) {
+        match proposer(self.tp.kind, &self.ctx, &self.tp.layers, self.tp.drill.only) {
             Some((i, pourquoi)) => {
                 self.prendre(i);
                 self.conseil = Some(pourquoi);
@@ -110,6 +110,9 @@ impl Parcours {
                 ui.label(RichText::new(d).size(12.5).color(st.faible));
             });
         }
+        if self.tp.kind == PathKind::Percage && !self.ctx.eleve {
+            change |= self.choix_trous(ui, st);
+        }
         if change {
             self.proposer_outil();
         }
@@ -120,6 +123,105 @@ impl Parcours {
         } else if fermes == 0 && ouverts == 0 && !self.tp.layers.is_empty() {
             champs::alerte(ui, st, "Les calques choisis sont vides.");
         }
+    }
+
+    /// Perçage : tous les trous des calques choisis, ou ceux d'un seul diamètre.
+    fn choix_trous(&mut self, ui: &mut Ui, st: &Style) -> bool {
+        let mut trous: Vec<(f64, usize)> = Vec::new();
+        for (d, n) in self.ctx.calques.iter().filter(|c| self.tp.layers.contains(&c.nom)).flat_map(|c| &c.trous) {
+            match trous.iter_mut().find(|t| (t.0 - d).abs() < 0.03) {
+                Some(t) => t.1 += n,
+                None => trous.push((*d, *n)),
+            }
+        }
+        trous.sort_by(|a, b| a.0.total_cmp(&b.0));
+        if trous.len() < 2 && self.tp.drill.only.is_none() {
+            return false;
+        }
+        let nom = |v: Option<f64>| match v {
+            None => "tous".to_owned(),
+            Some(d) => format!("Ø {} mm ({})", cote(d), trous.iter().find(|t| (t.0 - d).abs() < 0.03).map_or(0, |t| t.1)),
+        };
+        let avant = self.tp.drill.only;
+        ui.add_space(6.0);
+        champs::ligne(ui, st, "Cercles à percer", |ui| {
+            egui::ComboBox::from_id_salt("parcours-trous").width(200.0).selected_text(nom(avant)).show_ui(ui, |ui| {
+                ui.selectable_value(&mut self.tp.drill.only, None, nom(None));
+                for t in &trous {
+                    ui.selectable_value(&mut self.tp.drill.only, Some(t.0), nom(Some(t.0)));
+                }
+            });
+        });
+        self.tp.drill.only != avant
+    }
+
+    /// Perçage : plongées et remontées.
+    fn groupe_percage(&mut self, ui: &mut Ui, st: &Style) {
+        let foret = self.tp.tool.kind == "drill";
+        let pointe = {
+            let mut t = self.tp.clone();
+            t.drill.tip_through = true;
+            t.tip()
+        };
+        let passe = self.tp.stepdown;
+        let d = &mut self.tp.drill;
+        champs::groupe(ui, st, "Perçage", |ui| {
+            champs::ligne(ui, st, "Entre deux plongées", |ui| champs::coche(ui, st, &mut d.chip_break, "Reculer un peu (brise-copeaux)", "Sortir du trou (débourrage)"));
+            champs::ligne(ui, st, if d.chip_break { "Recul" } else { "Redescendre vite à" }, |ui| champs::nombre(ui, &mut d.back, 0.05, 5.0, if d.chip_break { "mm" } else { "mm du fond" }));
+            champs::ligne(ui, st, "Raccourcir chaque plongée de", |ui| champs::nombre(ui, &mut d.decrease, 0.0, 10.0, "mm"));
+            if d.decrease > 0.0 {
+                champs::ligne(ui, st, "Sans descendre sous", |ui| champs::nombre(ui, &mut d.min_peck, 0.05, passe.max(0.05), "mm"));
+            }
+            if foret {
+                champs::ligne(ui, st, "Pointe débouchante", |ui| champs::coche(ui, st, &mut d.tip_through, "Oui", "Non"));
+                if d.tip_through {
+                    champs::note(ui, st, &format!("Le foret descend {} mm de plus, la hauteur de sa pointe. Sous un trou traversant, il entre dans le martyr.", cote(pointe)));
+                }
+            }
+            champs::note(ui, st, "Pour que le foret ne dévie pas, pointe d'abord les trous : un autre perçage, à 0,5 mm de profondeur, avec une pointe à graver.");
+        });
+    }
+
+    /// Surfaçage : débord et sens des lignes.
+    fn groupe_surfacage(&mut self, ui: &mut Ui, st: &Style) {
+        champs::groupe(ui, st, "Surfaçage", |ui| {
+            let mut debord = self.tp.overhang.unwrap_or(OVERHANG);
+            champs::ligne(ui, st, "Débord autour du brut", |ui| {
+                if champs::nombre(ui, &mut debord, 0.0, 100.0, "mm").changed() {
+                    self.tp.overhang = Some(debord);
+                }
+            });
+            let mut angle = self.tp.raster.unwrap_or(0.0);
+            champs::ligne(ui, st, "Angle des lignes", |ui| {
+                if champs::nombre(ui, &mut angle, -90.0, 90.0, "°").changed() {
+                    self.tp.raster = Some(angle);
+                }
+            });
+            champs::note(ui, st, "0° : lignes selon X. 90° : lignes selon Y.");
+            champs::alerte(ui, st, "La fraise passe sur tout le dessus et déborde : rien ne doit dépasser, ni bride ni vis. Serre la planche par les côtés, avec des cales.");
+            champs::note(ui, st, &format!("Les autres parcours comptent leur profondeur depuis l'ancien dessus. Pour qu'ils partent du dessus dressé, refais le zéro Z après le surfaçage, ou ajoute {} mm à leurs profondeurs.", cote(self.tp.depth)));
+        });
+    }
+
+    /// Hauteurs propres au parcours, sinon celles du projet.
+    fn groupe_hauteurs(&mut self, ui: &mut Ui, st: &Style) {
+        let haut = self.ctx.degagement.max(1.0);
+        champs::groupe(ui, st, "Hauteurs au-dessus du brut", |ui| {
+            for (libelle, v, defaut, min) in [("Entre deux zones", &mut self.tp.retract, haut, 0.5), ("Début de la plongée", &mut self.tp.approach, 1.0, 0.1)] {
+                champs::ligne(ui, st, libelle, |ui| {
+                    let mut propre = v.is_some();
+                    if champs::coche(ui, st, &mut propre, "Choisie", &format!("{} mm", cote(defaut))).changed() {
+                        *v = propre.then_some(defaut);
+                    }
+                    if let Some(x) = v {
+                        champs::nombre(ui, x, min, haut, "mm");
+                    }
+                });
+            }
+            if self.tp.retract.is_some_and(|r| r < haut - 1e-6) {
+                champs::note(ui, st, &format!("Le parcours commence et finit toujours à {} mm. Entre ses zones, l'outil passe plus bas : seules les brides déclarées dans le projet sont contrôlées.", cote(haut)));
+            }
+        });
     }
 
     fn page_outil(&mut self, ui: &mut Ui, st: &Style) {
@@ -158,7 +260,7 @@ impl Parcours {
 
     fn page_coupe(&mut self, ui: &mut Ui, st: &Style) {
         let epaisseur = self.ctx.epaisseur;
-        let poche = self.tp.kind == PathKind::Poche;
+        let poche = matches!(self.tp.kind, PathKind::Poche | PathKind::Surfacage);
         let origine = self.origine();
         champs::groupe(ui, st, "Profondeur", |ui| {
             champs::ligne(ui, st, "Départ, sous le dessus", |ui| champs::nombre(ui, &mut self.tp.start_depth, 0.0, 200.0, "mm"));
@@ -182,7 +284,7 @@ impl Parcours {
                 None => champs::alerte(ui, st, &format!("Pas de référence pour cet outil dans « {} » : ces valeurs sont à vérifier.", self.ctx.matiere)),
             }
             let o = origine.as_ref();
-            valeur(ui, st, "Passe, au plus", &mut self.tp.stepdown, 0.05, 50.0, "mm", o.map(|o| o.stepdown));
+            valeur(ui, st, if self.tp.kind == PathKind::Percage { "Première plongée" } else { "Passe, au plus" }, &mut self.tp.stepdown, 0.05, 50.0, "mm", o.map(|o| o.stepdown));
             if poche {
                 valeur(ui, st, "Écart entre passages", &mut self.tp.stepover, 0.05, 50.0, "mm", o.and_then(|o| o.stepover));
             }
@@ -193,15 +295,28 @@ impl Parcours {
             valeur(ui, st, "Rotation", &mut self.tp.rpm, 0.0, 60_000.0, "tr/min", o.map(|o| o.rpm));
             let n = passes(&self.tp);
             let h = ebauche(&self.tp);
-            if self.tp.kind == PathKind::Percage || n == 1 {
+            if self.tp.kind == PathKind::Percage {
+                let n = self.tp.drill.levels(self.tp.start_depth, self.tp.depth + self.tp.tip(), self.tp.stepdown).len();
+                champs::note(ui, st, &format!("{n} plongée(s) par trou."));
+            } else if n == 1 {
                 champs::note(ui, st, &format!("{n} passe(s) pour {} mm.", cote(h)));
             } else {
                 champs::note(ui, st, &format!("{n} passes égales de {} mm, pour {} mm.", cote(h / f64::from(n)), cote(h)));
             }
         });
-        if !self.ctx.eleve && self.tp.can_finish() {
+        if self.tp.kind == PathKind::Surfacage {
+            self.groupe_surfacage(ui, st);
+        }
+        if self.ctx.eleve {
+            return;
+        }
+        if self.tp.can_finish() {
             self.groupe_strategie(ui, st);
         }
+        if self.tp.kind == PathKind::Percage {
+            self.groupe_percage(ui, st);
+        }
+        self.groupe_hauteurs(ui, st);
     }
 
     /// Sens, balayage et finitions : réglages absents en mode élève.
@@ -331,7 +446,7 @@ impl Assistant for Parcours {
         let creation = self.rang.is_none();
         vec![
             Etape::new("reglages", "Réglages du parcours", !creation),
-            Etape::new("contours", "Contours", creation),
+            Etape::new("contours", "Contours", creation && self.tp.kind != PathKind::Surfacage),
             Etape::new("outil", "Outil", creation),
             Etape::new("coupe", "Coupe", creation),
             Etape::new("ponts", "Ponts d'attache", creation && self.decoupe()),
@@ -356,7 +471,13 @@ impl Assistant for Parcours {
                 ui.add_space(6.0);
                 self.page_contours(ui, st);
             }
-            "outil" => self.page_outil(ui, st),
+            "outil" => {
+                if self.tp.kind == PathKind::Surfacage {
+                    champs::ligne(ui, st, "Nom du parcours", |ui| champs::texte(ui, &mut self.tp.name, "nom", 260.0));
+                    ui.add_space(6.0);
+                }
+                self.page_outil(ui, st);
+            }
             "coupe" => self.page_coupe(ui, st),
             "ponts" => self.page_ponts(ui, st),
             _ => {
@@ -369,7 +490,9 @@ impl Assistant for Parcours {
                     });
                 });
                 ui.add_space(4.0);
-                champs::groupe(ui, st, "Contours", |ui| self.page_contours(ui, st));
+                if self.tp.kind != PathKind::Surfacage {
+                    champs::groupe(ui, st, "Contours", |ui| self.page_contours(ui, st));
+                }
                 self.page_coupe(ui, st);
                 if self.decoupe() {
                     champs::groupe(ui, st, "Ponts d'attache", |ui| self.page_ponts(ui, st));
@@ -381,7 +504,7 @@ impl Assistant for Parcours {
 
     fn bloque(&self, etape: &str) -> Option<String> {
         let page = etape == "reglages";
-        if (page || etape == "contours") && self.tp.layers.is_empty() {
+        if (page || etape == "contours") && self.tp.layers.is_empty() && self.tp.kind != PathKind::Surfacage {
             return Some("Choisir au moins un calque".to_owned());
         }
         if (page || etape == "outil") && self.tp.tool.diameter <= 0.0 {
@@ -446,6 +569,7 @@ mod tests {
             ],
             outils: vec![outil(6.0, 900.0), outil(3.0, 600.0)],
             eleve: false,
+            degagement: 5.0,
             aide: None,
         }
     }

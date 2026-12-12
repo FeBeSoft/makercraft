@@ -14,6 +14,8 @@ pub struct Calque {
     pub largeur_min: Option<f64>,
     /// Diamètre commun si tous les contours fermés sont des cercles égaux (perçage).
     pub cercle: Option<f64>,
+    /// Diamètres des cercles du calque, et leur nombre.
+    pub trous: Vec<(f64, usize)>,
 }
 
 /// Valeurs de coupe d'un outil pour la matière et la machine du projet.
@@ -54,6 +56,8 @@ pub struct Contexte {
     pub outils: Vec<OutilDispo>,
     /// Compte élève : les réglages avancés ne sont pas montrés.
     pub eleve: bool,
+    /// Hauteur de sécurité du projet, brides comprises (mm).
+    pub degagement: f64,
     /// Page d'aide (adresse complète).
     pub aide: Option<String>,
 }
@@ -80,8 +84,10 @@ fn genres(kind: PathKind) -> &'static [&'static str] {
 /// Outil proposé pour un parcours, et pourquoi. Dans l'ordre : le bon genre, la taille qui entre
 /// dans les contours, puis un outil déjà en place (un changement de moins), retenu pour la pièce,
 /// présent à l'atelier ; à égalité, le plus gros pour les contours et poches, il casse moins.
-pub fn proposer(kind: PathKind, ctx: &Contexte, calques: &[String]) -> Option<(usize, String)> {
+/// `trou` : diamètre des seuls cercles à percer.
+pub fn proposer(kind: PathKind, ctx: &Contexte, calques: &[String], trou: Option<f64>) -> Option<(usize, String)> {
     let (largeur, cercle) = ctx.mesures(calques);
+    let cercle = trou.or(cercle);
     let interieur = matches!(kind, PathKind::ContourInterieur | PathKind::Poche);
     let mut best: Option<(usize, [f64; 6])> = None;
     for (i, o) in ctx.outils.iter().enumerate() {
@@ -207,7 +213,7 @@ mod tests {
     }
 
     fn choix(kind: PathKind, c: &Contexte) -> String {
-        proposer(kind, c, &["C".to_owned()]).map(|(i, _)| c.outils[i].outil.name.clone()).unwrap_or_default()
+        proposer(kind, c, &["C".to_owned()], None).map(|(i, _)| c.outils[i].outil.name.clone()).unwrap_or_default()
     }
 
     #[test]

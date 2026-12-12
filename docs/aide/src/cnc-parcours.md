@@ -30,6 +30,20 @@ Pour une cote juste, laissez 0,2 à 0,3 mm sur les flancs et cochez **Finir les 
 
 La profondeur de passe est un maximum. Pour 5 mm par 2 mm au plus, MakerCraft fait trois passes de 1,67 mm.
 
+## Percer
+
+Entre deux plongées, le foret sort du trou pour évacuer les copeaux (**débourrage**), ou recule un peu sur place (**brise-copeaux**). Les plongées peuvent raccourcir au fil du trou. **Pointe débouchante** ajoute la hauteur du cône, pour qu'un trou traversant ait son diamètre jusqu'en bas.
+
+Si les calques choisis contiennent des cercles de plusieurs diamètres, indiquez celui à percer. Pour que le foret ne dévie pas, faites avant un perçage de pointage : 0,5 mm de profondeur, avec une pointe à graver.
+
+## Dresser une planche
+
+Le parcours **Surfaçage** ne suit aucun calque : il balaie tout le brut et déborde de 13 mm autour. Rien ne doit dépasser du dessus ; tenez la planche par les côtés, avec des cales. Les autres parcours comptent leur profondeur depuis l'ancien dessus : refaites le zéro Z ensuite.
+
+## Les hauteurs
+
+Chaque parcours peut avoir sa hauteur de déplacement entre deux zones et sa hauteur de début de plongée, plus basses que celles du projet pour perdre moins de temps. Il commence et finit toujours à la hauteur de sécurité du projet.
+
 ## L'ordre d'usinage
 
 Le panneau de gauche montre les parcours dans l'ordre où ils seront faits, rassemblés par outil. Faites glisser un parcours ou un groupe pour le déplacer. La case à gauche l'ignore sans le supprimer.
