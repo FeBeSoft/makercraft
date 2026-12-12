@@ -3,7 +3,7 @@
 
 use eframe::egui::{self, Color32, Painter, Rect, RichText, Stroke, Ui, Vec2, pos2, vec2};
 use makercraft_assistant_ui::{Aide, Assistant, Etape, Style, champs};
-use makercraft_mkc::{OVERHANG, PathKind, Toolpath};
+use makercraft_mkc::{EntryKind, OVERHANG, PathKind, Toolpath};
 
 use crate::bibliotheque::correspond;
 use crate::outils::{Contexte, Coupe, cote, ligne_outil, proposer};
@@ -182,6 +182,55 @@ impl Parcours {
         });
     }
 
+    /// Entrée dans la matière, sortie et recouvrement.
+    fn groupe_entree(&mut self, ui: &mut Ui, st: &Style) {
+        let kind = self.tp.kind;
+        let outil = self.tp.tool.diameter / 2.0;
+        let l = &mut self.tp.lead;
+        let possibles = EntryKind::of(kind);
+        if !possibles.contains(&l.entry) {
+            l.entry = EntryKind::Plongee;
+        }
+        champs::groupe(ui, st, "Entrée et sortie", |ui| {
+            champs::ligne(ui, st, "Entrée", |ui| {
+                egui::ComboBox::from_id_salt("parcours-entree").width(200.0).selected_text(l.entry.label()).show_ui(ui, |ui| {
+                    for e in possibles {
+                        ui.selectable_value(&mut l.entry, *e, e.label());
+                    }
+                });
+            });
+            champs::note(
+                ui,
+                st,
+                match l.entry {
+                    EntryKind::Plongee => "La fraise descend tout droit. Une fraise plate bon marché coupe mal au centre : préfère l'hélice ou la rampe.",
+                    EntryKind::Arc => "La fraise plonge dans la chute, à côté de la pièce, puis rejoint le contour en quart de cercle.",
+                    EntryKind::Helice => "La fraise descend en tournant, dans la chute ou au milieu de la poche.",
+                    EntryKind::Rampe => "La fraise descend en avançant le long du trajet. Aucune place n'est nécessaire à côté.",
+                },
+            );
+            if matches!(l.entry, EntryKind::Helice | EntryKind::Rampe) {
+                champs::ligne(ui, st, "Pente", |ui| champs::nombre(ui, &mut l.angle, 0.5, 45.0, "°"));
+            }
+            if !matches!(kind, PathKind::SurLeTrait) {
+                champs::ligne(ui, st, if kind == PathKind::Poche { "Sortie des flancs" } else { "Sortie" }, |ui| champs::coche(ui, st, &mut l.exit, "En arc tangent", "Sur place"));
+            }
+            if l.exit || matches!(l.entry, EntryKind::Arc | EntryKind::Helice) {
+                let mut r = l.radius.unwrap_or(outil);
+                champs::ligne(ui, st, "Rayon de l'arc", |ui| {
+                    if champs::nombre(ui, &mut r, 0.2, 50.0, "mm").changed() {
+                        l.radius = Some(r);
+                    }
+                });
+                champs::note(ui, st, "L'arc est réduit ou déplacé s'il touchait une pièce voisine. Sans place du tout, la fraise descend en rampe.");
+            }
+            champs::ligne(ui, st, "Recouvrement", |ui| champs::nombre(ui, &mut l.overlap, 0.0, 50.0, "mm"));
+            if kind != PathKind::Poche {
+                champs::note(ui, st, "« Points de départ », dans le ruban, montre où la fraise entre et permet de déplacer ces points.");
+            }
+        });
+    }
+
     /// Surfaçage : débord et sens des lignes.
     fn groupe_surfacage(&mut self, ui: &mut Ui, st: &Style) {
         champs::groupe(ui, st, "Surfaçage", |ui| {
@@ -312,6 +361,9 @@ impl Parcours {
         }
         if self.tp.can_finish() {
             self.groupe_strategie(ui, st);
+        }
+        if self.tp.can_finish() {
+            self.groupe_entree(ui, st);
         }
         if self.tp.kind == PathKind::Percage {
             self.groupe_percage(ui, st);

@@ -172,7 +172,7 @@ pub fn job_from_c2d(pr: &Project, title: &str, only: Option<&str>) -> Job {
                     (b.min + b.max) * 0.5
                 };
                 let regs = ops::nearest_order(ops::regions(&contours), Vec2::ZERO, centre);
-                ops::pocket(h, &regs, &Cut { leave: tp.stock_to_leave, ..cut }, tp.stepover, ops::Clearing::Rings, &mut op.warnings)
+                ops::pocket(h, &regs, &Cut { leave: tp.stock_to_leave, ..cut }, tp.stepover, ops::Clearing::Rings, None, &mut op.warnings)
             }
             ToolpathKind::Drill => {
                 let mut pts = Vec::new();

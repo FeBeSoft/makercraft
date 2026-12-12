@@ -30,6 +30,20 @@ Pour une cote juste, laissez 0,2 à 0,3 mm sur les flancs et cochez **Finir les 
 
 La profondeur de passe est un maximum. Pour 5 mm par 2 mm au plus, MakerCraft fait trois passes de 1,67 mm.
 
+## Entrer dans la matière et en sortir
+
+Par défaut, la fraise plonge tout droit. Les fraises plates bon marché coupent mal au centre ; le groupe **Entrée et sortie** propose trois autres façons de descendre.
+
+| Entrée | Ce que fait la fraise |
+|---|---|
+| Arc tangent | Elle plonge dans la chute, puis rejoint le contour en quart de cercle |
+| Hélice | Elle descend en tournant, dans la chute ou au milieu de la poche |
+| Rampe | Elle descend en avançant le long du trajet |
+
+La **sortie en arc** et le **recouvrement** effacent la marque laissée là où le tour se referme. Les arcs restent dans la chute : s'ils touchaient la pièce ou une copie voisine, ils sont réduits ou déplacés, et sans place du tout la fraise descend en rampe. Entre deux copies qui partagent une saignée, la portion restante se fait en plongée droite.
+
+Pour choisir où la fraise entre, sélectionnez le parcours puis **Points de départ** dans le ruban : glissez le point, ou cliquez sur le contour. Un pont d'attache garde sa place, le départ se met à côté.
+
 ## Percer
 
 Entre deux plongées, le foret sort du trou pour évacuer les copeaux (**débourrage**), ou recule un peu sur place (**brise-copeaux**). Les plongées peuvent raccourcir au fil du trou. **Pointe débouchante** ajoute la hauteur du cône, pour qu'un trou traversant ait son diamètre jusqu'en bas.

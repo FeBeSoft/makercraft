@@ -124,8 +124,32 @@ impl Ring {
         out
     }
 
+    /// Milieu de la plus longue partie droite.
+    pub(crate) fn longest(&self) -> Option<f64> {
+        self.straights(1e-3).into_iter().max_by(|a, b| (a.1 - a.0).total_cmp(&(b.1 - b.0))).map(|(a, b)| ((a + b) / 2.0).rem_euclid(self.length()))
+    }
+
+    /// Direction de l'avance juste après l'abscisse `s`.
+    pub(crate) fn heading(&self, s: f64) -> Vec2 {
+        self.direction(s + 1e-6)
+    }
+
+    /// Direction de l'avance juste avant l'abscisse `s`.
+    pub(crate) fn heading_before(&self, s: f64) -> Vec2 {
+        self.direction(s - 1e-6)
+    }
+
+    fn direction(&self, s: f64) -> Vec2 {
+        let l = self.length();
+        if l <= 1e-9 {
+            return Vec2::new(1.0, 0.0);
+        }
+        let i = self.at.partition_point(|a| *a <= s.rem_euclid(l)).saturating_sub(1).min(self.pts.len() - 1);
+        (self.next(i) - self.pts[i]) * (1.0 / (self.at[i + 1] - self.at[i]).max(1e-12))
+    }
+
     /// Même boucle, commencée à l'abscisse `s`.
-    fn from(&self, s: f64) -> Self {
+    pub(crate) fn from(&self, s: f64) -> Self {
         let n = self.pts.len();
         let s = s.rem_euclid(self.length().max(1e-9));
         let i = self.at.partition_point(|a| *a <= s).saturating_sub(1).min(n - 1);
@@ -315,6 +339,46 @@ impl Tabbed {
     pub(crate) fn parts(&self, done: &[(&Ring, Vec2)], cut: &Cut) -> Vec<Vec<(f64, f64)>> {
         let shared = done.iter().flat_map(|(r, o)| self.ring.shared(r, *o)).collect();
         remaining(shared, self.ring.length(), cut.tool_radius * 4.0)
+    }
+
+    pub(crate) fn ring(&self) -> &Ring {
+        &self.ring
+    }
+
+    /// Suit la boucle de l'abscisse `from` à `to`, qui peut dépasser un tour. L'outil descend de
+    /// `z0` à `z1` sur les `run` premiers millimètres, à l'avance `slow` ; il passe au-dessus des
+    /// ponts (`top`, négatif). Il est déjà au-dessus du point de départ.
+    pub(crate) fn wind(&self, pen: &mut Pen, (from, to): (f64, f64), (z0, z1, run): (f64, f64, f64), (top, slow): (f64, f64), cut: &Cut) {
+        let l = self.ring.length();
+        if l <= 1e-9 || to <= from {
+            return;
+        }
+        let height = |s: f64| if s - from < run { z0 + (z1 - z0) * (s - from) / run } else { z1 };
+        let mut marks = vec![from, to];
+        let laps = (from / l).floor() as i64..=(to / l).floor() as i64;
+        for k in laps {
+            let base = k as f64 * l;
+            marks.extend(self.ring.at.iter().map(|a| a + base));
+            marks.extend(self.spans.iter().flat_map(|s| [s.0 + base, s.1 + base]));
+        }
+        if run > 0.0 {
+            marks.push(from + run);
+            if z1 < top && z0 > top {
+                marks.push(from + run * (top - z0) / (z1 - z0));
+            }
+        }
+        marks.retain(|s| *s >= from && *s <= to);
+        marks.sort_by(f64::total_cmp);
+        marks.dedup_by(|a, b| *a - *b < 1e-7);
+        for w in marks.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            let mid = ((a + b) / 2.0).rem_euclid(l);
+            let over = self.spans.iter().any(|s| s.0 < mid && mid < s.1);
+            let z = |s: f64| if over { height(s).max(top) } else { height(s) };
+            pen.plunge(z(a), cut.plunge);
+            let p = self.ring.point(b);
+            pen.feed(Vec3::new(p.x, p.y, z(b)), if a - from < run - 1e-7 { slow } else { cut.feed });
+        }
     }
 
     /// Suit toute la boucle à `z` en passant au-dessus des ponts (`top`, négatif comme `z`).

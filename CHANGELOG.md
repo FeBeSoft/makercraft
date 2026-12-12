@@ -46,6 +46,8 @@ Rubriques : **Ajouté**, **Modifié**, **Corrigé**, **Retiré**, **Amont** (pro
 - G-code : les numéros T sont ceux du magasin.
 - G-code : les arcs sont écrits en G2 / G3, fichier plus court et avance plus régulière.
 - Parcours : passes en profondeur égales (la valeur demandée est un maximum), sens avalant ou opposition, poche vidée en lignes à l'angle voulu, surépaisseur et finitions séparées des flancs et du fond.
+- Contours et poches : entrée en arc tangent, en hélice ou en rampe, sortie tangente, recouvrement, point de départ au choix. Les arcs restent hors de la pièce et de ses copies.
+- Poche : l'outil passe d'un tour au suivant sans se relever quand il peut y aller tout droit.
 - Nouveau parcours Surfaçage : dresse le dessus du brut, débord et angle des lignes réglables.
 - Perçage : débourrage ou brise-copeaux, plongées de plus en plus courtes, pointe débouchante, trous d'un seul diamètre, chemin plus court entre les trous.
 - Hauteurs de déplacement et d'approche propres à chaque parcours.

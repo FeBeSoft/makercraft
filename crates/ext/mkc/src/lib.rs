@@ -50,7 +50,7 @@ pub const PARCOURS_PONTS_VERSION: u64 = 2;
 /// outil plus tard (avant elle, les parcours d'un même outil étaient toujours usinés ensemble).
 pub const PARCOURS_ORDRE_VERSION: u64 = 3;
 /// Version de `parcours.json` avec un sens d'usinage, un balayage, des finitions, des réglages de
-/// perçage, des hauteurs propres ou un surfaçage.
+/// perçage, des entrées et sorties, des hauteurs propres ou un surfaçage.
 pub const PARCOURS_FINITION_VERSION: u64 = 4;
 /// Versions des natifs écrits (à garder en accord avec le Cargo.toml du dépôt).
 pub const CADCRAFT_VERSION: &str = "0.21.0";
@@ -294,6 +294,69 @@ impl DrillSettings {
     }
 }
 
+/// Façon d'atteindre la profondeur d'une passe.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum EntryKind {
+    #[default]
+    Plongee,
+    Arc,
+    Helice,
+    Rampe,
+}
+
+impl EntryKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Plongee => "Plongée droite",
+            Self::Arc => "Arc tangent",
+            Self::Helice => "Hélice",
+            Self::Rampe => "Rampe",
+        }
+    }
+
+    /// Entrées possibles pour un type de parcours : rien n'est de la chute sur le trait, et une
+    /// poche n'a pas de côté où plonger avant l'arc.
+    pub fn of(kind: PathKind) -> &'static [Self] {
+        match kind {
+            PathKind::ContourExterieur | PathKind::ContourInterieur => &[Self::Plongee, Self::Arc, Self::Helice, Self::Rampe],
+            PathKind::SurLeTrait => &[Self::Plongee, Self::Rampe],
+            PathKind::Poche => &[Self::Plongee, Self::Helice, Self::Rampe],
+            _ => &[Self::Plongee],
+        }
+    }
+}
+
+/// Entrée, sortie et point de départ d'un contour ou d'une poche.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LeadSettings {
+    pub entry: EntryKind,
+    /// Rayon des arcs (mm) ; absent : celui de l'outil.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub radius: Option<f64>,
+    /// Pente de l'hélice et de la rampe (degrés).
+    pub angle: f64,
+    /// Sortie en arc tangent.
+    pub exit: bool,
+    /// Trajet repassé au-delà du point de départ (mm).
+    pub overlap: f64,
+    /// Points de départ choisis à la main (points du dessin).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub starts: Vec<[f64; 2]>,
+}
+
+impl Default for LeadSettings {
+    fn default() -> Self {
+        Self { entry: EntryKind::Plongee, radius: None, angle: 3.0, exit: false, overlap: 0.0, starts: Vec::new() }
+    }
+}
+
+impl LeadSettings {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 /// Ébauche et finitions d'un contour ou d'une poche : matière laissée par l'ébauche contre les
 /// flancs et au fond, et passes qui l'enlèvent, chacune pouvant être faite seule.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -391,6 +454,8 @@ pub struct Toolpath {
     pub finish: FinishSettings,
     #[serde(skip_serializing_if = "DrillSettings::is_default")]
     pub drill: DrillSettings,
+    #[serde(skip_serializing_if = "LeadSettings::is_default")]
+    pub lead: LeadSettings,
     /// Hauteur des déplacements entre deux zones du parcours, et début de la plongée (mm au-dessus
     /// du brut) ; absentes : la hauteur de sécurité du projet, et 1 mm.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -423,6 +488,7 @@ impl Toolpath {
             || self.raster.is_some()
             || !self.finish.is_default()
             || !self.drill.is_default()
+            || !self.lead.is_default()
             || self.retract.is_some()
             || self.approach.is_some()
             || self.kind == PathKind::Surfacage
@@ -459,6 +525,7 @@ impl Default for Toolpath {
             raster: None,
             finish: FinishSettings::default(),
             drill: DrillSettings::default(),
+            lead: LeadSettings::default(),
             retract: None,
             approach: None,
             overhang: None,

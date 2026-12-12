@@ -15,6 +15,7 @@ pub mod arcs;
 pub mod ext;
 pub mod gcode;
 pub mod job;
+pub mod leads;
 pub mod ops;
 pub mod preview;
 pub mod tabs;
@@ -112,6 +113,10 @@ impl Pen {
         }
         self.steps.push(Step::Move(Move::Feed(p, f)));
         self.pos = Some(p);
+    }
+
+    pub fn position(&self) -> Option<Vec3> {
+        self.pos
     }
 
     /// Remonte à la hauteur de sécurité.

@@ -8,6 +8,7 @@ use geo::{BooleanOps, Coord, LineString, MultiLineString, MultiPolygon, Polygon}
 use makercraft_c2d::Contour;
 use makercraft_geom::{Vec2, Vec3};
 
+use crate::leads::{Entry, Lead, Way, choose, enter_pocket, follow_levels};
 use crate::tabs::{Ring, Tabbed, Tabs, auto_places, gap};
 use crate::{Heights, Pen, Step, depth_levels};
 
@@ -215,7 +216,22 @@ enum Track {
         places: Vec<(f64, f64)>,
         /// Les `own` premiers sont ceux du parcours, les autres protègent les ponts des voisins.
         own: usize,
+        /// Il y a de la chute d'un côté du trajet (faux sur le trait).
+        waste: bool,
+        way: Way,
     },
+}
+
+/// Fait commencer une boucle à l'abscisse `s`, ses ponts avec.
+fn start_at(ring: &mut Ring, places: &mut [(f64, f64)], s: f64) {
+    let l = ring.length();
+    if l <= 1e-9 || s.abs() < 1e-9 {
+        return;
+    }
+    *ring = ring.from(s);
+    for p in places {
+        p.0 = (p.0 - s).rem_euclid(l);
+    }
 }
 
 /// Découpe préparée : trajets de l'outil et ponts, avant d'en tirer les mouvements.
@@ -225,6 +241,7 @@ pub struct ProfilePlan {
     cut: Cut,
     /// Profondeur du dessus des ponts (positive).
     top_depth: f64,
+    lead: Lead,
 }
 
 impl ProfilePlan {
@@ -263,7 +280,7 @@ impl ProfilePlan {
             let ccw = matches!(side, Side::Outside | Side::OnLine) != cut.climb;
             let first = tracks.len();
             for path in paths {
-                tracks.push(Track::Closed { contour: contour.clone(), ring: Ring::new(oriented(path, ccw)), places: Vec::new(), own: 0 });
+                tracks.push(Track::Closed { contour: contour.clone(), ring: Ring::new(oriented(path, ccw)), places: Vec::new(), own: 0, waste: *side != Side::OnLine, way: Way::default() });
             }
             let Some(t) = tabs else { continue };
             let half = t.half(cut.tool_radius);
@@ -308,14 +325,14 @@ impl ProfilePlan {
                 }
             }
         }
-        Self { tracks, cut: *cut, top_depth: tabs.map_or(f64::INFINITY, |t| t.top_depth.max(0.0)) }
+        Self { tracks, cut: *cut, top_depth: tabs.map_or(f64::INFINITY, |t| t.top_depth.max(0.0)), lead: Lead::default() }
     }
 
     /// Ponts du parcours : (point sur le contour du dessin, point sur le trajet de l'outil).
     pub fn tabs(&self) -> Vec<(Vec2, Vec2)> {
         let mut out = Vec::new();
         for t in &self.tracks {
-            if let Track::Closed { contour, ring, places, own } = t {
+            if let Track::Closed { contour, ring, places, own, .. } = t {
                 for (s, _) in places.iter().take(*own) {
                     let q = ring.point(*s);
                     out.push((contour.point(contour.nearest(q).0), q));
@@ -353,6 +370,71 @@ impl ProfilePlan {
         added
     }
 
+    /// Choisit le départ de chaque contour, son entrée et sa sortie, une fois tous les ponts
+    /// placés. `keep` : contours à ne pas entamer (la pièce et ses voisines).
+    pub fn lead(&mut self, lead: &Lead, keep: &[Contour], warnings: &mut Vec<String>) {
+        self.lead = lead.clone();
+        if lead.is_plain() {
+            return;
+        }
+        let cut = self.cut;
+        let reach = cut.tool_radius - 0.02;
+        let keep: Vec<(Vec2, Vec2, Ring)> = keep
+            .iter()
+            .filter(|c| c.closed && c.points.len() >= 3)
+            .map(|c| {
+                let (lo, hi) = c.points.iter().fold((c.points[0], c.points[0]), |(a, b), p| (Vec2::new(a.x.min(p.x), a.y.min(p.y)), Vec2::new(b.x.max(p.x), b.y.max(p.y))));
+                (lo, hi, Ring::new(c.points.clone()))
+            })
+            .collect();
+        let room = |p: Vec2| {
+            keep.iter().all(|(lo, hi, r)| p.x < lo.x - reach || p.y < lo.y - reach || p.x > hi.x + reach || p.y > hi.y + reach || r.nearest(p).1 >= reach)
+        };
+        let mut tight = 0usize;
+        for t in &mut self.tracks {
+            let Track::Closed { contour, ring, places, waste, way, .. } = t else { continue };
+            let wanted = lead.starts.iter().map(|p| (*p, contour.nearest(*p).1)).filter(|(_, d)| *d <= MANUAL_REACH).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(p, _)| ring.nearest(p).0);
+            let (s, w) = choose(ring, lead, &cut, wanted, places, *waste, &room);
+            tight += usize::from(*waste && w.entry != lead.entry);
+            start_at(ring, places, s);
+            *way = w;
+        }
+        if tight > 0 {
+            warnings.push(format!("{tight} contour(s) sans place pour l'arc d'entrée : descente en rampe le long du contour"));
+        }
+    }
+
+    /// Finition : mêmes départs que l'ébauche `first`, dans la saignée qu'elle a ouverte.
+    /// `side` : les flancs seuls, déjà dégagés sur toute la hauteur.
+    pub fn lead_like(&mut self, first: &Self, side: bool) {
+        self.lead = first.lead.clone();
+        if self.lead.is_plain() {
+            return;
+        }
+        let reach = (first.cut.leave - self.cut.leave).abs() + 0.5;
+        for t in &mut self.tracks {
+            let Track::Closed { ring, places, way, .. } = t else { continue };
+            let same = first
+                .tracks
+                .iter()
+                .filter_map(|f| if let Track::Closed { ring: r, way, .. } = f { Some((ring.nearest(r.point(0.0)), *way)) } else { None })
+                .min_by(|a, b| a.0.1.total_cmp(&b.0.1));
+            let Some(((s, _), w)) = same.filter(|((_, d), _)| *d <= reach) else { continue };
+            start_at(ring, places, s);
+            let entry = match w.entry {
+                Entry::Arc | Entry::Helix if side => Entry::Arc,
+                _ if side => Entry::Plunge,
+                e => e,
+            };
+            *way = Way { entry, ..w };
+        }
+    }
+
+    /// Points de départ des contours fermés, ramenés sur le dessin.
+    pub fn starts(&self) -> Vec<Vec2> {
+        self.tracks.iter().filter_map(|t| if let Track::Closed { contour, ring, .. } = t { Some(contour.point(contour.nearest(ring.point(0.0)).0)) } else { None }).collect()
+    }
+
     /// Mouvements de la découpe.
     pub fn steps(&self, h: Heights, warnings: &mut Vec<String>) -> Vec<Step> {
         self.steps_beside(h, &[], warnings)
@@ -377,12 +459,18 @@ impl ProfilePlan {
                         follow_open(&mut pen, points, -d, cut, k % 2 == 1);
                     }
                 }
-                Track::Closed { ring, places, .. } => {
+                Track::Closed { ring, places, way, .. } => {
                     let tabbed = Tabbed::new(ring, places).unwrap_or_else(|| {
                         warnings.push("ponts trop nombreux : ils couvrent tout un contour, qui sera découpé sans pont".to_owned());
                         Tabbed::plain(ring)
                     });
+                    let whole = |p: &[(f64, f64)]| p.len() == 1 && p[0].0 <= 1e-6 && p[0].1 >= ring.length() - 1e-6;
                     for part in tabbed.parts(&cut_before, cut) {
+                        // trajet partagé avec une voisine : on n'en fait qu'un morceau, sans arc
+                        if !self.lead.is_plain() && whole(&part) && (tabbed.ring().point(0.0) - ring.point(0.0)).length() < 1e-6 {
+                            follow_levels(&mut pen, &tabbed, &levels, -self.top_depth, cut, &self.lead, *way);
+                            continue;
+                        }
                         for d in &levels {
                             for p in &part {
                                 tabbed.follow_part(&mut pen, *p, -d, -self.top_depth, cut);
@@ -488,65 +576,145 @@ fn raster(region: &MultiPolygon<f64>, step: f64, angle: f64) -> Vec<Vec<Vec2>> {
     chains.into_iter().map(|(_, pts)| pts.into_iter().map(back).collect()).collect()
 }
 
-/// Finition des flancs d'une poche : un tour du bord et des îlots, à la cote.
-pub fn pocket_walls(h: Heights, regions: &[MultiPolygon<f64>], cut: &Cut) -> Vec<Step> {
+/// Le point est-il dans la région délimitée par `rings`, à deux centièmes près au bord ?
+fn contains(rings: &[Vec<Vec2>], p: Vec2) -> bool {
+    let mut inside = false;
+    for r in rings {
+        for i in 0..r.len() {
+            let (a, b) = (r[i], r[(i + 1) % r.len()]);
+            if (a.y > p.y) != (b.y > p.y) && p.x < a.x + (p.y - a.y) / (b.y - a.y) * (b.x - a.x) {
+                inside = !inside;
+            }
+            let e = b - a;
+            let t = ((p - a).dot(e) / e.dot(e).max(1e-18)).clamp(0.0, 1.0);
+            if (a + e * t - p).length() < 0.02 {
+                return true;
+            }
+        }
+    }
+    inside
+}
+
+/// Finition des flancs d'une poche : un tour du bord et des îlots, à la cote. `cleared` : le milieu
+/// est déjà vidé, l'outil peut y descendre droit.
+pub fn pocket_walls(h: Heights, regions: &[MultiPolygon<f64>], cut: &Cut, lead: &Lead, cleared: bool) -> Vec<Step> {
     let mut pen = Pen::new(h);
     let levels = depth_levels(cut.start_depth, cut.end_depth, cut.stepdown);
+    let lead = match lead.entry {
+        Entry::Plunge => lead.clone(),
+        _ if cleared => Lead { entry: Entry::Arc, ..lead.clone() },
+        e => Lead { entry: if e == Entry::Arc { Entry::Helix } else { e }, ..lead.clone() },
+    };
     for region in regions {
-        for r in walls(&inset(region, cut.tool_radius + cut.leave), cut.climb) {
-            for d in &levels {
-                follow_ring(&mut pen, &r, -d, cut);
+        let area = inset(region, cut.tool_radius + cut.leave);
+        let edges = rings(&area);
+        for r in walls(&area, cut.climb) {
+            if lead.is_plain() {
+                for d in &levels {
+                    follow_ring(&mut pen, &r, -d, cut);
+                }
+                continue;
             }
+            let ring = Ring::new(r);
+            let wanted = lead.starts.iter().map(|p| ring.nearest(*p)).filter(|(_, d)| *d <= MANUAL_REACH + cut.tool_radius).min_by(|a, b| a.1.total_cmp(&b.1)).map(|x| x.0);
+            let (s, way) = choose(&ring, &lead, cut, wanted, &[], true, &|p| contains(&edges, p));
+            follow_levels(&mut pen, &Tabbed::plain(&ring.from(s)), &levels, f64::NEG_INFINITY, cut, &lead, way);
         }
     }
     pen.lift();
     pen.steps
 }
 
+/// Vide une poche passage après passage, sans relever l'outil quand il peut aller tout droit d'un
+/// passage au suivant.
+struct Clear<'a> {
+    edges: Vec<Vec<Vec2>>,
+    cut: &'a Cut,
+    lead: &'a Lead,
+    /// Descentes faites tout droit faute de place.
+    straight: usize,
+}
+
+impl Clear<'_> {
+    /// Suit `path` à la profondeur `d` ; `above` : profondeur déjà atteinte, vidée si `cleared`.
+    fn follow(&mut self, pen: &mut Pen, path: &[Vec2], (above, d, cleared): (f64, f64, bool)) {
+        let Some(&p) = path.first() else { return };
+        let here = pen.position().filter(|q| (q.z + d).abs() < 1e-6);
+        match here {
+            Some(q) if stays_inside(&self.edges, q.xy(), p) => pen.feed(Vec3::new(p.x, p.y, -d), self.cut.feed),
+            _ => {
+                let edges = &self.edges;
+                if !enter_pocket(pen, path, (above, d, cleared), self.cut, self.lead, &|p| contains(edges, p)) {
+                    self.straight += 1;
+                }
+            }
+        }
+        for p in &path[1..] {
+            pen.feed(Vec3::new(p.x, p.y, -d), self.cut.feed);
+        }
+    }
+
+    /// Tour complet, commencé au plus près de l'outil s'il est déjà à la profondeur.
+    fn around(&mut self, pen: &mut Pen, ring: &[Vec2], z: (f64, f64, bool)) {
+        let near = pen.position().filter(|q| (q.z + z.1).abs() < 1e-6).map(|q| q.xy());
+        let k = near.and_then(|q| (0..ring.len()).min_by(|a, b| (ring[*a] - q).length().total_cmp(&(ring[*b] - q).length()))).unwrap_or(0);
+        let path: Vec<Vec2> = (0..=ring.len()).map(|i| ring[(k + i) % ring.len()]).collect();
+        self.follow(pen, &path, z);
+    }
+}
+
 /// Poche : vide l'intérieur des régions par passages espacés de `stepover`, en laissant `cut.leave`
-/// contre le bord.
-pub fn pocket(h: Heights, regions: &[MultiPolygon<f64>], cut: &Cut, stepover: f64, clearing: Clearing, warnings: &mut Vec<String>) -> Vec<Step> {
+/// contre le bord. `lead` : façon de descendre ; sans lui, l'outil se relève et plonge droit à
+/// chaque tour.
+#[allow(clippy::too_many_arguments)]
+pub fn pocket(h: Heights, regions: &[MultiPolygon<f64>], cut: &Cut, stepover: f64, clearing: Clearing, lead: Option<&Lead>, warnings: &mut Vec<String>) -> Vec<Step> {
     let mut pen = Pen::new(h);
     let levels = depth_levels(cut.start_depth, cut.end_depth, cut.stepdown);
     let step = if stepover > 1e-3 { stepover.min(cut.tool_radius * 2.0) } else { cut.tool_radius };
-    let mut too_small = 0usize;
+    let (mut too_small, mut straight) = (0usize, 0usize);
     for region in regions {
+        let area = inset(region, cut.tool_radius + cut.leave);
+        let outer = walls(&area, cut.climb);
+        if outer.is_empty() {
+            too_small += 1;
+            continue;
+        }
+        // passages d'une passe, dans l'ordre : lignes puis tours
+        let mut lines: Vec<Vec<Vec2>> = Vec::new();
+        let mut turns: Vec<Vec<Vec2>> = Vec::new();
         if let Clearing::Raster { angle } = clearing {
-            let area = inset(region, cut.tool_radius + cut.leave);
-            let edges = walls(&area, cut.climb);
-            if edges.is_empty() {
-                too_small += 1;
-                continue;
+            lines = raster(&area, step, angle);
+            turns = outer;
+        } else {
+            let mut layers = vec![outer];
+            for k in 1..=2000 {
+                let r = walls(&inset(region, cut.tool_radius + cut.leave + f64::from(k) * step), cut.climb);
+                if r.is_empty() {
+                    break;
+                }
+                layers.push(r);
             }
-            let lines = raster(&area, step, angle);
+            turns.extend(layers.into_iter().rev().flatten());
+        }
+        if let Some(lead) = lead {
+            let mut c = Clear { edges: rings(&area), cut, lead, straight: 0 };
+            let mut above = cut.start_depth.max(0.0);
+            for (k, d) in levels.iter().enumerate() {
+                for l in &lines {
+                    c.follow(&mut pen, l, (above, *d, k > 0));
+                }
+                for r in &turns {
+                    c.around(&mut pen, r, (above, *d, k > 0));
+                }
+                above = *d;
+            }
+            straight += usize::from(c.straight > 0);
+        } else {
             for d in &levels {
                 for l in &lines {
                     follow_open(&mut pen, l, -d, cut, false);
                 }
-                for r in &edges {
-                    follow_ring(&mut pen, r, -d, cut);
-                }
-            }
-            pen.lift();
-            continue;
-        }
-        let mut layers: Vec<Vec<Vec<Vec2>>> = Vec::new();
-        let mut k = 0usize;
-        loop {
-            let r = walls(&inset(region, cut.tool_radius + cut.leave + k as f64 * step), cut.climb);
-            if r.is_empty() || k > 2000 {
-                break;
-            }
-            layers.push(r);
-            k += 1;
-        }
-        if layers.is_empty() {
-            too_small += 1;
-            continue;
-        }
-        for d in &levels {
-            for ring_set in layers.iter().rev() {
-                for r in ring_set {
+                for r in &turns {
                     follow_ring(&mut pen, r, -d, cut);
                 }
             }
@@ -555,6 +723,9 @@ pub fn pocket(h: Heights, regions: &[MultiPolygon<f64>], cut: &Cut, stepover: f6
     }
     if too_small > 0 {
         warnings.push(format!("{too_small} poche(s) plus étroite(s) que l'outil (avec la surépaisseur) : ignorée(s)"));
+    }
+    if straight > 0 {
+        warnings.push(format!("{straight} poche(s) trop petite(s) pour descendre en pente : plongée droite"));
     }
     pen.lift();
     pen.steps
@@ -636,6 +807,10 @@ pub fn engrave(h: Heights, contours: &[&Contour], cut: &Cut) -> Vec<Step> {
 mod tests {
     use super::*;
     use crate::Move;
+
+    fn pocket(h: Heights, regions: &[MultiPolygon<f64>], cut: &Cut, stepover: f64, clearing: Clearing, warnings: &mut Vec<String>) -> Vec<Step> {
+        super::pocket(h, regions, cut, stepover, clearing, None, warnings)
+    }
 
     const H: Heights = Heights { safe_z: 10.0, clear_z: 1.0, travel_z: 10.0 };
 
@@ -807,7 +982,7 @@ mod tests {
         };
         assert_eq!(sides(false), [false, true]);
         assert_eq!(sides(true), [true, false]);
-        assert_eq!(feeds(&pocket_walls(H, &regs, &cut(1.5, 4.0, 4.0))).iter().filter(|p| p.z < 0.0 && p.z > -4.0).count(), 0);
+        assert_eq!(feeds(&pocket_walls(H, &regs, &cut(1.5, 4.0, 4.0), &Lead::default(), true)).iter().filter(|p| p.z < 0.0 && p.z > -4.0).count(), 0);
     }
 
     #[test]
@@ -824,6 +999,161 @@ mod tests {
         let pts = vec![Vec2::new(10.0, 0.0), Vec2::new(1.0, 0.0), Vec2::new(5.0, 0.0)];
         assert_eq!(nearest_order(pts, Vec2::ZERO, |p| *p), vec![Vec2::new(1.0, 0.0), Vec2::new(5.0, 0.0), Vec2::new(10.0, 0.0)]);
         assert!(nearest_order(Vec::<Vec2>::new(), Vec2::ZERO, |p| *p).is_empty());
+    }
+
+    fn lead(entry: Entry) -> Lead {
+        Lead { entry, exit: entry != Entry::Ramp, overlap: 2.0, ..Lead::default() }
+    }
+
+    /// Écart le plus court entre le centre de l'outil et un contour, sous le dessus du brut.
+    fn closest(steps: &[Step], c: &Contour) -> f64 {
+        let r = Ring::new(c.points.clone());
+        feeds(steps).iter().filter(|p| p.z < 0.0).map(|p| r.nearest(p.xy()).1).fold(f64::INFINITY, f64::min)
+    }
+
+    /// Plus longue descente sur place en avance, sous le dessus du brut. Le demi-millimètre au-dessus
+    /// du fond de la passe d'avant, déjà vide, en fait partie.
+    fn straight_down(steps: &[Step]) -> f64 {
+        let mut last: Option<Vec3> = None;
+        let mut worst = 0.0f64;
+        for s in steps {
+            let Step::Move(m) = s else { continue };
+            let p = m.target();
+            if let (Some(q), Move::Feed(..)) = (last, m)
+                && (p.xy() - q.xy()).length() < 1e-6
+            {
+                worst = worst.max(q.z.min(0.0) - p.z);
+            }
+            last = Some(p);
+        }
+        worst
+    }
+
+    #[test]
+    fn leads_stay_in_the_waste_and_the_cut_is_complete() {
+        let c = square(0.0, 0.0, 40.0);
+        for side in [Side::Outside, Side::Inside] {
+            for climb in [false, true] {
+                for entry in [Entry::Arc, Entry::Helix, Entry::Ramp] {
+                    let k = Cut { climb, ..cut(1.5, 6.0, 2.0) };
+                    let mut w = Vec::new();
+                    let mut plan = ProfilePlan::new(&[(&c, side)], &k, None, &mut w);
+                    plan.lead(&lead(entry), std::slice::from_ref(&c), &mut w);
+                    assert!(w.is_empty(), "{w:?}");
+                    let s = plan.steps(H, &mut w);
+                    let d = closest(&s, &c);
+                    assert!((d - 1.5).abs() < 0.03, "{side:?} {entry:?} : {d}");
+                    if entry != Entry::Arc {
+                        assert!(straight_down(&s) < 0.5 + 1e-6, "{side:?} {entry:?} : {}", straight_down(&s));
+                    }
+                    // tout le tour est au fond
+                    let o = if side == Side::Outside { -1.5 } else { 1.5 };
+                    for p in [Vec2::new(20.0, o), Vec2::new(40.0 - o, 20.0), Vec2::new(5.0, 40.0 - o), Vec2::new(o, 33.0), Vec2::new(o, 7.0)] {
+                        assert!(cuts_at(&s, p, 0.2, -5.99), "{side:?} {climb} {entry:?} : {p:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn no_arc_where_a_neighbour_stands() {
+        // deux pièces à un diamètre d'outil : l'arc n'a sa place que des autres côtés
+        let (a, b) = (square(0.0, 0.0, 40.0), square(43.0, 0.0, 40.0));
+        let keep = [a.clone(), b.clone()];
+        let mut w = Vec::new();
+        let mut l = lead(Entry::Helix);
+        l.starts = vec![Vec2::new(40.0, 20.0)];
+        let mut plan = ProfilePlan::new(&[(&a, Side::Outside)], &cut(1.5, 6.0, 2.0), None, &mut w);
+        plan.lead(&l, &keep, &mut w);
+        let s = plan.steps(H, &mut w);
+        assert!(w.is_empty(), "{w:?}");
+        assert!(closest(&s, &b) > 1.47, "{}", closest(&s, &b));
+        // entourée de partout : rampe le long du contour, et on le dit
+        let around = [square(-3.0, -3.0, 46.0), a.clone()];
+        plan.lead(&l, &around, &mut w);
+        assert_eq!(w.len(), 1);
+        let s = plan.steps(H, &mut w);
+        assert!(straight_down(&s) < 0.5 + 1e-6);
+        assert!(around.iter().all(|c| closest(&s, c) > 1.47));
+    }
+
+    #[test]
+    fn the_start_is_chosen_and_tabs_stay_whole() {
+        let c = square(0.0, 0.0, 60.0);
+        let t = Tabs { width: 5.0, top_depth: 4.0, spacing: 200.0, manual: Some(vec![Vec2::new(30.0, 0.0), Vec2::new(30.0, 60.0)]) };
+        for entry in [Entry::Plunge, Entry::Arc, Entry::Helix, Entry::Ramp] {
+            let mut w = Vec::new();
+            let mut plan = ProfilePlan::new(&[(&c, Side::Outside)], &cut(1.5, 6.0, 2.0), Some(&t), &mut w);
+            plan.lead(&Lead { starts: vec![Vec2::new(60.0, 12.0)], ..lead(entry) }, std::slice::from_ref(&c), &mut w);
+            let start = plan.starts()[0];
+            assert!((start - Vec2::new(60.0, 12.0)).length() < 0.01, "{start:?}");
+            let s = plan.steps(H, &mut w);
+            assert!(w.is_empty(), "{w:?}");
+            assert_eq!(plan.tabs().len(), 2);
+            for p in plan.tabs() {
+                assert!(!cuts_at(&s, p.1, 2.45 + 1.5, -4.01), "{entry:?} : pont entamé");
+                assert!(cuts_at(&s, p.1, 0.2, -3.99), "{entry:?} : pont trop haut");
+            }
+            assert!(cuts_at(&s, Vec2::new(61.5, 45.0), 0.2, -5.99));
+        }
+        // début au milieu d'un pont : à côté
+        let mut w = Vec::new();
+        let mut plan = ProfilePlan::new(&[(&c, Side::Outside)], &cut(1.5, 6.0, 2.0), Some(&t), &mut w);
+        plan.lead(&Lead { starts: vec![Vec2::new(30.0, 0.0)], ..lead(Entry::Arc) }, std::slice::from_ref(&c), &mut w);
+        let d = (plan.starts()[0] - Vec2::new(30.0, 0.0)).length();
+        assert!((4.0..12.0).contains(&d), "{d}");
+    }
+
+    #[test]
+    fn finishing_enters_through_the_roughing_lead() {
+        let c = square(0.0, 0.0, 40.0);
+        let mut w = Vec::new();
+        let mut rough = ProfilePlan::new(&[(&c, Side::Outside)], &Cut { leave: 0.3, ..cut(1.5, 6.0, 2.0) }, None, &mut w);
+        rough.lead(&lead(Entry::Helix), std::slice::from_ref(&c), &mut w);
+        let mut side = ProfilePlan::new(&[(&c, Side::Outside)], &cut(1.5, 6.0, 6.0), None, &mut w);
+        side.lead_like(&rough, true);
+        let opened = feeds(&rough.steps(H, &mut w));
+        let s = side.steps(H, &mut w);
+        assert!((closest(&s, &c) - 1.5).abs() < 0.03);
+        // l'outil de finition reste à moins de la surépaisseur du passage de l'ébauche
+        for p in feeds(&s).iter().filter(|p| p.z < 0.0) {
+            let d = opened.windows(2).filter(|v| v[1].z < 0.0).map(|v| {
+                let e = v[1].xy() - v[0].xy();
+                let t = ((p.xy() - v[0].xy()).dot(e) / e.dot(e).max(1e-12)).clamp(0.0, 1.0);
+                (v[0].xy() + e * t - p.xy()).length()
+            });
+            assert!(d.fold(f64::INFINITY, f64::min) < 0.45, "{p:?}");
+        }
+    }
+
+    #[test]
+    fn pockets_are_entered_gently_and_fully_cleared() {
+        let (c, island) = (square(0.0, 0.0, 30.0), square(12.0, 12.0, 6.0));
+        let regs = regions(&[&c, &island]);
+        for clearing in [Clearing::Rings, Clearing::Raster { angle: 0.0 }] {
+            let count = |s: &[Step]| s.iter().filter(|s| matches!(s, Step::Move(Move::Rapid(p)) if p.z == 10.0)).count();
+            let mut w = Vec::new();
+            let before = super::pocket(H, &regs, &cut(1.5, 4.0, 2.0), 1.5, clearing, None, &mut w);
+            for entry in [Entry::Helix, Entry::Ramp, Entry::Plunge] {
+                let s = super::pocket(H, &regs, &cut(1.5, 4.0, 2.0), 1.5, clearing, Some(&lead(entry)), &mut w);
+                assert!(w.is_empty(), "{w:?}");
+                assert!(closest(&s, &c) > 1.47 && closest(&s, &island) > 1.47, "{entry:?}");
+                assert!(count(&s) <= count(&before), "{entry:?} : {} remontées au lieu de {}", count(&s), count(&before));
+                if entry != Entry::Plunge {
+                    assert!(straight_down(&s) < 0.5 + 1e-6, "{entry:?}");
+                }
+                for x in 0..=10 {
+                    for y in 0..=10 {
+                        let p = Vec2::new(1.0 + 2.8 * f64::from(x), 1.0 + 2.8 * f64::from(y));
+                        let in_island = (11.0..=19.0).contains(&p.x) && (11.0..=19.0).contains(&p.y);
+                        assert!(in_island || cuts_at(&s, p, 1.5, -3.99), "{clearing:?} {entry:?} : {p:?}");
+                    }
+                }
+            }
+            let s = pocket_walls(H, &regs, &cut(1.5, 4.0, 4.0), &lead(Entry::Helix), true);
+            assert!(closest(&s, &c) > 1.47 && closest(&s, &island) > 1.47);
+        }
     }
 
     #[test]

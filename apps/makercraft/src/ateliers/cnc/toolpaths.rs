@@ -4,12 +4,13 @@
 
 use makercraft_c2d::{Contour, Tool, ToolKind};
 use makercraft_cam::job::{Job, ToolGroup};
+use makercraft_cam::leads::{Entry, Lead};
 use makercraft_cam::ops::{self, Clearing, Cut, ProfilePlan, Side};
 use makercraft_cam::tabs::{Ring, Tabs};
 use makercraft_cam::{Heights, Move, Operation, Step, equal_step};
 use makercraft_dao::Sketch;
 use makercraft_geom::{Bounds2, Vec2, Vec3};
-use makercraft_mkc::{FinishSettings, OVERHANG, PathKind, PathTool, Project, Toolpath};
+use makercraft_mkc::{EntryKind, FinishSettings, OVERHANG, PathKind, PathTool, Project, Toolpath};
 
 /// Finesse du découpage des arcs du dessin pour l'usinage (mm).
 pub const TOLERANCE: f64 = 0.01;
@@ -129,6 +130,29 @@ fn tabs_of(project: &Project, tp: &Toolpath) -> Option<Tabs> {
     })
 }
 
+/// Entrée et sortie demandées pour un contour ou une poche.
+fn lead_of(tp: &Toolpath) -> Lead {
+    let l = &tp.lead;
+    if !tp.can_finish() {
+        return Lead::default();
+    }
+    let entry = match l.entry {
+        _ if !EntryKind::of(tp.kind).contains(&l.entry) => Entry::Plunge,
+        EntryKind::Plongee => Entry::Plunge,
+        EntryKind::Arc => Entry::Arc,
+        EntryKind::Helice => Entry::Helix,
+        EntryKind::Rampe => Entry::Ramp,
+    };
+    Lead {
+        entry,
+        radius: l.radius.unwrap_or(tp.tool.diameter / 2.0),
+        angle: l.angle,
+        exit: l.exit,
+        overlap: l.overlap.max(0.0),
+        starts: l.starts.iter().map(|p| Vec2::new(p[0], p[1])).collect(),
+    }
+}
+
 /// Zone parcourue par le centre de l'outil pour dresser tout le brut, débord compris.
 fn facing_zone(project: &Project, tp: &Toolpath) -> ops::Region {
     let (x, y) = stock_offset(project);
@@ -181,14 +205,15 @@ fn prepare(project: &Project, cs: &[Contour], tp: &Toolpath, warnings: &mut Vec<
         }
         PathKind::Poche => {
             let regions = ops::regions(&closed);
+            let lead = lead_of(tp);
             let clearing = tp.raster.map_or(Clearing::Rings, |angle| Clearing::Raster { angle });
             let mut steps = Vec::new();
             for (i, (pass, cut)) in passes(&cut, &finish, warnings).into_iter().enumerate() {
                 steps.extend(pass.comment());
                 let mut told = Vec::new();
                 steps.extend(match pass {
-                    Pass::Side => ops::pocket_walls(h, &regions, &cut),
-                    _ => ops::pocket(h, &regions, &cut, tp.stepover.max(0.05), clearing, &mut told),
+                    Pass::Side => ops::pocket_walls(h, &regions, &cut, &lead, finish.roughing),
+                    _ => ops::pocket(h, &regions, &cut, tp.stepover.max(0.05), clearing, Some(&lead), &mut told),
                 });
                 if i == 0 {
                     warnings.append(&mut told);
@@ -317,6 +342,8 @@ pub struct PathInfo {
     pub index: usize,
     pub warnings: Vec<String>,
     pub tabs: Vec<Vec2>,
+    /// Points de départ des contours fermés, sur le dessin.
+    pub starts: Vec<Vec2>,
 }
 
 /// Travail calculé, avec ce qu'il faut pour l'afficher.
@@ -480,6 +507,29 @@ pub fn build_with(project: &Project, sketch: &Sketch, title: &str, reserved: &[u
         }
     }
 
+    // entrées et sorties, une fois tous les ponts placés : hors des pièces, copies comprises
+    let pieces: Vec<Contour> = used
+        .iter()
+        .filter(|(t, _)| t.kind.is_cutout())
+        .flat_map(|(_, cs)| cs)
+        .filter(|c| c.closed)
+        .flat_map(|c| around.iter().map(move |o| Contour { points: c.points.iter().map(|p| *p + *o).collect(), closed: true }))
+        .collect();
+    for ((p, (tp, _)), info) in prepared.iter_mut().zip(&used).zip(&mut paths) {
+        let Prepared::Cutout(plans) = p else { continue };
+        let Some(((pass, first), others)) = plans.split_first_mut() else { continue };
+        let mut lead = lead_of(tp);
+        // flancs finis sans ébauche ici : l'arc plongerait sur toute la hauteur
+        if matches!(pass, Pass::Side) && lead.entry == Entry::Arc {
+            lead.entry = Entry::Helix;
+        }
+        first.lead(&lead, &pieces, &mut info.warnings);
+        for (pass, plan) in others {
+            plan.lead_like(first, matches!(pass, Pass::Side));
+        }
+        info.starts = first.starts();
+    }
+
     let mut groups: Vec<(ToolGroup, Vec<Repeated>)> = Vec::new();
     let mut mounted: Option<&PathTool> = None;
     let numbers = numbers(&used.iter().map(|(t, _)| *t).collect::<Vec<_>>(), reserved);
@@ -529,6 +579,12 @@ pub fn build_with(project: &Project, sketch: &Sketch, title: &str, reserved: &[u
         arcs: true,
     };
     Built { job, paths, layout, copies }
+}
+
+/// Rang du contour fermé d'un parcours le plus proche de `p`.
+pub fn contour_at(sketch: &Sketch, tp: &Toolpath, p: Vec2) -> Option<usize> {
+    let d = |c: &Contour| makercraft_cam::tabs::Ring::new(c.points.clone()).nearest(p).1;
+    contours_of(sketch, &tp.layers).iter().filter(|c| c.closed && c.points.len() >= 3).map(d).enumerate().min_by(|a, b| a.1.total_cmp(&b.1)).map(|x| x.0)
 }
 
 /// Point le plus proche de `p` sur les contours fermés d'un parcours, et sa distance.
@@ -798,6 +854,33 @@ mod tests {
             assert_eq!((z.first(), z.last()), (Some(&5.0), Some(&5.0)));
         }
         assert!(j.groups[0].ops.iter().flat_map(Operation::moves).any(|m| (m.target().z - 0.5).abs() < 1e-9));
+    }
+
+    #[test]
+    fn leads_never_touch_the_copies() {
+        let s = square_sketch();
+        let mut p = cutout(true);
+        p.grid = Grid { columns: 2, rows: 2, ..Grid::default() };
+        // copies à un diamètre de fraise : pas de place pour une hélice, rampe ; plus loin, elle tient
+        for (entry, gap) in [(EntryKind::Arc, None), (EntryKind::Helice, None), (EntryKind::Rampe, None), (EntryKind::Arc, Some(12.0)), (EntryKind::Helice, Some(12.0))] {
+            p.grid.gap = gap;
+            for finish in [false, true] {
+                p.toolpaths[0].lead = makercraft_mkc::LeadSettings { entry, exit: true, overlap: 3.0, ..Default::default() };
+                p.toolpaths[0].finish = FinishSettings { side_stock: if finish { 0.2 } else { 0.0 }, side: finish, ..FinishSettings::default() };
+                let b = build(&p, &s, "essai");
+                if gap.is_some() {
+                    assert!(b.paths[0].warnings.is_empty(), "{entry:?} : {:?}", b.paths[0].warnings);
+                }
+                assert_eq!(b.paths[0].starts.len(), 1);
+                let r = p.toolpaths[0].tool.diameter / 2.0;
+                let rings: Vec<_> = b.job.design.iter().filter(|c| c.closed).map(|c| makercraft_cam::tabs::Ring::new(c.points.clone())).collect();
+                for m in b.job.groups.iter().flat_map(|g| &g.ops).flat_map(Operation::moves).filter(|m| m.target().z < 0.0) {
+                    for k in &rings {
+                        assert!(k.nearest(m.target().xy()).1 > r - 0.03, "{entry:?} {finish} : {m:?}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]

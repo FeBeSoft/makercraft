@@ -4,7 +4,7 @@
 //! Règles : le détourage traversant en dernier (la pièce n'est plus tenue ensuite), les découpes
 //! intérieures traversantes juste avant, un parcours qui part du fond d'une poche après elle, la
 //! grosse fraise avant la petite dans une même poche. Le reste suit le nombre de changements
-//! d'outil, puis l'ordre habituel : perçages, poches, gravures, contours.
+//! d'outil, puis l'ordre habituel : perçages (du moins profond au plus profond), poches, gravures, contours.
 
 use makercraft_mkc::{PathKind, Project, Toolpath};
 
@@ -122,7 +122,9 @@ pub fn conseiller(p: &Project) -> Conseil {
         let dernier = place.last().copied();
         let suivant = reste.iter().copied().filter(|i| libre(*i, None)).min_by_key(|i| {
             let meme = dernier.is_some_and(|d| v[d].tool.same(&v[*i].tool));
-            (!meme, !a_finir(*i), rang(&v[*i]), *i)
+            // trous : du moins profond au plus profond
+            let fond = if v[*i].kind == PathKind::Percage { (v[*i].depth * 1000.0) as i64 } else { 0 };
+            (!meme, !a_finir(*i), rang(&v[*i]), fond, *i)
         });
         // les règles ne peuvent pas se contredire ; par sûreté, le premier qui reste
         let Some(i) = suivant.or_else(|| reste.first().copied()) else { break };

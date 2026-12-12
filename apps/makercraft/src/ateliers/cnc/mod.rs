@@ -124,6 +124,8 @@ pub struct Cnc {
     pub(crate) selected_clamp: Option<usize>,
     pub(crate) show_rapids: bool,
     tooldb: Option<Result<ToolDb, String>>,
+    /// La vue 2D montre les points de départ des contours au lieu des ponts.
+    departs: bool,
     job_cache: Option<((Project, usize), toolpaths::Built)>,
     pub(crate) written: Option<Result<PathBuf, String>>,
     /// Panneau de droite de l'étape Dessin : onglet affiché et champs des propriétés.
@@ -207,6 +209,7 @@ impl Default for Cnc {
             selected_clamp: None,
             show_rapids: false,
             tooldb: None,
+            departs: false,
             job_cache: None,
             written: None,
             side_tab: props::SideTab::Props,
@@ -588,11 +591,18 @@ impl Cnc {
         self.selected_path.filter(|i| self.project.toolpaths.get(*i).is_some_and(|t| t.kind.is_cutout()))
     }
 
-    /// Ponts du parcours choisi, à montrer et déplacer dans la vue 2D.
+    /// Ponts du parcours choisi, ou ses points de départ, à montrer et déplacer dans la vue 2D.
     fn tab_marks(&mut self) -> Option<Vec<makercraft_geom::Vec2>> {
         let i = self.cutout_selected().filter(|_| self.step == Step::Parcours)?;
         let tp = &self.project.toolpaths[i];
-        if !tp.enabled || !tp.tabs.enabled {
+        if !tp.enabled {
+            return None;
+        }
+        if self.departs {
+            return self.built().paths.iter().find(|p| p.index == i).map(|p| p.starts.clone());
+        }
+        let tp = &self.project.toolpaths[i];
+        if !tp.tabs.enabled {
             return None;
         }
         self.built().paths.iter().find(|p| p.index == i).map(|p| p.tabs.clone())
@@ -604,6 +614,27 @@ impl Cnc {
         use sketch_view::MarkEdit;
         let (Some(i), Some(mut marks)) = (self.cutout_selected(), self.tab_marks()) else { return };
         let snap = |p: makercraft_dao::sketch::cgeom::Vec2| toolpaths::snap_to_contours(&self.sketch, &self.project.toolpaths[i], makercraft_geom::Vec2::new(p.x, p.y));
+        if self.departs {
+            let contour = |q| toolpaths::contour_at(&self.sketch, &self.project.toolpaths[i], q);
+            // un seul départ par contour : le nouveau remplace l'ancien
+            let (place, pris) = match e {
+                MarkEdit::Add(p, reach) => {
+                    let Some((q, _)) = snap(p).filter(|(_, d)| *d <= reach) else { return };
+                    (contour(q), Some(q))
+                }
+                MarkEdit::Move(_, p) => {
+                    let Some((q, _)) = snap(p) else { return };
+                    (contour(q), Some(q))
+                }
+                MarkEdit::Remove(k) => (marks.get(k).and_then(|m| contour(*m)), None),
+            };
+            let mut v: Vec<[f64; 2]> = self.project.toolpaths[i].lead.starts.iter().copied().filter(|s| contour(makercraft_geom::Vec2::new(s[0], s[1])) != place).collect();
+            v.extend(pris.map(|q| [q.x, q.y]));
+            self.retenir_suivi("point de départ");
+            self.project.toolpaths[i].lead.starts = v;
+            req.push(Request::Status(if pris.is_some() { "Point de départ choisi".to_owned() } else { "Point de départ choisi d'office".to_owned() }));
+            return;
+        }
         match e {
             MarkEdit::Add(p, reach) => {
                 // clic loin de tout contour : rien à faire
@@ -874,6 +905,10 @@ impl Cnc {
                     Group {
                         label: "Pièces",
                         items: vec![
+                            Item::small("cnc.departs", "Points de départ", Icon::Zero)
+                                .checked(self.departs)
+                                .enabled(self.cutout_selected().is_some())
+                                .tip("Montrer où la fraise entre dans chaque contour, et déplacer ces points dans le dessin"),
                             Item::small("cnc.ponts", "Ponts d'attache", Icon::Link).checked(has_tabs).enabled(self.cutout_selected().is_some()).tip("Laisser de la matière au fond de la découpe pour retenir la pièce"),
                             Item::small("cnc.grille", "Copies...", Icon::Copy).enabled(has_paths).tip("Colonnes, rangées et écart des copies sur la plaque"),
                             Item::small("cnc.grille.remplir", "Remplir la plaque", Icon::Array).enabled(has_paths).tip("Répéter le projet en colonnes et rangées, autant que le brut en contient"),
@@ -1002,7 +1037,14 @@ impl Cnc {
                     self.demander_suppression(i);
                 }
             }
+            "cnc.departs" => {
+                self.departs = !self.departs;
+                if self.departs {
+                    req.push(Request::Status("Points de départ : glisse-les, ou clique sur un contour pour en choisir un".to_owned()));
+                }
+            }
             "cnc.ponts" => {
+                self.departs = false;
                 if let Some(i) = self.cutout_selected() {
                     self.retenir("ponts");
                     let t = &mut self.project.toolpaths[i].tabs;
@@ -1651,6 +1693,28 @@ mod tests {
         assert!(c.project.grid.count() > 1);
         c.command("cnc.grille.une", &mut req);
         assert_eq!(c.project.grid.count(), 1);
+    }
+
+    #[test]
+    fn one_start_per_contour_is_kept() {
+        let mut c = Cnc::default();
+        let mut req = Vec::new();
+        c.sketch.set_current_layer("Contour 1");
+        for t in ["rectang", "20,20", "60,50"] {
+            c.sketch.session.cmdline(t).unwrap_or_else(|e| panic!("{e}"));
+        }
+        c.step = Step::Parcours;
+        let tp = c.modele_parcours(PathKind::ContourExterieur);
+        c.poser_parcours(tp, None, &mut req);
+        c.command("cnc.departs", &mut req);
+        assert_eq!(c.tab_marks().map_or(0, |m| m.len()), 1);
+        for x in [25.0, 27.0] {
+            c.edit_tab(sketch_view::MarkEdit::Add(cg(x, 20.2), 1.0), &mut req);
+            assert_eq!(c.project.toolpaths[0].lead.starts.len(), 1);
+        }
+        assert!(c.tab_marks().is_some_and(|m| m.len() == 1 && (m[0].x - 27.0).abs() < 0.5 && (m[0].y - 20.0).abs() < 0.01));
+        c.edit_tab(sketch_view::MarkEdit::Remove(0), &mut req);
+        assert!(c.project.toolpaths[0].lead.starts.is_empty());
     }
 
     #[test]
