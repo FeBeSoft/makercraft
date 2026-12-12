@@ -2,6 +2,14 @@
 
 [Accueil](index.md)
 
+# Atelier CNC
+
+- [Parcours](cnc-parcours.md)
+
 # Atelier Outils
 
 - [Réception d'un outil](outils-reception.md)
+- [Fiche outil et étiquette](outils-fiche.md)
+- [Accessoires](outils-accessoires.md)
+- [Stock et achats](outils-stock.md)
+- [Statistiques](outils-statistiques.md)

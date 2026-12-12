@@ -45,4 +45,4 @@ Chaque forme peut porter des règles (par exemple L2 plus petite que L1) : le bo
 
 ## La fiche PDF
 
-La fiche est produite par un modèle [Typst](https://typst.app) (`fiche-outil.typ`). Le modèle livré peut être remplacé : copiez-le dans un dossier, modifiez-le, puis choisissez ce dossier dans **Options > Assistants et documents > Fiches et documents**. Le format du papier, l'enregistrement automatique à la réception, le nom du fichier et le QR code se règlent au même endroit.
+La fiche est produite par un modèle qu'on peut adapter : voir [Fiche outil et étiquette](outils-fiche.md#adapter-les-modèles). Le format du papier, l'enregistrement automatique à la réception, le nom du fichier et le QR code se règlent dans **Options > Assistants et documents > Fiches et documents**.

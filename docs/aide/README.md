@@ -1,8 +1,9 @@
 # Aide de MakerCraft (sources)
 
 Livre [mdBook](https://rust-lang.github.io/mdBook/) : `mdbook build docs/aide` produit le HTML dans
-`docs/aide/book/` (non suivi par git). Ce dossier est livré dans le zip sous `aide/`, à côté de
-`makercraft.exe`, et publié sur https://makercraft.fe-be.fr/aide/.
+`docs/aide/book/` (non suivi par git). `cargo xtask paquet` le compile et le place dans le zip de
+la version, sous `aide/`, à côté de `makercraft.exe`. Le même livre est publié sur
+https://makercraft.fe-be.fr/aide/.
 
 L'application ouvre l'aide avec F1 ou le menu Aide, sur la rubrique de l'écran en cours
 (`apps/makercraft/src/aide.rs`, table `TOPICS` : identifiant de rubrique vers page du livre).

@@ -2,8 +2,8 @@
 //! `aide` à côté de l'exe ; en secours, la même aide sur le site.
 //!
 //! Chaque écran a un identifiant de rubrique (`cnc.dessin`, `machines.calibrage`...). F1 et le
-//! menu Aide ouvrent la page de la rubrique en cours. Les pages ne sont pas encore écrites :
-//! toutes les rubriques mènent pour l'instant à l'accueil du livre.
+//! menu Aide ouvrent la page de la rubrique en cours. Les pages de l'atelier
+//! Outils et celle des parcours sont écrites ; les autres rubriques mènent pour l'instant à l'accueil du livre.
 
 use std::path::{Path, PathBuf};
 
@@ -18,7 +18,7 @@ pub const TOPICS: &[(&str, &str)] = &[
     ("cnc.machine", "index.html"),
     ("cnc.brut", "index.html"),
     ("cnc.dessin", "index.html"),
-    ("cnc.parcours", "index.html"),
+    ("cnc.parcours", "cnc-parcours.html"),
     ("cnc.simulation", "index.html"),
     ("cnc.usinage", "index.html"),
     ("machines.pilotage", "index.html"),
@@ -26,13 +26,13 @@ pub const TOPICS: &[(&str, &str)] = &[
     ("machines.calibrage", "index.html"),
     ("machines.reglages", "index.html"),
     ("machines.entretien", "index.html"),
-    ("outils.accueil", "index.html"),
+    ("outils.accueil", "outils-fiche.html"),
     ("outils.reception", "outils-reception.html"),
-    ("outils.outils", "index.html"),
-    ("outils.accessoires", "index.html"),
-    ("outils.magasin", "index.html"),
-    ("outils.achats", "index.html"),
-    ("outils.statistiques", "index.html"),
+    ("outils.outils", "outils-fiche.html"),
+    ("outils.accessoires", "outils-accessoires.html"),
+    ("outils.magasin", "outils-stock.html"),
+    ("outils.achats", "outils-stock.html"),
+    ("outils.statistiques", "outils-statistiques.html"),
 ];
 
 /// Page du livre pour une rubrique (l'accueil si la rubrique est inconnue).
@@ -74,6 +74,18 @@ mod tests {
         ids.dedup();
         assert_eq!(ids.len(), TOPICS.len());
         assert_eq!(page("inconnu"), "index.html");
+    }
+
+    /// Chaque page citée a sa source dans le livre, et figure au sommaire.
+    #[test]
+    fn pages_exist_in_the_book() {
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/aide/src");
+        let toc = std::fs::read_to_string(src.join("SUMMARY.md")).unwrap_or_default();
+        for (id, page) in TOPICS {
+            let md = page.replace(".html", ".md");
+            assert!(src.join(&md).is_file(), "{id} : {md} absent");
+            assert!(toc.contains(&format!("({md})")), "{id} : {md} hors du sommaire");
+        }
     }
 
     #[test]

@@ -10,9 +10,9 @@ La touche **F1** et le menu **Aide** ouvrent la page qui correspond à l'écran 
 
 ## Les ateliers
 
-- **Atelier CNC** : fraisage 2,5D, du dessin au G-code. On choisit la machine et le brut, on dessine ou on importe (DXF, DWG), on crée les parcours (découpe, poche, perçage, gravure), on vérifie en simulation, puis on usine.
+- **Atelier CNC** : fraisage 2,5D, du dessin au G-code. On choisit la machine et le brut, on dessine ou on importe (DXF, DWG), on crée les [parcours](cnc-parcours.md) (découpe, poche, perçage, gravure), on vérifie en simulation, puis on usine.
 - **Atelier Machines** : la fiche de chaque machine, le pilotage (axes, déplacement manuel, broche, envoi d'un programme), le zéro table guidé et les résultats de calibrage.
-- **Atelier Outils** : le magasin des fraises, chacune avec son numéro T (celui du G-code) et son étiquette, la [réception d'un outil](outils-reception.md), la fiche outil, la casse, l'inventaire, les accessoires (pinces, écrous, brides...), les achats et les statistiques.
+- **Atelier Outils** : le magasin des fraises, chacune avec son numéro T (celui du G-code) et son étiquette, la [réception d'un outil](outils-reception.md), la [fiche outil](outils-fiche.md) et la casse, les [accessoires](outils-accessoires.md) (pinces, écrous, brides...), le [stock et les achats](outils-stock.md) et les [statistiques](outils-statistiques.md).
 
 ## Vos retours
 
