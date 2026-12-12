@@ -2,6 +2,8 @@
 //! et les opérations 2,5D de `makercraft-cam` (contour, poche, perçage, gravure) en tirent les
 //! mouvements. Le travail obtenu donne le G-code, les lignes de la vue 3D et les vérifications.
 
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
 use makercraft_c2d::{Contour, Tool, ToolKind};
 use makercraft_cam::job::{Job, ToolGroup};
 use makercraft_cam::leads::{Entry, Lead};
@@ -17,6 +19,47 @@ pub const TOLERANCE: f64 = 0.01;
 
 fn contours_of(sketch: &Sketch, layers: &[String]) -> Vec<Contour> {
     layers.iter().flat_map(|l| sketch.contours(l, TOLERANCE)).map(|p| Contour { points: p.points, closed: p.closed }).collect()
+}
+
+/// Contours du dessin par calque, détachés du moteur de dessin pour le calcul en tâche de fond.
+#[derive(Debug, Clone, Default)]
+pub struct Drawing(Vec<(String, Vec<Contour>)>);
+
+impl Drawing {
+    pub fn read(sketch: &Sketch) -> Self {
+        Self(sketch.layers().into_iter().map(|l| (l.name.clone(), contours_of(sketch, &[l.name]))).collect())
+    }
+
+    fn contours(&self, layers: &[String]) -> Vec<Contour> {
+        layers.iter().flat_map(|l| self.0.iter().filter(move |(n, _)| n == l)).flat_map(|(_, c)| c).cloned().collect()
+    }
+
+    fn all(&self) -> Vec<Contour> {
+        self.0.iter().flat_map(|(_, c)| c).cloned().collect()
+    }
+}
+
+/// Avancement d'un calcul, et demande d'arrêt.
+#[derive(Debug, Default)]
+pub struct Avancement {
+    fait: AtomicUsize,
+    total: AtomicUsize,
+    arret: AtomicBool,
+}
+
+impl Avancement {
+    pub fn arreter(&self) {
+        self.arret.store(true, Ordering::Relaxed);
+    }
+
+    fn arrete(&self) -> bool {
+        self.arret.load(Ordering::Relaxed)
+    }
+
+    /// Parcours calculés, parcours à calculer.
+    pub fn etat(&self) -> (usize, usize) {
+        (self.fait.load(Ordering::Relaxed), self.total.load(Ordering::Relaxed))
+    }
 }
 
 fn tool_of(tp: &Toolpath, number: i64) -> Tool {
@@ -356,6 +399,27 @@ pub struct Built {
     pub copies: Vec<Contour>,
 }
 
+impl Built {
+    /// Aucun parcours.
+    pub fn empty() -> Self {
+        let p = Project::default();
+        let s = p.stock.size;
+        let job = Job {
+            title: String::new(),
+            stock_size: (s[0], s[1], s[2]),
+            stock_corner: stock_offset(&p),
+            machine: String::new(),
+            heights: heights(&p),
+            groups: Vec::new(),
+            design: Vec::new(),
+            warnings: Vec::new(),
+            park: makercraft_cam::Park::default(),
+            arcs: true,
+        };
+        Self { job, paths: Vec::new(), layout: Layout::new(&p, &[]), copies: Vec::new() }
+    }
+}
+
 fn shifted(steps: &[Step], o: Vec2) -> impl Iterator<Item = Step> + '_ {
     let d = Vec3::new(o.x, o.y, 0.0);
     steps.iter().map(move |s| match s {
@@ -465,19 +529,40 @@ fn numbers(used: &[&Toolpath], reserved: &[u32]) -> Vec<i64> {
 }
 
 /// [`build_with`] sans magasin.
+#[cfg(test)]
 pub fn build(project: &Project, sketch: &Sketch, title: &str) -> Built {
-    build_with(project, sketch, title, &[])
+    build_from(project, &Drawing::read(sketch), title, &[], &Avancement::default()).unwrap_or_else(|| panic!("calcul arrêté"))
+}
+
+/// Grille de copies seule, sans calculer les trajets.
+pub fn layout(project: &Project, sketch: &Sketch) -> Layout {
+    let used: Vec<(&Toolpath, Vec<Contour>)> = project.toolpaths.iter().filter(|t| t.enabled).map(|t| (t, contours_of(sketch, &t.layers))).collect();
+    Layout::new(project, &used)
 }
 
 /// Travail complet, dans l'ordre des parcours : ceux qui se suivent avec le même outil forment un
 /// groupe, répété sur les copies de la grille. `reserved` : numéros T du magasin.
+#[cfg(test)]
 pub fn build_with(project: &Project, sketch: &Sketch, title: &str, reserved: &[u32]) -> Built {
+    build_from(project, &Drawing::read(sketch), title, reserved, &Avancement::default()).unwrap_or_else(|| panic!("calcul arrêté"))
+}
+
+/// Le même calcul sur un dessin déjà lu ; `None` s'il a été arrêté en route.
+pub fn build_from(project: &Project, drawing: &Drawing, title: &str, reserved: &[u32], suivi: &Avancement) -> Option<Built> {
     let h = heights(project);
     let active: Vec<(usize, &Toolpath)> = project.toolpaths.iter().enumerate().filter(|(_, t)| t.enabled).collect();
-    let used: Vec<(&Toolpath, Vec<Contour>)> = active.iter().map(|(_, t)| (*t, contours_of(sketch, &t.layers))).collect();
+    let used: Vec<(&Toolpath, Vec<Contour>)> = active.iter().map(|(_, t)| (*t, drawing.contours(&t.layers))).collect();
+    suivi.total.store(used.len(), Ordering::Relaxed);
     let layout = Layout::new(project, &used);
     let mut paths: Vec<PathInfo> = active.iter().map(|(i, _)| PathInfo { index: *i, ..PathInfo::default() }).collect();
-    let mut prepared: Vec<Prepared> = used.iter().zip(&mut paths).map(|((t, cs), info)| prepare(project, cs, t, &mut info.warnings)).collect();
+    let mut prepared: Vec<Prepared> = Vec::with_capacity(used.len());
+    for ((t, cs), info) in used.iter().zip(&mut paths) {
+        if suivi.arrete() {
+            return None;
+        }
+        prepared.push(prepare(project, cs, t, &mut info.warnings));
+        suivi.fait.fetch_add(1, Ordering::Relaxed);
+    }
 
     // ponts de tous les parcours ; une découpe qui passerait dans le pont d'un autre (copie
     // voisine, ou contour tout proche) se relève aussi à cet endroit
@@ -534,6 +619,9 @@ pub fn build_with(project: &Project, sketch: &Sketch, title: &str, reserved: &[u
     let mut mounted: Option<&PathTool> = None;
     let numbers = numbers(&used.iter().map(|(t, _)| *t).collect::<Vec<_>>(), reserved);
     for (((p, (tp, _)), info), number) in prepared.into_iter().zip(&used).zip(&mut paths).zip(numbers) {
+        if suivi.arrete() {
+            return None;
+        }
         if let Prepared::Cutout(plans) = &p
             && let Some((_, plan)) = plans.first()
         {
@@ -556,15 +644,14 @@ pub fn build_with(project: &Project, sketch: &Sketch, title: &str, reserved: &[u
             continue;
         }
         seen.push(l);
-        for c in contours_of(sketch, std::slice::from_ref(l)) {
+        for c in drawing.contours(std::slice::from_ref(l)) {
             for o in layout.offsets.iter().skip(1) {
                 copies.push(Contour { points: c.points.iter().map(|p| *p + *o).collect(), closed: c.closed });
             }
         }
     }
     let s = project.stock.size;
-    let all: Vec<String> = sketch.layers().into_iter().map(|l| l.name).collect();
-    let mut design = contours_of(sketch, &all);
+    let mut design = drawing.all();
     design.extend(copies.iter().cloned());
     let job = Job {
         title: title.to_owned(),
@@ -578,7 +665,7 @@ pub fn build_with(project: &Project, sketch: &Sketch, title: &str, reserved: &[u
         park: makercraft_cam::Park::default(),
         arcs: true,
     };
-    Built { job, paths, layout, copies }
+    Some(Built { job, paths, layout, copies })
 }
 
 /// Rang du contour fermé d'un parcours le plus proche de `p`.
@@ -881,6 +968,16 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_stopped_computation_gives_nothing() {
+        let (p, s) = (cutout(true), square_sketch());
+        let suivi = Avancement::default();
+        assert!(build_from(&p, &Drawing::read(&s), "essai", &[], &suivi).is_some());
+        assert_eq!(suivi.etat(), (1, 1));
+        suivi.arreter();
+        assert!(build_from(&p, &Drawing::read(&s), "essai", &[], &suivi).is_none());
     }
 
     #[test]

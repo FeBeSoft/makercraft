@@ -136,10 +136,10 @@ impl Cnc {
     }
 
     pub(super) fn ouvrir_copies(&mut self) {
-        let l = self.built().layout.clone();
+        let l = toolpaths::layout(&self.project, &self.sketch);
         let mut p = self.project.clone();
         p.grid.gap = None;
-        let l2 = toolpaths::build(&p, &self.sketch, "").layout;
+        let l2 = toolpaths::layout(&p, &self.sketch);
         let piece = [l.piece[2] - l.piece[0], l.piece[3] - l.piece[1]];
         let c = Copies::new(self.project.grid.clone(), piece, (l2.gap, l2.margin), Some(aide::url("cnc.parcours")));
         self.ouvrir(Ouverte::Copies(Box::new(c)), "cnc-copies");
@@ -221,7 +221,7 @@ impl Cnc {
                 {
                     let mut p = self.project.clone();
                     p.grid = c.grille.clone();
-                    (c.grille.columns, c.grille.rows) = toolpaths::build(&p, &self.sketch, "").layout.fill(&p);
+                    (c.grille.columns, c.grille.rows) = toolpaths::layout(&p, &self.sketch).fill(&p);
                 }
                 self.fenetre = Some((o, f));
             }

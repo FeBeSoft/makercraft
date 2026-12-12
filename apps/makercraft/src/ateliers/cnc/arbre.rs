@@ -73,7 +73,7 @@ fn numero(fiches: &[makercraft_assistant_parcours::OutilDispo], t: &PathTool) ->
 /// Étape Parcours : l'arbre, et rien d'autre.
 pub(super) fn parcours(c: &mut Cnc, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>) {
     let (infos, plaque, secondes) = {
-        let b = c.built();
+        let b = c.apercu();
         let s: f64 = b.job.groups.iter().map(|g| g.stats(b.job.heights).seconds).sum();
         (b.paths.clone(), b.job.warnings.clone(), s)
     };

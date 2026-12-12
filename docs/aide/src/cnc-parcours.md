@@ -30,6 +30,10 @@ Pour une cote juste, laissez 0,2 à 0,3 mm sur les flancs et cochez **Finir les 
 
 La profondeur de passe est un maximum. Pour 5 mm par 2 mm au plus, MakerCraft fait trois passes de 1,67 mm.
 
+## Une fine peau au lieu des ponts
+
+Pour une plaque mince (contreplaqué, OSB), mettez 0,2 à 0,5 mm dans **Laisser au fond** d'un contour qui traverse, sans finition du fond. La pièce reste tenue par cette peau, que vous coupez au cutter. Décochez alors **Laisser des ponts**.
+
 ## Entrer dans la matière et en sortir
 
 Par défaut, la fraise plonge tout droit. Les fraises plates bon marché coupent mal au centre ; le groupe **Entrée et sortie** propose trois autres façons de descendre.

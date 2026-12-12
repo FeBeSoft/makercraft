@@ -474,9 +474,13 @@ pub fn suggest_speeds(c: &mut Cnc, i: usize) -> String {
 
 fn simulation(c: &mut Cnc, ui: &mut Ui, pal: &Palette) {
     let project = c.project.clone();
-    let job = c.job().clone();
+    let job = c.apercu().job.clone();
+    let a_jour = c.parcours_a_jour();
     let hits = toolpaths::clamp_hits(&project, &job);
     widgets::card(ui, pal, Some("Vérifications"), |ui| {
+        if !a_jour {
+            widgets::status_line(ui, pal, Icon::Info, pal.blue, "Calcul des parcours en cours : ces vérifications portent sur la version d'avant");
+        }
         if job.groups.is_empty() {
             widgets::status_line(ui, pal, Icon::Info, pal.blue, "Aucun parcours actif");
         }
@@ -502,7 +506,7 @@ fn simulation(c: &mut Cnc, ui: &mut Ui, pal: &Palette) {
                 }
             }
         }
-        if hits.is_empty() && !job.groups.is_empty() {
+        if a_jour && hits.is_empty() && !job.groups.is_empty() {
             widgets::status_line(ui, pal, Icon::Ok, pal.ok, "Aucun passage dans les brides");
         }
     });
@@ -526,7 +530,8 @@ pub(super) fn duration(s: f64) -> String {
 // ---------------------------------------------------------------------- 7 Usinage
 
 fn machining(c: &mut Cnc, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>) {
-    let job = c.job().clone();
+    let job = c.apercu().job.clone();
+    let a_jour = c.parcours_a_jour();
     widgets::card(ui, pal, Some("Programme"), |ui| {
         ui.label(format!("{} outil(s), {} parcours", job.groups.len(), job.groups.iter().map(|g| g.ops.len()).sum::<usize>()));
         for g in &job.groups {
@@ -537,7 +542,7 @@ fn machining(c: &mut Cnc, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>) {
         }
         ui.label(RichText::new("Un seul fichier Grbl : pause M0 à chaque changement d'outil.").size(12.5).color(pal.weak));
         ui.horizontal(|ui| {
-            let on = !job.groups.is_empty();
+            let on = a_jour && !job.groups.is_empty();
             if widgets::button(ui, pal, Some(Icon::Export), "Écrire le .nc...", Kind::Component, on).clicked() {
                 write_gcode(c, req, false);
             }

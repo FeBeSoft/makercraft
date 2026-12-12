@@ -7,6 +7,7 @@
 //! et données MakerCraft (machine, brut, brides, parcours).
 
 mod arbre;
+mod calcul;
 mod fenetres;
 mod gamme;
 mod outillage;
@@ -22,7 +23,6 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, CornerRadius, Rect, ScrollArea, Sense, Ui, UiBuilder, pos2, vec2};
 use makercraft_assistant_parcours::OutilDispo;
-use makercraft_cam::job::Job;
 use makercraft_cao::view3d::{Box3, Line3, Scene3};
 use makercraft_dao::Sketch;
 use makercraft_mkc::{MkcFile, PathKind, Project, Toolpath};
@@ -126,7 +126,7 @@ pub struct Cnc {
     tooldb: Option<Result<ToolDb, String>>,
     /// La vue 2D montre les points de départ des contours au lieu des ponts.
     departs: bool,
-    job_cache: Option<((Project, usize), toolpaths::Built)>,
+    calcul: calcul::Calcul,
     pub(crate) written: Option<Result<PathBuf, String>>,
     /// Panneau de droite de l'étape Dessin : onglet affiché et champs des propriétés.
     side_tab: props::SideTab,
@@ -210,7 +210,7 @@ impl Default for Cnc {
             show_rapids: false,
             tooldb: None,
             departs: false,
-            job_cache: None,
+            calcul: calcul::Calcul::default(),
             written: None,
             side_tab: props::SideTab::Props,
             props: props::PropsState::default(),
@@ -264,38 +264,6 @@ impl Cnc {
             Some(Err(e)) => Err(e.clone()),
             None => Err("banque d'outils indisponible".into()),
         }
-    }
-
-    /// Travail d'usinage (voir [`Cnc::built`]).
-    pub(crate) fn job(&mut self) -> &Job {
-        &self.built().job
-    }
-
-    /// Travail, ponts et copies, recalculés seulement si le projet ou le dessin a changé.
-    pub(crate) fn built(&mut self) -> &toolpaths::Built {
-        let key = (self.project.clone(), doc_key(&self.sketch));
-        let stale = self.job_cache.as_ref().is_none_or(|(k, _)| *k != key);
-        if stale {
-            let title = self.path.as_ref().and_then(|p| p.file_stem()).map_or_else(|| "Sans titre".to_owned(), |s| s.to_string_lossy().into_owned());
-            let mut project = key.0.clone();
-            let mut reserved = Vec::new();
-            if let Ok(db) = self.tooldb() {
-                outillage::completer(&mut project, db);
-                reserved = db.stock_items().unwrap_or_default().iter().map(|i| i.number).collect();
-            }
-            let built = toolpaths::build_with(&project, &self.sketch, &title, &reserved);
-            self.job_cache = Some((key, built));
-        }
-        match &self.job_cache {
-            Some((_, b)) => b,
-            None => empty_built(),
-        }
-    }
-
-    /// La banque ou le magasin a pu changer dans l'atelier Outils : tout est relu.
-    pub fn refresh_tools(&mut self) {
-        self.fiches = None;
-        self.job_cache = None;
     }
 
     fn fiches_outils(&mut self) -> Vec<OutilDispo> {
@@ -599,19 +567,21 @@ impl Cnc {
             return None;
         }
         if self.departs {
-            return self.built().paths.iter().find(|p| p.index == i).map(|p| p.starts.clone());
+            return self.apercu().paths.iter().find(|p| p.index == i).map(|p| p.starts.clone());
         }
         let tp = &self.project.toolpaths[i];
         if !tp.tabs.enabled {
             return None;
         }
-        self.built().paths.iter().find(|p| p.index == i).map(|p| p.tabs.clone())
+        self.apercu().paths.iter().find(|p| p.index == i).map(|p| p.tabs.clone())
     }
 
     /// Ajoute, déplace ou supprime un pont du parcours choisi : ses ponts sont alors placés à la
     /// main, à partir de ceux qui sont affichés.
     fn edit_tab(&mut self, e: sketch_view::MarkEdit, req: &mut Vec<Request>) {
         use sketch_view::MarkEdit;
+        // les repères affichés doivent être ceux du parcours choisi
+        self.built();
         let (Some(i), Some(mut marks)) = (self.cutout_selected(), self.tab_marks()) else { return };
         let snap = |p: makercraft_dao::sketch::cgeom::Vec2| toolpaths::snap_to_contours(&self.sketch, &self.project.toolpaths[i], makercraft_geom::Vec2::new(p.x, p.y));
         if self.departs {
@@ -661,7 +631,7 @@ impl Cnc {
     /// Autant de copies que le brut en contient à partir de la place du dessin.
     pub(crate) fn fill_plate(&mut self) -> String {
         let project = self.project.clone();
-        let (columns, rows) = self.built().layout.fill(&project);
+        let (columns, rows) = toolpaths::layout(&project, &self.sketch).fill(&project);
         self.retenir("copies sur la plaque");
         self.project.grid.columns = columns;
         self.project.grid.rows = rows;
@@ -1157,7 +1127,7 @@ impl Cnc {
         let sel_clamp = self.selected_clamp;
         let show_paths = matches!(self.step, Step::Outils | Step::Parcours | Step::Simulation | Step::Usinage);
         let paths2d: Vec<Vec<[f64; 3]>> = if show_paths { self.feed_lines() } else { Vec::new() };
-        let copies: Vec<makercraft_c2d::Contour> = if show_paths { self.built().copies.clone() } else { Vec::new() };
+        let copies: Vec<makercraft_c2d::Contour> = if show_paths { self.apercu().copies.clone() } else { Vec::new() };
         self.view2d.marks = self.tab_marks().map(|v| v.iter().map(|m| cg(m.x, m.y)).collect());
         let blue = pal.blue;
         let stock_fill = pal.stock_fill;
@@ -1198,6 +1168,9 @@ impl Cnc {
         }
         if let Some(m) = out.mark {
             self.edit_tab(m, req);
+        }
+        if show_paths {
+            self.bandeau_calcul(&ctx, r2d, pal);
         }
         if dessin {
             if out.open_dims {
@@ -1523,7 +1496,7 @@ impl Cnc {
     /// Trajets en usinage (avance) de tous les parcours actifs, en polylignes 3D.
     fn feed_lines(&mut self) -> Vec<Vec<[f64; 3]>> {
         let start = [0.0, 0.0, self.project.clearance()];
-        let job = self.job();
+        let job = &self.apercu().job;
         job.groups.iter().flat_map(|g| g.ops.iter()).flat_map(|op| toolpaths::polylines(op, start)).filter(|(_, rapid)| !rapid).map(|(p, _)| p).collect()
     }
 
@@ -1563,7 +1536,7 @@ impl Cnc {
             let start = [0.0, 0.0, self.project.clearance()];
             let rapids = self.show_rapids;
             let (feed_c, rapid_c, blue_c) = (rgb(pal.orange), rgb(pal.rapid), rgb(pal.blue));
-            let built = self.built();
+            let built = self.apercu();
             for c in &built.copies {
                 let mut pts: Vec<[f64; 3]> = c.points.iter().map(|v| [v.x, v.y, 0.05]).collect();
                 if c.closed {
@@ -1629,7 +1602,7 @@ fn clone_item(i: &Item) -> Item {
 /// Le cache est toujours rempli juste avant : ce chemin n'est jamais pris.
 fn empty_built() -> &'static toolpaths::Built {
     static EMPTY: std::sync::OnceLock<toolpaths::Built> = std::sync::OnceLock::new();
-    EMPTY.get_or_init(|| toolpaths::build(&Project::default(), &Sketch::new(), ""))
+    EMPTY.get_or_init(toolpaths::Built::empty)
 }
 
 #[cfg(test)]

@@ -400,7 +400,9 @@ impl Parcours {
             if f.side {
                 champs::note(ui, st, "Les flancs sont repris en une seule hauteur, pour ne pas laisser de trace de passe.");
             }
-            if (f.side_stock > 0.0 && !f.side) || (f.floor_stock > 0.0 && !f.floor) {
+            if !poche && f.floor_stock > 0.0 && !f.floor {
+                champs::note(ui, st, &format!("Peau de {} mm au fond : elle retient la pièce sans pont, et se coupe au cutter.", cote(f.floor_stock)));
+            } else if (f.side_stock > 0.0 && !f.side) || (f.floor_stock > 0.0 && !f.floor) {
                 champs::note(ui, st, "La matière laissée sans finition reste sur la pièce : un autre parcours devra l'enlever.");
             }
             if !f.roughing && !f.side && !f.floor {
