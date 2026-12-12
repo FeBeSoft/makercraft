@@ -399,6 +399,7 @@ pub fn build_with(project: &Project, sketch: &Sketch, title: &str, reserved: &[u
         design,
         warnings: layout.checks(project),
         park: makercraft_cam::Park::default(),
+        arcs: true,
     };
     Built { job, paths, layout, copies }
 }

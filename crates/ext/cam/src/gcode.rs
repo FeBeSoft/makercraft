@@ -3,11 +3,12 @@
 //! **ASCII strict** : Grbl 1.1 traite tout octet 0x80-0xFF comme une commande temps réel, même
 //! dans un commentaire (0x94 = avance -1 %, 0xA0 = arrosage…). Les accents des commentaires sont
 //! donc translittérés, et les parenthèses internes remplacées (Grbl n'imbrique pas les
-//! commentaires). Pas de G2/G3 pour l'instant : arcs en segments (comme Carbide Create).
+//! commentaires). Arcs en `G2` / `G3` (centre I J) si le travail le demande, sinon en segments.
 
 use makercraft_c2d::ToolKind;
-use makercraft_geom::Vec3;
+use makercraft_geom::{Vec2, Vec3};
 
+use crate::arcs::{self, Piece};
 use crate::job::{Job, Park, ToolGroup, tool_label};
 use crate::{Move, Step};
 
@@ -120,6 +121,38 @@ impl Writer {
         }
         self.line(&words.join(" "));
     }
+
+    /// Trajet à profondeur constante : droites et arcs.
+    fn run(&mut self, pts: &[Vec2], z: f64, f: f64) {
+        let (Some(x), Some(y)) = (self.axes[0], self.axes[1]) else { return };
+        for piece in arcs::fit(Vec2::new(x, y), pts) {
+            match piece {
+                Piece::Line(p) => self.mv(&Move::Feed(Vec3::new(p.x, p.y, z), f)),
+                Piece::Arc { end, center, ccw } => self.arc(end, center, ccw, z, f),
+            }
+        }
+    }
+
+    fn arc(&mut self, end: Vec2, center: Vec2, ccw: bool, z: f64, f: f64) {
+        let (Some(x), Some(y)) = (self.axes[0], self.axes[1]) else { return };
+        // extrémités confondues une fois arrondies : Grbl ferait un tour complet
+        if (end - Vec2::new(x, y)).length() < 0.01 {
+            self.mv(&Move::Feed(Vec3::new(end.x, end.y, z), f));
+            return;
+        }
+        // I et J partent de la position écrite, arrondie au micron
+        let round = |v: f64| (v * 1000.0).round() / 1000.0;
+        let code = if ccw { 3 } else { 2 };
+        let g = if self.motion == code { String::new() } else { format!("G{code} ") };
+        let mut s = format!("{g}X{} Y{} I{} J{}", num(end.x), num(end.y), num(center.x - round(x)), num(center.y - round(y)));
+        if self.feed.is_none_or(|o| (o - f).abs() > 1e-6) {
+            s.push_str(&format!(" F{}", num(f.max(1.0))));
+            self.feed = Some(f);
+        }
+        self.line(&s);
+        self.motion = code;
+        self.axes = [Some(end.x), Some(end.y), self.axes[2]];
+    }
 }
 
 fn header(w: &mut Writer, job: &Job, what: &str) {
@@ -158,10 +191,34 @@ fn group_body(w: &mut Writer, job: &Job, g: &ToolGroup) {
             }
             rpm = Some(op.rpm);
         }
-        for s in &op.steps {
-            match s {
-                Step::Comment(c) => w.comment(c),
-                Step::Move(m) => w.mv(m),
+        let mut i = 0;
+        while let Some(s) = op.steps.get(i) {
+            i += 1;
+            let m = match s {
+                Step::Comment(c) => {
+                    w.comment(c);
+                    continue;
+                }
+                Step::Move(m) => m,
+            };
+            if job.arcs
+                && let Move::Feed(p, f) = m
+                && w.axes[0].is_some()
+                && w.axes[1].is_some()
+                && w.axes[2] == Some(p.z)
+            {
+                // tous les pas suivants à la même profondeur et à la même avance
+                let mut pts = vec![Vec2::new(p.x, p.y)];
+                while let Some(Step::Move(Move::Feed(q, g))) = op.steps.get(i)
+                    && q.z == p.z
+                    && g == f
+                {
+                    pts.push(Vec2::new(q.x, q.y));
+                    i += 1;
+                }
+                w.run(&pts, p.z, *f);
+            } else {
+                w.mv(m);
             }
         }
     }
@@ -281,7 +338,28 @@ mod tests {
             design: vec![],
             warnings: vec![],
             park: Park::default(),
+            arcs: false,
         }
+    }
+
+    /// Cercle de 8 mm de rayon en 72 segments : deux demi-tours, dont les rayons relus tombent
+    /// juste (Grbl refuse un arc dont les deux rayons diffèrent : erreur 33).
+    #[test]
+    fn circles_are_written_as_arcs() {
+        let mut j = job();
+        let at = |i: i32| {
+            let a = f64::from(i * 5).to_radians();
+            Vec3::new(20.0 + 8.0 * a.cos(), 30.0 + 8.0 * a.sin(), -2.0)
+        };
+        let up = Vec3::new(28.0, 30.0, 1.0);
+        let mut steps = vec![Step::Move(Move::Rapid(up)), Step::Move(Move::Feed(at(0), 300.0))];
+        steps.extend((1..=72).map(|i| Step::Move(Move::Feed(at(i), 800.0))));
+        j.groups[0].ops[0].steps = steps;
+        let Some(seg) = write_group(&j, 0) else { panic!("groupe absent") };
+        assert!(!seg.contains("G3"));
+        j.arcs = true;
+        let Some(g) = write_group(&j, 0) else { panic!("groupe absent") };
+        assert!(g.contains("G1 Z-2 F300\nG3 X12 Y30 I-8 J0 F800\nX28 Y30 I8 J0\nG0 Z10\n"), "{g}");
     }
 
     #[test]

@@ -41,6 +41,8 @@ pub struct Job {
     pub warnings: Vec<String>,
     /// Dégagement de fin de programme.
     pub park: Park,
+    /// Écrire les arcs en `G2` / `G3` (sinon en petits segments).
+    pub arcs: bool,
 }
 
 impl Job {
@@ -228,5 +230,6 @@ pub fn job_from_c2d(pr: &Project, title: &str, only: Option<&str>) -> Job {
         design,
         warnings,
         park: Park::default(),
+        arcs: false,
     }
 }

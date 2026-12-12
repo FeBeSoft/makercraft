@@ -4,12 +4,14 @@
 //! - [`ops`] : découpe de contour (extérieur/intérieur), poche, perçage, gravure sur le trait ;
 //! - [`tabs`] : ponts d'attache laissés au fond des découpes ;
 //! - [`job`] : construction d'un travail complet depuis un projet Carbide Create (`.c2d`) ;
+//! - [`arcs`] : arcs retrouvés dans les trajets, écrits en G2 / G3 ;
 //! - [`gcode`] : écriture du G-code Grbl (ASCII strict, un fichier par outil ou un seul fichier) ;
 //! - [`preview`] : aperçu SVG des trajectoires.
 //!
 //! Conventions : mm, Z0 = dessus du brut, profondeurs positives vers le bas (Z négatif),
 //! X0 Y0 = coin avant gauche du brut. Fraisage en opposition par défaut (broche horaire).
 
+pub mod arcs;
 pub mod ext;
 pub mod gcode;
 pub mod job;
