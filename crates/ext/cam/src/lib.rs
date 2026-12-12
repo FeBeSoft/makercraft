@@ -20,6 +20,8 @@ pub mod ops;
 pub mod reliefs;
 pub mod preview;
 pub mod tabs;
+pub mod texture;
+pub mod vcarve;
 
 use makercraft_geom::{Vec2, Vec3};
 

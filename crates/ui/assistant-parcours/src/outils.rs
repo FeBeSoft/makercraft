@@ -77,6 +77,8 @@ fn genres(kind: PathKind) -> &'static [&'static str] {
     match kind {
         PathKind::Percage => &["drill", "flat"],
         PathKind::Gravure => &["engraver", "vbit", "tapered_ballnose", "ballnose"],
+        PathKind::GravureV | PathKind::Chanfrein => &["vbit", "engraver"],
+        PathKind::Texture => &["ballnose", "tapered_ballnose", "vbit", "engraver"],
         _ => &["flat"],
     }
 }
@@ -93,6 +95,10 @@ pub fn proposer(kind: PathKind, ctx: &Contexte, calques: &[String], trou: Option
     for (i, o) in ctx.outils.iter().enumerate() {
         let d = o.outil.diameter;
         let Some(genre) = genres(kind).iter().position(|g| *g == o.outil.kind) else { continue };
+        // sans angle connu, ni la profondeur ni la largeur ne se calculent
+        if kind.needs_angle() && o.outil.angle < 5.0 {
+            continue;
+        }
         if o.souci.is_some() || (interieur && largeur.is_some_and(|l| d > l - 0.05)) {
             continue;
         }

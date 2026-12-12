@@ -45,6 +45,7 @@ rusqlite = { version = "0.37", features = ["bundled"] }
 flate2 = "1"
 # géométrie 2D pour la FAO : décalages d'outil (buffer) et booléens, Rust pur (MIT/Apache)
 geo = "0.33"
+boostvoronoi = "0.12.1"
 # interface graphique (même pile que CadCraft / SolidCraft)
 eframe = "0.37"
 rfd = "0.17"

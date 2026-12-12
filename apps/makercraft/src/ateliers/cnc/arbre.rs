@@ -34,6 +34,9 @@ pub(super) fn icone(kind: PathKind) -> Icon {
         PathKind::Percage => Icon::Drill,
         PathKind::Gravure => Icon::Engrave,
         PathKind::Surfacage => Icon::Stock,
+        PathKind::GravureV => Icon::VCarve,
+        PathKind::Chanfrein => Icon::Chamfer,
+        PathKind::Texture => Icon::Texture,
     }
 }
 

@@ -9,11 +9,13 @@ use makercraft_cam::job::{Job, ToolGroup};
 use makercraft_cam::leads::{Entry, Lead};
 use makercraft_cam::ops::{self, Clearing, Cut, ProfilePlan, Side};
 use makercraft_cam::reliefs::{self, Into};
+use makercraft_cam::texture::Texture;
+use makercraft_cam::vcarve::{self, Chamfer, VCut};
 use makercraft_cam::tabs::{Ring, Tabs};
 use makercraft_cam::{Heights, Move, Operation, Step, equal_step};
 use makercraft_dao::Sketch;
 use makercraft_geom::{Bounds2, Vec2, Vec3};
-use makercraft_mkc::{EntryKind, FinishSettings, OVERHANG, PathKind, PathTool, Project, ReliefKind, Toolpath};
+use makercraft_mkc::{EdgeSide, EntryKind, FinishSettings, OVERHANG, PathKind, PathTool, Project, ReliefKind, Toolpath};
 
 /// Finesse du découpage des arcs du dessin pour l'usinage (mm).
 pub const TOLERANCE: f64 = 0.01;
@@ -245,6 +247,10 @@ fn prepare(project: &Project, cs: &[Contour], tp: &Toolpath, warnings: &mut Vec<
         let cut = Cut { stepdown: equal_step(cut.start_depth, cut.end_depth, cut.stepdown), ..cut };
         return Prepared::Steps(ops::surface(h, &facing_zone(project, tp), &cut, tp.stepover, tp.raster.unwrap_or(0.0)));
     }
+    if tp.kind.needs_angle() && tp.half_angle_tan().is_none() {
+        warnings.push("il faut une fraise en V, avec son angle : rien n'est usiné".to_owned());
+        return Prepared::Steps(Vec::new());
+    }
     if tp.layers.is_empty() {
         warnings.push("aucun calque choisi".to_owned());
     } else if cs.is_empty() {
@@ -271,7 +277,17 @@ fn prepare(project: &Project, cs: &[Contour], tp: &Toolpath, warnings: &mut Vec<
             cutout(&items, &passes(&cut, &finish, warnings), tabs.as_ref(), warnings)
         }
         PathKind::Poche => {
-            let regions = ops::regions(&closed);
+            let mut regions = ops::regions(&closed);
+            if let Some(d) = tp.rest {
+                if d <= tp.tool.diameter + 1e-6 {
+                    warnings.push(format!("reprise après une fraise de {} mm : celle-ci doit être plus petite", makercraft_cam::gcode::num(d)));
+                }
+                regions = regions.iter().map(|r| ops::rest(r, d / 2.0, tp.tool.diameter / 2.0)).filter(|r| !r.0.is_empty()).collect();
+                if regions.is_empty() && !closed.is_empty() {
+                    warnings.push("la fraise précédente a tout vidé : rien à reprendre".to_owned());
+                    return Prepared::Steps(Vec::new());
+                }
+            }
             let lead = Lead { corners: reliefs_of(tp, &tight_corners(tp, cs)), ..lead_of(tp) };
             let clearing = tp.raster.map_or(Clearing::Rings, |angle| Clearing::Raster { angle });
             let mut steps = Vec::new();
@@ -303,6 +319,50 @@ fn prepare(project: &Project, cs: &[Contour], tp: &Toolpath, warnings: &mut Vec<
         PathKind::Gravure => {
             let cut = Cut { stepdown: equal_step(cut.start_depth, cut.end_depth, cut.stepdown), ..cut };
             Prepared::Steps(ops::engrave(h, &refs, &cut))
+        }
+        PathKind::GravureV => {
+            if closed.len() < refs.len() {
+                warnings.push("contours ouverts ignorés : une gravure en V demande des formes fermées".to_owned());
+            }
+            let v = VCut {
+                angle: tp.tool.angle,
+                radius: tp.tool.diameter / 2.0,
+                start_depth: cut.start_depth,
+                max_depth: cut.end_depth,
+                stepdown: cut.stepdown,
+                stepover: tp.stepover.max(0.05),
+                feed: tp.feed,
+                plunge: tp.plunge,
+                floor: !tp.keep_middle,
+            };
+            Prepared::Steps(vcarve::vcarve(h, &ops::regions(&closed), &v, warnings))
+        }
+        PathKind::Chanfrein => {
+            if closed.len() < refs.len() {
+                warnings.push("contours ouverts ignorés : un chanfrein demande des contours fermés".to_owned());
+            }
+            let side = match tp.chamfer.side {
+                EdgeSide::Auto => None,
+                EdgeSide::Piece => Some(Side::Outside),
+                EdgeSide::Trou => Some(Side::Inside),
+            };
+            let mut c = Chamfer {
+                angle: tp.tool.angle,
+                radius: tp.tool.diameter / 2.0,
+                width: tp.chamfer.width.max(0.01),
+                tip: tp.chamfer.tip.max(0.0),
+                start_depth: tp.start_depth.max(0.0),
+                stepdown: cut.stepdown,
+                feed: tp.feed,
+                plunge: tp.plunge,
+            };
+            c.stepdown = equal_step(c.start_depth, c.depth(), c.stepdown);
+            Prepared::Steps(vcarve::chamfer(h, &closed, side, &c, warnings))
+        }
+        PathKind::Texture => {
+            let s = &tp.texture;
+            let t = Texture { angle: tp.raster.unwrap_or(0.0), pitch: tp.stepover, min_length: s.min_length, max_length: s.max_length, variation: s.variation, seed: s.seed };
+            Prepared::Steps(makercraft_cam::texture::texture(h, &ops::regions(&closed), &cut, &t))
         }
         // traité plus haut : il ne suit aucun calque
         PathKind::Surfacage => Prepared::Steps(Vec::new()),
@@ -1021,6 +1081,41 @@ mod tests {
             p.toolpaths[0].relief.corners = vec![([c[1].x, c[1].y], ReliefKind::Aucun)];
             assert!(reach(&p, c[1]) > r * 1.4 && (reach(&p, c[0]) - r).abs() < 0.01);
         }
+    }
+
+    #[test]
+    fn v_tools_rest_and_texture_make_paths() {
+        let s = square_sketch();
+        let mut p = cutout(false);
+        p.toolpaths[0].depth = 2.0;
+        let low = |p: &Project| {
+            let b = build(p, &s, "essai");
+            let z = b.job.groups[0].ops[0].moves().map(|m| m.target().z).fold(0.0, f64::min);
+            (z, b.paths[0].warnings.clone())
+        };
+        // sans fraise en V, rien n'est usiné et c'est dit
+        for kind in [PathKind::GravureV, PathKind::Chanfrein] {
+            p.toolpaths[0].kind = kind;
+            let (z, w) = low(&p);
+            assert!(z >= 0.0 && w.iter().any(|w| w.contains("fraise en V")), "{w:?}");
+        }
+        p.toolpaths[0].tool.angle = 90.0;
+        assert!((low(&p).0 + 1.5).abs() < 0.01, "chanfrein : {:?}", low(&p));
+        assert!((p.toolpaths[0].chamfer_depth().unwrap_or(0.0) - 1.5).abs() < 1e-9);
+        for kind in [PathKind::GravureV, PathKind::Texture] {
+            p.toolpaths[0].kind = kind;
+            let (z, w) = low(&p);
+            assert!(z < -1.0 && z > -2.001 && w.is_empty(), "{kind:?} : {z} {w:?}");
+        }
+        // reprise : la même poche, moins longue que l'ébauche complète
+        p.toolpaths[0].kind = PathKind::Poche;
+        let moves = |p: &Project| build(p, &s, "essai").job.groups[0].ops[0].moves().filter(|m| matches!(m, Move::Feed(..))).count();
+        let d = p.toolpaths[0].tool.diameter;
+        assert!(moves(&p) > 0);
+        p.toolpaths[0].rest = Some(d * 2.0);
+        assert!(moves(&p) > 0 && low(&p).1.is_empty());
+        p.toolpaths[0].rest = Some(d);
+        assert!(low(&p).1.iter().any(|w| w.contains("plus petite")));
     }
 
     #[test]

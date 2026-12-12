@@ -62,6 +62,10 @@ pub enum Icon {
     Pocket,
     Drill,
     Engrave,
+    /// Gravure en V : sillon entre deux bords.
+    VCarve,
+    /// Coups de gouge.
+    Texture,
     /// Brut (pavé).
     Stock,
     /// Bride de serrage.
@@ -430,6 +434,15 @@ pub fn paint(p: &Painter, r: Rect, icon: Icon, c: Color32) {
         Icon::Engrave => {
             line(p, r, &[(0.3, 0.06), (0.5, 0.5), (0.7, 0.06)], s);
             line(p, r, &[(0.08, 0.8), (0.28, 0.66), (0.5, 0.8), (0.72, 0.66), (0.92, 0.8)], s);
+        }
+        Icon::VCarve => {
+            line(p, r, &[(0.04, 0.42), (0.26, 0.42), (0.5, 0.9), (0.74, 0.42), (0.96, 0.42)], s);
+            line(p, r, &[(0.34, 0.06), (0.34, 0.3), (0.5, 0.62), (0.66, 0.3), (0.66, 0.06)], Stroke::new(w * 0.8, c));
+        }
+        Icon::Texture => {
+            for (x, y) in [(0.06, 0.2), (0.54, 0.2), (0.3, 0.5), (0.06, 0.8), (0.54, 0.8)] {
+                line(p, r, &[(x, y), (x + 0.2, y - 0.1), (x + 0.4, y), (x + 0.2, y + 0.1), (x, y)], Stroke::new(w * 0.8, c));
+            }
         }
         Icon::Stock | Icon::Cube => {
             line(p, r, &[(0.1, 0.35), (0.5, 0.15), (0.9, 0.35), (0.9, 0.7), (0.5, 0.9), (0.1, 0.7), (0.1, 0.35)], s);

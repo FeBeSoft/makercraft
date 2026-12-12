@@ -160,10 +160,27 @@ pub enum PathKind {
     Gravure,
     /// Dresse le dessus du brut : ne suit aucun calque.
     Surfacage,
+    /// Gravure en V : la profondeur suit la largeur des formes.
+    GravureV,
+    /// Arête abattue à la fraise en V.
+    Chanfrein,
+    /// Coups de gouge alignés.
+    Texture,
 }
 
 impl PathKind {
-    pub const ALL: [Self; 7] = [Self::ContourExterieur, Self::ContourInterieur, Self::SurLeTrait, Self::Poche, Self::Percage, Self::Gravure, Self::Surfacage];
+    pub const ALL: [Self; 10] = [
+        Self::ContourExterieur,
+        Self::ContourInterieur,
+        Self::SurLeTrait,
+        Self::Poche,
+        Self::Percage,
+        Self::Gravure,
+        Self::GravureV,
+        Self::Chanfrein,
+        Self::Texture,
+        Self::Surfacage,
+    ];
     pub fn label(self) -> &'static str {
         match self {
             Self::ContourExterieur => "Contour extérieur",
@@ -173,7 +190,15 @@ impl PathKind {
             Self::Percage => "Perçage",
             Self::Gravure => "Gravure",
             Self::Surfacage => "Surfaçage",
+            Self::GravureV => "Gravure en V",
+            Self::Chanfrein => "Chanfrein",
+            Self::Texture => "Texture",
         }
+    }
+
+    /// Vrai pour les parcours qui demandent une fraise en V.
+    pub fn needs_angle(self) -> bool {
+        matches!(self, Self::GravureV | Self::Chanfrein)
     }
 
     /// Vrai pour les parcours qui laissent un arrondi dans les coins rentrants.
@@ -362,6 +387,78 @@ impl LeadSettings {
     }
 }
 
+/// Arête à chanfreiner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum EdgeSide {
+    /// Un contour dans un autre est un trou.
+    #[default]
+    Auto,
+    /// Tour d'une pièce : la fraise passe dehors.
+    Piece,
+    /// Bord d'un trou : la fraise passe dedans.
+    Trou,
+}
+
+impl EdgeSide {
+    pub const ALL: [Self; 3] = [Self::Auto, Self::Piece, Self::Trou];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Pièce dehors, trous dedans",
+            Self::Piece => "Tour d'une pièce",
+            Self::Trou => "Bord d'un trou",
+        }
+    }
+}
+
+/// Réglages d'un chanfrein.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ChamferSettings {
+    /// Largeur vue de dessus (mm).
+    pub width: f64,
+    /// Descente supplémentaire de la pointe sous l'arête (mm).
+    pub tip: f64,
+    pub side: EdgeSide,
+}
+
+impl Default for ChamferSettings {
+    fn default() -> Self {
+        Self { width: 1.0, tip: 0.5, side: EdgeSide::Auto }
+    }
+}
+
+impl ChamferSettings {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// Réglages d'une texture ; la direction est `raster`, l'écart des rangées `stepover`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TextureSettings {
+    /// Longueur des coups (mm).
+    pub min_length: f64,
+    pub max_length: f64,
+    /// Part de la profondeur laissée au hasard, de 0 à 1.
+    pub variation: f64,
+    /// Tirage : un autre nombre donne d'autres coups.
+    pub seed: u32,
+}
+
+impl Default for TextureSettings {
+    fn default() -> Self {
+        Self { min_length: 5.0, max_length: 15.0, variation: 0.4, seed: 1 }
+    }
+}
+
+impl TextureSettings {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 /// Dégagement d'un angle rentrant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum ReliefKind {
@@ -533,6 +630,16 @@ pub struct Toolpath {
     pub retract: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub approach: Option<f64>,
+    /// Poche : diamètre de la fraise passée avant ; seule la matière qu'elle a laissée est reprise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rest: Option<f64>,
+    /// Gravure en V : laisser en relief le milieu des formes trop larges pour la profondeur.
+    #[serde(skip_serializing_if = "is_false")]
+    pub keep_middle: bool,
+    #[serde(skip_serializing_if = "ChamferSettings::is_default")]
+    pub chamfer: ChamferSettings,
+    #[serde(skip_serializing_if = "TextureSettings::is_default")]
+    pub texture: TextureSettings,
     /// Débord d'un surfaçage autour du brut (mm) ; absent : [`OVERHANG`].
     #[serde(skip_serializing_if = "Option::is_none")]
     pub overhang: Option<f64>,
@@ -546,6 +653,16 @@ impl Toolpath {
         }
         let angle = if self.tool.angle > 1.0 { self.tool.angle } else { 118.0 };
         self.tool.diameter / 2.0 / (angle.min(179.0) / 2.0).to_radians().tan()
+    }
+
+    /// Tangente du demi-angle d'une fraise en V ; `None` si l'outil n'a pas d'angle.
+    pub fn half_angle_tan(&self) -> Option<f64> {
+        (5.0..=170.0).contains(&self.tool.angle).then(|| (self.tool.angle / 2.0).to_radians().tan())
+    }
+
+    /// Profondeur de la pointe pour la largeur de chanfrein demandée.
+    pub fn chamfer_depth(&self) -> Option<f64> {
+        Some(self.start_depth + self.chamfer.width / self.half_angle_tan()? + self.chamfer.tip)
     }
 
     /// Type de parcours qui peut laisser une surépaisseur et la reprendre.
@@ -563,7 +680,8 @@ impl Toolpath {
             || !self.relief.is_default()
             || self.retract.is_some()
             || self.approach.is_some()
-            || self.kind == PathKind::Surfacage
+            || self.rest.is_some()
+            || matches!(self.kind, PathKind::Surfacage | PathKind::GravureV | PathKind::Chanfrein | PathKind::Texture)
     }
 }
 
@@ -601,6 +719,10 @@ impl Default for Toolpath {
             relief: ReliefSettings::default(),
             retract: None,
             approach: None,
+            rest: None,
+            keep_middle: false,
+            chamfer: ChamferSettings::default(),
+            texture: TextureSettings::default(),
             overhang: None,
         }
     }

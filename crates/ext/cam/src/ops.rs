@@ -83,7 +83,7 @@ fn from_ls(ls: &LineString<f64>) -> Vec<Vec2> {
 }
 
 /// Toutes les boucles (extérieurs et trous) d'une région.
-fn rings(mp: &MultiPolygon<f64>) -> Vec<Vec<Vec2>> {
+pub(crate) fn rings(mp: &MultiPolygon<f64>) -> Vec<Vec<Vec2>> {
     let mut out = Vec::new();
     for p in &mp.0 {
         out.push(from_ls(p.exterior()));
@@ -117,6 +117,21 @@ pub fn inset(region: &MultiPolygon<f64>, d: f64) -> MultiPolygon<f64> {
     }
     let band = MultiLineString::new(lines).buffer(d);
     region.difference(&band)
+}
+
+/// Ce qu'une fraise de rayon `big` n'a pas pu atteindre, élargi pour qu'une fraise de rayon `small`
+/// le vide sans laisser de bord : la reprise d'une poche.
+pub fn rest(region: &Region, big: f64, small: f64) -> Region {
+    let reached = inset(region, big);
+    if reached.0.is_empty() {
+        return region.clone();
+    }
+    // les arcs calculés laissent des copeaux de quelques microns le long des bords
+    let left = inset(&region.difference(&reached.buffer(big)), 0.02);
+    if left.0.is_empty() {
+        return left;
+    }
+    region.intersection(&left.buffer(2.0 * small + 0.1))
 }
 
 /// Élargit un contour fermé de `d`.
@@ -550,7 +565,7 @@ fn stays_inside(rings: &[Vec<Vec2>], a: Vec2, b: Vec2) -> bool {
 
 /// Lignes parallèles qui couvrent une région, enchaînées en aller-retour : chaque chaîne se suit
 /// sans relever l'outil ni quitter la région.
-fn raster(region: &MultiPolygon<f64>, step: f64, angle: f64) -> Vec<Vec<Vec2>> {
+pub(crate) fn raster(region: &MultiPolygon<f64>, step: f64, angle: f64) -> Vec<Vec<Vec2>> {
     let (s, c) = angle.to_radians().sin_cos();
     let turn = |p: Vec2| Vec2::new(p.x * c + p.y * s, p.y * c - p.x * s);
     let back = |p: Vec2| Vec2::new(p.x * c - p.y * s, p.x * s + p.y * c);
@@ -596,7 +611,7 @@ fn raster(region: &MultiPolygon<f64>, step: f64, angle: f64) -> Vec<Vec<Vec2>> {
 }
 
 /// Le point est-il dans la région délimitée par `rings`, à deux centièmes près au bord ?
-fn contains(rings: &[Vec<Vec2>], p: Vec2) -> bool {
+pub(crate) fn contains(rings: &[Vec<Vec2>], p: Vec2) -> bool {
     let mut inside = false;
     for r in rings {
         for i in 0..r.len() {
@@ -1006,6 +1021,33 @@ mod tests {
         assert_eq!(sides(false), [false, true]);
         assert_eq!(sides(true), [true, false]);
         assert_eq!(feeds(&pocket_walls(H, &regs, &cut(1.5, 4.0, 4.0), &Lead::default(), true)).iter().filter(|p| p.z < 0.0 && p.z > -4.0).count(), 0);
+    }
+
+    #[test]
+    fn the_small_tool_only_cleans_what_the_big_one_left() {
+        // carré de 40 vidé en Ø 10 : il reste les quatre coins
+        let c = square(0.0, 0.0, 40.0);
+        let r = rest(&regions(&[&c])[0], 5.0, 1.0);
+        assert_eq!(r.0.len(), 4);
+        let s = pocket(H, &[r], &cut(1.0, 1.0, 1.0), 0.8, Clearing::Rings, &mut Vec::new());
+        let p = feeds(&s);
+        assert!(!p.is_empty());
+        for q in &p {
+            assert!((q.x - 20.0).abs() > 8.0 && (q.y - 20.0).abs() > 8.0, "milieu repris : {q:?}");
+            assert!(q.x > 0.99 && q.x < 39.01 && q.y > 0.99 && q.y < 39.01, "hors de la poche : {q:?}");
+        }
+        // toute la matière laissée est couverte, sauf l'arrondi de la petite fraise
+        for k in 1..40 {
+            let t = f64::from(k) * 0.05;
+            let m = Vec2::new(0.4 + t * 0.7, 0.4 + t * 0.7);
+            if (m - Vec2::new(5.0, 5.0)).length() > 5.0 {
+                assert!(p.windows(2).any(|w| Ring::new(vec![w[0].xy(), w[1].xy()]).nearest(m).1 < 1.01), "{m:?} oublié");
+            }
+        }
+        // rien à reprendre dans un disque, tout à faire là où la grosse fraise n'entre pas
+        assert!(rest(&regions(&[&circle(Vec2::ZERO, 20.0)])[0], 5.0, 1.0).0.is_empty());
+        let slot = regions(&[&square(0.0, 0.0, 6.0)]);
+        assert_eq!(rest(&slot[0], 5.0, 1.0), slot[0]);
     }
 
     #[test]

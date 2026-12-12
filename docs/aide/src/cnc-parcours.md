@@ -60,6 +60,24 @@ Une fraise ronde laisse un arrondi dans les coins rentrants, et un tenon à angl
 
 Le dégagement suit le diamètre de l'outil : rien à refaire dans le dessin si vous changez de fraise. Pour régler les coins un par un, choisissez **Dégagements** dans le ruban, puis cliquez sur un coin jusqu'au dégagement voulu. La commande Dégagements de l'étape Dessin existe toujours ; n'utilisez pas les deux sur le même coin.
 
+## Finir une poche avec une petite fraise
+
+Videz d'abord la poche avec une grosse fraise. Créez ensuite une deuxième poche sur les mêmes contours, avec une fraise plus petite, et choisissez **Ce qu'une grosse fraise a laissé** dans **Reprise de matière**. Le parcours ne passe alors que dans les coins et les endroits étroits.
+
+## Graver en V
+
+**Gravure en V** convient aux lettres et aux motifs fermés. La fraise suit le milieu des formes et descend d'autant plus que le trait est large ; ses flancs touchent les deux bords et les coins restent vifs. L'angle de la fraise doit être renseigné dans sa fiche.
+
+La profondeur réglée n'est jamais dépassée. Une forme trop large garde un fond plat, vidé à la pointe ou laissé en relief. Pour un fond net, passez avant une poche à la fraise droite : l'assistant donne la surépaisseur à laisser sur les flancs.
+
+## Chanfreiner une arête
+
+**Chanfrein** abat l'arête d'une pièce ou d'un trou avec une fraise en V. Indiquez la largeur vue de dessus ; la profondeur s'en déduit. Faites-le avant la découpe, tant que la pièce tient au brut.
+
+## Texturer un fond
+
+**Texture** remplit une forme de petits coups de gouge, de longueur et de profondeur un peu irrégulières. **Un autre** tire de nouveaux coups.
+
 ## Percer
 
 Entre deux plongées, le foret sort du trou pour évacuer les copeaux (**débourrage**), ou recule un peu sur place (**brise-copeaux**). Les plongées peuvent raccourcir au fil du trou. **Pointe débouchante** ajoute la hauteur du cône, pour qu'un trou traversant ait son diamètre jusqu'en bas.

@@ -110,7 +110,11 @@ celles du parcours). Elle sert aussi pour les réglages de perçage (`drill` : `
 dégagements d'angle (`relief` : `kind` parmi `Aucun`, `Diagonal`, `Horizontal` et `Vertical`,
 `corners` pour les coins réglés à part), pour des hauteurs propres au parcours (`retract`,
 `approach`, en mm au-dessus du brut) et pour un surfaçage (`kind` = `Surfacage`, sans calque, avec
-`overhang`, le débord autour du brut en mm, 13 si absent).
+`overhang`, le débord autour du brut en mm, 13 si absent). S'y ajoutent la reprise d'une poche
+(`rest`, diamètre de la fraise passée avant), la gravure en V (`GravureV`, `depth` étant la profondeur
+à ne pas dépasser et `keep_middle` laissant en relief le milieu des formes trop larges), le chanfrein
+(`Chanfrein`, avec `chamfer` : `width`, `tip`, `side` parmi `Auto`, `Piece` et `Trou`) et la texture
+(`Texture`, avec `texture` : `min_length`, `max_length`, `variation`, `seed`).
 
 ## 5. Règles de lecture et d'écriture
 

@@ -3,7 +3,7 @@
 
 use eframe::egui::{self, Color32, Painter, Rect, RichText, Stroke, Ui, Vec2, pos2, vec2};
 use makercraft_assistant_ui::{Aide, Assistant, Etape, Style, champs};
-use makercraft_mkc::{EntryKind, OVERHANG, PathKind, ReliefKind, Toolpath};
+use makercraft_mkc::{EdgeSide, EntryKind, OVERHANG, PathKind, ReliefKind, Toolpath};
 
 use crate::bibliotheque::correspond;
 use crate::outils::{Contexte, Coupe, cote, ligne_outil, proposer};
@@ -70,7 +70,8 @@ impl Parcours {
         self.tp.plunge = c.plunge;
         self.tp.rpm = c.rpm;
         if let Some(s) = c.stepover {
-            self.tp.stepover = s;
+            // le fond d'une gravure en V se fait à la pointe : des passages serrés, sinon des crêtes
+            self.tp.stepover = if self.tp.kind == PathKind::GravureV { s.min(0.5) } else { s };
         }
     }
 
@@ -264,6 +265,101 @@ impl Parcours {
         });
     }
 
+    /// Gravure en V : milieu des formes larges.
+    fn groupe_vcarve(&mut self, ui: &mut Ui, st: &Style) {
+        let Some(tan) = self.tp.half_angle_tan() else { return };
+        let portee = ((self.tp.depth - self.tp.start_depth).max(0.0) * tan).min(self.tp.tool.diameter / 2.0);
+        champs::groupe(ui, st, "Gravure en V", |ui| {
+            champs::note(ui, st, &format!("Avec cette fraise et cette profondeur, un trait de {} mm de large au plus est gravé jusqu'à son milieu. Au-delà, le fond est plat.", cote(portee * 2.0)));
+            let mut vider = !self.tp.keep_middle;
+            champs::ligne(ui, st, "Milieu des formes larges", |ui| {
+                if champs::coche(ui, st, &mut vider, "Vidé à la pointe", "Laissé en relief").changed() {
+                    self.tp.keep_middle = !vider;
+                }
+            });
+            if vider {
+                champs::note(ui, st, "Vider à la pointe est long et laisse de fines stries. L'écart entre passages doit rester petit, autour de 0,2 à 0,5 mm.");
+            } else {
+                champs::note(ui, st, &format!("Pour un fond net, ajoute avant ce parcours une poche de même profondeur avec une fraise droite, en laissant {} mm sur les flancs.", cote(portee)));
+            }
+        });
+    }
+
+    /// Chanfrein : largeur, pointe et côté.
+    fn groupe_chanfrein(&mut self, ui: &mut Ui, st: &Style) {
+        let tan = self.tp.half_angle_tan();
+        let rayon = self.tp.tool.diameter / 2.0;
+        let c = &mut self.tp.chamfer;
+        champs::groupe(ui, st, "Chanfrein", |ui| {
+            champs::ligne(ui, st, "Largeur, vue de dessus", |ui| champs::nombre(ui, &mut c.width, 0.05, 30.0, "mm"));
+            champs::ligne(ui, st, "Pointe sous l'arête", |ui| champs::nombre(ui, &mut c.tip, 0.0, 20.0, "mm"));
+            champs::ligne(ui, st, "Arête", |ui| {
+                egui::ComboBox::from_id_salt("parcours-arete").width(220.0).selected_text(c.side.label()).show_ui(ui, |ui| {
+                    for k in EdgeSide::ALL {
+                        ui.selectable_value(&mut c.side, k, k.label());
+                    }
+                });
+            });
+            champs::note(ui, st, "La pointe d'une fraise en V coupe mal : la descendre un peu plus bas fait travailler le flanc.");
+            if let Some(t) = tan
+                && c.width + c.tip * t > rayon + 1e-6
+            {
+                champs::alerte(ui, st, &format!("Trop large pour cette fraise : {} mm au plus avec cette descente de pointe.", cote((rayon - c.tip * t).max(0.0))));
+            }
+        });
+    }
+
+    /// Texture : longueur, direction et hasard des coups.
+    fn groupe_texture(&mut self, ui: &mut Ui, st: &Style) {
+        champs::groupe(ui, st, "Texture", |ui| {
+            let t = &mut self.tp.texture;
+            champs::ligne(ui, st, "Longueur des coups, de", |ui| champs::nombre(ui, &mut t.min_length, 0.5, 200.0, "mm"));
+            champs::ligne(ui, st, "à", |ui| champs::nombre(ui, &mut t.max_length, 0.5, 500.0, "mm"));
+            let mut part = t.variation * 100.0;
+            champs::ligne(ui, st, "Irrégularité de la profondeur", |ui| {
+                if champs::nombre(ui, &mut part, 0.0, 100.0, "%").changed() {
+                    t.variation = part / 100.0;
+                }
+            });
+            champs::ligne(ui, st, "Tirage", |ui| {
+                ui.label(format!("n° {}", t.seed));
+                if champs::bouton(ui, st, "Un autre", false, true).clicked() {
+                    t.seed = t.seed % 9999 + 1;
+                }
+            });
+            let mut angle = self.tp.raster.unwrap_or(0.0);
+            champs::ligne(ui, st, "Direction", |ui| {
+                if champs::nombre(ui, &mut angle, -90.0, 90.0, "°").changed() {
+                    self.tp.raster = Some(angle);
+                }
+            });
+            champs::note(ui, st, "Chaque coup descend puis remonte, comme une gouge. Une fraise boule convient bien.");
+        });
+    }
+
+    /// Reprise de ce qu'une fraise plus grosse a laissé dans la poche.
+    fn groupe_reprise(&mut self, ui: &mut Ui, st: &Style) {
+        let d = self.tp.tool.diameter;
+        // fraise droite déjà au programme, plus grosse que celle-ci
+        let avant = self.ctx.outils.iter().filter(|o| o.utilise && o.outil.kind == "flat" && o.outil.diameter > d + 1e-6).map(|o| o.outil.diameter).fold(None, |a: Option<f64>, x| Some(a.map_or(x, |a| a.max(x))));
+        let r = &mut self.tp.rest;
+        champs::groupe(ui, st, "Reprise de matière", |ui| {
+            let mut on = r.is_some();
+            champs::ligne(ui, st, "Vider", |ui| {
+                if champs::coche(ui, st, &mut on, "Ce qu'une grosse fraise a laissé", "Toute la poche").changed() {
+                    *r = on.then(|| avant.unwrap_or(d * 2.0));
+                }
+            });
+            if let Some(x) = r {
+                champs::ligne(ui, st, "Ø de la fraise précédente", |ui| champs::nombre(ui, x, 0.1, 100.0, "mm"));
+                if *x <= d + 1e-6 {
+                    champs::alerte(ui, st, "La fraise de ce parcours doit être plus petite que la précédente.");
+                }
+                champs::note(ui, st, "Ce parcours ne passe que dans les coins et les endroits étroits. La poche doit d'abord être vidée avec la grosse fraise, sur les mêmes contours.");
+            }
+        });
+    }
+
     /// Surfaçage : débord et sens des lignes.
     fn groupe_surfacage(&mut self, ui: &mut Ui, st: &Style) {
         champs::groupe(ui, st, "Surfaçage", |ui| {
@@ -342,11 +438,25 @@ impl Parcours {
 
     fn page_coupe(&mut self, ui: &mut Ui, st: &Style) {
         let epaisseur = self.ctx.epaisseur;
-        let poche = matches!(self.tp.kind, PathKind::Poche | PathKind::Surfacage);
+        let poche = matches!(self.tp.kind, PathKind::Poche | PathKind::Surfacage | PathKind::Texture) || (self.tp.kind == PathKind::GravureV && !self.tp.keep_middle);
         let origine = self.origine();
+        let chanfrein = self.tp.kind == PathKind::Chanfrein;
+        if chanfrein {
+            self.groupe_chanfrein(ui, st);
+            if let Some(d) = self.tp.chamfer_depth() {
+                self.tp.depth = d;
+            }
+        }
+        if self.tp.kind.needs_angle() && self.tp.half_angle_tan().is_none() {
+            champs::alerte(ui, st, "Cet outil n'a pas d'angle de pointe : choisis une fraise en V ou une pointe à graver, avec son angle.");
+        }
         champs::groupe(ui, st, "Profondeur", |ui| {
             champs::ligne(ui, st, "Départ, sous le dessus", |ui| champs::nombre(ui, &mut self.tp.start_depth, 0.0, 200.0, "mm"));
-            champs::ligne(ui, st, "Profondeur finale", |ui| {
+            if chanfrein {
+                champs::note(ui, st, &format!("La pointe descend à {} mm, d'après la largeur du chanfrein et l'angle de la fraise.", cote(self.tp.depth)));
+                return;
+            }
+            champs::ligne(ui, st, if self.tp.kind == PathKind::GravureV { "Profondeur à ne pas dépasser" } else { "Profondeur finale" }, |ui| {
                 champs::nombre(ui, &mut self.tp.depth, 0.05, 200.0, "mm");
                 if champs::bouton(ui, st, "Tout le brut", false, (self.tp.depth - epaisseur).abs() > 1e-6).clicked() {
                     self.tp.depth = epaisseur;
@@ -386,11 +496,17 @@ impl Parcours {
                 champs::note(ui, st, &format!("{n} passes égales de {} mm, pour {} mm.", cote(h / f64::from(n)), cote(h)));
             }
         });
-        if self.tp.kind == PathKind::Surfacage {
-            self.groupe_surfacage(ui, st);
+        match self.tp.kind {
+            PathKind::Surfacage => self.groupe_surfacage(ui, st),
+            PathKind::GravureV => self.groupe_vcarve(ui, st),
+            PathKind::Texture => self.groupe_texture(ui, st),
+            _ => {}
         }
         if self.ctx.eleve {
             return;
+        }
+        if self.tp.kind == PathKind::Poche {
+            self.groupe_reprise(ui, st);
         }
         if self.tp.can_finish() {
             self.groupe_strategie(ui, st);
@@ -612,7 +728,7 @@ impl Assistant for Parcours {
     fn aide(&self, etape: &str) -> Aide {
         crate::aide(
             match etape {
-                "contours" => "Contour extérieur : la pièce garde ses cotes, la fraise passe autour. Contour intérieur : elle passe dedans. Poche : tout l'intérieur est vidé.",
+                "contours" => "Contour extérieur : la pièce garde ses cotes, la fraise passe autour. Contour intérieur : elle passe dedans. Poche : tout l'intérieur est vidé. Gravure en V : la profondeur suit la largeur des formes.",
                 "outil" => "Une grosse fraise casse moins et va plus vite ; une petite entre dans les coins. Garder le même outil évite un changement et une prise de zéro.",
                 "coupe" => "La profondeur de départ sert à graver au fond d'une poche, ou à reprendre là où un autre parcours s'est arrêté.",
                 "ponts" => "4 mm de large et 2 mm de haut conviennent à la plupart des bois. On coupe les ponts ensuite, à la scie ou au ciseau.",

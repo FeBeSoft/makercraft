@@ -67,7 +67,7 @@ fn rang(t: &Toolpath) -> u8 {
         PathKind::Surfacage => 0,
         PathKind::Percage => 1,
         PathKind::Poche => 2,
-        PathKind::Gravure => 3,
+        PathKind::Gravure | PathKind::GravureV | PathKind::Chanfrein | PathKind::Texture => 3,
         _ => 4,
     }
 }
@@ -89,7 +89,7 @@ fn raison(p: &Project, place: &[usize], i: usize) -> String {
         PathKind::Surfacage => "En premier : il donne le dessus de la planche",
         PathKind::Percage => "Tôt : la plaque est encore entière et bien tenue",
         PathKind::Poche => "Avant toute découpe : le brut est encore rigide",
-        PathKind::Gravure => "Avant toute découpe : la surface ne bouge pas",
+        PathKind::Gravure | PathKind::GravureV | PathKind::Chanfrein | PathKind::Texture => "Avant toute découpe : la surface ne bouge pas",
         _ => "Après les perçages, poches et gravures",
     }
     .to_owned()

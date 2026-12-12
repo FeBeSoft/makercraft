@@ -544,6 +544,9 @@ impl Cnc {
         tp.depth = match kind {
             PathKind::Gravure | PathKind::Surfacage => 0.5,
             PathKind::Poche => 2.0,
+            PathKind::GravureV => 3.0,
+            PathKind::Chanfrein => 1.5,
+            PathKind::Texture => 1.0,
             _ => self.project.stock.size[2],
         };
         if kind == PathKind::Surfacage {
@@ -887,6 +890,9 @@ impl Cnc {
                             Item::small("cnc.parcours.int", "Contour intérieur", Icon::Offset),
                             Item::small("cnc.parcours.trait", "Sur le trait", Icon::Line),
                             Item::small("cnc.parcours.gravure", "Gravure", Icon::Engrave),
+                            Item::small("cnc.parcours.vcarve", "Gravure en V", Icon::VCarve).tip("Lettres et motifs à la fraise en V : la profondeur suit la largeur du trait, les coins restent vifs"),
+                            Item::small("cnc.parcours.chanfrein", "Chanfrein", Icon::Chamfer).tip("Abat l'arête d'une pièce ou d'un trou avec une fraise en V"),
+                            Item::small("cnc.parcours.texture", "Texture", Icon::Texture).tip("Remplit une forme de petits coups de gouge"),
                             Item::large("cnc.parcours.percage", "Perçage", Icon::Drill).tone(Tone::Component),
                             Item::large("cnc.parcours.surfacer", "Surfaçage", Icon::Stock).tone(Tone::Component).tip("Dresse le dessus du brut, sans calque à choisir"),
                         ],
@@ -1013,6 +1019,9 @@ impl Cnc {
             "cnc.parcours.poche" => self.creer_parcours(PathKind::Poche),
             "cnc.parcours.percage" => self.creer_parcours(PathKind::Percage),
             "cnc.parcours.gravure" => self.creer_parcours(PathKind::Gravure),
+            "cnc.parcours.vcarve" => self.creer_parcours(PathKind::GravureV),
+            "cnc.parcours.chanfrein" => self.creer_parcours(PathKind::Chanfrein),
+            "cnc.parcours.texture" => self.creer_parcours(PathKind::Texture),
             "cnc.parcours.surfacer" => self.creer_parcours(PathKind::Surfacage),
             "cnc.outils" => self.ouvrir_bibliotheque(),
             "cnc.grille" => self.ouvrir_copies(),

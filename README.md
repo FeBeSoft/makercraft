@@ -163,7 +163,7 @@ Interopérabilité : MakerCraft lit les fichiers d'autres logiciels dans le resp
 - [Grbl](https://github.com/gnea/grbl) et [grblHAL](https://github.com/grblHAL)
 - Emil Ernerfeldt et les contributeurs d'[egui / eframe](https://github.com/emilk/egui)
 - les concepteurs de la suite Galaad, qui a équipé tant d'ateliers de technologie
-- les équipes de Rust, serde, rusqlite et geo
+- les équipes de Rust, serde, rusqlite, geo et boostvoronoi
 
 ## Liens / Links
 

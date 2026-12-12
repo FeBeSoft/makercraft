@@ -49,6 +49,10 @@ Rubriques : **Ajouté**, **Modifié**, **Corrigé**, **Retiré**, **Amont** (pro
 - Contours et poches : entrée en arc tangent, en hélice ou en rampe, sortie tangente, recouvrement, point de départ au choix. Les arcs restent hors de la pièce et de ses copies.
 - Poche : l'outil passe d'un tour au suivant sans se relever quand il peut y aller tout droit.
 - Parcours calculés en tâche de fond : la fenêtre ne se fige plus, l'avancement s'affiche et le calcul peut être arrêté.
+- Gravure en V : la profondeur suit la largeur des lettres et des motifs, les coins restent vifs ; le milieu des formes larges est vidé ou laissé en relief.
+- Chanfrein à la fraise en V, autour d'une pièce ou au bord d'un trou.
+- Reprise de matière : une petite fraise ne vide que ce que la grosse a laissé dans une poche.
+- Texture : une forme remplie de petits coups de gouge.
 - Dégagements d'angle en option des contours et des poches : à 45°, horizontal ou vertical, réglables coin par coin dans la vue, à la taille de l'outil du parcours.
 - Nouveau parcours Surfaçage : dresse le dessus du brut, débord et angle des lignes réglables.
 - Perçage : débourrage ou brise-copeaux, plongées de plus en plus courtes, pointe débouchante, trous d'un seul diamètre, chemin plus court entre les trous.
