@@ -1,0 +1,57 @@
+MakerCraft {VERSION} - version test
+=============================================
+
+Atelier 2D/3D pour makers et classes de technologie : CNC, laser, PCB et pilotage de machines.
+Logiciel libre (GPL-3.0) et gratuit. Un projet FeBe - https://makercraft.fe-be.fr
+
+ATTENTION : c'est une préversion, pour recueillir vos avis.
+Essayez-la d'abord avec l'émulateur intégré, sans machine réelle,
+et ne l'utilisez pas encore pour un travail qui compte.
+
+
+Contenu
+-------
+  makercraft.exe            l'application (ateliers CNC, Machines et Outils)
+  exemple-porte-cles.mkc    un projet d'exemple (porte-clés en OSB 9 mm)
+  aide                      l'aide, à lire sans connexion (touche F1 dans l'application)
+  LICENSE                   la licence GPL-3.0
+
+
+Premier lancement
+-----------------
+  1. Décompressez le zip où vous voulez (rien n'est installé ailleurs).
+  2. Lancez makercraft.exe. L'exécutable n'est pas encore signé : si Windows
+     SmartScreen affiche un avertissement, cliquez sur « Informations
+     complémentaires », puis « Exécuter quand même ».
+  3. Ouvrez exemple-porte-cles.mkc (Fichier > Ouvrir, ou glissez-le sur la fenêtre).
+  4. Étape Usinage : « Vers Machines » ouvre le programme dans l'atelier Machines.
+     Le port « Émulateur » y est choisi par défaut : Connecter, puis Démarrer,
+     sans aucun risque.
+
+Configuration : Windows 10 ou 11, 64 bits. Pour une 3018 en USB, installez le
+pilote CH340 si Windows ne reconnaît pas le port.
+Les réglages sont dans %APPDATA%\FeBe\MakerCraft.
+MakerCraft ne fait aucune connexion réseau de lui-même : seul le bouton
+« Mettre à jour » interroge GitHub, au clic (ou au démarrage si vous cochez
+l'option dans Options > Général > Démarrage), et l'assistant de réception
+n'interroge un service d'IA que si vous réglez la requête directe dans
+Options > Assistants et documents > IA.
+
+
+Modes maker / prof / élève
+--------------------------
+Le mode se choisit dans Options > Général. En mode élève, la fiche machine est
+en lecture seule, les réglages sont masqués, les pas et la vitesse sont limités,
+la broche, le déverrouillage, la console et le lancement d'un programme sont
+réservés au prof, et l'atelier Outils est fermé. APERÇU : pas encore de mot de passe ; le mode élève ne remplace
+jamais la surveillance de l'enseignant.
+
+
+Donnez votre avis
+-----------------
+Une capture et deux lignes suffisent, et vos idées décident de la suite.
+  - GitHub (problèmes, idées) : https://github.com/FeBeSoft/makercraft/issues
+  - Discussions               : https://github.com/FeBeSoft/makercraft/discussions
+  - Courriel                  : makercraft@fe-be.fr
+    (joignez Options > À propos > « Copier les informations de version »)
+  - Suivre le projet          : facebook.com/FeBeSoft et patreon.com/c/FeBeSoft

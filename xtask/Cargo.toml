@@ -9,3 +9,5 @@ publish = false
 [dependencies]
 serde.workspace = true
 toml.workspace = true
+# zip de la version (cargo xtask paquet)
+zip.workspace = true

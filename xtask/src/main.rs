@@ -1,5 +1,9 @@
 //! `cargo xtask upstream [--fetch]` : état des projets amont.
 //! `cargo xtask ci` : fmt, clippy, tests (porte de qualité avant chaque commit).
+//! `cargo xtask paquet [--dossier D] [--remplacer]` : dossier et zip de la version, aide comprise
+//! (après `cargo build --release -p makercraft`). Rien n'est publié.
+
+mod paquet;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -48,7 +52,7 @@ fn upstream(fetch: bool) -> Result<(), String> {
 
     for r in &up.repo {
         let dir = root.join(&r.path);
-        println!("\n== {} ({}, {}) — {}", r.name, r.kind, r.license, r.url);
+        println!("\n== {} ({}, {}) - {}", r.name, r.kind, r.license, r.url);
         if !dir.join(".git").exists() {
             println!("   clone absent : git clone --filter=blob:none {} {}", r.url, dir.display());
             continue;
@@ -97,7 +101,8 @@ fn main() -> ExitCode {
     let result = match args.first().map(String::as_str) {
         Some("upstream") => upstream(args.iter().any(|a| a == "--fetch")),
         Some("ci") => ci(),
-        _ => Err("usage : cargo xtask upstream [--fetch] | cargo xtask ci".into()),
+        Some("paquet") => paquet::paquet(&root(), &args[1..]),
+        _ => Err("usage : cargo xtask upstream [--fetch] | cargo xtask ci | cargo xtask paquet [--dossier D] [--remplacer]".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
