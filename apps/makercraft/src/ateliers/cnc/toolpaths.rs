@@ -4,12 +4,12 @@
 
 use makercraft_c2d::{Contour, Tool, ToolKind};
 use makercraft_cam::job::{Job, ToolGroup};
-use makercraft_cam::ops::{self, Cut, ProfilePlan, Side};
+use makercraft_cam::ops::{self, Clearing, Cut, ProfilePlan, Side};
 use makercraft_cam::tabs::{Ring, Tabs};
-use makercraft_cam::{Heights, Move, Operation, Step};
+use makercraft_cam::{Heights, Move, Operation, Step, equal_step};
 use makercraft_dao::Sketch;
 use makercraft_geom::{Bounds2, Vec2, Vec3};
-use makercraft_mkc::{PathKind, PathTool, Project, Toolpath};
+use makercraft_mkc::{FinishSettings, PathKind, PathTool, Project, Toolpath};
 
 /// Finesse du découpage des arcs du dessin pour l'usinage (mm).
 pub const TOLERANCE: f64 = 0.01;
@@ -36,8 +36,74 @@ fn center(c: &Contour) -> Vec2 {
 
 /// Un parcours préparé : les découpes gardent leur plan, pour y ajouter les ponts des voisins.
 enum Prepared {
-    Cutout(ProfilePlan),
+    /// Ébauche et finitions, dans l'ordre où elles se font.
+    Cutout(Vec<(Pass, ProfilePlan)>),
     Steps(Vec<Step>),
+}
+
+/// Partie d'un contour ou d'une poche.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Pass {
+    Rough,
+    Floor,
+    Side,
+}
+
+impl Pass {
+    fn comment(self) -> Option<Step> {
+        match self {
+            Self::Rough => None,
+            Self::Floor => Some(Step::Comment("finition du fond".to_owned())),
+            Self::Side => Some(Step::Comment("finition des flancs".to_owned())),
+        }
+    }
+}
+
+/// Ébauche et finitions demandées. Les flancs se finissent en une seule hauteur, après le fond :
+/// aucune trace de passe n'y reste.
+fn passes(cut: &Cut, f: &FinishSettings, warnings: &mut Vec<String>) -> Vec<(Pass, Cut)> {
+    let side = f.side_stock.max(0.0);
+    let floor = f.floor_stock.clamp(0.0, (cut.end_depth - cut.start_depth).max(0.0));
+    let rough_end = cut.end_depth - floor;
+    let mut out = Vec::new();
+    if f.roughing {
+        out.push((Pass::Rough, Cut { leave: side, end_depth: rough_end, stepdown: equal_step(cut.start_depth, rough_end, cut.stepdown), ..*cut }));
+    }
+    if f.floor {
+        if floor > 0.0 {
+            out.push((Pass::Floor, Cut { leave: side, start_depth: rough_end, stepdown: floor, feed: f.floor_feed.unwrap_or(cut.feed), ..*cut }));
+        } else {
+            warnings.push("finition du fond sans surépaisseur de fond : rien à enlever".to_owned());
+        }
+    }
+    if f.side {
+        let end = if f.floor { cut.end_depth } else { rough_end };
+        if side > cut.tool_radius / 2.0 {
+            warnings.push(format!("{side:.2} mm à enlever sur toute la hauteur en finition des flancs : beaucoup pour cette fraise"));
+        }
+        out.push((Pass::Side, Cut { leave: 0.0, end_depth: end, stepdown: end - cut.start_depth, feed: f.side_feed.unwrap_or(cut.feed), ..*cut }));
+    }
+    if !f.roughing && !f.floor && !f.side {
+        warnings.push("ni ébauche ni finition : rien à usiner".to_owned());
+    }
+    out
+}
+
+/// Plans d'une découpe. Les finitions reprennent les ponts de la première, au même endroit.
+fn cutout(items: &[(&Contour, Side)], cuts: &[(Pass, Cut)], tabs: Option<&Tabs>, warnings: &mut Vec<String>) -> Prepared {
+    let mut out: Vec<(Pass, ProfilePlan)> = Vec::with_capacity(cuts.len());
+    for (pass, cut) in cuts {
+        let plan = match out.first() {
+            None => ProfilePlan::new(items, cut, tabs, warnings),
+            Some((_, first)) => {
+                let same = tabs.map(|t| Tabs { manual: Some(first.tabs().into_iter().map(|m| m.0).collect()), ..t.clone() });
+                // les remarques sont celles de la première, déjà notées
+                ProfilePlan::new(items, cut, same.as_ref(), &mut Vec::new())
+            }
+        };
+        out.push((*pass, plan));
+    }
+    Prepared::Cutout(out)
 }
 
 fn heights(project: &Project) -> Heights {
@@ -66,8 +132,10 @@ fn prepare(project: &Project, cs: &[Contour], tp: &Toolpath, warnings: &mut Vec<
         stepdown: tp.stepdown.abs().max(0.05),
         feed: tp.feed,
         plunge: tp.plunge,
-        climb: false,
+        climb: tp.climb && tp.can_finish(),
+        leave: 0.0,
     };
+    let finish = if tp.can_finish() { tp.finish.clone() } else { FinishSettings::default() };
     if tp.layers.is_empty() {
         warnings.push("aucun calque choisi".to_owned());
     } else if cs.is_empty() {
@@ -87,18 +155,37 @@ fn prepare(project: &Project, cs: &[Contour], tp: &Toolpath, warnings: &mut Vec<
             if items.len() < refs.len() {
                 warnings.push("contours ouverts ignorés (utiliser « Sur le trait »)".to_owned());
             }
-            Prepared::Cutout(ProfilePlan::new(&items, &cut, tabs.as_ref(), warnings))
+            cutout(&items, &passes(&cut, &finish, warnings), tabs.as_ref(), warnings)
         }
         PathKind::SurLeTrait => {
             let items: Vec<(&Contour, Side)> = refs.iter().map(|c| (*c, Side::OnLine)).collect();
-            Prepared::Cutout(ProfilePlan::new(&items, &cut, tabs.as_ref(), warnings))
+            cutout(&items, &passes(&cut, &finish, warnings), tabs.as_ref(), warnings)
         }
-        PathKind::Poche => Prepared::Steps(ops::pocket(h, &ops::regions(&closed), &cut, tp.stepover.max(0.05), 0.0, warnings)),
+        PathKind::Poche => {
+            let regions = ops::regions(&closed);
+            let clearing = tp.raster.map_or(Clearing::Rings, |angle| Clearing::Raster { angle });
+            let mut steps = Vec::new();
+            for (i, (pass, cut)) in passes(&cut, &finish, warnings).into_iter().enumerate() {
+                steps.extend(pass.comment());
+                let mut told = Vec::new();
+                steps.extend(match pass {
+                    Pass::Side => ops::pocket_walls(h, &regions, &cut),
+                    _ => ops::pocket(h, &regions, &cut, tp.stepover.max(0.05), clearing, &mut told),
+                });
+                if i == 0 {
+                    warnings.append(&mut told);
+                }
+            }
+            Prepared::Steps(steps)
+        }
         PathKind::Percage => {
             let pts: Vec<Vec2> = closed.iter().map(|c| center(c)).collect();
             Prepared::Steps(ops::drill(h, &pts, cut.start_depth, tp.depth.abs(), tp.stepdown.abs(), tp.plunge))
         }
-        PathKind::Gravure => Prepared::Steps(ops::engrave(h, &refs, &cut)),
+        PathKind::Gravure => {
+            let cut = Cut { stepdown: equal_step(cut.start_depth, cut.end_depth, cut.stepdown), ..cut };
+            Prepared::Steps(ops::engrave(h, &refs, &cut))
+        }
     }
 }
 
@@ -128,7 +215,8 @@ impl Layout {
         let margin = used
             .iter()
             .map(|(t, _)| match t.kind {
-                PathKind::ContourExterieur => t.tool.diameter,
+                // surépaisseur : celle de la pièce et celle de sa voisine
+                PathKind::ContourExterieur => t.tool.diameter + 2.0 * t.finish.side_stock.max(0.0),
                 PathKind::SurLeTrait | PathKind::Gravure => t.tool.diameter / 2.0,
                 _ => 0.0,
             })
@@ -236,13 +324,13 @@ impl Repeated {
         let mut variants: Vec<(Vec<Vec2>, Vec<Step>)> = Vec::new();
         let mut which = Vec::with_capacity(layout.offsets.len());
         match p {
-            Prepared::Cutout(plan) => {
+            Prepared::Cutout(plans) => {
                 for k in 0..layout.offsets.len() {
                     let done = layout.done_before(k);
                     let same = |v: &Vec<Vec2>| v.len() == done.len() && done.iter().all(|d| v.iter().any(|e| (*d - *e).length() < 1e-6));
                     let i = variants.iter().position(|(v, _)| same(v)).unwrap_or_else(|| {
                         // les remarques sont celles de la première copie, déjà notées
-                        let steps = plan.steps_beside(h, &done, &mut Vec::new());
+                        let steps = plans.iter().flat_map(|(pass, plan)| pass.comment().into_iter().chain(plan.steps_beside(h, &done, &mut Vec::new()))).collect();
                         variants.push((done, steps));
                         variants.len() - 1
                     });
@@ -335,7 +423,9 @@ pub fn build_with(project: &Project, sketch: &Sketch, title: &str, reserved: &[u
     // voisine, ou contour tout proche) se relève aussi à cet endroit
     let mut ties: Vec<(Vec<Vec2>, f64, f64, f64)> = Vec::new();
     for ((p, (t, _)), info) in prepared.iter().zip(&used).zip(&mut paths) {
-        if let Prepared::Cutout(plan) = p {
+        if let Prepared::Cutout(plans) = p
+            && let Some((_, plan)) = plans.first()
+        {
             let marks = plan.tabs();
             info.tabs = marks.iter().map(|m| m.0).collect();
             if !marks.is_empty() {
@@ -345,11 +435,13 @@ pub fn build_with(project: &Project, sketch: &Sketch, title: &str, reserved: &[u
     }
     let around = layout.neighbours(project);
     for p in &mut prepared {
-        if let Prepared::Cutout(plan) = p {
+        if let Prepared::Cutout(plans) = p {
             for (points, width, radius, top) in &ties {
                 for o in &around {
                     let moved: Vec<Vec2> = points.iter().map(|q| *q + *o).collect();
-                    plan.guard(&moved, *width, *radius, *top);
+                    for (_, plan) in plans.iter_mut() {
+                        plan.guard(&moved, *width, *radius, *top);
+                    }
                 }
             }
         }
@@ -359,7 +451,9 @@ pub fn build_with(project: &Project, sketch: &Sketch, title: &str, reserved: &[u
     let mut mounted: Option<&PathTool> = None;
     let numbers = numbers(&used.iter().map(|(t, _)| *t).collect::<Vec<_>>(), reserved);
     for (((p, (tp, _)), info), number) in prepared.into_iter().zip(&used).zip(&mut paths).zip(numbers) {
-        if let Prepared::Cutout(plan) = &p {
+        if let Prepared::Cutout(plans) = &p
+            && let Some((_, plan)) = plans.first()
+        {
             plan.steps(h, &mut info.warnings);
         }
         let op = Operation { name: tp.name.clone(), kind: tp.kind.label().to_owned(), rpm: tp.rpm, steps: Vec::new(), warnings: info.warnings.clone() };
@@ -603,6 +697,47 @@ mod tests {
         p.grid = Grid { columns: 5, rows: 3, gap: Some(1.0), piece_by_piece: false };
         let bad = build(&p, &s, "essai");
         assert_eq!(bad.job.warnings.len(), 2, "{:?}", bad.job.warnings);
+    }
+
+    /// Ébauche à 0,3 mm des flancs et 0,5 mm du fond, puis les deux finitions à la cote.
+    #[test]
+    fn roughing_and_finishing_meet_the_size() {
+        let s = square_sketch();
+        let mut p = cutout(true);
+        let t = &mut p.toolpaths[0];
+        (t.depth, t.stepdown) = (3.0, 1.0);
+        t.finish = FinishSettings { side_stock: 0.3, floor_stock: 0.5, side: true, floor: true, side_feed: Some(321.0), ..FinishSettings::default() };
+        let r = t.tool.diameter / 2.0;
+        // gauche du contour : distance du centre de l'outil au bord, par profondeur
+        let lefts = |p: &Project, x: f64| {
+            let mut z: Vec<f64> = job(p, &s, "essai").groups[0].ops[0].moves().filter(|m| matches!(m, Move::Feed(q, _) if (q.x - x).abs() < 1e-3)).map(|m| m.target().z).collect();
+            z.sort_by(f64::total_cmp);
+            z.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
+            z
+        };
+        let rough = lefts(&p, 20.0 - r - 0.3);
+        assert!(rough.iter().any(|z| (z + 2.5).abs() < 1e-6) && rough.iter().any(|z| (z + 2.5 / 3.0).abs() < 1e-6), "{rough:?}");
+        let last = lefts(&p, 20.0 - r);
+        assert!(last.first().is_some_and(|z| (z + 3.0).abs() < 1e-6) && !last.iter().any(|z| (z + 2.5).abs() < 1e-6), "{last:?}");
+        let j = job(&p, &s, "essai");
+        assert!(j.groups[0].ops[0].warnings.is_empty(), "{:?}", j.groups[0].ops[0].warnings);
+        assert!(j.groups[0].ops[0].moves().any(|m| matches!(m, Move::Feed(_, f) if *f == 321.0)));
+        // deux copies : la surépaisseur de chacune garde sa place
+        p.grid = Grid { columns: 2, rows: 1, ..Grid::default() };
+        assert!((build(&p, &s, "essai").layout.gap - (2.0 * r + 0.6)).abs() < 1e-9);
+        p.grid = Grid::default();
+        // finition des flancs seule
+        p.toolpaths[0].finish.roughing = false;
+        p.toolpaths[0].finish.floor = false;
+        assert!(lefts(&p, 20.0 - r - 0.3).is_empty() && !lefts(&p, 20.0 - r).is_empty());
+        // sens : en avalant, l'extérieur se parcourt en horaire
+        let turn = |p: &Project| {
+            let q: Vec<Vec2> = job(p, &s, "essai").groups[0].ops[0].moves().filter(|m| matches!(m, Move::Feed(..))).map(|m| m.target().xy()).collect();
+            q.windows(2).map(|w| (w[0] - Vec2::new(40.0, 35.0)).cross(w[1] - Vec2::new(40.0, 35.0))).sum::<f64>()
+        };
+        assert!(turn(&p) > 0.0);
+        p.toolpaths[0].climb = true;
+        assert!(turn(&p) < 0.0);
     }
 
     /// Remarque de Manu (12/12/2026) : deux pièces voisines, un seul passage entre elles.

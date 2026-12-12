@@ -101,7 +101,7 @@ impl Cnc {
         let project = self.project.clone();
         let eleve = self.eleve;
         let outils = self.tooldb().and_then(|db| outillage::liste(db, &project, eleve)).unwrap_or_default();
-        Contexte { epaisseur: project.stock.size[2], matiere: project.stock.material.clone(), calques: outillage::calques(&self.sketch), outils, aide: Some(aide::url("cnc.parcours")) }
+        Contexte { epaisseur: project.stock.size[2], matiere: project.stock.material.clone(), calques: outillage::calques(&self.sketch), outils, eleve, aide: Some(aide::url("cnc.parcours")) }
     }
 
     fn ouvrir(&mut self, o: Ouverte, id: &str) {

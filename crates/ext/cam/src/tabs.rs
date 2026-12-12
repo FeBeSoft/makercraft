@@ -382,7 +382,7 @@ mod tests {
         Ring::new((0..72).map(|i| (f64::from(i) * 5.0).to_radians()).map(|a| Vec2::new(r * a.cos(), r * a.sin())).collect())
     }
 
-    const CUT: Cut = Cut { tool_radius: 1.5, start_depth: 0.0, end_depth: 5.0, stepdown: 2.0, feed: 800.0, plunge: 300.0, climb: false };
+    const CUT: Cut = Cut { tool_radius: 1.5, start_depth: 0.0, end_depth: 5.0, stepdown: 2.0, feed: 800.0, plunge: 300.0, climb: false, leave: 0.0 };
 
     #[test]
     fn ring_measures() {

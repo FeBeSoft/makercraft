@@ -18,6 +18,18 @@ La **profondeur de départ** vaut 0 quand on part du dessus du brut. Pour graver
 
 Un double-clic sur un parcours rouvre ses réglages.
 
+## Le sens et les finitions
+
+Ces réglages n'apparaissent pas en mode élève.
+
+En **opposition**, réglage de départ, la fraise pousse contre la matière ; une petite machine s'en sort mieux ainsi. En **avalant**, l'état de surface est souvent plus net, mais la fraise tire la pièce vers elle : il faut une machine sans jeu.
+
+Une poche se vide en anneaux, ou **en lignes** à l'angle de votre choix. Le bord est alors suivi à la fin de chaque passe, pour effacer les marches laissées par les lignes.
+
+Pour une cote juste, laissez 0,2 à 0,3 mm sur les flancs et cochez **Finir les flancs** : la fraise refait un tour en une seule hauteur, sans trace de passe. Le fond a sa propre surépaisseur et sa propre finition. L'ébauche peut être confiée à un autre parcours, avec une plus grosse fraise : mettez-la dans ce cas sur « Déjà faite par un autre parcours ».
+
+La profondeur de passe est un maximum. Pour 5 mm par 2 mm au plus, MakerCraft fait trois passes de 1,67 mm.
+
 ## L'ordre d'usinage
 
 Le panneau de gauche montre les parcours dans l'ordre où ils seront faits, rassemblés par outil. Faites glisser un parcours ou un groupe pour le déplacer. La case à gauche l'ignore sans le supprimer.

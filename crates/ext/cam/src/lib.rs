@@ -175,6 +175,12 @@ pub fn depth_levels(start: f64, end: f64, step: f64) -> Vec<f64> {
     v
 }
 
+/// Passe qui partage `start` à `end` en parts égales sans dépasser `max`.
+pub fn equal_step(start: f64, end: f64, max: f64) -> f64 {
+    let span = end - start;
+    if span <= EPS || max <= EPS { max } else { span / (span / max - EPS).ceil().max(1.0) }
+}
+
 /// Statistiques d'une trajectoire.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Stats {
@@ -219,6 +225,11 @@ mod tests {
         assert_eq!(depth_levels(0.0, 0.5, 0.5), vec![0.5]);
         assert_eq!(depth_levels(0.0, 3.0, 0.0), vec![3.0]);
         assert!(depth_levels(1.0, 1.0, 0.5).is_empty());
+        // 5 mm par 2 mm au plus : trois passes égales, pas 2 + 2 + 1
+        let s = equal_step(0.0, 5.0, 2.0);
+        assert!((s - 5.0 / 3.0).abs() < 1e-9);
+        assert_eq!(depth_levels(0.0, 5.0, s).len(), 3);
+        assert_eq!(equal_step(1.0, 5.0, 2.0), 2.0);
     }
 
     #[test]

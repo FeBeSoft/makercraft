@@ -132,6 +132,7 @@ pub fn job_from_c2d(pr: &Project, title: &str, only: Option<&str>) -> Job {
             feed: tp.speeds.feed,
             plunge: tp.speeds.plunge,
             climb: tp.climb,
+            leave: 0.0,
         };
         let mut op = Operation { name: tp.name.clone(), kind: tp.kind.label(), rpm: tp.speeds.rpm, ..Operation::default() };
         let contours: Vec<&Contour> = elements.iter().flat_map(|e| e.contours.iter()).collect();
@@ -171,7 +172,7 @@ pub fn job_from_c2d(pr: &Project, title: &str, only: Option<&str>) -> Job {
                     (b.min + b.max) * 0.5
                 };
                 let regs = ops::nearest_order(ops::regions(&contours), Vec2::ZERO, centre);
-                ops::pocket(h, &regs, &cut, tp.stepover, tp.stock_to_leave, &mut op.warnings)
+                ops::pocket(h, &regs, &Cut { leave: tp.stock_to_leave, ..cut }, tp.stepover, ops::Clearing::Rings, &mut op.warnings)
             }
             ToolpathKind::Drill => {
                 let mut pts = Vec::new();

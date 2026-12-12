@@ -25,6 +25,17 @@ pub struct Cut {
     pub plunge: f64,
     /// Avalant (climb) au lieu de l'opposition.
     pub climb: bool,
+    /// Surépaisseur laissée contre le contour (mm), sans effet sur le trait.
+    pub leave: f64,
+}
+
+/// Façon de vider une poche.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Clearing {
+    /// Anneaux parallèles au bord, du centre vers le bord.
+    Rings,
+    /// Lignes parallèles en aller-retour à `angle` degrés, puis le tour du bord.
+    Raster { angle: f64 },
 }
 
 /// Où passer par rapport au trait.
@@ -67,6 +78,18 @@ fn rings(mp: &MultiPolygon<f64>) -> Vec<Vec<Vec2>> {
     for p in &mp.0 {
         out.push(from_ls(p.exterior()));
         out.extend(p.interiors().iter().map(from_ls));
+    }
+    out.retain(|r| r.len() >= 3 && ring_area(r).abs() > 1e-6);
+    out
+}
+
+/// Boucles d'une région, dans le sens qui met la matière du bon côté : un îlot se contourne à
+/// l'inverse du bord.
+fn walls(mp: &MultiPolygon<f64>, climb: bool) -> Vec<Vec<Vec2>> {
+    let mut out = Vec::new();
+    for p in &mp.0 {
+        out.push(oriented(from_ls(p.exterior()), climb));
+        out.extend(p.interiors().iter().map(|r| oriented(from_ls(r), !climb)));
     }
     out.retain(|r| r.len() >= 3 && ring_area(r).abs() > 1e-6);
     out
@@ -222,8 +245,8 @@ impl ProfilePlan {
             };
             let paths: Vec<Vec<Vec2>> = match side {
                 Side::OnLine => vec![c.points.clone()],
-                Side::Outside => outset(&c.points, cut.tool_radius),
-                Side::Inside => rings(&inset(&ring_region(&c.points), cut.tool_radius)),
+                Side::Outside => outset(&c.points, cut.tool_radius + cut.leave),
+                Side::Inside => rings(&inset(&ring_region(&c.points), cut.tool_radius + cut.leave)),
             };
             if paths.is_empty() {
                 warnings.push(format!("contour de {:.1} mm trop petit pour l'outil : ignoré", c.length()));
@@ -378,18 +401,126 @@ pub fn profile(h: Heights, items: &[(&Contour, Side)], cut: &Cut, warnings: &mut
     ProfilePlan::new(items, cut, None, warnings).steps(h, warnings)
 }
 
-/// Poche : vide l'intérieur des régions par anneaux concentriques espacés de `stepover`, du
-/// centre vers le bord, en laissant `stock_to_leave` contre le bord.
-pub fn pocket(h: Heights, regions: &[MultiPolygon<f64>], cut: &Cut, stepover: f64, stock_to_leave: f64, warnings: &mut Vec<String>) -> Vec<Step> {
+/// Le segment `a`-`b` reste-t-il dans la région, sans couper de bord ?
+fn stays_inside(rings: &[Vec<Vec2>], a: Vec2, b: Vec2) -> bool {
+    let d = b - a;
+    if d.length() < 1e-9 {
+        return true;
+    }
+    let mid = a + d * 0.5;
+    let mut inside = false;
+    for r in rings {
+        for i in 0..r.len() {
+            let (p, q) = (r[i], r[(i + 1) % r.len()]);
+            if (p.y > mid.y) != (q.y > mid.y) && mid.x < p.x + (mid.y - p.y) / (q.y - p.y) * (q.x - p.x) {
+                inside = !inside;
+            }
+            let e = q - p;
+            let det = d.cross(e);
+            if det.abs() > 1e-12 {
+                let (t, u) = ((p - a).cross(e) / det, (p - a).cross(d) / det);
+                if (1e-6..=1.0 - 1e-6).contains(&t) && (0.0..=1.0).contains(&u) {
+                    return false;
+                }
+            }
+        }
+    }
+    inside
+}
+
+/// Lignes parallèles qui couvrent une région, enchaînées en aller-retour : chaque chaîne se suit
+/// sans relever l'outil ni quitter la région.
+fn raster(region: &MultiPolygon<f64>, step: f64, angle: f64) -> Vec<Vec<Vec2>> {
+    let (s, c) = angle.to_radians().sin_cos();
+    let turn = |p: Vec2| Vec2::new(p.x * c + p.y * s, p.y * c - p.x * s);
+    let back = |p: Vec2| Vec2::new(p.x * c - p.y * s, p.x * s + p.y * c);
+    let rs: Vec<Vec<Vec2>> = rings(region).into_iter().map(|r| r.into_iter().map(turn).collect()).collect();
+    let ys = || rs.iter().flatten().map(|p| p.y);
+    let (lo, hi) = (ys().fold(f64::INFINITY, f64::min), ys().fold(f64::NEG_INFINITY, f64::max));
+    if hi <= lo || step <= 1e-3 {
+        return Vec::new();
+    }
+    let n = ((hi - lo) / step).ceil().clamp(1.0, 20_000.0) as usize;
+    let pitch = (hi - lo) / n as f64;
+    let mut chains: Vec<(usize, Vec<Vec2>)> = Vec::new();
+    for k in 0..n {
+        let y = lo + (k as f64 + 0.5) * pitch;
+        let mut xs: Vec<f64> = Vec::new();
+        for r in &rs {
+            for i in 0..r.len() {
+                let (p, q) = (r[i], r[(i + 1) % r.len()]);
+                if (p.y > y) != (q.y > y) {
+                    xs.push(p.x + (y - p.y) / (q.y - p.y) * (q.x - p.x));
+                }
+            }
+        }
+        xs.sort_by(f64::total_cmp);
+        for w in xs.as_chunks::<2>().0 {
+            let (a, b) = (Vec2::new(w[0], y), Vec2::new(w[1], y));
+            // suite d'une chaîne arrêtée à la ligne d'avant, par le bout le plus proche
+            let next = chains.iter_mut().filter(|(l, _)| *l + 1 == k).find_map(|(l, pts)| {
+                let end = *pts.last()?;
+                let (a, b) = if (a - end).length() <= (b - end).length() { (a, b) } else { (b, a) };
+                stays_inside(&rs, end, a).then_some((l, pts, a, b))
+            });
+            match next {
+                Some((l, pts, a, b)) => {
+                    pts.extend([a, b]);
+                    *l = k;
+                }
+                None => chains.push((k, vec![a, b])),
+            }
+        }
+    }
+    chains.into_iter().map(|(_, pts)| pts.into_iter().map(back).collect()).collect()
+}
+
+/// Finition des flancs d'une poche : un tour du bord et des îlots, à la cote.
+pub fn pocket_walls(h: Heights, regions: &[MultiPolygon<f64>], cut: &Cut) -> Vec<Step> {
+    let mut pen = Pen::new(h);
+    let levels = depth_levels(cut.start_depth, cut.end_depth, cut.stepdown);
+    for region in regions {
+        for r in walls(&inset(region, cut.tool_radius + cut.leave), cut.climb) {
+            for d in &levels {
+                follow_ring(&mut pen, &r, -d, cut);
+            }
+        }
+    }
+    pen.lift();
+    pen.steps
+}
+
+/// Poche : vide l'intérieur des régions par passages espacés de `stepover`, en laissant `cut.leave`
+/// contre le bord.
+pub fn pocket(h: Heights, regions: &[MultiPolygon<f64>], cut: &Cut, stepover: f64, clearing: Clearing, warnings: &mut Vec<String>) -> Vec<Step> {
     let mut pen = Pen::new(h);
     let levels = depth_levels(cut.start_depth, cut.end_depth, cut.stepdown);
     let step = if stepover > 1e-3 { stepover.min(cut.tool_radius * 2.0) } else { cut.tool_radius };
     let mut too_small = 0usize;
     for region in regions {
+        if let Clearing::Raster { angle } = clearing {
+            let area = inset(region, cut.tool_radius + cut.leave);
+            let edges = walls(&area, cut.climb);
+            if edges.is_empty() {
+                too_small += 1;
+                continue;
+            }
+            let lines = raster(&area, step, angle);
+            for d in &levels {
+                for l in &lines {
+                    follow_open(&mut pen, l, -d, cut, false);
+                }
+                for r in &edges {
+                    follow_ring(&mut pen, r, -d, cut);
+                }
+            }
+            pen.lift();
+            continue;
+        }
         let mut layers: Vec<Vec<Vec<Vec2>>> = Vec::new();
         let mut k = 0usize;
         loop {
-            let r = rings(&inset(region, cut.tool_radius + stock_to_leave + k as f64 * step));
+            let r = walls(&inset(region, cut.tool_radius + cut.leave + k as f64 * step), cut.climb);
             if r.is_empty() || k > 2000 {
                 break;
             }
@@ -403,9 +534,7 @@ pub fn pocket(h: Heights, regions: &[MultiPolygon<f64>], cut: &Cut, stepover: f6
         for d in &levels {
             for ring_set in layers.iter().rev() {
                 for r in ring_set {
-                    // intérieur d'une poche : horaire en opposition
-                    let r = oriented(r.clone(), cut.climb);
-                    follow_ring(&mut pen, &r, -d, cut);
+                    follow_ring(&mut pen, r, -d, cut);
                 }
             }
         }
@@ -481,7 +610,7 @@ mod tests {
     }
 
     fn cut(r: f64, end: f64, step: f64) -> Cut {
-        Cut { tool_radius: r, start_depth: 0.0, end_depth: end, stepdown: step, feed: 800.0, plunge: 300.0, climb: false }
+        Cut { tool_radius: r, start_depth: 0.0, end_depth: end, stepdown: step, feed: 800.0, plunge: 300.0, climb: false, leave: 0.0 }
     }
 
     fn feeds(steps: &[Step]) -> Vec<Vec3> {
@@ -593,7 +722,7 @@ mod tests {
         let c = circle(Vec2::new(16.0, 18.0), 3.25);
         let regs = regions(&[&c]);
         let mut w = Vec::new();
-        let f = feeds(&pocket(H, &regs, &cut(1.5875, 3.5, 2.54), 1.587, 0.5, &mut w));
+        let f = feeds(&pocket(H, &regs, &Cut { leave: 0.5, ..cut(1.5875, 3.5, 2.54) }, 1.587, Clearing::Rings, &mut w));
         assert!(w.is_empty(), "{w:?}");
         let max_r = f.iter().map(|p| (p.xy() - Vec2::new(16.0, 18.0)).length()).fold(0.0, f64::max);
         assert!((max_r - (3.25 - 1.5875 - 0.5)).abs() < 0.05, "anneau à {max_r}");
@@ -601,8 +730,39 @@ mod tests {
         // trop petit
         let tiny = circle(Vec2::new(0.0, 0.0), 1.0);
         let mut w = Vec::new();
-        assert!(feeds(&pocket(H, &regions(&[&tiny]), &cut(1.5875, 1.0, 1.0), 1.0, 0.0, &mut w)).is_empty());
+        assert!(feeds(&pocket(H, &regions(&[&tiny]), &cut(1.5875, 1.0, 1.0), 1.0, Clearing::Rings, &mut w)).is_empty());
         assert_eq!(w.len(), 1);
+    }
+
+    /// Toute la poche est vidée, sans toucher le bord ni l'îlot, quel que soit l'angle.
+    #[test]
+    fn raster_pocket_clears_everything_and_spares_the_island() {
+        let (outer, island) = (square(0.0, 0.0, 30.0), square(12.0, 12.0, 6.0));
+        let regs = regions(&[&outer, &island]);
+        for angle in [0.0, 30.0, 45.0, 90.0] {
+            let mut w = Vec::new();
+            let steps = pocket(H, &regs, &cut(1.5, 1.0, 1.0), 1.5, Clearing::Raster { angle }, &mut w);
+            assert!(w.is_empty(), "{w:?}");
+            for p in [Vec2::new(0.1, 15.0), Vec2::new(15.0, 29.9), Vec2::new(11.9, 15.0), Vec2::new(5.0, 5.0), Vec2::new(25.0, 13.0), Vec2::new(15.0, 18.1)] {
+                assert!(cuts_at(&steps, p, 1.5, 0.0), "matière restée en {p:?} à {angle} degrés");
+            }
+            for p in [Vec2::new(-0.02, 15.0), Vec2::new(15.0, 30.02), Vec2::new(12.02, 15.0), Vec2::new(17.98, 15.0), Vec2::new(15.0, 12.02), Vec2::new(15.0, 15.0)] {
+                assert!(!cuts_at(&steps, p, 1.5, 0.0), "bord entamé en {p:?} à {angle} degrés");
+            }
+        }
+    }
+
+    #[test]
+    fn climb_turns_the_other_way_around_islands() {
+        let (outer, island) = (square(0.0, 0.0, 30.0), square(12.0, 12.0, 6.0));
+        let regs = regions(&[&outer, &island]);
+        let sides = |climb: bool| {
+            let w = walls(&inset(&regs[0], 1.5), climb);
+            w.iter().map(|r| ring_area(r) > 0.0).collect::<Vec<_>>()
+        };
+        assert_eq!(sides(false), [false, true]);
+        assert_eq!(sides(true), [true, false]);
+        assert_eq!(feeds(&pocket_walls(H, &regs, &cut(1.5, 4.0, 4.0))).iter().filter(|p| p.z < 0.0 && p.z > -4.0).count(), 0);
     }
 
     #[test]

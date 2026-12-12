@@ -45,6 +45,8 @@ Rubriques : **Ajouté**, **Modifié**, **Corrigé**, **Retiré**, **Amont** (pro
   les anciens projets sont rangés par outil à l'ouverture, comme ils étaient usinés.
 - G-code : les numéros T sont ceux du magasin.
 - G-code : les arcs sont écrits en G2 / G3, fichier plus court et avance plus régulière.
+- Parcours : passes en profondeur égales (la valeur demandée est un maximum), sens avalant ou opposition, poche vidée en lignes à l'angle voulu, surépaisseur et finitions séparées des flancs et du fond.
+- Poche avec îlot : le tour de l'îlot se fait dans le même mode (opposition ou avalant) que le bord.
 - Pièce 3D : ouvrir ou importer un fichier STEP, affiché dans la vue 3D et gardé dans le projet.
 - Dessin : export en DXF, DWG, SVG et PDF (échelle 1 sur A4 ou A3 quand il y tient).
 - Dessin : les fichiers DWG s'ouvrent et s'écrivent (le convertisseur n'était pas branché).

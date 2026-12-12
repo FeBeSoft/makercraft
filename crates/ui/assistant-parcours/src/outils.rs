@@ -52,6 +52,8 @@ pub struct Contexte {
     pub matiere: String,
     pub calques: Vec<Calque>,
     pub outils: Vec<OutilDispo>,
+    /// Compte élève : les réglages avancés ne sont pas montrés.
+    pub eleve: bool,
     /// Page d'aide (adresse complète).
     pub aide: Option<String>,
 }

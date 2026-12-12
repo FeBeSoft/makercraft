@@ -182,7 +182,7 @@ impl Parcours {
                 None => champs::alerte(ui, st, &format!("Pas de référence pour cet outil dans « {} » : ces valeurs sont à vérifier.", self.ctx.matiere)),
             }
             let o = origine.as_ref();
-            valeur(ui, st, "Profondeur de passe", &mut self.tp.stepdown, 0.05, 50.0, "mm", o.map(|o| o.stepdown));
+            valeur(ui, st, "Passe, au plus", &mut self.tp.stepdown, 0.05, 50.0, "mm", o.map(|o| o.stepdown));
             if poche {
                 valeur(ui, st, "Écart entre passages", &mut self.tp.stepover, 0.05, 50.0, "mm", o.and_then(|o| o.stepover));
             }
@@ -191,8 +191,54 @@ impl Parcours {
             }
             valeur(ui, st, "Plongée", &mut self.tp.plunge, 10.0, 10_000.0, "mm/min", o.map(|o| o.plunge));
             valeur(ui, st, "Rotation", &mut self.tp.rpm, 0.0, 60_000.0, "tr/min", o.map(|o| o.rpm));
-            let passes = passes(&self.tp);
-            champs::note(ui, st, &format!("{passes} passe(s) pour {} mm.", cote((self.tp.depth - self.tp.start_depth).max(0.0))));
+            let n = passes(&self.tp);
+            let h = ebauche(&self.tp);
+            if self.tp.kind == PathKind::Percage || n == 1 {
+                champs::note(ui, st, &format!("{n} passe(s) pour {} mm.", cote(h)));
+            } else {
+                champs::note(ui, st, &format!("{n} passes égales de {} mm, pour {} mm.", cote(h / f64::from(n)), cote(h)));
+            }
+        });
+        if !self.ctx.eleve && self.tp.can_finish() {
+            self.groupe_strategie(ui, st);
+        }
+    }
+
+    /// Sens, balayage et finitions : réglages absents en mode élève.
+    fn groupe_strategie(&mut self, ui: &mut Ui, st: &Style) {
+        let poche = self.tp.kind == PathKind::Poche;
+        let avance = self.tp.feed;
+        champs::groupe(ui, st, "Sens et finitions", |ui| {
+            champs::ligne(ui, st, "Sens d'usinage", |ui| champs::coche(ui, st, &mut self.tp.climb, "En avalant", "En opposition"));
+            if self.tp.climb {
+                champs::note(ui, st, "En avalant, la fraise tire la pièce vers elle : à garder pour une machine sans jeu. L'opposition va mieux à une petite machine peu rigide.");
+            }
+            if poche {
+                let mut lignes = self.tp.raster.is_some();
+                champs::ligne(ui, st, "Vider la poche", |ui| {
+                    if champs::coche(ui, st, &mut lignes, "En lignes", "En anneaux").changed() {
+                        self.tp.raster = lignes.then_some(0.0);
+                    }
+                    if let Some(a) = &mut self.tp.raster {
+                        champs::nombre(ui, a, -90.0, 90.0, "°");
+                    }
+                });
+            }
+            let f = &mut self.tp.finish;
+            champs::ligne(ui, st, "Ébauche", |ui| champs::coche(ui, st, &mut f.roughing, "Oui", "Déjà faite par un autre parcours"));
+            champs::ligne(ui, st, "Laisser sur les flancs", |ui| champs::nombre(ui, &mut f.side_stock, 0.0, 10.0, "mm"));
+            finition(ui, st, "Finir les flancs", &mut f.side, &mut f.side_feed, avance);
+            champs::ligne(ui, st, "Laisser au fond", |ui| champs::nombre(ui, &mut f.floor_stock, 0.0, 10.0, "mm"));
+            finition(ui, st, "Finir le fond", &mut f.floor, &mut f.floor_feed, avance);
+            if f.side {
+                champs::note(ui, st, "Les flancs sont repris en une seule hauteur, pour ne pas laisser de trace de passe.");
+            }
+            if (f.side_stock > 0.0 && !f.side) || (f.floor_stock > 0.0 && !f.floor) {
+                champs::note(ui, st, "La matière laissée sans finition reste sur la pièce : un autre parcours devra l'enlever.");
+            }
+            if !f.roughing && !f.side && !f.floor {
+                champs::alerte(ui, st, "Ni ébauche ni finition : ce parcours n'usine rien.");
+            }
         });
     }
 
@@ -224,9 +270,28 @@ impl Parcours {
     }
 }
 
+/// Passe de finition : faite ou non, avec son avance.
+fn finition(ui: &mut Ui, st: &Style, libelle: &str, faite: &mut bool, avance: &mut Option<f64>, normale: f64) {
+    champs::ligne(ui, st, libelle, |ui| {
+        champs::coche(ui, st, faite, "Oui", "Non");
+        if *faite {
+            let mut v = avance.unwrap_or(normale);
+            if champs::nombre(ui, &mut v, 10.0, 20_000.0, "mm/min").changed() {
+                *avance = Some(v);
+            }
+        }
+    });
+}
+
+/// Hauteur enlevée par l'ébauche (mm).
+fn ebauche(tp: &Toolpath) -> f64 {
+    let fond = if tp.can_finish() { tp.finish.floor_stock.max(0.0) } else { 0.0 };
+    (tp.depth - tp.start_depth - fond).max(0.0)
+}
+
 /// Nombre de passes en profondeur.
 fn passes(tp: &Toolpath) -> u32 {
-    let h = (tp.depth - tp.start_depth).max(0.0);
+    let h = ebauche(tp);
     if tp.stepdown > 1e-6 { ((h / tp.stepdown - 1e-6).ceil() as u32).max(1) } else { 1 }
 }
 
@@ -380,6 +445,7 @@ mod tests {
                 Calque { nom: "Petit".into(), fermes: 1, largeur_min: Some(4.0), ..Calque::default() },
             ],
             outils: vec![outil(6.0, 900.0), outil(3.0, 600.0)],
+            eleve: false,
             aide: None,
         }
     }

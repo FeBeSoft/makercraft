@@ -100,6 +100,12 @@ sont rangées ainsi à la lecture. `tools` (facultatif, toutes versions) est la 
 retenus pour la pièce ; `number`, `collet` et `shank` d'un outil sont son numéro au magasin, sa pince
 et sa queue.
 
+La version 4 sert quand un parcours a un sens d'usinage en avalant (`climb`), une poche en balayage
+(`raster`, angle des lignes en degrés) ou des finitions (`finish`) : `roughing` (ébauche faite ou
+non), `side_stock` et `floor_stock` (matière laissée contre les flancs et au fond, en mm), `side` et
+`floor` (passes qui l'enlèvent), `side_feed` et `floor_feed` (avances en mm/min, absentes si ce sont
+celles du parcours).
+
 ## 5. Règles de lecture et d'écriture
 
 1. **Le manifeste fait foi** : une entrée du zip absente du manifeste est ignorée (et signalée).

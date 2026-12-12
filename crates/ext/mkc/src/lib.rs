@@ -49,6 +49,8 @@ pub const PARCOURS_PONTS_VERSION: u64 = 2;
 /// Version de `projet/parcours.json` avec une profondeur de départ, ou un ordre qui reprend un
 /// outil plus tard (avant elle, les parcours d'un même outil étaient toujours usinés ensemble).
 pub const PARCOURS_ORDRE_VERSION: u64 = 3;
+/// Version de `parcours.json` avec un sens d'usinage, un balayage ou des finitions.
+pub const PARCOURS_FINITION_VERSION: u64 = 4;
 /// Versions des natifs écrits (à garder en accord avec le Cargo.toml du dépôt).
 pub const CADCRAFT_VERSION: &str = "0.21.0";
 pub const SOLIDCRAFT_VERSION: &str = "0.61.0";
@@ -241,6 +243,37 @@ impl TabSettings {
     }
 }
 
+/// Ébauche et finitions d'un contour ou d'une poche : matière laissée par l'ébauche contre les
+/// flancs et au fond, et passes qui l'enlèvent, chacune pouvant être faite seule.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FinishSettings {
+    pub roughing: bool,
+    /// Surépaisseur des flancs et du fond (mm).
+    pub side_stock: f64,
+    pub floor_stock: f64,
+    /// Passes de finition des flancs (en une seule hauteur) et du fond.
+    pub side: bool,
+    pub floor: bool,
+    /// Avance de chaque finition (mm/min) ; absente : celle du parcours.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub side_feed: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub floor_feed: Option<f64>,
+}
+
+impl Default for FinishSettings {
+    fn default() -> Self {
+        Self { roughing: true, side_stock: 0.0, floor_stock: 0.0, side: false, floor: false, side_feed: None, floor_feed: None }
+    }
+}
+
+impl FinishSettings {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 /// Grille de copies du projet sur la plaque : le dessin est la copie en bas à gauche.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -297,6 +330,31 @@ pub struct Toolpath {
     /// Ponts d'attache (découpes seulement).
     #[serde(skip_serializing_if = "TabSettings::is_default")]
     pub tabs: TabSettings,
+    /// Usinage en avalant (contours et poches) ; sinon en opposition.
+    #[serde(skip_serializing_if = "is_false")]
+    pub climb: bool,
+    /// Poche vidée en lignes parallèles à cet angle (degrés) ; absent : en anneaux.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub raster: Option<f64>,
+    #[serde(skip_serializing_if = "FinishSettings::is_default")]
+    pub finish: FinishSettings,
+}
+
+impl Toolpath {
+    /// Type de parcours qui peut laisser une surépaisseur et la reprendre.
+    pub fn can_finish(&self) -> bool {
+        matches!(self.kind, PathKind::ContourExterieur | PathKind::ContourInterieur | PathKind::Poche)
+    }
+
+    /// Réglages qu'une version sans finitions ignorerait en usinant autre chose.
+    fn has_strategy(&self) -> bool {
+        self.climb || self.raster.is_some() || !self.finish.is_default()
+    }
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)] // signature demandée par serde
+fn is_false(v: &bool) -> bool {
+    !*v
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)] // signature demandée par serde
@@ -320,6 +378,9 @@ impl Default for Toolpath {
             plunge: 200.0,
             rpm: 10_000.0,
             tabs: TabSettings::default(),
+            climb: false,
+            raster: None,
+            finish: FinishSettings::default(),
         }
     }
 }
@@ -458,6 +519,9 @@ impl ParcoursPart {
     /// La plus ancienne version qui dit tout : les projets sans pont, ni grille, ni profondeur de
     /// départ restent lisibles par les versions précédentes.
     fn version(&self) -> u64 {
+        if self.toolpaths.iter().any(Toolpath::has_strategy) {
+            return PARCOURS_FINITION_VERSION;
+        }
         if self.toolpaths.iter().any(|t| t.start_depth != 0.0) || regroup(&self.toolpaths) != self.toolpaths {
             return PARCOURS_ORDRE_VERSION;
         }
@@ -479,7 +543,7 @@ fn regroup(v: &[Toolpath]) -> Vec<Toolpath> {
 
 /// Version la plus récente que l'on sait lire, selon le type de la partie.
 fn known_version(kind: &str) -> u64 {
-    if kind == "mkc.parcours" { PARCOURS_ORDRE_VERSION } else { PART_VERSION }
+    if kind == "mkc.parcours" { PARCOURS_FINITION_VERSION } else { PART_VERSION }
 }
 
 /// `dessin/contours.json` : ce que CadCraft ne garde pas.
@@ -855,6 +919,12 @@ mod tests {
         let back = open(&bytes_of(&f));
         assert!(back.warnings.is_empty(), "{:?}", back.warnings);
         assert_eq!(back.project, f.project);
+        // finitions : une version plus ancienne usinerait autre chose, elle ne doit pas les ouvrir
+        f.project.toolpaths[0].climb = true;
+        f.project.toolpaths[0].raster = Some(45.0);
+        f.project.toolpaths[0].finish = FinishSettings { side_stock: 0.3, side: true, side_feed: Some(400.0), ..FinishSettings::default() };
+        assert!(version(&f).is_some_and(|(v, _)| v == PARCOURS_FINITION_VERSION));
+        assert_eq!(open(&bytes_of(&f)).project, f.project);
     }
 
     #[test]
