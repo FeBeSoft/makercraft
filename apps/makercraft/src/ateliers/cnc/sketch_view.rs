@@ -108,7 +108,22 @@ pub struct Outcome {
     pub open_dims: bool,
     /// Commande demandée par un menu, à lancer par l'atelier (mêmes règles que le ruban).
     pub command: Option<&'static str>,
+    /// Pont ajouté, déplacé ou supprimé.
+    pub mark: Option<MarkEdit>,
 }
+
+/// Geste sur les ponts d'un parcours.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum MarkEdit {
+    /// Clic hors des ponts : point visé et portée du clic (mm).
+    Add(WVec, f64),
+    Move(usize, WVec),
+    Remove(usize),
+}
+
+/// Rayon d'un pont à l'écran, et portée de la souris autour (pixels).
+const MARK_PX: f32 = 5.0;
+const MARK_HIT_PX: f32 = 10.0;
 
 #[derive(Default)]
 pub struct SketchView {
@@ -147,6 +162,10 @@ pub struct SketchView {
     pub stock: [f64; 4],
     /// Accroche sur un coin, un milieu de bord ou le centre du brut.
     stock_snap: Option<(WVec, &'static str)>,
+    /// Ponts du parcours choisi, déplaçables à la souris (étape Parcours) ; `None` : rien.
+    pub marks: Option<Vec<WVec>>,
+    mark_sel: Option<usize>,
+    mark_drag: Option<usize>,
     /// Finesse et transformation du dernier affichage.
     tol: f64,
     xf: Option<Xf>,
@@ -185,6 +204,51 @@ impl SketchView {
         let l = Arc::new(sketch.display(tol));
         self.cache = Some((key, tol, l.clone()));
         l
+    }
+
+    /// Souris et clavier sur les ponts : clic pour choisir ou ajouter, glisser, Suppr.
+    fn marks_input(&mut self, ui: &Ui, resp: &egui::Response, xf: &Xf, out: &mut Outcome) {
+        let Some(marks) = &self.marks else {
+            self.mark_sel = None;
+            self.mark_drag = None;
+            return;
+        };
+        self.mark_sel = self.mark_sel.filter(|i| *i < marks.len());
+        self.mark_drag = self.mark_drag.filter(|i| *i < marks.len());
+        let hit = |at: Pos2| {
+            let near = marks.iter().enumerate().map(|(i, m)| (i, xf.to_screen(*m).distance(at))).min_by(|a, b| a.1.total_cmp(&b.1));
+            near.filter(|(_, d)| *d <= MARK_HIT_PX).map(|(i, _)| i)
+        };
+        if resp.hover_pos().is_some_and(|p| hit(p).is_some()) {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+        }
+        let (origin, pointer, del) = ui.input(|i| (i.pointer.press_origin(), i.pointer.interact_pos(), i.key_pressed(Key::Delete)));
+        if resp.drag_started_by(egui::PointerButton::Primary) {
+            self.mark_drag = origin.and_then(hit);
+        }
+        if resp.drag_stopped()
+            && let (Some(i), Some(p)) = (self.mark_drag.take(), pointer)
+        {
+            self.mark_sel = None;
+            out.mark = Some(MarkEdit::Move(i, xf.to_world(p)));
+        }
+        if resp.clicked()
+            && let Some(p) = resp.interact_pointer_pos()
+        {
+            match hit(p) {
+                Some(i) => self.mark_sel = if self.mark_sel == Some(i) { None } else { Some(i) },
+                None => {
+                    self.mark_sel = None;
+                    out.mark = Some(MarkEdit::Add(xf.to_world(p), APERTURE_PX / xf.scale));
+                }
+            }
+        }
+        if del
+            && resp.hovered()
+            && let Some(i) = self.mark_sel.take()
+        {
+            out.mark = Some(MarkEdit::Remove(i));
+        }
     }
 
     /// Affiche la vue dans `rect`. `under` dessine par-dessous le dessin (brut, brides) et
@@ -272,7 +336,8 @@ impl SketchView {
                 }
             }
         }
-        let pan = resp.dragged_by(egui::PointerButton::Middle) || (resp.dragged_by(egui::PointerButton::Primary) && !editable);
+        self.marks_input(ui, &resp, &xf, &mut out);
+        let pan = resp.dragged_by(egui::PointerButton::Middle) || (resp.dragged_by(egui::PointerButton::Primary) && !editable && self.mark_drag.is_none());
         if pan {
             let d = resp.drag_delta();
             let v = View { center: view.center - WVec::new(f64::from(d.x), -f64::from(d.y)) / xf.scale, ..view };
@@ -391,6 +456,14 @@ impl SketchView {
         let sel = sketch.session.selection();
         paint_list(&p, &xf, &list, pal, &sel);
         over(&p, &xf);
+        for (i, m) in self.marks.iter().flatten().enumerate() {
+            let c = match (self.mark_drag == Some(i), pointer) {
+                (true, Some(q)) => q,
+                _ => xf.to_screen(*m),
+            };
+            let on = self.mark_sel == Some(i) || self.mark_drag == Some(i);
+            p.circle(c, MARK_PX, if on { pal.orange } else { pal.canvas }, Stroke::new(2.0, pal.orange));
+        }
         let frame_sel = if editable && sketch.session.running.is_none() { sketch.editable(&sel) } else { Vec::new() };
         if let Some(b) = select_frame::bbox(&list, &frame_sel) {
             select_frame::paint(&p, &xf, b, pal.orange, pal.canvas, &list, &frame_sel, active);

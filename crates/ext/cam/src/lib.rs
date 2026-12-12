@@ -2,6 +2,7 @@
 //! trajectoires d'outil, puis en G-code pour Grbl.
 //!
 //! - [`ops`] : découpe de contour (extérieur/intérieur), poche, perçage, gravure sur le trait ;
+//! - [`tabs`] : ponts d'attache laissés au fond des découpes ;
 //! - [`job`] : construction d'un travail complet depuis un projet Carbide Create (`.c2d`) ;
 //! - [`gcode`] : écriture du G-code Grbl (ASCII strict, un fichier par outil ou un seul fichier) ;
 //! - [`preview`] : aperçu SVG des trajectoires.
@@ -14,6 +15,7 @@ pub mod gcode;
 pub mod job;
 pub mod ops;
 pub mod preview;
+pub mod tabs;
 
 use makercraft_geom::{Vec2, Vec3};
 

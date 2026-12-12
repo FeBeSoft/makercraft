@@ -426,7 +426,7 @@ fn tool(ui: &mut Ui, pal: &Palette, icon: Icon, tip: &str, on: bool) -> bool {
 // ---------------------------------------------------------------------- 4 Parcours
 
 fn paths(c: &mut Cnc, ui: &mut Ui, pal: &Palette) {
-    let ops: Vec<(String, Vec<String>)> = c.job().groups.iter().flat_map(|g| g.ops.iter()).map(|o| (o.name.clone(), o.warnings.clone())).collect();
+    let infos = c.built().paths.clone();
     widgets::card(ui, pal, Some("Parcours"), |ui| {
         if c.project.toolpaths.is_empty() {
             ui.label(RichText::new("Aucun parcours. Ruban > Ajouter un parcours : il prend le calque courant.").size(13.0).color(pal.weak));
@@ -442,7 +442,10 @@ fn paths(c: &mut Cnc, ui: &mut Ui, pal: &Palette) {
             });
         }
     });
+    grid(c, ui, pal);
     let Some(i) = c.selected_path.filter(|i| *i < c.project.toolpaths.len()) else { return };
+    let info = infos.into_iter().find(|p| p.index == i).unwrap_or_default();
+    let thickness = c.project.stock.size[2];
     let layers: Vec<String> = c.sketch.layers().into_iter().filter(|l| l.objects > 0 && !makercraft_dao::sketch::is_reference_layer(&l.name)).map(|l| l.name).collect();
     let tools = c.tooldb().and_then(|db| db.tools().map_err(|e| e.to_string())).unwrap_or_default();
     let tp = &mut c.project.toolpaths[i];
@@ -491,10 +494,74 @@ fn paths(c: &mut Cnc, ui: &mut Ui, pal: &Palette) {
         num(ui, "Plongée", &mut tp.plunge, 10.0..=10_000.0, " mm/min");
         num(ui, "Rotation", &mut tp.rpm, 0.0..=60_000.0, " tr/min");
     });
-    if let Some((_, w)) = ops.iter().find(|(n, _)| *n == c.project.toolpaths[i].name) {
-        for m in w {
-            widgets::status_line(ui, pal, Icon::Warn, pal.warn, m);
+    if toolpaths::is_cutout(tp.kind) {
+        widgets::card(ui, pal, Some("Ponts d'attache"), |ui| {
+            let t = &mut tp.tabs;
+            ui.checkbox(&mut t.enabled, "Laisser des ponts").on_hover_text("Matière laissée au fond de la découpe : la pièce ne bouge pas à la fin de l'usinage. On la détache ensuite à la scie ou au ciseau.");
+            if !t.enabled {
+                return;
+            }
+            num(ui, "Largeur", &mut t.width, 0.5..=50.0, " mm");
+            num(ui, "Hauteur", &mut t.height, 0.1..=50.0, " mm");
+            if t.points.is_none() {
+                num(ui, "Espacement", &mut t.spacing, 5.0..=2000.0, " mm");
+            }
+            let how = if t.points.is_some() { "placés à la main" } else { "placés tout seuls" };
+            ui.label(RichText::new(format!("{} pont(s), {how}", info.tabs.len())).strong());
+            if t.points.is_some() && widgets::button(ui, pal, Some(Icon::Redo), "Replacer tout seuls", Kind::Plain, true).clicked() {
+                t.points = None;
+            }
+            if tp.depth < thickness - 1e-6 {
+                ui.label(RichText::new("La découpe ne traverse pas le brut : les ponts s'ajoutent au fond qui reste.").size(12.5).color(pal.weak));
+            }
+            ui.label(RichText::new("Dans la vue 2D : clic sur un contour pour en ajouter un, glisser pour le déplacer, clic puis Suppr pour l'enlever.").size(12.5).color(pal.weak));
+        });
+    }
+    for m in &info.warnings {
+        widgets::status_line(ui, pal, Icon::Warn, pal.warn, m);
+    }
+}
+
+/// Copies du projet sur la plaque.
+fn grid(c: &mut Cnc, ui: &mut Ui, pal: &Palette) {
+    let (layout, warnings) = {
+        let b = c.built();
+        (b.layout.clone(), b.job.warnings.clone())
+    };
+    let mut fill = false;
+    widgets::card(ui, pal, Some("Copies sur la plaque"), |ui| {
+        let g = &mut c.project.grid;
+        ui.horizontal(|ui| {
+            ui.add(DragValue::new(&mut g.columns).range(1..=toolpaths::GRID_MAX).speed(0.05).suffix(" colonne(s)"));
+            ui.label("x");
+            ui.add(DragValue::new(&mut g.rows).range(1..=toolpaths::GRID_MAX).speed(0.05).suffix(" rangée(s)"));
+        });
+        let mut auto = g.gap.is_none();
+        ui.horizontal(|ui| {
+            if ui.checkbox(&mut auto, "Écart selon l'outil").on_hover_text("Diamètre du plus gros outil de découpe + 2 mm").changed() {
+                g.gap = if auto { None } else { Some((layout.gap * 100.0).round() / 100.0) };
+            }
+            match &mut g.gap {
+                Some(v) => {
+                    ui.add(DragValue::new(v).range(0.0..=500.0).speed(0.1).max_decimals(3).suffix(" mm"));
+                }
+                None => {
+                    ui.label(RichText::new(format!("{:.2} mm", layout.gap)).color(pal.weak));
+                }
+            }
+        });
+        if g.count() > 1 {
+            ui.checkbox(&mut g.piece_by_piece, "Finir chaque pièce avant la suivante").on_hover_text("Par défaut, chaque parcours est fait sur toutes les pièces. Dans les deux cas, les outils ne sont changés qu'une fois.");
+            let p = layout.piece;
+            ui.label(RichText::new(format!("{} pièces de {:.1} x {:.1} mm ; le dessin est celle en bas à gauche", g.count(), p[2] - p[0], p[3] - p[1])).size(12.5).color(pal.weak));
         }
+        fill = widgets::button(ui, pal, Some(Icon::Array), "Remplir la plaque", Kind::Plain, !c.project.toolpaths.is_empty()).clicked();
+        for w in &warnings {
+            widgets::status_line(ui, pal, Icon::Warn, pal.warn, w);
+        }
+    });
+    if fill {
+        c.fill_plate();
     }
 }
 
@@ -544,6 +611,9 @@ fn simulation(c: &mut Cnc, ui: &mut Ui, pal: &Palette) {
         let t = project.machine.travel;
         if s[0] > t[0] || s[1] > t[1] {
             widgets::status_line(ui, pal, Icon::Warn, pal.warn, "Le brut dépasse la course de la machine");
+        }
+        for w in &job.warnings {
+            widgets::status_line(ui, pal, Icon::Warn, pal.warn, w);
         }
         let deepest = job.groups.iter().flat_map(|g| g.ops.iter()).flat_map(|o| o.moves()).map(|m| m.target().z).fold(0.0, f64::min);
         if -deepest > s[2] + 1e-6 {

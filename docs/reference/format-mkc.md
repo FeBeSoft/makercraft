@@ -87,6 +87,11 @@ valide.
 - `sha256` et `size` : du contenu décompressé.
 - `version` : version **de la partie**, entier qui monte à chaque changement incompatible.
 
+`projet/parcours.json` est écrit en version 2 dès qu'un parcours a des ponts d'attache actifs
+(`tabs`) ou que le projet est répété sur la plaque (`grid`), en version 1 sinon. Une version de
+MakerCraft qui ne connaît pas les ponts garde alors la partie sans l'ouvrir, au lieu d'écrire un
+programme qui détacherait les pièces.
+
 ## 5. Règles de lecture et d'écriture
 
 1. **Le manifeste fait foi** : une entrée du zip absente du manifeste est ignorée (et signalée).

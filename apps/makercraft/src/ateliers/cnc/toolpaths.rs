@@ -4,10 +4,11 @@
 
 use makercraft_c2d::{Contour, Tool, ToolKind};
 use makercraft_cam::job::{Job, ToolGroup};
-use makercraft_cam::ops::{self, Cut, Side};
+use makercraft_cam::ops::{self, Cut, ProfilePlan, Side};
+use makercraft_cam::tabs::{Ring, Tabs};
 use makercraft_cam::{Heights, Move, Operation, Step};
 use makercraft_dao::Sketch;
-use makercraft_geom::Vec2;
+use makercraft_geom::{Bounds2, Vec2, Vec3};
 use makercraft_mkc::{PathKind, Project, Toolpath};
 
 /// Finesse du découpage des arcs du dessin pour l'usinage (mm).
@@ -33,10 +34,35 @@ fn center(c: &Contour) -> Vec2 {
     Vec2::new(s.x / n, s.y / n)
 }
 
-/// Une opération pour un parcours.
-pub fn operation(project: &Project, sketch: &Sketch, tp: &Toolpath) -> Operation {
-    let h = Heights { safe_z: project.clearance(), clear_z: 1.0 };
-    let cs = contours_of(sketch, &tp.layers);
+/// Vrai pour les parcours qui détachent une pièce ou une chute (ils peuvent garder des ponts).
+pub fn is_cutout(kind: PathKind) -> bool {
+    matches!(kind, PathKind::ContourExterieur | PathKind::ContourInterieur | PathKind::SurLeTrait)
+}
+
+/// Un parcours préparé : les découpes gardent leur plan, pour y ajouter les ponts des voisins.
+enum Prepared {
+    Cutout(ProfilePlan),
+    Steps(Vec<Step>),
+}
+
+fn heights(project: &Project) -> Heights {
+    Heights { safe_z: project.clearance(), clear_z: 1.0 }
+}
+
+/// Ponts d'un parcours ; leur hauteur se compte depuis le dessous du brut (ou depuis le fond de la
+/// découpe si elle ne traverse pas).
+fn tabs_of(project: &Project, tp: &Toolpath) -> Option<Tabs> {
+    let t = &tp.tabs;
+    (t.enabled && is_cutout(tp.kind)).then(|| Tabs {
+        width: t.width.max(0.1),
+        top_depth: (tp.depth.abs().min(project.stock.size[2]) - t.height.abs()).max(0.0),
+        spacing: t.spacing.max(1.0),
+        manual: t.points.as_ref().map(|v| v.iter().map(|p| Vec2::new(p[0], p[1])).collect()),
+    })
+}
+
+fn prepare(project: &Project, cs: &[Contour], tp: &Toolpath, warnings: &mut Vec<String>) -> Prepared {
+    let h = heights(project);
     let refs: Vec<&Contour> = cs.iter().collect();
     let cut = Cut {
         tool_radius: tp.tool.diameter / 2.0,
@@ -47,41 +73,226 @@ pub fn operation(project: &Project, sketch: &Sketch, tp: &Toolpath) -> Operation
         plunge: tp.plunge,
         climb: false,
     };
-    let mut warnings = Vec::new();
     if tp.layers.is_empty() {
         warnings.push("aucun calque choisi".to_owned());
     } else if cs.is_empty() {
         warnings.push("les calques choisis sont vides".to_owned());
     }
     let closed: Vec<&Contour> = refs.iter().copied().filter(|c| c.closed).collect();
-    let steps = match tp.kind {
+    let tabs = tabs_of(project, tp);
+    if let Some(t) = &tabs
+        && t.top_depth <= 0.0
+    {
+        warnings.push("ponts aussi hauts que la découpe : rien ne sera coupé à leur place".to_owned());
+    }
+    match tp.kind {
         PathKind::ContourExterieur | PathKind::ContourInterieur => {
             let side = if tp.kind == PathKind::ContourExterieur { Side::Outside } else { Side::Inside };
             let items: Vec<(&Contour, Side)> = closed.iter().map(|c| (*c, side)).collect();
             if items.len() < refs.len() {
                 warnings.push("contours ouverts ignorés (utiliser « Sur le trait »)".to_owned());
             }
-            ops::profile(h, &items, &cut, &mut warnings)
+            Prepared::Cutout(ProfilePlan::new(&items, &cut, tabs.as_ref(), warnings))
         }
         PathKind::SurLeTrait => {
             let items: Vec<(&Contour, Side)> = refs.iter().map(|c| (*c, Side::OnLine)).collect();
-            ops::profile(h, &items, &cut, &mut warnings)
+            Prepared::Cutout(ProfilePlan::new(&items, &cut, tabs.as_ref(), warnings))
         }
-        PathKind::Poche => ops::pocket(h, &ops::regions(&closed), &cut, tp.stepover.max(0.05), 0.0, &mut warnings),
+        PathKind::Poche => Prepared::Steps(ops::pocket(h, &ops::regions(&closed), &cut, tp.stepover.max(0.05), 0.0, warnings)),
         PathKind::Percage => {
             let pts: Vec<Vec2> = closed.iter().map(|c| center(c)).collect();
-            ops::drill(h, &pts, tp.depth.abs(), tp.stepdown.abs(), tp.plunge)
+            Prepared::Steps(ops::drill(h, &pts, tp.depth.abs(), tp.stepdown.abs(), tp.plunge))
         }
-        PathKind::Gravure => ops::engrave(h, &refs, &cut),
-    };
-    Operation { name: tp.name.clone(), kind: tp.kind.label().to_owned(), rpm: tp.rpm, steps, warnings }
+        PathKind::Gravure => Prepared::Steps(ops::engrave(h, &refs, &cut)),
+    }
 }
 
-/// Travail complet : opérations regroupées par outil, dans l'ordre des parcours.
-pub fn job(project: &Project, sketch: &Sketch, title: &str) -> Job {
+/// Grille de copies calculée pour le dessin.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Layout {
+    /// Encombrement des contours usinés : xmin, ymin, xmax, ymax.
+    pub piece: [f64; 4],
+    /// Écart entre deux copies et pas de la grille (mm).
+    pub gap: f64,
+    pub pitch: [f64; 2],
+    /// Place à garder autour des pièces pour l'outil de découpe.
+    margin: f64,
+    /// Décalage de chaque copie ; la première est le dessin lui-même.
+    pub offsets: Vec<Vec2>,
+}
+
+impl Layout {
+    fn new(project: &Project, used: &[(&Toolpath, Vec<Contour>)]) -> Self {
+        let mut b = Bounds2::default();
+        for p in used.iter().flat_map(|(_, cs)| cs).flat_map(|c| &c.points) {
+            b.include(*p);
+        }
+        let piece = if b.is_empty() { [0.0; 4] } else { [b.min.x, b.min.y, b.max.x, b.max.y] };
+        let widest = |cut: bool| used.iter().filter(|(t, _)| !cut || is_cutout(t.kind)).map(|(t, _)| t.tool.diameter).fold(0.0, f64::max);
+        // place prise autour de la pièce : tout l'outil à l'extérieur, la moitié sur le trait
+        let margin = used
+            .iter()
+            .map(|(t, _)| match t.kind {
+                PathKind::ContourExterieur => t.tool.diameter,
+                PathKind::SurLeTrait | PathKind::Gravure => t.tool.diameter / 2.0,
+                _ => 0.0,
+            })
+            .fold(0.0, f64::max);
+        let tool = if widest(true) > 0.0 { widest(true) } else { widest(false) };
+        let gap = project.grid.gap.unwrap_or(tool + 2.0).max(0.0);
+        let pitch = [piece[2] - piece[0] + gap, piece[3] - piece[1] + gap];
+        let (cols, rows) = (project.grid.columns.max(1), project.grid.rows.max(1));
+        let mut offsets = Vec::new();
+        // en serpentin : une rangée dans un sens, la suivante dans l'autre
+        for j in 0..rows {
+            for i in 0..cols {
+                let i = if j % 2 == 0 { i } else { cols - 1 - i };
+                offsets.push(Vec2::new(f64::from(i) * pitch[0], f64::from(j) * pitch[1]));
+            }
+        }
+        Self { piece, gap, pitch, margin, offsets }
+    }
+
+    /// Colonnes et rangées qui tiennent sur le brut à partir de la place du dessin.
+    pub fn fill(&self, project: &Project) -> (u32, u32) {
+        let (ox, oy) = stock_offset(project);
+        let n = |free: f64, pitch: f64| if pitch > 1e-6 && free > 0.0 { ((free / pitch + 1e-9).floor() as u32 + 1).min(GRID_MAX) } else { 1 };
+        (
+            n(ox + project.stock.size[0] - self.margin - self.piece[2], self.pitch[0]),
+            n(oy + project.stock.size[1] - self.margin - self.piece[3], self.pitch[1]),
+        )
+    }
+
+    /// Décalages d'une copie à ses voisines (la copie elle-même comprise).
+    fn neighbours(&self, project: &Project) -> Vec<Vec2> {
+        let span = |n: u32| if n > 1 { vec![0.0, -1.0, 1.0] } else { vec![0.0] };
+        let rows = span(project.grid.rows);
+        span(project.grid.columns).into_iter().flat_map(|i| rows.iter().map(move |j| Vec2::new(i * self.pitch[0], j * self.pitch[1])).collect::<Vec<_>>()).collect()
+    }
+
+    fn checks(&self, project: &Project) -> Vec<String> {
+        let mut out = Vec::new();
+        if self.offsets.len() < 2 {
+            return out;
+        }
+        if self.gap < self.margin - 1e-9 {
+            out.push(format!("Copies trop serrées : {:.2} mm d'écart pour un outil qui en demande {:.2}, il entamerait la pièce voisine", self.gap, self.margin));
+        }
+        let (ox, oy) = stock_offset(project);
+        let end = self.offsets.iter().fold(Vec2::ZERO, |a, o| Vec2::new(a.x.max(o.x), a.y.max(o.y)));
+        let s = project.stock.size;
+        if self.piece[0] < ox - 1e-6 || self.piece[1] < oy - 1e-6 || self.piece[2] + end.x > ox + s[0] + 1e-6 || self.piece[3] + end.y > oy + s[1] + 1e-6 {
+            out.push("Des copies dépassent du brut".to_owned());
+        }
+        out
+    }
+}
+
+/// Copies au plus par direction.
+pub const GRID_MAX: u32 = 100;
+
+/// Ce que donne un parcours : remarques, et ponts posés sur le contour du dessin.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PathInfo {
+    /// Rang du parcours dans le projet.
+    pub index: usize,
+    pub warnings: Vec<String>,
+    pub tabs: Vec<Vec2>,
+}
+
+/// Travail calculé, avec ce qu'il faut pour l'afficher.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Built {
+    pub job: Job,
+    pub paths: Vec<PathInfo>,
+    pub layout: Layout,
+    /// Contours des copies, sans le dessin lui-même.
+    pub copies: Vec<Contour>,
+}
+
+fn shifted(steps: &[Step], o: Vec2) -> impl Iterator<Item = Step> + '_ {
+    let d = Vec3::new(o.x, o.y, 0.0);
+    steps.iter().map(move |s| match s {
+        Step::Move(Move::Rapid(p)) => Step::Move(Move::Rapid(*p + d)),
+        Step::Move(Move::Feed(p, f)) => Step::Move(Move::Feed(*p + d, *f)),
+        Step::Comment(c) => Step::Comment(c.clone()),
+    })
+}
+
+/// Répète les opérations d'un outil sur toutes les copies : parcours par parcours, ou pièce par
+/// pièce.
+fn repeat(ops: Vec<Operation>, offsets: &[Vec2], piece_by_piece: bool) -> Vec<Operation> {
+    let n = offsets.len();
+    if n < 2 {
+        return ops;
+    }
+    if piece_by_piece {
+        return offsets
+            .iter()
+            .enumerate()
+            .flat_map(|(k, o)| {
+                ops.iter().map(move |op| Operation {
+                    name: format!("{} - pièce {}/{n}", op.name, k + 1),
+                    steps: shifted(&op.steps, *o).collect(),
+                    warnings: if k == 0 { op.warnings.clone() } else { Vec::new() },
+                    ..op.clone()
+                })
+            })
+            .collect();
+    }
+    ops.into_iter()
+        .map(|op| {
+            let mut steps = Vec::with_capacity(n * (op.steps.len() + 1));
+            for (k, o) in offsets.iter().enumerate() {
+                steps.push(Step::Comment(format!("pièce {}/{n}", k + 1)));
+                steps.extend(shifted(&op.steps, *o));
+            }
+            Operation { steps, ..op }
+        })
+        .collect()
+}
+
+/// Travail complet : opérations regroupées par outil, dans l'ordre des parcours, répétées sur les
+/// copies de la grille.
+pub fn build(project: &Project, sketch: &Sketch, title: &str) -> Built {
+    let h = heights(project);
+    let active: Vec<(usize, &Toolpath)> = project.toolpaths.iter().enumerate().filter(|(_, t)| t.enabled).collect();
+    let used: Vec<(&Toolpath, Vec<Contour>)> = active.iter().map(|(_, t)| (*t, contours_of(sketch, &t.layers))).collect();
+    let layout = Layout::new(project, &used);
+    let mut paths: Vec<PathInfo> = active.iter().map(|(i, _)| PathInfo { index: *i, ..PathInfo::default() }).collect();
+    let mut prepared: Vec<Prepared> = used.iter().zip(&mut paths).map(|((t, cs), info)| prepare(project, cs, t, &mut info.warnings)).collect();
+
+    // ponts de tous les parcours ; une découpe qui passerait dans le pont d'un autre (copie
+    // voisine, ou contour tout proche) se relève aussi à cet endroit
+    let mut ties: Vec<(Vec<Vec2>, f64, f64, f64)> = Vec::new();
+    for ((p, (t, _)), info) in prepared.iter().zip(&used).zip(&mut paths) {
+        if let Prepared::Cutout(plan) = p {
+            let marks = plan.tabs();
+            info.tabs = marks.iter().map(|m| m.0).collect();
+            if !marks.is_empty() {
+                ties.push((marks.into_iter().map(|m| m.1).collect(), t.tabs.width, t.tool.diameter / 2.0, plan.top_depth()));
+            }
+        }
+    }
+    let around = layout.neighbours(project);
+    for p in &mut prepared {
+        if let Prepared::Cutout(plan) = p {
+            for (points, width, radius, top) in &ties {
+                for o in &around {
+                    let moved: Vec<Vec2> = points.iter().map(|q| *q + *o).collect();
+                    plan.guard(&moved, *width, *radius, *top);
+                }
+            }
+        }
+    }
+
     let mut groups: Vec<ToolGroup> = Vec::new();
-    for tp in project.toolpaths.iter().filter(|t| t.enabled) {
-        let op = operation(project, sketch, tp);
+    for ((p, (tp, _)), info) in prepared.into_iter().zip(&used).zip(&mut paths) {
+        let steps = match p {
+            Prepared::Cutout(plan) => plan.steps(h, &mut info.warnings),
+            Prepared::Steps(s) => s,
+        };
+        let op = Operation { name: tp.name.clone(), kind: tp.kind.label().to_owned(), rpm: tp.rpm, steps, warnings: info.warnings.clone() };
         let same = |g: &&mut ToolGroup| (g.tool.diameter - tp.tool.diameter).abs() < 1e-9 && g.tool.name == tp.tool.name;
         if let Some(g) = groups.iter_mut().find(same) {
             g.ops.push(op);
@@ -90,18 +301,51 @@ pub fn job(project: &Project, sketch: &Sketch, title: &str) -> Job {
             groups.push(ToolGroup::new(tool_of(tp, number), vec![op]));
         }
     }
+    for g in &mut groups {
+        g.ops = repeat(std::mem::take(&mut g.ops), &layout.offsets, project.grid.piece_by_piece);
+    }
+
+    let mut copies: Vec<Contour> = Vec::new();
+    let mut seen: Vec<&String> = Vec::new();
+    for l in used.iter().flat_map(|(t, _)| &t.layers) {
+        if seen.contains(&l) {
+            continue;
+        }
+        seen.push(l);
+        for c in contours_of(sketch, std::slice::from_ref(l)) {
+            for o in layout.offsets.iter().skip(1) {
+                copies.push(Contour { points: c.points.iter().map(|p| *p + *o).collect(), closed: c.closed });
+            }
+        }
+    }
     let s = project.stock.size;
     let all: Vec<String> = sketch.layers().into_iter().map(|l| l.name).collect();
-    Job {
+    let mut design = contours_of(sketch, &all);
+    design.extend(copies.iter().cloned());
+    let job = Job {
         title: title.to_owned(),
         stock_size: (s[0], s[1], s[2]),
         machine: project.machine.name.clone(),
-        heights: Heights { safe_z: project.clearance(), clear_z: 1.0 },
+        heights: h,
         groups,
-        design: contours_of(sketch, &all),
-        warnings: Vec::new(),
+        design,
+        warnings: layout.checks(project),
         park: makercraft_cam::Park::default(),
-    }
+    };
+    Built { job, paths, layout, copies }
+}
+
+/// Point le plus proche de `p` sur les contours fermés d'un parcours, et sa distance.
+pub fn snap_to_contours(sketch: &Sketch, tp: &Toolpath, p: Vec2) -> Option<(Vec2, f64)> {
+    contours_of(sketch, &tp.layers)
+        .into_iter()
+        .filter(|c| c.closed && c.points.len() >= 3)
+        .map(|c| {
+            let r = Ring::new(c.points);
+            let (s, d) = r.nearest(p);
+            (r.point(s), d)
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1))
 }
 
 /// Mouvements d'une opération en polylignes 3D : (points, rapide ?).
@@ -132,7 +376,26 @@ pub fn stock_offset(project: &Project) -> (f64, f64) {
     }
 }
 
+/// Le segment `a`-`b` passe-t-il au-dessus du rectangle (x0, y0, x1, y1) plus bas que `height` ?
+fn crosses(a: Vec3, b: Vec3, r: [f64; 4], height: f64) -> bool {
+    let d = b - a;
+    let (mut t0, mut t1) = (0.0f64, 1.0f64);
+    for (p, v, lo, hi) in [(a.x, d.x, r[0], r[2]), (a.y, d.y, r[1], r[3])] {
+        if v.abs() < 1e-12 {
+            if p <= lo || p >= hi {
+                return false;
+            }
+        } else {
+            let (u, w) = ((lo - p) / v, (hi - p) / v);
+            t0 = t0.max(u.min(w));
+            t1 = t1.min(u.max(w));
+        }
+    }
+    t0 < t1 + 1e-12 && (a.z + d.z * t0).min(a.z + d.z * t1) < height
+}
+
 /// Usinages qui passent dans une zone de bridage (sous le dessus de la bride) : (parcours, bride).
+/// Tout le trajet compte, pas seulement ses sommets.
 pub fn clamp_hits(project: &Project, job: &Job) -> Vec<(String, String)> {
     let mut hits = Vec::new();
     let off = stock_offset(project);
@@ -140,11 +403,11 @@ pub fn clamp_hits(project: &Project, job: &Job) -> Vec<(String, String)> {
         let r = g.tool.diameter / 2.0;
         for op in &g.ops {
             for c in &project.clamps {
-                let (x0, y0) = (c.x + off.0 - r, c.y + off.1 - r);
-                let (x1, y1) = (c.x + off.0 + c.w + r, c.y + off.1 + c.h + r);
+                let zone = [c.x + off.0 - r, c.y + off.1 - r, c.x + off.0 + c.w + r, c.y + off.1 + c.h + r];
+                let mut last: Option<Vec3> = None;
                 let inside = op.moves().any(|m| {
                     let p = m.target();
-                    p.x > x0 && p.x < x1 && p.y > y0 && p.y < y1 && p.z < c.height
+                    crosses(last.replace(p).unwrap_or(p), p, zone, c.height)
                 });
                 if inside {
                     hits.push((op.name.clone(), c.name.clone()));
@@ -158,7 +421,11 @@ pub fn clamp_hits(project: &Project, job: &Job) -> Vec<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use makercraft_mkc::{Clamp, Toolpath};
+    use makercraft_mkc::{Clamp, Grid, TabSettings, Toolpath};
+
+    fn job(p: &Project, s: &Sketch, title: &str) -> Job {
+        build(p, s, title).job
+    }
 
     fn square_sketch() -> Sketch {
         let mut s = Sketch::new();
@@ -200,5 +467,101 @@ mod tests {
         assert!(job.groups[0].ops[0].warnings.iter().any(|w| w.contains("aucun calque")));
         let hits = clamp_hits(&p, &job);
         assert!(hits.iter().any(|(op, c)| op == "Découpe" && c == "B1"), "{hits:?}");
+    }
+
+    fn cutout(tabs: bool) -> Project {
+        let mut p = Project::default();
+        p.stock.size = [200.0, 150.0, 3.0];
+        p.toolpaths.push(Toolpath { name: "Découpe".into(), layers: vec!["Contour 1".into()], tabs: TabSettings { enabled: tabs, ..TabSettings::default() }, ..Toolpath::default() });
+        p
+    }
+
+    #[test]
+    fn a_long_edge_over_a_clamp_is_seen() {
+        let s = square_sketch();
+        let mut p = cutout(false);
+        // bride au milieu du bord du bas : aucun sommet du trajet n'est dedans
+        p.clamps.push(Clamp { name: "B1".into(), x: 35.0, y: 5.0, w: 8.0, h: 14.0, height: 10.0 });
+        assert_eq!(clamp_hits(&p, &job(&p, &s, "essai")).len(), 1);
+        p.clamps[0].y = -10.0;
+        assert!(clamp_hits(&p, &job(&p, &s, "essai")).is_empty());
+    }
+
+    #[test]
+    fn tabs_reach_the_job() {
+        let s = square_sketch();
+        let b = build(&cutout(true), &s, "essai");
+        assert!(b.paths[0].tabs.len() >= 2, "{:?}", b.paths);
+        assert!(b.paths[0].warnings.is_empty(), "{:?}", b.paths[0].warnings);
+        // dessus des ponts à 2 mm du dessous du brut : traversées à Z-1
+        let feeds_at = |j: &Job, z: f64| {
+            let mut last = None;
+            j.groups[0].ops[0].moves().filter(|m| { let q = m.target(); let same = last.replace(q).is_some_and(|l: Vec3| (l.z - z).abs() < 1e-9 && (q.z - z).abs() < 1e-9); same && matches!(m, Move::Feed(..)) }).count()
+        };
+        assert!(feeds_at(&b.job, -1.0) > feeds_at(&job(&cutout(false), &s, "essai"), -1.0));
+        // le temps compte les ponts
+        let h = b.job.heights;
+        assert!((b.job.groups[0].stats(h).seconds - job(&cutout(false), &s, "essai").groups[0].stats(h).seconds).abs() > 0.1);
+        let code = makercraft_cam::gcode::write_all(&b.job);
+        assert!(code.is_ascii());
+    }
+
+    #[test]
+    fn the_grid_repeats_every_toolpath() {
+        let s = square_sketch();
+        let mut p = cutout(true);
+        p.toolpaths.push(Toolpath { name: "Trait".into(), kind: PathKind::Gravure, depth: 0.5, layers: vec!["Contour 1".into()], ..Toolpath::default() });
+        let one = build(&p, &s, "essai");
+        let lengths = |j: &Job| j.groups[0].stats(j.heights).cut_length;
+        p.grid = Grid { columns: 3, rows: 2, ..Grid::default() };
+        let six = build(&p, &s, "essai");
+        // pièce de 40 x 30, outil de 3,175 + 2 mm
+        assert!((six.layout.pitch[0] - 45.175).abs() < 1e-6 && (six.layout.pitch[1] - 35.175).abs() < 1e-6, "{:?}", six.layout);
+        assert_eq!(six.layout.offsets.len(), 6);
+        assert_eq!(six.copies.len(), 5);
+        assert!(six.job.warnings.is_empty(), "{:?}", six.job.warnings);
+        assert_eq!(six.job.groups[0].ops.len(), 2);
+        assert!(lengths(&six.job) > 5.0 * lengths(&one.job));
+        p.grid.piece_by_piece = true;
+        let pieces = build(&p, &s, "essai");
+        let names: Vec<&str> = pieces.job.groups[0].ops.iter().map(|o| o.name.as_str()).collect();
+        assert_eq!(names.len(), 12);
+        assert_eq!(&names[..3], ["Découpe - pièce 1/6", "Trait - pièce 1/6", "Découpe - pièce 2/6"]);
+        assert!((lengths(&pieces.job) - lengths(&six.job)).abs() < 1e-6);
+        // remplir : 200 x 150 à partir de (20, 20)
+        assert_eq!(six.layout.fill(&p), (4, 3));
+        p.grid = Grid { columns: 5, rows: 3, gap: Some(1.0), piece_by_piece: false };
+        let bad = build(&p, &s, "essai");
+        assert_eq!(bad.job.warnings.len(), 2, "{:?}", bad.job.warnings);
+    }
+
+    /// Aucune copie ne doit couper les ponts de sa voisine.
+    #[test]
+    fn copies_keep_each_other_s_tabs() {
+        let s = square_sketch();
+        let mut p = cutout(true);
+        // pont sur le bord droit seulement : la copie de droite passe dans la même saignée
+        p.toolpaths[0].tabs.points = Some(vec![[60.0, 40.0]]);
+        p.grid = Grid { columns: 2, ..Grid::default() };
+        let b = build(&p, &s, "essai");
+        let tab = Vec2::new(60.0 + 3.175 / 2.0, 40.0);
+        let mut last: Option<Vec3> = None;
+        for m in b.job.groups[0].ops[0].moves() {
+            let q = m.target();
+            let a = last.replace(q).unwrap_or(q);
+            for i in 0..=200 {
+                let c = a + (q - a) * (f64::from(i) / 200.0);
+                assert!(c.z >= -1.0 - 1e-6 || (c.xy() - tab).length() >= 3.175 / 2.0 - 1e-6, "pont coupé en {c:?}");
+            }
+        }
+        assert_eq!(b.paths[0].tabs.len(), 1);
+    }
+
+    #[test]
+    fn points_snap_to_the_contour() {
+        let s = square_sketch();
+        let p = cutout(true);
+        let Some((q, d)) = snap_to_contours(&s, &p.toolpaths[0], Vec2::new(40.0, 17.0)) else { panic!("contour") };
+        assert!((q - Vec2::new(40.0, 20.0)).length() < 1e-6 && (d - 3.0).abs() < 1e-6);
     }
 }

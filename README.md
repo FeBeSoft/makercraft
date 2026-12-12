@@ -81,7 +81,7 @@ Tous les assistants partagent la même fenêtre : les étapes à gauche, la cons
 ## En cours
 
 - **Machines** : équerrage et planéité du martyr, réglages Grbl (lecture, explication, sauvegarde), entretien et journal, caméra, palpage.
-- **CNC** : simulation de l'enlèvement de matière, ponts d'attache, V-carve, rampes d'entrée, fonctions de dessin de Carbide Create.
+- **CNC** : simulation de l'enlèvement de matière, V-carve, rampes d'entrée, fonctions de dessin de Carbide Create.
 - **Outils** : lien entre le numéro du magasin et le choix d'outil de l'atelier CNC, catalogue en ligne, webcam pour la photo des outils.
 
 ## Prévu
@@ -140,6 +140,7 @@ Prérequis : Rust ≥ 1.95 (MSVC sous Windows), Git.
 cargo build --release -p makercraft   # -> target\release\
 cargo test
 cargo xtask ci          # fmt + clippy + tests, avant chaque commit
+cargo xtask paquet      # dossier et zip de la version, aide comprise (après la compilation release ; demande mdbook)
 ```
 
 ```

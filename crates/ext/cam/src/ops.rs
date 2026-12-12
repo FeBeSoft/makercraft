@@ -8,6 +8,7 @@ use geo::{BooleanOps, Coord, LineString, MultiLineString, MultiPolygon, Polygon}
 use makercraft_c2d::Contour;
 use makercraft_geom::{Vec2, Vec3};
 
+use crate::tabs::{Ring, Tabbed, Tabs, auto_places, gap};
 use crate::{Heights, Pen, Step, depth_levels};
 
 /// Réglages communs d'une opération.
@@ -171,41 +172,194 @@ fn follow_open(pen: &mut Pen, pts: &[Vec2], z: f64, cut: &Cut, reverse: bool) {
     }
 }
 
-/// Découpe de contours. Chaque contour fermé est usiné du côté demandé (toutes les passes en
-/// profondeur avant de passer au suivant) ; les contours ouverts sont suivis sur le trait.
-/// En opposition, l'extérieur se parcourt dans le sens trigonométrique, l'intérieur en horaire.
-pub fn profile(h: Heights, items: &[(&Contour, Side)], cut: &Cut, warnings: &mut Vec<String>) -> Vec<Step> {
-    let mut pen = Pen::new(h);
-    let levels = depth_levels(cut.start_depth, cut.end_depth, cut.stepdown);
-    for (c, side) in items {
-        if !c.closed {
-            for (k, d) in levels.iter().enumerate() {
-                follow_open(&mut pen, &c.points, -d, cut, k % 2 == 1);
+/// Un tracé de découpe : boucle de l'outil et ses ponts, ou tracé ouvert.
+#[derive(Debug, Clone, PartialEq)]
+enum Track {
+    Open(Vec<Vec2>),
+    Closed {
+        /// Contour du dessin (pour y montrer les ponts).
+        contour: Ring,
+        ring: Ring,
+        /// Ponts : (abscisse du milieu, demi-longueur où l'outil reste relevé).
+        places: Vec<(f64, f64)>,
+        /// Les `own` premiers sont ceux du parcours, les autres protègent les ponts des voisins.
+        own: usize,
+    },
+}
+
+/// Découpe préparée : trajets de l'outil et ponts, avant d'en tirer les mouvements.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProfilePlan {
+    tracks: Vec<Track>,
+    cut: Cut,
+    /// Profondeur du dessus des ponts (positive).
+    top_depth: f64,
+}
+
+impl ProfilePlan {
+    /// Prépare la découpe. Chaque contour fermé est usiné du côté demandé (toutes les passes en
+    /// profondeur avant de passer au suivant) ; les contours ouverts sont suivis sur le trait.
+    /// En opposition, l'extérieur se parcourt dans le sens trigonométrique, l'intérieur en horaire.
+    pub fn new(items: &[(&Contour, Side)], cut: &Cut, tabs: Option<&Tabs>, warnings: &mut Vec<String>) -> Self {
+        let mut tracks = Vec::new();
+        let (mut open, mut untied, mut small) = (0usize, 0usize, 0usize);
+        // chaque pont placé à la main va au contour le plus proche
+        let contours: Vec<Option<Ring>> = items.iter().map(|(c, _)| (c.closed && c.points.len() >= 3).then(|| Ring::new(c.points.clone()))).collect();
+        let mut manual: Vec<Vec<Vec2>> = vec![Vec::new(); items.len()];
+        let mut lost = 0usize;
+        for p in tabs.and_then(|t| t.manual.as_deref()).unwrap_or_default() {
+            let best = contours.iter().enumerate().filter_map(|(i, r)| r.as_ref().map(|r| (i, r.nearest(*p).1))).min_by(|a, b| a.1.total_cmp(&b.1));
+            match best {
+                Some((i, d)) if d <= MANUAL_REACH => manual[i].push(*p),
+                _ => lost += 1,
             }
-            continue;
         }
-        let paths: Vec<Vec<Vec2>> = match side {
-            Side::OnLine => vec![c.points.clone()],
-            Side::Outside => outset(&c.points, cut.tool_radius),
-            Side::Inside => {
-                let region = MultiPolygon::new(vec![Polygon::new(to_ls(&c.points), vec![])]);
-                rings(&inset(&region, cut.tool_radius))
+        for (((c, side), contour), manual) in items.iter().zip(contours).zip(manual) {
+            let Some(contour) = contour else {
+                open += 1;
+                tracks.push(Track::Open(c.points.clone()));
+                continue;
+            };
+            let paths: Vec<Vec<Vec2>> = match side {
+                Side::OnLine => vec![c.points.clone()],
+                Side::Outside => outset(&c.points, cut.tool_radius),
+                Side::Inside => rings(&inset(&ring_region(&c.points), cut.tool_radius)),
+            };
+            if paths.is_empty() {
+                warnings.push(format!("contour de {:.1} mm trop petit pour l'outil : ignoré", c.length()));
+                continue;
             }
-        };
-        if paths.is_empty() {
-            warnings.push(format!("contour de {:.1} mm trop petit pour l'outil : ignoré", c.length()));
-            continue;
-        }
-        let ccw = matches!(side, Side::Outside | Side::OnLine) != cut.climb;
-        for path in paths {
-            let path = oriented(path, ccw);
-            for d in &levels {
-                follow_ring(&mut pen, &path, -d, cut);
+            let ccw = matches!(side, Side::Outside | Side::OnLine) != cut.climb;
+            let first = tracks.len();
+            for path in paths {
+                tracks.push(Track::Closed { contour: contour.clone(), ring: Ring::new(oriented(path, ccw)), places: Vec::new(), own: 0 });
+            }
+            let Some(t) = tabs else { continue };
+            let half = t.half(cut.tool_radius);
+            if t.manual.is_some() {
+                if manual.is_empty() {
+                    untied += 1;
+                }
+                for p in manual {
+                    let best = tracks[first..]
+                        .iter_mut()
+                        .filter_map(|k| if let Track::Closed { ring, places, own, .. } = k { Some((ring.nearest(p), places, own)) } else { None })
+                        .min_by(|a, b| a.0.1.total_cmp(&b.0.1));
+                    if let Some(((s, _), places, own)) = best {
+                        places.push((s, half));
+                        *own += 1;
+                    }
+                }
+                continue;
+            }
+            for k in &mut tracks[first..] {
+                let Track::Closed { ring, places, own, .. } = k else { continue };
+                // trou entièrement réduit en copeaux : pas de chute à retenir
+                if *side == Side::Inside && inset(&ring_region(&ring.pts), cut.tool_radius).0.is_empty() {
+                    continue;
+                }
+                *places = auto_places(ring, half, t.spacing).into_iter().map(|s| (s, half)).collect();
+                *own = places.len();
+                if places.is_empty() {
+                    small += 1;
+                }
             }
         }
+        if tabs.is_some() {
+            for (n, what) in [
+                (open, "tracé(s) ouvert(s) : pas de pont dessus"),
+                (untied, "contour(s) sans pont : la pièce sera libre à la dernière passe"),
+                (small, "contour(s) trop petit(s) pour un pont : la pièce sera libre à la dernière passe"),
+                (lost, "pont(s) loin de tout contour (dessin modifié ?) : ignoré(s)"),
+            ] {
+                if n > 0 {
+                    warnings.push(format!("{n} {what}"));
+                }
+            }
+        }
+        Self { tracks, cut: *cut, top_depth: tabs.map_or(f64::INFINITY, |t| t.top_depth.max(0.0)) }
     }
-    pen.lift();
-    pen.steps
+
+    /// Ponts du parcours : (point sur le contour du dessin, point sur le trajet de l'outil).
+    pub fn tabs(&self) -> Vec<(Vec2, Vec2)> {
+        let mut out = Vec::new();
+        for t in &self.tracks {
+            if let Track::Closed { contour, ring, places, own } = t {
+                for (s, _) in places.iter().take(*own) {
+                    let q = ring.point(*s);
+                    out.push((contour.point(contour.nearest(q).0), q));
+                }
+            }
+        }
+        out
+    }
+
+    /// Profondeur du dessus des ponts (infinie sans pont).
+    pub fn top_depth(&self) -> f64 {
+        self.top_depth
+    }
+
+    /// Protège les ponts d'autres découpes (copies voisines, autre parcours) : là où l'outil
+    /// passerait dans la matière d'un pont de milieu `points`, il se relève aussi. `other_radius` :
+    /// rayon de l'outil qui a fait ces ponts. Renvoie le nombre de passages relevés.
+    pub fn guard(&mut self, points: &[Vec2], width: f64, other_radius: f64, top_depth: f64) -> usize {
+        let half = width / 2.0 + self.cut.tool_radius;
+        let reach = self.cut.tool_radius + other_radius - 1e-3;
+        let mut added = 0;
+        for t in &mut self.tracks {
+            let Track::Closed { ring, places, .. } = t else { continue };
+            for p in points {
+                let (s, d) = ring.nearest(*p);
+                if d < reach && !places.iter().any(|(c, h)| gap(*c, s, ring.length()) < 1e-3 && *h >= half - 1e-9) {
+                    places.push((s, half));
+                    added += 1;
+                }
+            }
+        }
+        if added > 0 {
+            self.top_depth = self.top_depth.min(top_depth.max(0.0));
+        }
+        added
+    }
+
+    /// Mouvements de la découpe.
+    pub fn steps(&self, h: Heights, warnings: &mut Vec<String>) -> Vec<Step> {
+        let mut pen = Pen::new(h);
+        let cut = &self.cut;
+        let levels = depth_levels(cut.start_depth, cut.end_depth, cut.stepdown);
+        for t in &self.tracks {
+            match t {
+                Track::Open(points) => {
+                    for (k, d) in levels.iter().enumerate() {
+                        follow_open(&mut pen, points, -d, cut, k % 2 == 1);
+                    }
+                }
+                Track::Closed { ring, places, .. } => {
+                    let tabbed = Tabbed::new(ring, places).unwrap_or_else(|| {
+                        warnings.push("ponts trop nombreux : ils couvrent tout un contour, qui sera découpé sans pont".to_owned());
+                        Tabbed::plain(ring)
+                    });
+                    for d in &levels {
+                        tabbed.follow(&mut pen, -d, -self.top_depth, cut);
+                    }
+                }
+            }
+        }
+        pen.lift();
+        pen.steps
+    }
+}
+
+/// Un pont posé à la main plus loin que cela de tout contour est ignoré (mm).
+const MANUAL_REACH: f64 = 5.0;
+
+fn ring_region(r: &[Vec2]) -> MultiPolygon<f64> {
+    MultiPolygon::new(vec![Polygon::new(to_ls(r), vec![])])
+}
+
+/// Découpe de contours sans pont (voir [`ProfilePlan`]).
+pub fn profile(h: Heights, items: &[(&Contour, Side)], cut: &Cut, warnings: &mut Vec<String>) -> Vec<Step> {
+    ProfilePlan::new(items, cut, None, warnings).steps(h, warnings)
 }
 
 /// Poche : vide l'intérieur des régions par anneaux concentriques espacés de `stepover`, du
@@ -333,6 +487,77 @@ mod tests {
         }
         assert!(f.iter().any(|p| p.z == -3.0) && f.iter().any(|p| p.z == -6.0));
         assert!(matches!(steps.last(), Some(Step::Move(Move::Rapid(p))) if p.z == 10.0));
+    }
+
+    fn tabs(manual: Option<Vec<Vec2>>) -> Tabs {
+        Tabs { width: 4.0, top_depth: 4.0, spacing: 50.0, manual }
+    }
+
+    /// Vrai si l'outil (rayon `r`) descend sous `z` en enlevant de la matière au point `p`.
+    fn cuts_at(steps: &[Step], p: Vec2, r: f64, z: f64) -> bool {
+        let mut pos: Option<Vec3> = None;
+        steps.iter().any(|s| {
+            let Step::Move(m) = s else { return false };
+            let (q, from) = (m.target(), pos.replace(m.target()));
+            let Some(a) = from else { return false };
+            (0..=200).any(|i| {
+                let c = a + (q - a) * (f64::from(i) / 200.0);
+                c.z < z - 1e-6 && (c.xy() - p).length() < r - 1e-6
+            })
+        })
+    }
+
+    #[test]
+    fn tabs_leave_the_asked_width_of_material() {
+        let sq = square(0.0, 0.0, 40.0);
+        let mut w = Vec::new();
+        let plan = ProfilePlan::new(&[(&sq, Side::Outside)], &cut(1.5, 6.0, 2.0), Some(&tabs(Some(vec![Vec2::new(20.0, 0.0)]))), &mut w);
+        assert!(w.is_empty(), "{w:?}");
+        assert_eq!(plan.tabs().len(), 1);
+        assert!((plan.tabs()[0].0 - Vec2::new(20.0, 0.0)).length() < 1e-6);
+        let steps = plan.steps(H, &mut w);
+        // 4 mm de matière intacts dans le trait de coupe, sous le dessus du pont
+        for x in [18.0, 20.0, 22.0] {
+            assert!(!cuts_at(&steps, Vec2::new(x, -1.5), 1.5, -4.0), "matière enlevée à x = {x}");
+        }
+        assert!(cuts_at(&steps, Vec2::new(17.5, -1.5), 1.5, -4.0) && cuts_at(&steps, Vec2::new(22.5, -1.5), 1.5, -4.0));
+        assert!(cuts_at(&steps, Vec2::new(20.0, -1.5), 1.5, -3.9));
+        assert!(cuts_at(&steps, Vec2::new(20.0, 41.5), 1.5, -5.9));
+    }
+
+    #[test]
+    fn tabs_are_placed_or_explained() {
+        let (sq, tiny, hole) = (square(0.0, 0.0, 40.0), square(80.0, 0.0, 0.5), circle(Vec2::new(20.0, 20.0), 2.5));
+        let mut w = Vec::new();
+        let plan = ProfilePlan::new(&[(&sq, Side::Outside)], &cut(1.5, 6.0, 2.0), Some(&tabs(None)), &mut w);
+        assert_eq!(plan.tabs().len(), 4);
+        assert!(w.is_empty(), "{w:?}");
+        let _ = ProfilePlan::new(&[(&tiny, Side::Outside)], &cut(0.5, 6.0, 2.0), Some(&tabs(None)), &mut w);
+        assert!(w.iter().any(|m| m.contains("trop petit")), "{w:?}");
+        // trou réduit en copeaux : ni pont ni remarque
+        w.clear();
+        let p = ProfilePlan::new(&[(&hole, Side::Inside)], &cut(1.5, 6.0, 2.0), Some(&tabs(None)), &mut w);
+        assert!(p.tabs().is_empty() && w.is_empty(), "{w:?}");
+        // pont loin de tout, contour laissé sans pont
+        let p = ProfilePlan::new(&[(&sq, Side::Outside)], &cut(1.5, 6.0, 2.0), Some(&tabs(Some(vec![Vec2::new(200.0, 0.0)]))), &mut w);
+        assert!(p.tabs().is_empty());
+        assert_eq!(w.len(), 2, "{w:?}");
+    }
+
+    #[test]
+    fn a_neighbour_cut_spares_the_tab() {
+        let (a, b) = (square(0.0, 0.0, 40.0), square(43.0, 0.0, 40.0));
+        let mut w = Vec::new();
+        let c = cut(1.5, 6.0, 2.0);
+        let pa = ProfilePlan::new(&[(&a, Side::Outside)], &c, Some(&tabs(Some(vec![Vec2::new(40.0, 10.0)]))), &mut w);
+        let mut pb = ProfilePlan::new(&[(&b, Side::Outside)], &c, None, &mut w);
+        let mid = Vec2::new(41.5, 10.0);
+        assert!(cuts_at(&pb.steps(H, &mut w), mid, 1.5, -4.0));
+        let pts: Vec<Vec2> = pa.tabs().into_iter().map(|t| t.1).collect();
+        assert_eq!(pb.guard(&pts, 4.0, 1.5, pa.top_depth()), 1);
+        assert!(!cuts_at(&pb.steps(H, &mut w), mid, 1.5, -4.0));
+        assert!(pb.tabs().is_empty());
+        assert_eq!(pb.guard(&pts, 4.0, 1.5, pa.top_depth()), 0);
     }
 
     #[test]

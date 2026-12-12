@@ -109,7 +109,7 @@ pub struct Cnc {
     pub(crate) selected_clamp: Option<usize>,
     pub(crate) show_rapids: bool,
     tooldb: Option<Result<ToolDb, String>>,
-    job_cache: Option<((Project, usize), Job)>,
+    job_cache: Option<((Project, usize), toolpaths::Built)>,
     pub(crate) written: Option<Result<PathBuf, String>>,
     /// Panneau de droite de l'étape Dessin : onglet affiché et champs des propriétés.
     side_tab: props::SideTab,
@@ -231,21 +231,26 @@ impl Cnc {
         }
     }
 
-    /// Travail d'usinage, recalculé seulement si le projet ou le dessin a changé.
+    /// Travail d'usinage (voir [`Cnc::built`]).
     pub(crate) fn job(&mut self) -> &Job {
+        &self.built().job
+    }
+
+    /// Travail, ponts et copies, recalculés seulement si le projet ou le dessin a changé.
+    pub(crate) fn built(&mut self) -> &toolpaths::Built {
         let key = (self.project.clone(), doc_key(&self.sketch));
         let stale = self.job_cache.as_ref().is_none_or(|(k, _)| *k != key);
         if stale {
             let title = self.path.as_ref().and_then(|p| p.file_stem()).map_or_else(|| "Sans titre".to_owned(), |s| s.to_string_lossy().into_owned());
-            let mut job = toolpaths::job(&self.project, &self.sketch, &title);
+            let mut built = toolpaths::build(&self.project, &self.sketch, &title);
             if let Ok(db) = self.tooldb() {
-                set_holders(&mut job, &key.0, db);
+                set_holders(&mut built.job, &key.0, db);
             }
-            self.job_cache = Some((key, job));
+            self.job_cache = Some((key, built));
         }
         match &self.job_cache {
-            Some((_, j)) => j,
-            None => unreachable_job(),
+            Some((_, b)) => b,
+            None => empty_built(),
         }
     }
 
@@ -507,9 +512,74 @@ impl Cnc {
             PathKind::ContourExterieur | PathKind::ContourInterieur | PathKind::SurLeTrait => self.project.stock.size[2],
             PathKind::Poche => 2.0,
         };
+        // hauteur et espacement des ponts : ceux de la machine
+        let machine = self.project.machine.tooldb_id.clone();
+        if let Ok(p) = self.tooldb().and_then(|db| db.profile(&machine).map_err(|e| e.to_string())) {
+            if p.tab_height_mm > 0.0 {
+                tp.tabs.height = p.tab_height_mm;
+            }
+            if p.tab_spacing_mm > 0.0 {
+                tp.tabs.spacing = p.tab_spacing_mm;
+            }
+        }
         self.project.toolpaths.push(tp);
         self.selected_path = Some(self.project.toolpaths.len() - 1);
         self.step = Step::Parcours;
+    }
+
+    /// Parcours choisi s'il peut garder des ponts.
+    fn cutout_selected(&self) -> Option<usize> {
+        self.selected_path.filter(|i| self.project.toolpaths.get(*i).is_some_and(|t| toolpaths::is_cutout(t.kind)))
+    }
+
+    /// Ponts du parcours choisi, à montrer et déplacer dans la vue 2D.
+    fn tab_marks(&mut self) -> Option<Vec<makercraft_geom::Vec2>> {
+        let i = self.cutout_selected().filter(|_| self.step == Step::Parcours)?;
+        let tp = &self.project.toolpaths[i];
+        if !tp.enabled || !tp.tabs.enabled {
+            return None;
+        }
+        self.built().paths.iter().find(|p| p.index == i).map(|p| p.tabs.clone())
+    }
+
+    /// Ajoute, déplace ou supprime un pont du parcours choisi : ses ponts sont alors placés à la
+    /// main, à partir de ceux qui sont affichés.
+    fn edit_tab(&mut self, e: sketch_view::MarkEdit, req: &mut Vec<Request>) {
+        use sketch_view::MarkEdit;
+        let (Some(i), Some(mut marks)) = (self.cutout_selected(), self.tab_marks()) else { return };
+        let snap = |p: makercraft_dao::sketch::cgeom::Vec2| toolpaths::snap_to_contours(&self.sketch, &self.project.toolpaths[i], makercraft_geom::Vec2::new(p.x, p.y));
+        match e {
+            MarkEdit::Add(p, reach) => {
+                // clic loin de tout contour : rien à faire
+                let Some((q, _)) = snap(p).filter(|(_, d)| *d <= reach) else { return };
+                marks.push(q);
+            }
+            MarkEdit::Move(k, p) => {
+                if let (Some(m), Some((q, _))) = (marks.get_mut(k), snap(p)) {
+                    *m = q;
+                }
+            }
+            MarkEdit::Remove(k) => {
+                if k < marks.len() {
+                    marks.remove(k);
+                }
+            }
+        }
+        let n = marks.len();
+        self.project.toolpaths[i].tabs.points = Some(marks.iter().map(|m| [m.x, m.y]).collect());
+        req.push(Request::Status(format!("{n} pont(s), placés à la main")));
+    }
+
+    /// Autant de copies que le brut en contient à partir de la place du dessin.
+    pub(crate) fn fill_plate(&mut self) -> String {
+        let project = self.project.clone();
+        let (columns, rows) = self.built().layout.fill(&project);
+        self.project.grid.columns = columns;
+        self.project.grid.rows = rows;
+        match self.project.grid.count() {
+            1 => "Pas de place pour une autre pièce à droite ou au-dessus du dessin".to_owned(),
+            n => format!("{n} pièces sur la plaque ({columns} x {rows})"),
+        }
     }
 
     // ------------------------------------------------------------------ ruban
@@ -520,6 +590,7 @@ impl Cnc {
         let has_path = self.selected_path.is_some_and(|i| i < self.project.toolpaths.len());
         let has_clamp = self.selected_clamp.is_some_and(|i| i < self.project.clamps.len());
         let has_paths = self.project.toolpaths.iter().any(|t| t.enabled);
+        let has_tabs = self.cutout_selected().is_some_and(|i| self.project.toolpaths[i].tabs.enabled);
         let project = Group {
             label: "Projet",
             items: vec![
@@ -720,6 +791,14 @@ impl Cnc {
                             Item::small("cnc.parcours.supprimer", "Supprimer", Icon::Trash).enabled(has_path),
                         ],
                     },
+                    Group {
+                        label: "Pièces",
+                        items: vec![
+                            Item::small("cnc.ponts", "Ponts d'attache", Icon::Link).checked(has_tabs).enabled(self.cutout_selected().is_some()).tip("Laisser de la matière au fond de la découpe pour retenir la pièce"),
+                            Item::small("cnc.grille.remplir", "Remplir la plaque", Icon::Array).enabled(has_paths).tip("Répéter le projet en colonnes et rangées, autant que le brut en contient"),
+                            Item::small("cnc.grille.une", "Une seule pièce", Icon::Rect).enabled(self.project.grid.count() > 1).tip("Retirer les copies"),
+                        ],
+                    },
                     view_clone(&view),
                 ],
                 Step::Simulation => vec![
@@ -820,6 +899,17 @@ impl Cnc {
                     self.selected_path = None;
                 }
             }
+            "cnc.ponts" => {
+                if let Some(i) = self.cutout_selected() {
+                    let t = &mut self.project.toolpaths[i].tabs;
+                    t.enabled = !t.enabled;
+                }
+            }
+            "cnc.grille.remplir" => {
+                let msg = self.fill_plate();
+                req.push(Request::Status(msg));
+            }
+            "cnc.grille.une" => (self.project.grid.columns, self.project.grid.rows) = (1, 1),
             "cnc.retourner_h" | "cnc.retourner_v" => self.flip(id == "cnc.retourner_h", req),
             "cnc.historique" => {
                 self.step = Step::Dessin;
@@ -913,6 +1003,9 @@ impl Cnc {
         let sel_clamp = self.selected_clamp;
         let show_paths = matches!(self.step, Step::Parcours | Step::Simulation | Step::Usinage);
         let paths2d: Vec<Vec<[f64; 3]>> = if show_paths { self.feed_lines() } else { Vec::new() };
+        let copies: Vec<makercraft_c2d::Contour> = if show_paths { self.built().copies.clone() } else { Vec::new() };
+        self.view2d.marks = self.tab_marks().map(|v| v.iter().map(|m| cg(m.x, m.y)).collect());
+        let blue = pal.blue;
         let stock_fill = pal.stock_fill;
         let stock_line = pal.stock_line;
         let (orange, orange_soft) = (pal.orange, pal.orange_soft);
@@ -933,6 +1026,13 @@ impl Cnc {
                 }
             },
             |p, xf| {
+                for c in &copies {
+                    let mut pts: Vec<egui::Pos2> = c.points.iter().map(|q| xf.to_screen(cg(q.x, q.y))).collect();
+                    if c.closed {
+                        pts.extend(pts.first().copied());
+                    }
+                    p.add(egui::Shape::line(pts, egui::Stroke::new(1.0, blue)));
+                }
                 for l in &paths2d {
                     let pts: Vec<egui::Pos2> = l.iter().map(|q| xf.to_screen(cg(q[0], q[1]))).collect();
                     p.add(egui::Shape::line(pts, egui::Stroke::new(1.2, orange)));
@@ -941,6 +1041,9 @@ impl Cnc {
         );
         if let Some(s) = out.status {
             req.push(Request::Status(s));
+        }
+        if let Some(m) = out.mark {
+            self.edit_tab(m, req);
         }
         if dessin {
             if out.open_dims {
@@ -1304,8 +1407,16 @@ impl Cnc {
         if see_through {
             let start = [0.0, 0.0, self.project.clearance()];
             let rapids = self.show_rapids;
-            let (feed_c, rapid_c) = (rgb(pal.orange), rgb(pal.rapid));
-            let job = self.job();
+            let (feed_c, rapid_c, blue_c) = (rgb(pal.orange), rgb(pal.rapid), rgb(pal.blue));
+            let built = self.built();
+            for c in &built.copies {
+                let mut pts: Vec<[f64; 3]> = c.points.iter().map(|v| [v.x, v.y, 0.05]).collect();
+                if c.closed {
+                    pts.extend(pts.first().copied());
+                }
+                sc.lines.push(Line3 { points: pts, rgb: blue_c, width: 1.0, on_top: true });
+            }
+            let job = &built.job;
             for op in job.groups.iter().flat_map(|g| g.ops.iter()) {
                 for (pts, rapid) in toolpaths::polylines(op, start) {
                     if rapid && !rapids {
@@ -1380,18 +1491,9 @@ fn set_holders(job: &mut Job, project: &Project, db: &ToolDb) {
 }
 
 /// Le cache est toujours rempli juste avant : ce chemin n'est jamais pris.
-fn unreachable_job() -> &'static Job {
-    static EMPTY: std::sync::OnceLock<Job> = std::sync::OnceLock::new();
-    EMPTY.get_or_init(|| Job {
-        title: String::new(),
-        stock_size: (0.0, 0.0, 0.0),
-        machine: String::new(),
-        heights: makercraft_cam::Heights { safe_z: 5.0, clear_z: 1.0 },
-        groups: Vec::new(),
-        design: Vec::new(),
-        warnings: Vec::new(),
-        park: makercraft_cam::Park::default(),
-    })
+fn empty_built() -> &'static toolpaths::Built {
+    static EMPTY: std::sync::OnceLock<toolpaths::Built> = std::sync::OnceLock::new();
+    EMPTY.get_or_init(|| toolpaths::build(&Project::default(), &Sketch::new(), ""))
 }
 
 #[cfg(test)]
@@ -1423,5 +1525,32 @@ mod tests {
         assert!(c.dirty());
         assert!(c.fit_stock_to_drawing());
         assert!((c.project.stock.size[0] - 70.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn tabs_are_edited_by_hand_from_the_automatic_ones() {
+        let mut c = Cnc::default();
+        let mut req = Vec::new();
+        c.sketch.set_current_layer("Contour 1");
+        for t in ["rectang", "20,20", "60,50"] {
+            c.sketch.session.cmdline(t).unwrap_or_else(|e| panic!("{e}"));
+        }
+        c.command("cnc.parcours.ext", &mut req);
+        assert!(c.tab_marks().is_none());
+        c.command("cnc.ponts", &mut req);
+        let n = c.tab_marks().map_or(0, |m| m.len());
+        assert!(n >= 2);
+        // loin de tout contour : rien ne change
+        c.edit_tab(sketch_view::MarkEdit::Add(cg(40.0, 35.0), 1.0), &mut req);
+        assert!(c.project.toolpaths[0].tabs.points.is_none());
+        c.edit_tab(sketch_view::MarkEdit::Add(cg(33.0, 19.5), 1.0), &mut req);
+        assert_eq!(c.tab_marks().map_or(0, |m| m.len()), n + 1);
+        assert!(c.tab_marks().is_some_and(|m| m.iter().any(|p| (p.x - 33.0).abs() < 1e-6 && (p.y - 20.0).abs() < 1e-6)));
+        c.edit_tab(sketch_view::MarkEdit::Remove(0), &mut req);
+        assert_eq!(c.tab_marks().map_or(0, |m| m.len()), n);
+        c.command("cnc.grille.remplir", &mut req);
+        assert!(c.project.grid.count() > 1);
+        c.command("cnc.grille.une", &mut req);
+        assert_eq!(c.project.grid.count(), 1);
     }
 }

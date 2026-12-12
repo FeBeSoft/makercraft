@@ -40,6 +40,10 @@ pub const USINAGE_PART: &str = "usinage/usinage.json";
 const GCODE_DEPENDS: [&str; 5] = [MACHINE_PART, BRUT_PART, PARCOURS_PART, "dessin/dessin.dxf", "dessin/dessin.dwg"];
 /// Version de chacune de nos parties : monte à chaque changement incompatible.
 pub const PART_VERSION: u64 = 1;
+/// Version de `projet/parcours.json` quand il contient des ponts ou une grille. Une version de
+/// MakerCraft qui ne les connaît pas doit refuser la partie : en les ignorant, elle écrirait un
+/// programme qui détache les pièces.
+pub const PARCOURS_PONTS_VERSION: u64 = 2;
 /// Versions des natifs écrits (à garder en accord avec le Cargo.toml du dépôt).
 pub const CADCRAFT_VERSION: &str = "0.21.0";
 pub const SOLIDCRAFT_VERSION: &str = "0.61.0";
@@ -182,6 +186,63 @@ impl Default for PathTool {
     }
 }
 
+/// Ponts d'attache d'une découpe : matière laissée au fond pour retenir la pièce.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TabSettings {
+    pub enabled: bool,
+    /// Largeur et hauteur de matière laissée (mm).
+    pub width: f64,
+    pub height: f64,
+    /// Espacement visé en placement automatique (mm).
+    pub spacing: f64,
+    /// Positions choisies à la main (points du dessin) ; absent : placement automatique.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub points: Option<Vec<[f64; 2]>>,
+}
+
+impl Default for TabSettings {
+    fn default() -> Self {
+        Self { enabled: false, width: 4.0, height: 2.0, spacing: 50.0, points: None }
+    }
+}
+
+impl TabSettings {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// Grille de copies du projet sur la plaque : le dessin est la copie en bas à gauche.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Grid {
+    pub columns: u32,
+    pub rows: u32,
+    /// Écart entre deux copies (mm) ; absent : diamètre du plus gros outil de découpe + 2 mm.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gap: Option<f64>,
+    /// Avec un même outil, finir une pièce avant de passer à la suivante.
+    pub piece_by_piece: bool,
+}
+
+impl Default for Grid {
+    fn default() -> Self {
+        Self { columns: 1, rows: 1, gap: None, piece_by_piece: false }
+    }
+}
+
+impl Grid {
+    /// Nombre de copies, dessin compris.
+    pub fn count(&self) -> u32 {
+        self.columns.max(1).saturating_mul(self.rows.max(1))
+    }
+
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 /// Parcours d'usinage (étape 4) : un outil qui suit les contours d'un ou plusieurs calques.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -201,6 +262,9 @@ pub struct Toolpath {
     pub feed: f64,
     pub plunge: f64,
     pub rpm: f64,
+    /// Ponts d'attache (découpes seulement).
+    #[serde(skip_serializing_if = "TabSettings::is_default")]
+    pub tabs: TabSettings,
 }
 
 impl Default for Toolpath {
@@ -217,6 +281,7 @@ impl Default for Toolpath {
             feed: 600.0,
             plunge: 200.0,
             rpm: 10_000.0,
+            tabs: TabSettings::default(),
         }
     }
 }
@@ -230,6 +295,9 @@ pub struct Project {
     pub stock: Stock,
     pub clamps: Vec<Clamp>,
     pub toolpaths: Vec<Toolpath>,
+    /// Copies du projet sur la plaque.
+    #[serde(skip_serializing_if = "Grid::is_default")]
+    pub grid: Grid,
     /// Hauteur de sécurité au-dessus du brut (mm) ; relevée au-dessus des brides si besoin.
     pub safe_z: f64,
     /// Commentaires libres, par contour (nom du calque).
@@ -245,6 +313,7 @@ impl Default for Project {
             stock: Stock::default(),
             clamps: Vec::new(),
             toolpaths: Vec::new(),
+            grid: Grid::default(),
             safe_z: 5.0,
             comments: std::collections::BTreeMap::new(),
         }
@@ -334,6 +403,22 @@ struct BrutPart {
 #[serde(default)]
 struct ParcoursPart {
     toolpaths: Vec<Toolpath>,
+    #[serde(skip_serializing_if = "Grid::is_default")]
+    grid: Grid,
+}
+
+impl ParcoursPart {
+    /// Version 1 tant que rien n'y est nouveau : les projets sans pont ni grille restent
+    /// lisibles par les versions précédentes.
+    fn version(&self) -> u64 {
+        let plain = self.grid.is_default() && self.toolpaths.iter().all(|t| !t.tabs.enabled);
+        if plain { PART_VERSION } else { PARCOURS_PONTS_VERSION }
+    }
+}
+
+/// Version la plus récente que l'on sait lire, selon le type de la partie.
+fn known_version(kind: &str) -> u64 {
+    if kind == "mkc.parcours" { PARCOURS_PONTS_VERSION } else { PART_VERSION }
 }
 
 /// `dessin/contours.json` : ce que CadCraft ne garde pas.
@@ -344,8 +429,12 @@ struct ContoursPart {
 }
 
 fn json_part<T: Serialize>(path: &str, kind: &str, v: &T) -> Result<Part, String> {
+    json_part_version(path, kind, PART_VERSION, v)
+}
+
+fn json_part_version<T: Serialize>(path: &str, kind: &str, version: u64, v: &T) -> Result<Part, String> {
     let bytes = serde_json::to_vec_pretty(v).map_err(|e| format!("{path} : {e}"))?;
-    Ok(Part::new(path, kind, PART_VERSION.into(), bytes))
+    Ok(Part::new(path, kind, version.into(), bytes))
 }
 
 impl MkcFile {
@@ -358,11 +447,12 @@ impl MkcFile {
     /// chemin identique : une partie trop récente n'est jamais écrasée).
     pub fn parts(&self) -> Result<Vec<Part>, String> {
         let p = &self.project;
+        let parcours = ParcoursPart { toolpaths: p.toolpaths.clone(), grid: p.grid.clone() };
         let mut parts = vec![
             json_part(PROJET_PART, "mkc.projet", &ProjetPart { units: "mm".into(), safe_z: p.safe_z })?,
             json_part(MACHINE_PART, "mkc.machine", &p.machine)?,
             json_part(BRUT_PART, "mkc.brut", &BrutPart { stock: p.stock.clone(), clamps: p.clamps.clone() })?,
-            json_part(PARCOURS_PART, "mkc.parcours", &ParcoursPart { toolpaths: p.toolpaths.clone() })?,
+            json_part_version(PARCOURS_PART, "mkc.parcours", parcours.version(), &parcours)?,
         ];
         if !p.comments.is_empty() {
             parts.push(json_part(CONTOURS_PART, "mkc.contours", &ContoursPart { comments: p.comments.clone() })?);
@@ -432,7 +522,7 @@ impl MkcFile {
             }
             let part = Part { entry: e.clone(), bytes: b.to_vec() };
             let ours = e.kind.starts_with("mkc.");
-            if ours && part.int_version() > PART_VERSION {
+            if ours && part.int_version() > known_version(&e.kind) {
                 f.warnings.push(format!("{} : enregistré avec une version plus récente de MakerCraft, gardé tel quel", e.path));
                 f.extra.push(part);
                 continue;
@@ -486,7 +576,11 @@ impl MkcFile {
                 self.project.stock = v.stock;
                 self.project.clamps = v.clamps;
             }
-            "mkc.parcours" => self.project.toolpaths = serde_json::from_slice::<ParcoursPart>(b).map_err(bad)?.toolpaths,
+            "mkc.parcours" => {
+                let v: ParcoursPart = serde_json::from_slice(b).map_err(bad)?;
+                self.project.toolpaths = v.toolpaths;
+                self.project.grid = v.grid;
+            }
             "mkc.contours" => self.project.comments = serde_json::from_slice::<ContoursPart>(b).map_err(bad)?.comments,
             "cadcraft.dxf" | "cadcraft.dwg" => {
                 let name = if part.entry.kind.ends_with("dwg") { "dessin.dwg" } else { "dessin.dxf" };
@@ -676,6 +770,24 @@ mod tests {
         assert_eq!(back.project, f.project);
         assert_eq!(back.drawing, f.drawing);
         assert_eq!(back.model, f.model);
+    }
+
+    #[test]
+    fn tabs_and_grid_raise_the_part_version() {
+        let version = |f: &MkcFile| {
+            let parts = f.parts().unwrap_or_else(|e| panic!("{e}"));
+            parts.iter().find(|p| p.entry.path == PARCOURS_PART).map(|p| (p.int_version(), String::from_utf8_lossy(&p.bytes).into_owned()))
+        };
+        let mut f = sample();
+        // sans pont ni grille : rien de nouveau dans le fichier
+        assert!(version(&f).is_some_and(|(v, t)| v == 1 && !t.contains("tabs") && !t.contains("grid")));
+        f.project.toolpaths[0].tabs = TabSettings { enabled: true, points: Some(vec![[1.5, 2.0]]), ..TabSettings::default() };
+        f.project.grid = Grid { columns: 3, rows: 2, gap: Some(6.0), piece_by_piece: true };
+        assert_eq!(f.project.grid.count(), 6);
+        assert!(version(&f).is_some_and(|(v, _)| v == 2));
+        let back = open(&bytes_of(&f));
+        assert!(back.warnings.is_empty(), "{:?}", back.warnings);
+        assert_eq!(back.project, f.project);
     }
 
     #[test]

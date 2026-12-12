@@ -15,7 +15,7 @@
 | L3 | `ext/mkc` | projet `.mkc` : archive zip (`makercraft.json` + dessin CadCraft `.dxf`/`.dwg` + modèle SolidCraft `.sc`) ; machine, brut, brides, parcours | ✅ format 1 |
 | L3 | `ext/c2d` | lecture des projets Carbide Create `.c2d` (formes, calques, outils, parcours) ; commande `c2d.info` | ✅ |
 | L3 | import Galaad | lecture des dessins de la suite Galaad, envisagée pour les ateliers de technologie qui en ont encore | ⚪ envisagé |
-| L3 | `ext/cam` | FAO 2.5D : découpe, poche, perçage, gravure ; G-code Grbl ASCII ; aperçu SVG | 🟡 v0.1 (laser, attaches, V-carve vrai à faire) |
+| L3 | `ext/cam` | FAO 2.5D : découpe, poche, perçage, gravure ; G-code Grbl ASCII ; aperçu SVG | 🟡 v0.1 (ponts d'attache ; laser, V-carve vrai à faire) |
 | L3 | `ext/tooldb` | banque d'outils (`banque/*.toml` compilée en SQLite) : catalogue, classes de machine, calcul Sorotec, valeurs perso ; profils de machines réelles (`banque/profils`, 3018 Pro : courses, pinces, outils 1 à 11, valeurs d'atelier) | ✅ |
 | L3 | `ext/machine` | transports (série, TCP, émulateur), protocole Grbl 1.1/grblHAL, contrôleur et streaming, codes d'erreur | ✅ v0.1 (aperçu G-code à faire) |
 | L3 | `ext/fiches` | fiches imprimables : modèles Typst (`typst-as-lib`, Typst 0.14 car krilla 0.8 est remplacé par la révision de craft-libs), PDF, aperçu en images, QR code | ✅ fiche outil, étiquette, fiche accessoire |
@@ -99,7 +99,8 @@ apps/makercraft/src/
     view3d.rs      vue 3D en lecture seule : image recalculée seulement quand la scène change,
                    rotation à la souris, zoom
     toolpaths.rs   parcours -> opérations de `ext/cam` (contour, poche, perçage, gravure),
-                   lignes 3D, contrôle des zones de bridage
+                   ponts d'attache, copies en grille, ordre par outil, lignes 3D, contrôle des
+                   zones de bridage sur tout le trajet
   prefs.rs       préférences JSON (%APPDATA%\FeBe\MakerCraft\preferences.json), dernier atelier,
                  options du dessin, version passée
   update.rs      « Mettre à jour » : dernière version publiée sur GitHub, à la demande (curl)
