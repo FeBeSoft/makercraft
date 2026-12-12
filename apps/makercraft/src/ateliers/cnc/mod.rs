@@ -45,6 +45,15 @@ pub enum Request {
     Recent(PathBuf),
 }
 
+/// Repères du parcours choisi dans la vue 2D.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum Reperes {
+    #[default]
+    Ponts,
+    Departs,
+    Coins,
+}
+
 /// Étapes, dans l'ordre de la conception à l'usinage (un onglet de ruban chacune).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Step {
@@ -124,8 +133,8 @@ pub struct Cnc {
     pub(crate) selected_clamp: Option<usize>,
     pub(crate) show_rapids: bool,
     tooldb: Option<Result<ToolDb, String>>,
-    /// La vue 2D montre les points de départ des contours au lieu des ponts.
-    departs: bool,
+    /// Ce que montre la vue 2D sur le parcours choisi.
+    reperes: Reperes,
     calcul: calcul::Calcul,
     pub(crate) written: Option<Result<PathBuf, String>>,
     /// Panneau de droite de l'étape Dessin : onglet affiché et champs des propriétés.
@@ -209,7 +218,7 @@ impl Default for Cnc {
             selected_clamp: None,
             show_rapids: false,
             tooldb: None,
-            departs: false,
+            reperes: Reperes::default(),
             calcul: calcul::Calcul::default(),
             written: None,
             side_tab: props::SideTab::Props,
@@ -559,14 +568,26 @@ impl Cnc {
         self.selected_path.filter(|i| self.project.toolpaths.get(*i).is_some_and(|t| t.kind.is_cutout()))
     }
 
+    /// Parcours choisi s'il peut avoir des dégagements d'angle.
+    fn corners_selected(&self) -> Option<usize> {
+        self.selected_path.filter(|i| self.project.toolpaths.get(*i).is_some_and(|t| t.kind.has_corners()))
+    }
+
     /// Ponts du parcours choisi, ou ses points de départ, à montrer et déplacer dans la vue 2D.
     fn tab_marks(&mut self) -> Option<Vec<makercraft_geom::Vec2>> {
-        let i = self.cutout_selected().filter(|_| self.step == Step::Parcours)?;
+        if self.step != Step::Parcours {
+            return None;
+        }
+        if self.reperes == Reperes::Coins {
+            let i = self.corners_selected()?;
+            return self.apercu().paths.iter().find(|p| p.index == i).map(|p| p.corners.clone());
+        }
+        let i = self.cutout_selected()?;
         let tp = &self.project.toolpaths[i];
         if !tp.enabled {
             return None;
         }
-        if self.departs {
+        if self.reperes == Reperes::Departs {
             return self.apercu().paths.iter().find(|p| p.index == i).map(|p| p.starts.clone());
         }
         let tp = &self.project.toolpaths[i];
@@ -582,9 +603,17 @@ impl Cnc {
         use sketch_view::MarkEdit;
         // les repères affichés doivent être ceux du parcours choisi
         self.built();
+        if let MarkEdit::Click(k) = e {
+            if let (Some(i), Some(c)) = (self.corners_selected(), self.tab_marks().and_then(|m| m.get(k).copied())) {
+                self.retenir_suivi("dégagements d'angle");
+                let kind = self.project.toolpaths[i].relief.next([c.x, c.y]);
+                req.push(Request::Status(format!("Dégagement de ce coin : {}", kind.label().to_lowercase())));
+            }
+            return;
+        }
         let (Some(i), Some(mut marks)) = (self.cutout_selected(), self.tab_marks()) else { return };
         let snap = |p: makercraft_dao::sketch::cgeom::Vec2| toolpaths::snap_to_contours(&self.sketch, &self.project.toolpaths[i], makercraft_geom::Vec2::new(p.x, p.y));
-        if self.departs {
+        if self.reperes == Reperes::Departs {
             let contour = |q| toolpaths::contour_at(&self.sketch, &self.project.toolpaths[i], q);
             // un seul départ par contour : le nouveau remplace l'ancien
             let (place, pris) = match e {
@@ -596,7 +625,7 @@ impl Cnc {
                     let Some((q, _)) = snap(p) else { return };
                     (contour(q), Some(q))
                 }
-                MarkEdit::Remove(k) => (marks.get(k).and_then(|m| contour(*m)), None),
+                MarkEdit::Remove(k) | MarkEdit::Click(k) => (marks.get(k).and_then(|m| contour(*m)), None),
             };
             let mut v: Vec<[f64; 2]> = self.project.toolpaths[i].lead.starts.iter().copied().filter(|s| contour(makercraft_geom::Vec2::new(s[0], s[1])) != place).collect();
             v.extend(pris.map(|q| [q.x, q.y]));
@@ -616,7 +645,7 @@ impl Cnc {
                     *m = q;
                 }
             }
-            MarkEdit::Remove(k) => {
+            MarkEdit::Remove(k) | MarkEdit::Click(k) => {
                 if k < marks.len() {
                     marks.remove(k);
                 }
@@ -876,9 +905,13 @@ impl Cnc {
                         label: "Pièces",
                         items: vec![
                             Item::small("cnc.departs", "Points de départ", Icon::Zero)
-                                .checked(self.departs)
+                                .checked(self.reperes == Reperes::Departs)
                                 .enabled(self.cutout_selected().is_some())
                                 .tip("Montrer où la fraise entre dans chaque contour, et déplacer ces points dans le dessin"),
+                            Item::small("cnc.coins", "Dégagements", Icon::Dogbone)
+                                .checked(self.reperes == Reperes::Coins)
+                                .enabled(self.corners_selected().is_some())
+                                .tip("Montrer les coins que la fraise laisse arrondis ; un clic sur un coin change son dégagement"),
                             Item::small("cnc.ponts", "Ponts d'attache", Icon::Link).checked(has_tabs).enabled(self.cutout_selected().is_some()).tip("Laisser de la matière au fond de la découpe pour retenir la pièce"),
                             Item::small("cnc.grille", "Copies...", Icon::Copy).enabled(has_paths).tip("Colonnes, rangées et écart des copies sur la plaque"),
                             Item::small("cnc.grille.remplir", "Remplir la plaque", Icon::Array).enabled(has_paths).tip("Répéter le projet en colonnes et rangées, autant que le brut en contient"),
@@ -1008,13 +1041,19 @@ impl Cnc {
                 }
             }
             "cnc.departs" => {
-                self.departs = !self.departs;
-                if self.departs {
+                self.reperes = if self.reperes == Reperes::Departs { Reperes::Ponts } else { Reperes::Departs };
+                if self.reperes == Reperes::Departs {
                     req.push(Request::Status("Points de départ : glisse-les, ou clique sur un contour pour en choisir un".to_owned()));
                 }
             }
+            "cnc.coins" => {
+                self.reperes = if self.reperes == Reperes::Coins { Reperes::Ponts } else { Reperes::Coins };
+                if self.reperes == Reperes::Coins {
+                    req.push(Request::Status("Dégagements : clique sur un coin pour passer de 45° à horizontal, vertical ou aucun".to_owned()));
+                }
+            }
             "cnc.ponts" => {
-                self.departs = false;
+                self.reperes = Reperes::Ponts;
                 if let Some(i) = self.cutout_selected() {
                     self.retenir("ponts");
                     let t = &mut self.project.toolpaths[i].tabs;
@@ -1128,6 +1167,7 @@ impl Cnc {
         let show_paths = matches!(self.step, Step::Outils | Step::Parcours | Step::Simulation | Step::Usinage);
         let paths2d: Vec<Vec<[f64; 3]>> = if show_paths { self.feed_lines() } else { Vec::new() };
         let copies: Vec<makercraft_c2d::Contour> = if show_paths { self.apercu().copies.clone() } else { Vec::new() };
+        self.view2d.marks_fixed = self.reperes == Reperes::Coins;
         self.view2d.marks = self.tab_marks().map(|v| v.iter().map(|m| cg(m.x, m.y)).collect());
         let blue = pal.blue;
         let stock_fill = pal.stock_fill;
@@ -1666,6 +1706,26 @@ mod tests {
         assert!(c.project.grid.count() > 1);
         c.command("cnc.grille.une", &mut req);
         assert_eq!(c.project.grid.count(), 1);
+    }
+
+    #[test]
+    fn a_click_changes_the_relief_of_one_corner() {
+        let mut c = Cnc::default();
+        let mut req = Vec::new();
+        c.sketch.set_current_layer("Contour 1");
+        for t in ["rectang", "20,20", "60,50"] {
+            c.sketch.session.cmdline(t).unwrap_or_else(|e| panic!("{e}"));
+        }
+        c.step = Step::Parcours;
+        let tp = c.modele_parcours(PathKind::Poche);
+        c.poser_parcours(tp, None, &mut req);
+        assert!(c.tab_marks().is_none());
+        c.command("cnc.coins", &mut req);
+        assert_eq!(c.tab_marks().map_or(0, |m| m.len()), 4);
+        c.edit_tab(sketch_view::MarkEdit::Click(2), &mut req);
+        let r = &c.project.toolpaths[0].relief;
+        assert_eq!((r.kind, r.corners.len()), (makercraft_mkc::ReliefKind::Aucun, 1));
+        assert_eq!(r.corners[0].1, makercraft_mkc::ReliefKind::Diagonal);
     }
 
     #[test]

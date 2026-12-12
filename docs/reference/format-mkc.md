@@ -106,7 +106,9 @@ non), `side_stock` et `floor_stock` (matière laissée contre les flancs et au f
 `floor` (passes qui l'enlèvent), `side_feed` et `floor_feed` (avances en mm/min, absentes si ce sont
 celles du parcours). Elle sert aussi pour les réglages de perçage (`drill` : `chip_break`, `back`,
 `decrease`, `min_peck`, `tip_through`, `only`), pour l'entrée et la sortie (`lead` : `entry` parmi
-`Plongee`, `Arc`, `Helice` et `Rampe`, `radius`, `angle`, `exit`, `overlap`, `starts`), pour des hauteurs propres au parcours (`retract`,
+`Plongee`, `Arc`, `Helice` et `Rampe`, `radius`, `angle`, `exit`, `overlap`, `starts`), pour les
+dégagements d'angle (`relief` : `kind` parmi `Aucun`, `Diagonal`, `Horizontal` et `Vertical`,
+`corners` pour les coins réglés à part), pour des hauteurs propres au parcours (`retract`,
 `approach`, en mm au-dessus du brut) et pour un surfaçage (`kind` = `Surfacage`, sans calque, avec
 `overhang`, le débord autour du brut en mm, 13 si absent).
 

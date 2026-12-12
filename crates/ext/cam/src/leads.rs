@@ -11,6 +11,7 @@ use makercraft_geom::{Vec2, Vec3};
 
 use crate::Pen;
 use crate::ops::Cut;
+use crate::reliefs::Into;
 use crate::tabs::{Ring, Tabbed, gap};
 
 /// Façon d'atteindre la profondeur d'une passe.
@@ -41,11 +42,13 @@ pub struct Lead {
     pub overlap: f64,
     /// Points de départ voulus, au plus un par contour ; les autres sont choisis d'office.
     pub starts: Vec<Vec2>,
+    /// Coins à dégager, et dans quel sens.
+    pub corners: Vec<(Vec2, Into)>,
 }
 
 impl Default for Lead {
     fn default() -> Self {
-        Self { entry: Entry::Plunge, radius: 1.5, angle: 3.0, exit: false, overlap: 0.0, starts: Vec::new() }
+        Self { entry: Entry::Plunge, radius: 1.5, angle: 3.0, exit: false, overlap: 0.0, starts: Vec::new(), corners: Vec::new() }
     }
 }
 

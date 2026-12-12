@@ -176,6 +176,11 @@ impl PathKind {
         }
     }
 
+    /// Vrai pour les parcours qui laissent un arrondi dans les coins rentrants.
+    pub fn has_corners(self) -> bool {
+        matches!(self, Self::ContourExterieur | Self::ContourInterieur | Self::Poche)
+    }
+
     /// Vrai pour les parcours qui détachent une pièce ou une chute (ils peuvent garder des ponts).
     pub fn is_cutout(self) -> bool {
         matches!(self, Self::ContourExterieur | Self::ContourInterieur | Self::SurLeTrait)
@@ -357,6 +362,70 @@ impl LeadSettings {
     }
 }
 
+/// Dégagement d'un angle rentrant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum ReliefKind {
+    /// Le coin garde l'arrondi de la fraise.
+    #[default]
+    Aucun,
+    /// À 45°, sur la bissectrice.
+    Diagonal,
+    /// Encoche dans la paroi gauche ou droite.
+    Horizontal,
+    /// Encoche dans la paroi haute ou basse.
+    Vertical,
+}
+
+impl ReliefKind {
+    pub const ALL: [Self; 4] = [Self::Aucun, Self::Diagonal, Self::Horizontal, Self::Vertical];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Aucun => "Aucun",
+            Self::Diagonal => "À 45°",
+            Self::Horizontal => "Horizontal",
+            Self::Vertical => "Vertical",
+        }
+    }
+}
+
+/// Dégagements d'angle d'un parcours : le même partout, sauf les coins réglés à part.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReliefSettings {
+    pub kind: ReliefKind,
+    /// Coins réglés un par un (point du dessin).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub corners: Vec<([f64; 2], ReliefKind)>,
+}
+
+impl ReliefSettings {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Dégagement du coin placé en `p`.
+    pub fn at(&self, p: [f64; 2]) -> ReliefKind {
+        self.corners.iter().find(|(c, _)| same_place(*c, p)).map_or(self.kind, |(_, k)| *k)
+    }
+
+    /// Passe le coin `p` au dégagement suivant.
+    pub fn next(&mut self, p: [f64; 2]) -> ReliefKind {
+        let now = self.at(p);
+        let i = ReliefKind::ALL.iter().position(|k| *k == now).unwrap_or(0);
+        let k = ReliefKind::ALL[(i + 1) % ReliefKind::ALL.len()];
+        self.corners.retain(|(c, _)| !same_place(*c, p));
+        if k != self.kind {
+            self.corners.push((p, k));
+        }
+        k
+    }
+}
+
+fn same_place(a: [f64; 2], b: [f64; 2]) -> bool {
+    (a[0] - b[0]).hypot(a[1] - b[1]) < 0.05
+}
+
 /// Ébauche et finitions d'un contour ou d'une poche : matière laissée par l'ébauche contre les
 /// flancs et au fond, et passes qui l'enlèvent, chacune pouvant être faite seule.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -456,6 +525,8 @@ pub struct Toolpath {
     pub drill: DrillSettings,
     #[serde(skip_serializing_if = "LeadSettings::is_default")]
     pub lead: LeadSettings,
+    #[serde(skip_serializing_if = "ReliefSettings::is_default")]
+    pub relief: ReliefSettings,
     /// Hauteur des déplacements entre deux zones du parcours, et début de la plongée (mm au-dessus
     /// du brut) ; absentes : la hauteur de sécurité du projet, et 1 mm.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -489,6 +560,7 @@ impl Toolpath {
             || !self.finish.is_default()
             || !self.drill.is_default()
             || !self.lead.is_default()
+            || !self.relief.is_default()
             || self.retract.is_some()
             || self.approach.is_some()
             || self.kind == PathKind::Surfacage
@@ -526,6 +598,7 @@ impl Default for Toolpath {
             finish: FinishSettings::default(),
             drill: DrillSettings::default(),
             lead: LeadSettings::default(),
+            relief: ReliefSettings::default(),
             retract: None,
             approach: None,
             overhang: None,
@@ -1087,6 +1160,18 @@ mod tests {
         assert!((t.tip() - 2.0).abs() < 1e-9);
         t.tool.kind = "flat".into();
         assert_eq!(t.tip(), 0.0);
+    }
+
+    #[test]
+    fn a_corner_goes_through_every_relief() {
+        let mut r = ReliefSettings { kind: ReliefKind::Diagonal, ..Default::default() };
+        let p = [10.0, 5.0];
+        let seen: Vec<ReliefKind> = (0..4).map(|_| r.next(p)).collect();
+        assert_eq!(seen, [ReliefKind::Horizontal, ReliefKind::Vertical, ReliefKind::Aucun, ReliefKind::Diagonal]);
+        // revenu au réglage commun : rien à retenir
+        assert!(r.corners.is_empty());
+        r.next(p);
+        assert_eq!((r.at([10.01, 5.0]), r.at([0.0, 0.0])), (ReliefKind::Horizontal, ReliefKind::Diagonal));
     }
 
     #[test]

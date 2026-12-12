@@ -3,7 +3,7 @@
 
 use eframe::egui::{self, Color32, Painter, Rect, RichText, Stroke, Ui, Vec2, pos2, vec2};
 use makercraft_assistant_ui::{Aide, Assistant, Etape, Style, champs};
-use makercraft_mkc::{EntryKind, OVERHANG, PathKind, Toolpath};
+use makercraft_mkc::{EntryKind, OVERHANG, PathKind, ReliefKind, Toolpath};
 
 use crate::bibliotheque::correspond;
 use crate::outils::{Contexte, Coupe, cote, ligne_outil, proposer};
@@ -231,6 +231,39 @@ impl Parcours {
         });
     }
 
+    /// Dégagements d'angle, les mêmes partout ; le dessin permet de les régler coin par coin.
+    fn groupe_coins(&mut self, ui: &mut Ui, st: &Style) {
+        let r = &mut self.tp.relief;
+        champs::groupe(ui, st, "Coins rentrants", |ui| {
+            champs::ligne(ui, st, "Dégagement", |ui| {
+                egui::ComboBox::from_id_salt("parcours-coins").width(200.0).selected_text(r.kind.label()).show_ui(ui, |ui| {
+                    for k in ReliefKind::ALL {
+                        ui.selectable_value(&mut r.kind, k, k.label());
+                    }
+                });
+            });
+            champs::note(
+                ui,
+                st,
+                match r.kind {
+                    ReliefKind::Aucun => "La fraise laisse un arrondi dans chaque coin : un tenon à angle vif n'y entrera pas.",
+                    ReliefKind::Diagonal => "La fraise avance vers le coin en biais et entame un peu les deux parois.",
+                    ReliefKind::Horizontal => "La fraise entre dans la paroi gauche ou droite. L'autre paroi reste intacte.",
+                    ReliefKind::Vertical => "La fraise entre dans la paroi haute ou basse. L'autre paroi reste intacte.",
+                },
+            );
+            if !r.corners.is_empty() {
+                champs::ligne(ui, st, "Coins réglés à part", |ui| {
+                    ui.label(format!("{}", r.corners.len()));
+                    if champs::bouton(ui, st, "Tous pareils", false, true).clicked() {
+                        r.corners.clear();
+                    }
+                });
+            }
+            champs::note(ui, st, "« Dégagements », dans le ruban, montre les coins concernés et permet de les régler un par un.");
+        });
+    }
+
     /// Surfaçage : débord et sens des lignes.
     fn groupe_surfacage(&mut self, ui: &mut Ui, st: &Style) {
         champs::groupe(ui, st, "Surfaçage", |ui| {
@@ -364,6 +397,9 @@ impl Parcours {
         }
         if self.tp.can_finish() {
             self.groupe_entree(ui, st);
+        }
+        if self.tp.kind.has_corners() {
+            self.groupe_coins(ui, st);
         }
         if self.tp.kind == PathKind::Percage {
             self.groupe_percage(ui, st);

@@ -9,6 +9,7 @@ use makercraft_c2d::Contour;
 use makercraft_geom::{Vec2, Vec3};
 
 use crate::leads::{Entry, Lead, Way, choose, enter_pocket, follow_levels};
+use crate::reliefs::relieve;
 use crate::tabs::{Ring, Tabbed, Tabs, auto_places, gap};
 use crate::{Heights, Pen, Step, depth_levels};
 
@@ -374,6 +375,7 @@ impl ProfilePlan {
     /// placés. `keep` : contours à ne pas entamer (la pièce et ses voisines).
     pub fn lead(&mut self, lead: &Lead, keep: &[Contour], warnings: &mut Vec<String>) {
         self.lead = lead.clone();
+        self.relieve();
         if lead.is_plain() {
             return;
         }
@@ -404,10 +406,27 @@ impl ProfilePlan {
         }
     }
 
+    /// Ajoute les dégagements d'angle aux boucles ; les ponts restent à leur place.
+    fn relieve(&mut self) {
+        let reach = self.cut.tool_radius + self.cut.leave;
+        for t in &mut self.tracks {
+            let Track::Closed { ring, places, waste: true, .. } = t else { continue };
+            let mut pts = ring.pts.clone();
+            if relieve(&mut pts, &self.lead.corners, reach) > 0 {
+                let new = Ring::new(pts);
+                for p in places {
+                    p.0 = new.nearest(ring.point(p.0)).0;
+                }
+                *ring = new;
+            }
+        }
+    }
+
     /// Finition : mêmes départs que l'ébauche `first`, dans la saignée qu'elle a ouverte.
     /// `side` : les flancs seuls, déjà dégagés sur toute la hauteur.
     pub fn lead_like(&mut self, first: &Self, side: bool) {
         self.lead = first.lead.clone();
+        self.relieve();
         if self.lead.is_plain() {
             return;
         }
@@ -608,7 +627,8 @@ pub fn pocket_walls(h: Heights, regions: &[MultiPolygon<f64>], cut: &Cut, lead: 
     for region in regions {
         let area = inset(region, cut.tool_radius + cut.leave);
         let edges = rings(&area);
-        for r in walls(&area, cut.climb) {
+        for mut r in walls(&area, cut.climb) {
+            relieve(&mut r, &lead.corners, cut.tool_radius + cut.leave);
             if lead.is_plain() {
                 for d in &levels {
                     follow_ring(&mut pen, &r, -d, cut);
@@ -674,10 +694,13 @@ pub fn pocket(h: Heights, regions: &[MultiPolygon<f64>], cut: &Cut, stepover: f6
     let (mut too_small, mut straight) = (0usize, 0usize);
     for region in regions {
         let area = inset(region, cut.tool_radius + cut.leave);
-        let outer = walls(&area, cut.climb);
+        let mut outer = walls(&area, cut.climb);
         if outer.is_empty() {
             too_small += 1;
             continue;
+        }
+        for r in &mut outer {
+            relieve(r, lead.map_or(&[], |l| l.corners.as_slice()), cut.tool_radius + cut.leave);
         }
         // passages d'une passe, dans l'ordre : lignes puis tours
         let mut lines: Vec<Vec<Vec2>> = Vec::new();

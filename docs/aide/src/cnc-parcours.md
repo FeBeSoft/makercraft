@@ -48,6 +48,18 @@ La **sortie en arc** et le **recouvrement** effacent la marque laissée là où 
 
 Pour choisir où la fraise entre, sélectionnez le parcours puis **Points de départ** dans le ruban : glissez le point, ou cliquez sur le contour. Un pont d'attache garde sa place, le départ se met à côté.
 
+## Vider les coins pour un assemblage
+
+Une fraise ronde laisse un arrondi dans les coins rentrants, et un tenon à angle vif n'y entre pas. **Coins rentrants**, dans les réglages d'un contour ou d'une poche, ajoute un petit aller-retour dans chaque coin.
+
+| Dégagement | Encoche |
+|---|---|
+| À 45° | Un peu dans les deux parois |
+| Horizontal | Dans la paroi gauche ou droite |
+| Vertical | Dans la paroi haute ou basse |
+
+Le dégagement suit le diamètre de l'outil : rien à refaire dans le dessin si vous changez de fraise. Pour régler les coins un par un, choisissez **Dégagements** dans le ruban, puis cliquez sur un coin jusqu'au dégagement voulu. La commande Dégagements de l'étape Dessin existe toujours ; n'utilisez pas les deux sur le même coin.
+
 ## Percer
 
 Entre deux plongées, le foret sort du trou pour évacuer les copeaux (**débourrage**), ou recule un peu sur place (**brise-copeaux**). Les plongées peuvent raccourcir au fil du trou. **Pointe débouchante** ajoute la hauteur du cône, pour qu'un trou traversant ait son diamètre jusqu'en bas.

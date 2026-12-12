@@ -119,6 +119,8 @@ pub enum MarkEdit {
     Add(WVec, f64),
     Move(usize, WVec),
     Remove(usize),
+    /// Clic sur un repère qui ne se déplace pas.
+    Click(usize),
 }
 
 /// Rayon d'un pont à l'écran, et portée de la souris autour (pixels).
@@ -164,6 +166,8 @@ pub struct SketchView {
     stock_snap: Option<(WVec, &'static str)>,
     /// Ponts du parcours choisi, déplaçables à la souris (étape Parcours) ; `None` : rien.
     pub marks: Option<Vec<WVec>>,
+    /// Les repères se cliquent mais ne se déplacent pas (coins à dégager).
+    pub marks_fixed: bool,
     mark_sel: Option<usize>,
     mark_drag: Option<usize>,
     /// Finesse et transformation du dernier affichage.
@@ -219,6 +223,17 @@ impl SketchView {
             let near = marks.iter().enumerate().map(|(i, m)| (i, xf.to_screen(*m).distance(at))).min_by(|a, b| a.1.total_cmp(&b.1));
             near.filter(|(_, d)| *d <= MARK_HIT_PX).map(|(i, _)| i)
         };
+        if self.marks_fixed {
+            self.mark_sel = None;
+            self.mark_drag = None;
+            if resp.hover_pos().is_some_and(|p| hit(p).is_some()) {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            if resp.clicked() {
+                out.mark = resp.interact_pointer_pos().and_then(hit).map(MarkEdit::Click);
+            }
+            return;
+        }
         if resp.hover_pos().is_some_and(|p| hit(p).is_some()) {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
         }

@@ -49,6 +49,7 @@ Rubriques : **Ajouté**, **Modifié**, **Corrigé**, **Retiré**, **Amont** (pro
 - Contours et poches : entrée en arc tangent, en hélice ou en rampe, sortie tangente, recouvrement, point de départ au choix. Les arcs restent hors de la pièce et de ses copies.
 - Poche : l'outil passe d'un tour au suivant sans se relever quand il peut y aller tout droit.
 - Parcours calculés en tâche de fond : la fenêtre ne se fige plus, l'avancement s'affiche et le calcul peut être arrêté.
+- Dégagements d'angle en option des contours et des poches : à 45°, horizontal ou vertical, réglables coin par coin dans la vue, à la taille de l'outil du parcours.
 - Nouveau parcours Surfaçage : dresse le dessus du brut, débord et angle des lignes réglables.
 - Perçage : débourrage ou brise-copeaux, plongées de plus en plus courtes, pointe débouchante, trous d'un seul diamètre, chemin plus court entre les trous.
 - Hauteurs de déplacement et d'approche propres à chaque parcours.

@@ -8,11 +8,12 @@ use makercraft_c2d::{Contour, Tool, ToolKind};
 use makercraft_cam::job::{Job, ToolGroup};
 use makercraft_cam::leads::{Entry, Lead};
 use makercraft_cam::ops::{self, Clearing, Cut, ProfilePlan, Side};
+use makercraft_cam::reliefs::{self, Into};
 use makercraft_cam::tabs::{Ring, Tabs};
 use makercraft_cam::{Heights, Move, Operation, Step, equal_step};
 use makercraft_dao::Sketch;
 use makercraft_geom::{Bounds2, Vec2, Vec3};
-use makercraft_mkc::{EntryKind, FinishSettings, OVERHANG, PathKind, PathTool, Project, Toolpath};
+use makercraft_mkc::{EntryKind, FinishSettings, OVERHANG, PathKind, PathTool, Project, ReliefKind, Toolpath};
 
 /// Finesse du découpage des arcs du dessin pour l'usinage (mm).
 pub const TOLERANCE: f64 = 0.01;
@@ -193,7 +194,30 @@ fn lead_of(tp: &Toolpath) -> Lead {
         exit: l.exit,
         overlap: l.overlap.max(0.0),
         starts: l.starts.iter().map(|p| Vec2::new(p[0], p[1])).collect(),
+        corners: Vec::new(),
     }
+}
+
+/// Coins que l'outil du parcours ne peut pas vider au fond.
+fn tight_corners(tp: &Toolpath, cs: &[Contour]) -> Vec<Vec2> {
+    let closed: Vec<&Contour> = cs.iter().filter(|c| c.closed).collect();
+    match tp.kind {
+        PathKind::ContourInterieur => reliefs::cutout_corners(&closed, Side::Inside),
+        PathKind::ContourExterieur => reliefs::cutout_corners(&closed, Side::Outside),
+        PathKind::Poche => reliefs::pocket_corners(&closed),
+        _ => Vec::new(),
+    }
+}
+
+/// Dégagements demandés, coin par coin.
+fn reliefs_of(tp: &Toolpath, corners: &[Vec2]) -> Vec<(Vec2, Into)> {
+    let into = |p: &Vec2| match tp.relief.at([p.x, p.y]) {
+        ReliefKind::Aucun => None,
+        ReliefKind::Diagonal => Some((*p, Into::Diagonal)),
+        ReliefKind::Horizontal => Some((*p, Into::Horizontal)),
+        ReliefKind::Vertical => Some((*p, Into::Vertical)),
+    };
+    corners.iter().filter_map(into).collect()
 }
 
 /// Zone parcourue par le centre de l'outil pour dresser tout le brut, débord compris.
@@ -248,7 +272,7 @@ fn prepare(project: &Project, cs: &[Contour], tp: &Toolpath, warnings: &mut Vec<
         }
         PathKind::Poche => {
             let regions = ops::regions(&closed);
-            let lead = lead_of(tp);
+            let lead = Lead { corners: reliefs_of(tp, &tight_corners(tp, cs)), ..lead_of(tp) };
             let clearing = tp.raster.map_or(Clearing::Rings, |angle| Clearing::Raster { angle });
             let mut steps = Vec::new();
             for (i, (pass, cut)) in passes(&cut, &finish, warnings).into_iter().enumerate() {
@@ -387,6 +411,8 @@ pub struct PathInfo {
     pub tabs: Vec<Vec2>,
     /// Points de départ des contours fermés, sur le dessin.
     pub starts: Vec<Vec2>,
+    /// Coins qui peuvent recevoir un dégagement.
+    pub corners: Vec<Vec2>,
 }
 
 /// Travail calculé, avec ce qu'il faut pour l'afficher.
@@ -600,10 +626,11 @@ pub fn build_from(project: &Project, drawing: &Drawing, title: &str, reserved: &
         .filter(|c| c.closed)
         .flat_map(|c| around.iter().map(move |o| Contour { points: c.points.iter().map(|p| *p + *o).collect(), closed: true }))
         .collect();
-    for ((p, (tp, _)), info) in prepared.iter_mut().zip(&used).zip(&mut paths) {
+    for ((p, (tp, cs)), info) in prepared.iter_mut().zip(&used).zip(&mut paths) {
+        info.corners = tight_corners(tp, cs);
         let Prepared::Cutout(plans) = p else { continue };
         let Some(((pass, first), others)) = plans.split_first_mut() else { continue };
-        let mut lead = lead_of(tp);
+        let mut lead = Lead { corners: reliefs_of(tp, &info.corners), ..lead_of(tp) };
         // flancs finis sans ébauche ici : l'arc plongerait sur toute la hauteur
         if matches!(pass, Pass::Side) && lead.entry == Entry::Arc {
             lead.entry = Entry::Helix;
@@ -967,6 +994,32 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn corners_are_cleared_one_by_one() {
+        // un carré vidé ou découpé de l'intérieur : la fraise atteint les coins demandés
+        let s = square_sketch();
+        for kind in [PathKind::ContourInterieur, PathKind::Poche] {
+            let mut p = cutout(false);
+            p.toolpaths[0].kind = kind;
+            let r = p.toolpaths[0].tool.diameter / 2.0;
+            let reach = |p: &Project, c: Vec2| {
+                let j = job(p, &s, "essai");
+                let moves: Vec<Vec2> = j.groups[0].ops[0].moves().filter(|m| matches!(m, Move::Feed(q, _) if q.z < 0.0)).map(|m| m.target().xy()).collect();
+                moves.iter().map(|q| (*q - c).length()).fold(f64::INFINITY, f64::min)
+            };
+            let b = build(&p, &s, "essai");
+            assert_eq!(b.paths[0].corners.len(), 4, "{kind:?}");
+            let c = b.paths[0].corners.clone();
+            assert!((reach(&p, c[0]) - r * 2f64.sqrt()).abs() < 0.01);
+            for k in [ReliefKind::Diagonal, ReliefKind::Horizontal, ReliefKind::Vertical] {
+                p.toolpaths[0].relief.kind = k;
+                assert!(c.iter().all(|q| (reach(&p, *q) - r).abs() < 0.01), "{kind:?} {k:?}");
+            }
+            p.toolpaths[0].relief.corners = vec![([c[1].x, c[1].y], ReliefKind::Aucun)];
+            assert!(reach(&p, c[1]) > r * 1.4 && (reach(&p, c[0]) - r).abs() < 0.01);
         }
     }
 
