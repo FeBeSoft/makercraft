@@ -325,6 +325,7 @@ pub fn build(project: &Project, sketch: &Sketch, title: &str) -> Built {
     let job = Job {
         title: title.to_owned(),
         stock_size: (s[0], s[1], s[2]),
+        stock_corner: stock_offset(project),
         machine: project.machine.name.clone(),
         heights: h,
         groups,

@@ -31,6 +31,8 @@ impl ToolGroup {
 pub struct Job {
     pub title: String,
     pub stock_size: (f64, f64, f64),
+    /// Coin avant gauche du brut, vu du zéro pièce : (0, 0) si le zéro y est pris.
+    pub stock_corner: (f64, f64),
     pub machine: String,
     pub heights: Heights,
     pub groups: Vec<ToolGroup>,
@@ -55,7 +57,7 @@ impl Job {
 /// pièce.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Park {
-    /// Coordonnées pièce : X0, Y = profondeur du brut + `margin` (marche sans prise d'origine).
+    /// Derrière le brut : bord gauche, bord du fond + `margin` (marche sans prise d'origine).
     Stock { margin: f64 },
     /// Coordonnées pièce données.
     Work { x: f64, y: f64 },
@@ -219,6 +221,7 @@ pub fn job_from_c2d(pr: &Project, title: &str, only: Option<&str>) -> Job {
     Job {
         title: title.to_owned(),
         stock_size: (pr.stock.width, pr.stock.height, pr.stock.thickness),
+        stock_corner: (0.0, 0.0),
         machine: pr.machine.clone(),
         heights: h,
         groups,

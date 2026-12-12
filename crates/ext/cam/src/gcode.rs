@@ -126,7 +126,15 @@ fn header(w: &mut Writer, job: &Job, what: &str) {
     let (sx, sy, sz) = job.stock_size;
     w.comment(&format!("MakerCraft - {}", job.title));
     w.comment(what);
-    w.comment(&format!("Brut {} x {} x {} mm - X0 Y0 = coin avant gauche, Z0 = dessus du brut", num(sx), num(sy), num(sz)));
+    let (x, y) = job.stock_corner;
+    let zero = if x.abs() < 1e-9 && y.abs() < 1e-9 {
+        "coin avant gauche".to_owned()
+    } else if (x + sx / 2.0).abs() < 1e-9 && (y + sy / 2.0).abs() < 1e-9 {
+        "CENTRE du brut".to_owned()
+    } else {
+        format!("a {} {} du coin avant gauche", num(-x), num(-y))
+    };
+    w.comment(&format!("Brut {} x {} x {} mm - X0 Y0 = {zero}, Z0 = dessus du brut", num(sx), num(sy), num(sz)));
     if !job.machine.is_empty() {
         w.comment(&format!("Machine du projet : {}", job.machine));
     }
@@ -183,7 +191,7 @@ fn ending(w: &mut Writer, job: &Job) {
     let safe = job.heights.safe_z;
     w.rapid_z(safe);
     match job.park {
-        Park::Stock { margin } => w.mv(&Move::Rapid(Vec3::new(0.0, job.stock_size.1 + margin, safe))),
+        Park::Stock { margin } => w.mv(&Move::Rapid(Vec3::new(job.stock_corner.0, job.stock_corner.1 + job.stock_size.1 + margin, safe))),
         Park::Work { x, y } => w.mv(&Move::Rapid(Vec3::new(x, y, safe))),
         Park::Machine { x, y } => {
             w.comment("Degagement en coordonnees machine [prise d'origine faite]");
@@ -266,6 +274,7 @@ mod tests {
         Job {
             title: "Planche — essai".into(),
             stock_size: (290.0, 170.0, 9.0),
+            stock_corner: (0.0, 0.0),
             machine: "Shapeoko 3".into(),
             heights: Heights { safe_z: 10.0, clear_z: 1.0 },
             groups: vec![ToolGroup::new(tool.clone(), vec![op.clone()]), ToolGroup::new(Tool { number: 2, ..tool }, vec![op])],
@@ -306,6 +315,17 @@ mod tests {
         assert!(all.contains("(Changer outil T102 : fraise plate 3.175 - queue 3.175 mm)"), "{all}");
         let Some(g) = write_group(&job(), 0) else { panic!("groupe absent") };
         assert!(g.contains("- verifier la pince)"), "{g}");
+    }
+
+    #[test]
+    fn zero_at_the_centre_parks_behind_the_stock() {
+        let mut j = job();
+        j.stock_corner = (-145.0, -85.0);
+        let all = write_all(&j);
+        assert!(all.contains("X0 Y0 = CENTRE du brut"), "{all}");
+        // 10 mm derrière le bord du fond, pas une demi-profondeur plus loin
+        assert!(all.ends_with("X-145 Y95\nM2\n"), "{all}");
+        assert!(write_all(&job()).contains("X0 Y0 = coin avant gauche"));
     }
 
     #[test]

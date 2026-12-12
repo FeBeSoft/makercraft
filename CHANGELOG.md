@@ -40,6 +40,9 @@ Rubriques : **Ajouté**, **Modifié**, **Corrigé**, **Retiré**, **Amont** (pro
 - Atelier CNC : les zones de bridage sont vérifiées sur tout le trajet de la fraise. Seules les
   extrémités de chaque segment l'étaient : un long passage droit pouvait traverser une bride sans
   alerte.
+- Zéro pièce au centre du brut : en fin de programme, la broche partait une demi-profondeur de brut
+  trop loin, au risque de taper en butée. Elle s'arrête 10 mm derrière le brut, et l'en-tête du
+  G-code indique le bon zéro.
 - Statistiques : la dernière tuile n'est plus rognée à droite.
 
 ### Amont
