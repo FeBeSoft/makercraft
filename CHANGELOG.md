@@ -20,6 +20,14 @@ Rubriques : **Ajouté**, **Modifié**, **Corrigé**, **Retiré**, **Amont** (pro
   voisines partagent la même saignée, coupée en un seul passage. Les ponts d'une copie voisine sont
   épargnés.
 - Aide : page Parcours.
+- Atelier CNC : assistant à la création d'un parcours (contours, outil, profondeurs et vitesses,
+  ponts), avec les valeurs conseillées par la banque. Double-clic pour revenir aux réglages.
+- Atelier CNC : étape Outils, avec la bibliothèque dans une fenêtre. Les outils retenus sont copiés
+  dans le `.mkc` ; si la fiche change, les différences sont montrées et reprises sur demande.
+- Atelier CNC : arbre des parcours groupé par outil, à réordonner en glissant ; « Ordre conseillé »
+  selon la gamme d'usinage, avec la raison de chaque place.
+- Atelier CNC : profondeur de départ sur chaque parcours.
+- Atelier CNC : suppression d'un parcours avec confirmation ; Ctrl+Z et Ctrl+Y sur les parcours.
 - Atelier Outils : « Fiche PDF » pour un outil du magasin et pour un accessoire, avec le même aperçu
   que la réception (imprimer, enregistrer). Seules les cotes connues de la banque y figurent.
 - Modèles `etiquette.typ` et `fiche-accessoire.typ`. Options > Fiches et documents : « Copier les
@@ -33,12 +41,22 @@ Rubriques : **Ajouté**, **Modifié**, **Corrigé**, **Retiré**, **Amont** (pro
 
 ### Modifié
 
+- Atelier CNC : l'ordre de la liste est l'ordre d'usinage. Un outil repris plus loin est remonté ;
+  les anciens projets sont rangés par outil à l'ouverture, comme ils étaient usinés.
+- G-code : les numéros T sont ceux du magasin.
+- Pièce 3D : ouvrir ou importer un fichier STEP, affiché dans la vue 3D et gardé dans le projet.
+- Dessin : export en DXF, DWG, SVG et PDF (échelle 1 sur A4 ou A3 quand il y tient).
+- Dessin : les fichiers DWG s'ouvrent et s'écrivent (le convertisseur n'était pas branché).
+- Dessin : les options des commandes (Chanfrein, Fermer, Annuler le dernier...) sont en français, à
+  l'écran comme au clavier.
 - L'étiquette 50 x 25 mm est un PDF avec aperçu et QR code ; elle remplace le fichier SVG.
 - Statistiques : avec une machine choisie, le coût par heure de coupe ne s'affiche plus, les achats
   et les casses n'étant pas notés par machine.
 
 ### Corrigé
 
+- Atelier CNC, étape Machine : les machines de l'atelier sont proposées, plus seulement leur
+  catégorie. Sans elles, les pinces et les ponts propres à la machine n'étaient jamais repris.
 - Atelier CNC : les zones de bridage sont vérifiées sur tout le trajet de la fraise. Seules les
   extrémités de chaque segment l'étaient : un long passage droit pouvait traverser une bride sans
   alerte.

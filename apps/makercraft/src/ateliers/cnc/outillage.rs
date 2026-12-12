@@ -1,0 +1,259 @@
+//! Lien entre les parcours et la banque d'outils : outils proposés avec leurs valeurs de coupe,
+//! numéro T du magasin, pince et queue, écarts entre la copie du projet et la fiche.
+
+use makercraft_assistant_parcours::{Calque, Coupe, OutilDispo};
+use makercraft_dao::Sketch;
+use makercraft_geom::{Bounds2, Vec2};
+use makercraft_mkc::{PathTool, Project};
+use makercraft_tooldb::{CutParams, Origin, ProfileTool, StockItem, Tool, ToolDb};
+
+fn copie(t: &Tool) -> PathTool {
+    PathTool { id: t.id.clone(), name: t.name.clone(), kind: t.kind.clone(), diameter: t.diameter_mm, angle: t.angle_deg.unwrap_or(0.0), flutes: t.flutes, shank: t.shank_mm, ..PathTool::default() }
+}
+
+/// Outil d'une fiche du magasin : numéro T, nom et pince de la fiche, cotes de la banque.
+fn copie_fiche(t: &Tool, it: &StockItem, profil: &[ProfileTool]) -> PathTool {
+    let collet = it.collet_mm.or_else(|| profil.iter().find(|p| p.tool.id == t.id).map(|p| p.collet_mm));
+    let name = if it.name.is_empty() { t.name.clone() } else { it.name.clone() };
+    PathTool { name, number: Some(it.number), collet, ..copie(t) }
+}
+
+/// Valeurs de coupe pour la machine du projet : un profil d'atelier ou une classe de machine.
+pub fn coupe(db: &ToolDb, tool_id: &str, matiere: &str, machine: &str) -> Result<Option<CutParams>, String> {
+    if tool_id.is_empty() || matiere.is_empty() {
+        return Ok(None);
+    }
+    if db.profile(machine).is_ok() { db.suggest_in(tool_id, matiere, machine) } else { db.suggest(tool_id, matiere, machine) }.map_err(|e| e.to_string())
+}
+
+fn source(o: Origin) -> &'static str {
+    match o {
+        Origin::Computed => "calculées d'après la référence du fabricant",
+        Origin::User => "tes réglages enregistrés",
+        Origin::Atelier => "essais de l'atelier",
+        Origin::Mixed => "tes réglages, complétés par l'atelier ou le calcul",
+    }
+}
+
+fn arrondi(v: f64) -> f64 {
+    (v * 100.0).round() / 100.0
+}
+
+fn valeurs(p: &CutParams) -> Coupe {
+    Coupe { stepdown: arrondi(p.stepdown_mm), stepover: p.stepover_mm.map(arrondi), feed: p.feed_mm_min.round(), plunge: p.plunge_mm_min.round(), rpm: p.rpm.round(), source: source(p.origin).to_owned() }
+}
+
+/// Outils proposés : fiches du magasin, puis profil de la machine, puis reste de la banque, et
+/// ceux du projet que la banque ne connaît pas. `eleve` : seulement ceux ouverts aux élèves.
+pub fn liste(db: &ToolDb, p: &Project, eleve: bool) -> Result<Vec<OutilDispo>, String> {
+    let err = |e: makercraft_tooldb::Error| e.to_string();
+    let outils = db.tools().map_err(err)?;
+    let fiches = db.stock_items().map_err(err)?;
+    let machine = p.machine.tooldb_id.as_str();
+    let atelier = db.profile_tools(machine).unwrap_or_default();
+    let profil = db.profile(machine).ok();
+    let classe = profil.as_ref().map_or(machine, |x| x.class.as_str());
+    let max = db.machines().map_err(err)?.into_iter().find(|m| m.id == classe).map(|m| m.max_diameter_mm);
+    let pinces = profil.as_ref().map(|x| x.collets_mm.clone()).unwrap_or_default();
+
+    let mut v: Vec<OutilDispo> = Vec::new();
+    for it in fiches.iter().filter(|it| !eleve || it.pupils) {
+        let Some(t) = outils.iter().find(|t| t.id == it.tool_id) else { continue };
+        let souci = (it.usable() == 0).then(|| "plus un seul en état".to_owned());
+        v.push(OutilDispo { outil: copie_fiche(t, it, &atelier), atelier: true, souci, ..OutilDispo::default() });
+    }
+    if !eleve {
+        // numéros du profil : seulement tant que le magasin est vide, il fait foi ensuite
+        for a in atelier.iter().filter(|a| !fiches.iter().any(|f| f.tool_id == a.tool.id)) {
+            let number = fiches.is_empty().then_some(a.number);
+            v.push(OutilDispo { outil: PathTool { number, collet: Some(a.collet_mm), ..copie(&a.tool) }, atelier: true, ..OutilDispo::default() });
+        }
+        for t in &outils {
+            if !v.iter().any(|o| o.outil.id == t.id) {
+                v.push(OutilDispo { outil: copie(t), ..OutilDispo::default() });
+            }
+        }
+    }
+    for t in de_la_piece(p) {
+        match v.iter_mut().find(|o| o.outil.same(&t)) {
+            Some(o) => o.retenu = true,
+            None => v.push(OutilDispo { outil: t, retenu: true, ..OutilDispo::default() }),
+        }
+    }
+    for o in &mut v {
+        o.utilise = p.toolpaths.iter().any(|t| t.tool.same(&o.outil));
+        if o.souci.is_none() {
+            if max.is_some_and(|m| o.outil.diameter > m + 1e-6) {
+                o.souci = Some("trop gros pour la broche".to_owned());
+            } else if let Some(q) = o.outil.shank.filter(|q| o.outil.collet.is_none() && !pinces.is_empty() && !pinces.iter().any(|c| (c - q).abs() < 0.2)) {
+                o.souci = Some(format!("pas de pince pour sa queue de {q} mm"));
+            }
+        }
+        o.coupe = coupe(db, &o.outil.id, &p.stock.material, machine).ok().flatten().map(|c| valeurs(&c));
+    }
+    Ok(v)
+}
+
+/// Outils de la pièce : ceux retenus, puis ceux des parcours qui n'y sont pas encore.
+pub fn de_la_piece(p: &Project) -> Vec<PathTool> {
+    let mut v = p.tools.clone();
+    for t in &p.toolpaths {
+        if !v.iter().any(|o| o.same(&t.tool)) {
+            v.push(t.tool.clone());
+        }
+    }
+    v
+}
+
+/// Complète numéro T, pince et queue des outils que le projet ne portait pas encore.
+pub fn completer(p: &mut Project, db: &ToolDb) {
+    let fiches = db.stock_items().unwrap_or_default();
+    let atelier = db.profile_tools(&p.machine.tooldb_id).unwrap_or_default();
+    for t in p.toolpaths.iter_mut().map(|t| &mut t.tool).filter(|t| !t.id.is_empty()) {
+        let fiche = fiches.iter().filter(|f| f.tool_id == t.id).min_by_key(|f| (t.number != Some(f.number), f.usable() == 0, f.number));
+        let profil = atelier.iter().find(|a| a.tool.id == t.id);
+        if t.number.is_none() {
+            t.number = fiche.map(|f| f.number).or_else(|| profil.filter(|_| fiches.is_empty()).map(|a| a.number));
+        }
+        if t.collet.is_none() {
+            t.collet = fiche.and_then(|f| f.collet_mm).or_else(|| profil.map(|a| a.collet_mm));
+        }
+        if t.shank.is_none() {
+            t.shank = db.tool(&t.id).ok().and_then(|t| t.shank_mm);
+        }
+    }
+}
+
+/// Fiche actuelle d'un outil du projet (même numéro T, sinon même outil de la banque).
+pub fn fiche(dispo: &[OutilDispo], t: &PathTool) -> Option<PathTool> {
+    let meme: Vec<&PathTool> = dispo.iter().map(|o| &o.outil).filter(|o| !t.id.is_empty() && o.id == t.id).collect();
+    meme.iter().find(|o| o.number == t.number).or_else(|| meme.first()).map(|o| (*o).clone())
+}
+
+/// Ce qui a changé entre la copie du projet et la fiche, champ par champ.
+pub fn differences(projet: &PathTool, fiche: &PathTool) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut dire = |champ: &str, a: String, b: String| {
+        if a != b {
+            out.push(format!("{champ} : {a} dans le projet, {b} dans la fiche"));
+        }
+    };
+    let cote = |v: f64| format!("{} mm", (v * 1000.0).round() / 1000.0);
+    let option = |v: Option<f64>| v.map_or_else(|| "rien".to_owned(), cote);
+    dire("Nom", projet.name.clone(), fiche.name.clone());
+    dire("Diamètre", cote(projet.diameter), cote(fiche.diameter));
+    dire("Type", projet.kind.clone(), fiche.kind.clone());
+    dire("Angle", format!("{}°", projet.angle), format!("{}°", fiche.angle));
+    dire("Dents", projet.flutes.to_string(), fiche.flutes.to_string());
+    // ce que l'ancien projet ne notait pas n'est pas une différence
+    if projet.number.is_some() {
+        dire("Numéro", format!("T{}", projet.number.unwrap_or(0)), fiche.number.map_or_else(|| "aucun".to_owned(), |n| format!("T{n}")));
+    }
+    if projet.collet.is_some() {
+        dire("Pince", option(projet.collet), option(fiche.collet));
+    }
+    if projet.shank.is_some() {
+        dire("Queue", option(projet.shank), option(fiche.shank));
+    }
+    out
+}
+
+/// Remplace un outil du projet par sa fiche, dans la liste et dans les parcours.
+pub fn mettre_a_jour(p: &mut Project, ancien: &PathTool, nouveau: &PathTool) {
+    for t in p.tools.iter_mut().chain(p.toolpaths.iter_mut().map(|t| &mut t.tool)) {
+        if t.same(ancien) {
+            *t = nouveau.clone();
+        }
+    }
+}
+
+/// Calques usinables du dessin, avec ce qui guide le choix de l'outil.
+pub fn calques(s: &Sketch) -> Vec<Calque> {
+    s.layers()
+        .into_iter()
+        .filter(|l| l.objects > 0 && !makercraft_dao::sketch::is_reference_layer(&l.name))
+        .map(|l| {
+            let v = s.contours(&l.name, super::toolpaths::TOLERANCE);
+            let fermes: Vec<&[Vec2]> = v.iter().filter(|c| c.closed).map(|c| c.points.as_slice()).collect();
+            let largeur = |p: &[Vec2]| {
+                let mut b = Bounds2::default();
+                p.iter().for_each(|q| b.include(*q));
+                (b.max.x - b.min.x).min(b.max.y - b.min.y)
+            };
+            let cercles: Option<Vec<f64>> = fermes.iter().map(|p| diametre(p)).collect();
+            let cercle = cercles.and_then(|d| d.first().copied().filter(|a| d.iter().all(|b| (a - b).abs() < 0.02)));
+            Calque { nom: l.name, fermes: fermes.len(), ouverts: v.len() - fermes.len(), largeur_min: fermes.iter().map(|p| largeur(p)).min_by(f64::total_cmp), cercle }
+        })
+        .collect()
+}
+
+/// Diamètre d'un contour si c'est un cercle.
+pub fn diametre(p: &[Vec2]) -> Option<f64> {
+    if p.len() < 8 {
+        return None;
+    }
+    let mut b = Bounds2::default();
+    p.iter().for_each(|q| b.include(*q));
+    let c = (b.min + b.max) * 0.5;
+    let d = b.max.x - b.min.x;
+    (d > 1e-6 && p.iter().all(|q| ((*q - c).length() * 2.0 - d).abs() < 0.05 + d * 0.002)).then(|| arrondi(d))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use makercraft_mkc::Toolpath;
+
+    fn outil(id: &str, n: Option<u32>) -> PathTool {
+        PathTool { id: id.into(), name: id.into(), number: n, ..PathTool::default() }
+    }
+
+    #[test]
+    fn differences_are_told_field_by_field() {
+        let a = outil("f3", None);
+        assert!(differences(&a, &PathTool { number: Some(4), collet: Some(3.175), ..a.clone() }).is_empty());
+        let b = PathTool { diameter: 3.0, flutes: 1, ..a.clone() };
+        let d = differences(&a, &b);
+        assert_eq!(d.len(), 2, "{d:?}");
+        assert_eq!(d[0], "Diamètre : 3.175 mm dans le projet, 3 mm dans la fiche");
+    }
+
+    #[test]
+    fn an_update_reaches_the_list_and_the_paths() {
+        let a = outil("f3", Some(2));
+        let mut p = Project { tools: vec![a.clone()], ..Project::default() };
+        p.toolpaths.push(Toolpath { tool: a.clone(), ..Toolpath::default() });
+        p.toolpaths.push(Toolpath { tool: outil("v60", None), ..Toolpath::default() });
+        assert_eq!(de_la_piece(&p).len(), 2);
+        let b = PathTool { diameter: 3.0, ..a.clone() };
+        mettre_a_jour(&mut p, &a, &b);
+        assert_eq!((p.tools[0].diameter, p.toolpaths[0].tool.diameter), (3.0, 3.0));
+        assert_eq!(p.toolpaths[1].tool.name, "v60");
+    }
+
+    #[test]
+    fn circles_are_recognised() {
+        let c: Vec<Vec2> = (0..40).map(|i| Vec2::new(10.0, 5.0) + Vec2::new((f64::from(i) * 9.0).to_radians().cos(), (f64::from(i) * 9.0).to_radians().sin()) * 1.5).collect();
+        assert_eq!(diametre(&c), Some(3.0));
+        assert_eq!(diametre(&[Vec2::new(0.0, 0.0), Vec2::new(3.0, 0.0), Vec2::new(3.0, 3.0), Vec2::new(0.0, 3.0)]), None);
+    }
+
+    #[test]
+    fn the_bank_gives_tools_speeds_and_numbers() {
+        let dir = std::env::temp_dir().join(format!("makercraft-outillage-{}", std::process::id()));
+        let db = ToolDb::open(&dir).unwrap_or_else(|e| panic!("{e}"));
+        let mut p = Project::default();
+        p.machine.tooldb_id = "genmitsu-3018-pro".into();
+        p.stock.material = db.materials().unwrap_or_else(|e| panic!("{e}")).into_iter().find(|m| m.0.contains("bois")).map(|m| m.0).unwrap_or_default();
+        let v = liste(&db, &p, false).unwrap_or_else(|e| panic!("{e}"));
+        assert!(v.iter().any(|o| o.atelier) && v.iter().any(|o| o.coupe.is_some()));
+        // l'outil de l'atelier apporte son numéro et sa pince au projet qui ne les avait pas
+        let Some(o) = v.iter().find(|o| o.atelier && o.outil.number.is_some()) else { panic!("outil numéroté") };
+        p.toolpaths.push(Toolpath { tool: PathTool { number: None, collet: None, ..o.outil.clone() }, ..Toolpath::default() });
+        completer(&mut p, &db);
+        assert_eq!(p.toolpaths[0].tool.number, o.outil.number);
+        assert!(p.toolpaths[0].tool.collet.is_some());
+        drop(db);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

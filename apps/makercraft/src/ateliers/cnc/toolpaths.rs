@@ -9,7 +9,7 @@ use makercraft_cam::tabs::{Ring, Tabs};
 use makercraft_cam::{Heights, Move, Operation, Step};
 use makercraft_dao::Sketch;
 use makercraft_geom::{Bounds2, Vec2, Vec3};
-use makercraft_mkc::{PathKind, Project, Toolpath};
+use makercraft_mkc::{PathKind, PathTool, Project, Toolpath};
 
 /// Finesse du découpage des arcs du dessin pour l'usinage (mm).
 pub const TOLERANCE: f64 = 0.01;
@@ -34,11 +34,6 @@ fn center(c: &Contour) -> Vec2 {
     Vec2::new(s.x / n, s.y / n)
 }
 
-/// Vrai pour les parcours qui détachent une pièce ou une chute (ils peuvent garder des ponts).
-pub fn is_cutout(kind: PathKind) -> bool {
-    matches!(kind, PathKind::ContourExterieur | PathKind::ContourInterieur | PathKind::SurLeTrait)
-}
-
 /// Un parcours préparé : les découpes gardent leur plan, pour y ajouter les ponts des voisins.
 enum Prepared {
     Cutout(ProfilePlan),
@@ -53,7 +48,7 @@ fn heights(project: &Project) -> Heights {
 /// découpe si elle ne traverse pas).
 fn tabs_of(project: &Project, tp: &Toolpath) -> Option<Tabs> {
     let t = &tp.tabs;
-    (t.enabled && is_cutout(tp.kind)).then(|| Tabs {
+    (t.enabled && tp.kind.is_cutout()).then(|| Tabs {
         width: t.width.max(0.1),
         top_depth: (tp.depth.abs().min(project.stock.size[2]) - t.height.abs()).max(0.0),
         spacing: t.spacing.max(1.0),
@@ -66,7 +61,7 @@ fn prepare(project: &Project, cs: &[Contour], tp: &Toolpath, warnings: &mut Vec<
     let refs: Vec<&Contour> = cs.iter().collect();
     let cut = Cut {
         tool_radius: tp.tool.diameter / 2.0,
-        start_depth: 0.0,
+        start_depth: tp.start_depth.clamp(0.0, tp.depth.abs()),
         end_depth: tp.depth.abs(),
         stepdown: tp.stepdown.abs().max(0.05),
         feed: tp.feed,
@@ -101,7 +96,7 @@ fn prepare(project: &Project, cs: &[Contour], tp: &Toolpath, warnings: &mut Vec<
         PathKind::Poche => Prepared::Steps(ops::pocket(h, &ops::regions(&closed), &cut, tp.stepover.max(0.05), 0.0, warnings)),
         PathKind::Percage => {
             let pts: Vec<Vec2> = closed.iter().map(|c| center(c)).collect();
-            Prepared::Steps(ops::drill(h, &pts, tp.depth.abs(), tp.stepdown.abs(), tp.plunge))
+            Prepared::Steps(ops::drill(h, &pts, cut.start_depth, tp.depth.abs(), tp.stepdown.abs(), tp.plunge))
         }
         PathKind::Gravure => Prepared::Steps(ops::engrave(h, &refs, &cut)),
     }
@@ -128,7 +123,7 @@ impl Layout {
             b.include(*p);
         }
         let piece = if b.is_empty() { [0.0; 4] } else { [b.min.x, b.min.y, b.max.x, b.max.y] };
-        let widest = |cut: bool| used.iter().filter(|(t, _)| !cut || is_cutout(t.kind)).map(|(t, _)| t.tool.diameter).fold(0.0, f64::max);
+        let widest = |cut: bool| used.iter().filter(|(t, _)| !cut || t.kind.is_cutout()).map(|(t, _)| t.tool.diameter).fold(0.0, f64::max);
         // place prise autour de la pièce : tout l'outil à l'extérieur, la moitié sur le trait
         let margin = used
             .iter()
@@ -300,9 +295,35 @@ fn repeat(ops: &[Repeated], offsets: &[Vec2], piece_by_piece: bool) -> Vec<Opera
         .collect()
 }
 
-/// Travail complet : opérations regroupées par outil, dans l'ordre des parcours, répétées sur les
-/// copies de la grille.
+/// Numéro T de chaque parcours : celui du magasin, sinon le premier numéro libre (ni au magasin,
+/// `reserved`, ni pris par un autre outil du projet).
+fn numbers(used: &[&Toolpath], reserved: &[u32]) -> Vec<i64> {
+    let mut given: Vec<(&PathTool, i64)> = Vec::new();
+    let mut out = Vec::with_capacity(used.len());
+    for t in used {
+        let n = if let Some(n) = t.tool.number {
+            i64::from(n)
+        } else if let Some((_, n)) = given.iter().find(|(o, _)| o.same(&t.tool)) {
+            *n
+        } else {
+            let taken = |n: i64| reserved.iter().copied().chain(used.iter().filter_map(|t| t.tool.number)).any(|r| i64::from(r) == n) || given.iter().any(|(_, g)| *g == n);
+            let n = (1..).find(|n| !taken(*n)).unwrap_or(0);
+            given.push((&t.tool, n));
+            n
+        };
+        out.push(n);
+    }
+    out
+}
+
+/// [`build_with`] sans magasin.
 pub fn build(project: &Project, sketch: &Sketch, title: &str) -> Built {
+    build_with(project, sketch, title, &[])
+}
+
+/// Travail complet, dans l'ordre des parcours : ceux qui se suivent avec le même outil forment un
+/// groupe, répété sur les copies de la grille. `reserved` : numéros T du magasin.
+pub fn build_with(project: &Project, sketch: &Sketch, title: &str, reserved: &[u32]) -> Built {
     let h = heights(project);
     let active: Vec<(usize, &Toolpath)> = project.toolpaths.iter().enumerate().filter(|(_, t)| t.enabled).collect();
     let used: Vec<(&Toolpath, Vec<Contour>)> = active.iter().map(|(_, t)| (*t, contours_of(sketch, &t.layers))).collect();
@@ -335,19 +356,19 @@ pub fn build(project: &Project, sketch: &Sketch, title: &str) -> Built {
     }
 
     let mut groups: Vec<(ToolGroup, Vec<Repeated>)> = Vec::new();
-    for ((p, (tp, _)), info) in prepared.into_iter().zip(&used).zip(&mut paths) {
+    let mut mounted: Option<&PathTool> = None;
+    let numbers = numbers(&used.iter().map(|(t, _)| *t).collect::<Vec<_>>(), reserved);
+    for (((p, (tp, _)), info), number) in prepared.into_iter().zip(&used).zip(&mut paths).zip(numbers) {
         if let Prepared::Cutout(plan) = &p {
             plan.steps(h, &mut info.warnings);
         }
         let op = Operation { name: tp.name.clone(), kind: tp.kind.label().to_owned(), rpm: tp.rpm, steps: Vec::new(), warnings: info.warnings.clone() };
         let op = Repeated::new(op, p, &layout, h);
-        let same = |g: &&mut (ToolGroup, Vec<Repeated>)| (g.0.tool.diameter - tp.tool.diameter).abs() < 1e-9 && g.0.tool.name == tp.tool.name;
-        if let Some(g) = groups.iter_mut().find(same) {
-            g.1.push(op);
-        } else {
-            let number = groups.len() as i64 + 1;
-            groups.push((ToolGroup::new(tool_of(tp, number), Vec::new()), vec![op]));
+        match groups.last_mut() {
+            Some(g) if mounted.is_some_and(|m| m.same(&tp.tool)) => g.1.push(op),
+            _ => groups.push((ToolGroup { collet_mm: tp.tool.collet, shank_mm: tp.tool.shank, ..ToolGroup::new(tool_of(tp, number), Vec::new()) }, vec![op])),
         }
+        mounted = Some(&tp.tool);
     }
     let groups = groups.into_iter().map(|(g, ops)| ToolGroup { ops: repeat(&ops, &layout.offsets, project.grid.piece_by_piece), ..g }).collect();
 
@@ -624,6 +645,51 @@ mod tests {
         p.grid = Grid::default();
         let one = build(&p, &s, "essai").job;
         assert!((two.groups[0].stats(two.heights).cut_length - 2.0 * one.groups[0].stats(one.heights).cut_length).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_list_order_is_the_machining_order() {
+        let s = square_sketch();
+        let mut p = Project::default();
+        let tp = |name: &str, d: f64, number: Option<u32>| Toolpath {
+            name: name.into(),
+            layers: vec!["Contour 1".into()],
+            tool: PathTool { name: format!("F{d}"), diameter: d, number, collet: number.map(|_| d), ..PathTool::default() },
+            ..Toolpath::default()
+        };
+        p.toolpaths = vec![tp("a", 3.0, Some(12)), tp("b", 1.0, None), tp("c", 2.0, None), tp("d", 3.0, Some(12)), tp("e", 3.0, Some(12))];
+        let job = build_with(&p, &s, "essai", &[1, 2]).job;
+        let got: Vec<(i64, usize)> = job.groups.iter().map(|g| (g.tool.number, g.ops.len())).collect();
+        // T du magasin, et numéros libres pour les autres
+        assert_eq!(got, [(12, 1), (3, 1), (4, 1), (12, 2)]);
+        let code = makercraft_cam::gcode::write_all(&job);
+        assert!(code.contains("T12") && code.contains("pince ER11 3"), "{code}");
+    }
+
+    #[test]
+    fn a_start_depth_leaves_the_top_alone() {
+        let s = square_sketch();
+        let mut p = Project::default();
+        let base = Toolpath { layers: vec!["Contour 1".into()], start_depth: 2.0, ..Toolpath::default() };
+        p.toolpaths.push(Toolpath { kind: PathKind::Gravure, depth: 2.5, stepdown: 0.5, ..base.clone() });
+        p.toolpaths.push(Toolpath { kind: PathKind::Percage, depth: 6.0, stepdown: 2.0, ..base.clone() });
+        p.toolpaths.push(Toolpath { kind: PathKind::Poche, depth: 3.0, stepdown: 0.5, ..base });
+        let job = job(&p, &s, "essai");
+        for (op, first) in job.groups[0].ops.iter().zip([-2.5, -4.0, -2.5]) {
+            let mut lowest = 0.0f64;
+            let mut feeds = Vec::new();
+            for m in op.moves() {
+                let z = m.target().z;
+                // jamais de descente rapide sous ce que ce parcours a lui-même creusé
+                assert!(!matches!(m, Move::Rapid(_)) || z >= lowest - 1e-9, "{} : rapide à {z}", op.kind);
+                if matches!(m, Move::Feed(..)) {
+                    lowest = lowest.min(z);
+                    feeds.push(z);
+                }
+            }
+            let z = feeds.into_iter().find(|z| *z < -1e-9).unwrap_or(0.0);
+            assert!((z - first).abs() < 1e-9, "{} : première passe à {z}", op.kind);
+        }
     }
 
     /// Aucune copie ne doit couper les ponts de sa voisine.

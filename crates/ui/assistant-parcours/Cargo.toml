@@ -1,0 +1,16 @@
+[package]
+name = "makercraft-assistant-parcours"
+description = "Assistants des parcours d'usinage de MakerCraft : création, réglages, ordre conseillé, bibliothèque d'outils, confirmation"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+
+[dependencies]
+makercraft-assistant-ui.workspace = true
+makercraft-mkc.workspace = true
+eframe.workspace = true
+
+[lints]
+workspace = true

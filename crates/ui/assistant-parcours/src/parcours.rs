@@ -1,0 +1,416 @@
+//! Création d'un parcours pas à pas (contours, outil, coupe, ponts), et réglages d'un parcours
+//! existant sur une seule page.
+
+use eframe::egui::{self, Color32, Painter, Rect, RichText, Stroke, Ui, Vec2, pos2, vec2};
+use makercraft_assistant_ui::{Aide, Assistant, Etape, Style, champs};
+use makercraft_mkc::{PathKind, Toolpath};
+
+use crate::bibliotheque::correspond;
+use crate::outils::{Contexte, Coupe, cote, ligne_outil, proposer};
+
+pub struct Parcours {
+    pub tp: Toolpath,
+    /// Parcours modifié (rang dans le projet) ; `None` : nouveau parcours.
+    pub rang: Option<usize>,
+    ctx: Contexte,
+    /// Pourquoi cet outil est proposé (tant que l'utilisateur n'en a pas choisi un autre).
+    conseil: Option<String>,
+    /// Outil choisi par l'utilisateur : plus de proposition automatique.
+    outil_choisi: bool,
+    tout: bool,
+    cherche: String,
+}
+
+impl Parcours {
+    /// Nouveau parcours : `tp` porte le type, le nom, le calque courant et les ponts de la machine.
+    pub fn nouveau(tp: Toolpath, ctx: Contexte) -> Self {
+        let mut a = Self { tp, rang: None, ctx, conseil: None, outil_choisi: false, tout: false, cherche: String::new() };
+        // un seul calque à usiner : il est choisi d'office
+        a.tp.layers.retain(|l| a.ctx.calques.iter().any(|c| c.nom == *l));
+        if a.tp.layers.is_empty()
+            && let [seul] = a.ctx.calques.as_slice()
+        {
+            a.tp.layers.push(seul.nom.clone());
+        }
+        a.proposer_outil();
+        a
+    }
+
+    /// Réglages du parcours de rang `rang`.
+    pub fn reglages(tp: Toolpath, rang: usize, ctx: Contexte) -> Self {
+        Self { tp, rang: Some(rang), ctx, conseil: None, outil_choisi: true, tout: false, cherche: String::new() }
+    }
+
+    /// Outil proposé d'après le type et les calques, tant que l'utilisateur n'a pas choisi.
+    fn proposer_outil(&mut self) {
+        if self.outil_choisi {
+            return;
+        }
+        match proposer(self.tp.kind, &self.ctx, &self.tp.layers) {
+            Some((i, pourquoi)) => {
+                self.prendre(i);
+                self.conseil = Some(pourquoi);
+            }
+            None => self.conseil = None,
+        }
+    }
+
+    /// Prend l'outil `i` de la liste, avec ses valeurs de coupe d'origine.
+    fn prendre(&mut self, i: usize) {
+        let Some(o) = self.ctx.outils.get(i) else { return };
+        self.tp.tool = o.outil.clone();
+        if let Some(c) = o.coupe.clone() {
+            self.appliquer(&c);
+        }
+    }
+
+    fn appliquer(&mut self, c: &Coupe) {
+        self.tp.stepdown = c.stepdown;
+        self.tp.feed = c.feed;
+        self.tp.plunge = c.plunge;
+        self.tp.rpm = c.rpm;
+        if let Some(s) = c.stepover {
+            self.tp.stepover = s;
+        }
+    }
+
+    fn origine(&self) -> Option<Coupe> {
+        self.ctx.outils.iter().find(|o| o.outil.same(&self.tp.tool)).and_then(|o| o.coupe.clone())
+    }
+
+    fn decoupe(&self) -> bool {
+        self.tp.kind.is_cutout()
+    }
+
+    fn page_contours(&mut self, ui: &mut Ui, st: &Style) {
+        if self.ctx.calques.is_empty() {
+            champs::alerte(ui, st, "Le dessin est vide : trace d'abord un contour à l'étape Dessin.");
+        }
+        let mut change = false;
+        for c in &self.ctx.calques {
+            let mut on = self.tp.layers.contains(&c.nom);
+            ui.horizontal(|ui| {
+                if ui.checkbox(&mut on, RichText::new(&c.nom).size(14.0).color(st.texte)).changed() {
+                    change = true;
+                    if on {
+                        self.tp.layers.push(c.nom.clone());
+                    } else {
+                        self.tp.layers.retain(|l| *l != c.nom);
+                    }
+                }
+                let mut d = format!("{} fermé(s)", c.fermes);
+                if c.ouverts > 0 {
+                    d.push_str(&format!(", {} ouvert(s)", c.ouverts));
+                }
+                match (c.cercle, c.largeur_min) {
+                    (Some(x), _) => d.push_str(&format!(", trous de Ø {} mm", cote(x))),
+                    (None, Some(l)) => d.push_str(&format!(", le plus étroit fait {l:.1} mm")),
+                    _ => {}
+                }
+                ui.label(RichText::new(d).size(12.5).color(st.faible));
+            });
+        }
+        if change {
+            self.proposer_outil();
+        }
+        let choisis = || self.ctx.calques.iter().filter(|c| self.tp.layers.contains(&c.nom));
+        let (fermes, ouverts): (usize, usize) = choisis().fold((0, 0), |a, c| (a.0 + c.fermes, a.1 + c.ouverts));
+        if ouverts > 0 && !matches!(self.tp.kind, PathKind::SurLeTrait | PathKind::Gravure) {
+            champs::alerte(ui, st, "Les tracés ouverts seront ignorés : ce type de parcours demande des contours fermés.");
+        } else if fermes == 0 && ouverts == 0 && !self.tp.layers.is_empty() {
+            champs::alerte(ui, st, "Les calques choisis sont vides.");
+        }
+    }
+
+    fn page_outil(&mut self, ui: &mut Ui, st: &Style) {
+        if let Some(c) = &self.conseil {
+            champs::note(ui, st, &format!("{} est proposé : {c}.", self.tp.tool.name));
+        } else if !self.outil_choisi {
+            champs::alerte(ui, st, "Aucun outil de l'atelier ne convient d'office : choisis-en un dans la liste.");
+        }
+        ui.horizontal(|ui| {
+            champs::texte(ui, &mut self.cherche, "nom, diamètre, T12...", 220.0);
+            champs::coche(ui, st, &mut self.tout, "Toute la banque", "Outils de l'atelier seulement");
+        });
+        ui.add_space(4.0);
+        let connu = self.ctx.outils.iter().any(|o| o.outil.same(&self.tp.tool));
+        if !connu {
+            champs::note(ui, st, &format!("Outil actuel, absent de la banque : {}, Ø {} mm.", self.tp.tool.name, cote(self.tp.tool.diameter)));
+        }
+        let atelier = self.ctx.outils.iter().any(|o| o.atelier || o.retenu);
+        let mut pris = None;
+        // outils retenus pour la pièce d'abord
+        for retenus in [true, false] {
+            for (i, o) in self.ctx.outils.iter().enumerate().filter(|(_, o)| o.retenu == retenus) {
+                let choisi = o.outil.same(&self.tp.tool);
+                let montre = choisi || retenus || self.tout || o.atelier || !atelier;
+                if montre && correspond(&o.outil, &self.cherche) && ligne_outil(ui, st, o, choisi).clicked() {
+                    pris = Some(i);
+                }
+            }
+        }
+        if let Some(i) = pris {
+            self.outil_choisi = true;
+            self.conseil = None;
+            self.prendre(i);
+        }
+    }
+
+    fn page_coupe(&mut self, ui: &mut Ui, st: &Style) {
+        let epaisseur = self.ctx.epaisseur;
+        let poche = self.tp.kind == PathKind::Poche;
+        let origine = self.origine();
+        champs::groupe(ui, st, "Profondeur", |ui| {
+            champs::ligne(ui, st, "Départ, sous le dessus", |ui| champs::nombre(ui, &mut self.tp.start_depth, 0.0, 200.0, "mm"));
+            champs::ligne(ui, st, "Profondeur finale", |ui| {
+                champs::nombre(ui, &mut self.tp.depth, 0.05, 200.0, "mm");
+                if champs::bouton(ui, st, "Tout le brut", false, (self.tp.depth - epaisseur).abs() > 1e-6).clicked() {
+                    self.tp.depth = epaisseur;
+                }
+            });
+            if self.tp.start_depth > 0.0 {
+                champs::note(ui, st, &format!("L'usinage commence {} mm sous le dessus du brut : un autre parcours doit avoir déjà creusé jusque-là.", cote(self.tp.start_depth)));
+            }
+            if self.tp.depth > epaisseur + 1e-6 {
+                champs::alerte(ui, st, &format!("{} mm de plus que l'épaisseur du brut : l'outil entre dans le martyr.", cote(self.tp.depth - epaisseur)));
+            }
+        });
+        champs::groupe(ui, st, "Valeurs de coupe", |ui| {
+            match &origine {
+                Some(o) => champs::note(ui, st, &format!("Valeurs d'origine : {}.", o.source)),
+                None if self.ctx.matiere.is_empty() => champs::alerte(ui, st, "Matière du brut pas choisie (étape Brut) : aucune valeur proposée, celles-ci sont à vérifier."),
+                None => champs::alerte(ui, st, &format!("Pas de référence pour cet outil dans « {} » : ces valeurs sont à vérifier.", self.ctx.matiere)),
+            }
+            let o = origine.as_ref();
+            valeur(ui, st, "Profondeur de passe", &mut self.tp.stepdown, 0.05, 50.0, "mm", o.map(|o| o.stepdown));
+            if poche {
+                valeur(ui, st, "Écart entre passages", &mut self.tp.stepover, 0.05, 50.0, "mm", o.and_then(|o| o.stepover));
+            }
+            if self.tp.kind != PathKind::Percage {
+                valeur(ui, st, "Avance", &mut self.tp.feed, 10.0, 20_000.0, "mm/min", o.map(|o| o.feed));
+            }
+            valeur(ui, st, "Plongée", &mut self.tp.plunge, 10.0, 10_000.0, "mm/min", o.map(|o| o.plunge));
+            valeur(ui, st, "Rotation", &mut self.tp.rpm, 0.0, 60_000.0, "tr/min", o.map(|o| o.rpm));
+            let passes = passes(&self.tp);
+            champs::note(ui, st, &format!("{passes} passe(s) pour {} mm.", cote((self.tp.depth - self.tp.start_depth).max(0.0))));
+        });
+    }
+
+    fn page_ponts(&mut self, ui: &mut Ui, st: &Style) {
+        let traverse = self.tp.depth >= self.ctx.epaisseur - 1e-6;
+        let t = &mut self.tp.tabs;
+        champs::coche(ui, st, &mut t.enabled, "Laisser des ponts", "Sans pont");
+        ui.add_space(4.0);
+        if t.enabled {
+            champs::ligne(ui, st, "Largeur", |ui| champs::nombre(ui, &mut t.width, 0.5, 50.0, "mm"));
+            champs::ligne(ui, st, "Hauteur", |ui| champs::nombre(ui, &mut t.height, 0.1, 50.0, "mm"));
+            if t.points.is_none() {
+                champs::ligne(ui, st, "Espacement", |ui| champs::nombre(ui, &mut t.spacing, 5.0, 2000.0, "mm"));
+            } else {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Ponts placés à la main dans la vue 2D.").color(st.texte));
+                    if champs::bouton(ui, st, "Replacer tout seuls", false, true).clicked() {
+                        t.points = None;
+                    }
+                });
+            }
+            champs::note(ui, st, "Dans la vue 2D, parcours choisi : clic sur un contour pour ajouter un pont, glisser pour le déplacer, clic puis Suppr pour l'enlever.");
+            if !traverse {
+                champs::note(ui, st, "La découpe ne traverse pas le brut : les ponts s'ajoutent au fond qui reste.");
+            }
+        } else if traverse && self.tp.kind == PathKind::ContourExterieur {
+            champs::alerte(ui, st, "La pièce sera libre à la dernière passe : elle peut bouger et casser la fraise.");
+        }
+    }
+}
+
+/// Nombre de passes en profondeur.
+fn passes(tp: &Toolpath) -> u32 {
+    let h = (tp.depth - tp.start_depth).max(0.0);
+    if tp.stepdown > 1e-6 { ((h / tp.stepdown - 1e-6).ceil() as u32).max(1) } else { 1 }
+}
+
+/// Réglage avec sa valeur d'origine, et de quoi y revenir quand il a été changé.
+#[allow(clippy::too_many_arguments)]
+fn valeur(ui: &mut Ui, st: &Style, libelle: &str, v: &mut f64, min: f64, max: f64, unite: &str, origine: Option<f64>) {
+    champs::ligne(ui, st, libelle, |ui| {
+        champs::nombre(ui, v, min, max, unite);
+        let Some(o) = origine else { return };
+        if (*v - o).abs() > 1e-6 {
+            ui.label(RichText::new(format!("origine : {}", cote(o))).size(12.5).color(st.bleu));
+            if ui.link(RichText::new("remettre").size(12.5)).clicked() {
+                *v = o;
+            }
+        }
+    });
+}
+
+impl Assistant for Parcours {
+    fn titre(&self) -> String {
+        if self.rang.is_some() { format!("Réglages : {}", self.tp.name) } else { format!("Nouveau parcours : {}", self.tp.kind.label().to_lowercase()) }
+    }
+
+    fn icone(&self, p: &Painter, r: Rect, c: Color32) {
+        // une fraise au-dessus de sa saignée
+        let s = Stroke::new(1.8, c);
+        let x = r.center().x;
+        p.line_segment([pos2(x, r.top()), pos2(x, r.center().y + 2.0)], Stroke::new(4.0, c));
+        p.line_segment([pos2(r.left(), r.center().y), pos2(x - 5.0, r.center().y)], s);
+        p.line_segment([pos2(x - 5.0, r.center().y), pos2(x - 5.0, r.bottom() - 2.0)], s);
+        p.line_segment([pos2(x - 5.0, r.bottom() - 2.0), pos2(x + 5.0, r.bottom() - 2.0)], s);
+        p.line_segment([pos2(x + 5.0, r.bottom() - 2.0), pos2(x + 5.0, r.center().y)], s);
+        p.line_segment([pos2(x + 5.0, r.center().y), pos2(r.right(), r.center().y)], s);
+    }
+
+    fn etapes(&self) -> Vec<Etape> {
+        let creation = self.rang.is_none();
+        vec![
+            Etape::new("reglages", "Réglages du parcours", !creation),
+            Etape::new("contours", "Contours", creation),
+            Etape::new("outil", "Outil", creation),
+            Etape::new("coupe", "Coupe", creation),
+            Etape::new("ponts", "Ponts d'attache", creation && self.decoupe()),
+        ]
+    }
+
+    fn consigne(&self, etape: &str) -> String {
+        match etape {
+            "contours" => "Coche les calques à usiner : un calque = un contour.",
+            "outil" => "L'outil proposé peut être remplacé par un autre de la liste.",
+            "coupe" => "Les valeurs viennent de la banque d'outils ; tu peux les changer, l'origine reste affichée.",
+            "ponts" => "Un peu de matière laissée au fond retient la pièce jusqu'à la fin.",
+            _ => "Les changements sont pris en compte à l'enregistrement ; Annuler les abandonne.",
+        }
+        .to_owned()
+    }
+
+    fn contenu(&mut self, ui: &mut Ui, etape: &str, st: &Style) {
+        match etape {
+            "contours" => {
+                champs::ligne(ui, st, "Nom du parcours", |ui| champs::texte(ui, &mut self.tp.name, "nom", 260.0));
+                ui.add_space(6.0);
+                self.page_contours(ui, st);
+            }
+            "outil" => self.page_outil(ui, st),
+            "coupe" => self.page_coupe(ui, st),
+            "ponts" => self.page_ponts(ui, st),
+            _ => {
+                champs::ligne(ui, st, "Nom du parcours", |ui| champs::texte(ui, &mut self.tp.name, "nom", 260.0));
+                champs::ligne(ui, st, "Type", |ui| {
+                    egui::ComboBox::from_id_salt("parcours-type").width(200.0).selected_text(self.tp.kind.label()).show_ui(ui, |ui| {
+                        for k in PathKind::ALL {
+                            ui.selectable_value(&mut self.tp.kind, k, k.label());
+                        }
+                    });
+                });
+                ui.add_space(4.0);
+                champs::groupe(ui, st, "Contours", |ui| self.page_contours(ui, st));
+                self.page_coupe(ui, st);
+                if self.decoupe() {
+                    champs::groupe(ui, st, "Ponts d'attache", |ui| self.page_ponts(ui, st));
+                }
+                champs::groupe(ui, st, "Outil", |ui| self.page_outil(ui, st));
+            }
+        }
+    }
+
+    fn bloque(&self, etape: &str) -> Option<String> {
+        let page = etape == "reglages";
+        if (page || etape == "contours") && self.tp.layers.is_empty() {
+            return Some("Choisir au moins un calque".to_owned());
+        }
+        if (page || etape == "outil") && self.tp.tool.diameter <= 0.0 {
+            return Some("Choisir un outil".to_owned());
+        }
+        if etape == "outil" && !self.outil_choisi && self.conseil.is_none() {
+            return Some("Choisir un outil".to_owned());
+        }
+        if (page || etape == "coupe") && self.tp.start_depth >= self.tp.depth - 1e-6 {
+            return Some("La profondeur finale doit dépasser celle de départ".to_owned());
+        }
+        None
+    }
+
+    fn aide(&self, etape: &str) -> Aide {
+        crate::aide(
+            match etape {
+                "contours" => "Contour extérieur : la pièce garde ses cotes, la fraise passe autour. Contour intérieur : elle passe dedans. Poche : tout l'intérieur est vidé.",
+                "outil" => "Une grosse fraise casse moins et va plus vite ; une petite entre dans les coins. Garder le même outil évite un changement et une prise de zéro.",
+                "coupe" => "La profondeur de départ sert à graver au fond d'une poche, ou à reprendre là où un autre parcours s'est arrêté.",
+                "ponts" => "4 mm de large et 2 mm de haut conviennent à la plupart des bois. On coupe les ponts ensuite, à la scie ou au ciseau.",
+                _ => "Outil, profondeurs, vitesses et ponts de ce parcours. Une valeur changée affiche son origine, avec de quoi y revenir.",
+            },
+            &self.ctx.aide,
+        )
+    }
+
+    fn libelle_fin(&self) -> String {
+        if self.rang.is_some() { "Enregistrer".to_owned() } else { "Créer le parcours".to_owned() }
+    }
+
+    fn terminer(&mut self) -> Result<(), String> {
+        let nom = self.tp.name.trim();
+        self.tp.name = if nom.is_empty() { self.tp.kind.label().to_owned() } else { nom.to_owned() };
+        Ok(())
+    }
+
+    fn taille(&self) -> Vec2 {
+        if self.rang.is_some() { vec2(760.0, 640.0) } else { vec2(940.0, 620.0) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::outils::{Calque, OutilDispo};
+    use makercraft_mkc::PathTool;
+
+    fn contexte() -> Contexte {
+        let outil = |d: f64, feed: f64| OutilDispo {
+            outil: PathTool { name: format!("Ø{d}"), diameter: d, ..PathTool::default() },
+            atelier: true,
+            coupe: Some(Coupe { stepdown: d / 4.0, stepover: Some(d / 2.0), feed, plunge: feed / 3.0, rpm: 10_000.0, source: "essai".into() }),
+            ..OutilDispo::default()
+        };
+        Contexte {
+            epaisseur: 5.0,
+            matiere: "bois tendre".into(),
+            calques: vec![
+                Calque { nom: "Grand".into(), fermes: 1, largeur_min: Some(50.0), ..Calque::default() },
+                Calque { nom: "Petit".into(), fermes: 1, largeur_min: Some(4.0), ..Calque::default() },
+            ],
+            outils: vec![outil(6.0, 900.0), outil(3.0, 600.0)],
+            aide: None,
+        }
+    }
+
+    #[test]
+    fn the_wizard_proposes_a_tool_and_its_speeds() {
+        let mut a = Parcours::nouveau(Toolpath { kind: PathKind::Poche, layers: vec!["Grand".into()], depth: 2.0, ..Toolpath::default() }, contexte());
+        assert_eq!((a.tp.tool.diameter, a.tp.feed, a.tp.stepover), (6.0, 900.0, 3.0));
+        // contour plus étroit : la proposition suit
+        a.tp.layers = vec!["Petit".into()];
+        a.proposer_outil();
+        assert_eq!((a.tp.tool.diameter, a.tp.feed), (3.0, 600.0));
+        // pas de ponts sur une poche
+        assert!(!a.etapes().iter().any(|e| e.id == "ponts" && e.active));
+        assert_eq!(a.bloque("coupe"), None);
+        a.tp.start_depth = 2.0;
+        assert!(a.bloque("coupe").is_some());
+    }
+
+    #[test]
+    fn existing_settings_are_kept_as_they_are() {
+        let tp = Toolpath { layers: vec!["Grand".into()], feed: 123.0, ..Toolpath::default() };
+        let a = Parcours::reglages(tp.clone(), 0, contexte());
+        assert_eq!(a.tp, tp);
+        assert_eq!(a.etapes().iter().filter(|e| e.active).count(), 1);
+    }
+
+    #[test]
+    fn unknown_layers_are_dropped_and_passes_counted() {
+        let a = Parcours::nouveau(Toolpath { layers: vec!["Effacé".into()], ..Toolpath::default() }, contexte());
+        assert!(a.tp.layers.is_empty() && a.bloque("contours").is_some());
+        assert_eq!(passes(&Toolpath { depth: 5.0, start_depth: 2.0, stepdown: 1.0, ..Toolpath::default() }), 3);
+    }
+}

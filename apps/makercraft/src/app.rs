@@ -147,6 +147,9 @@ impl App {
             self.ribbon.tab = 0;
         }
         self.atelier = at;
+        if at == Atelier::Cnc {
+            self.cnc.refresh_tools();
+        }
         if at == Atelier::Machines && self.machines.port.is_empty() {
             self.machines.refresh_ports();
         }
@@ -694,6 +697,15 @@ impl App {
                     }
                 }
             });
+            if self.atelier.family() == Family::Cnc {
+                ui.separator();
+                for (label, id) in [("Enregistrer le projet", "cnc.enregistrer"), ("Enregistrer sous...", "cnc.enregistrer_sous"), ("Exporter le dessin (DXF, DWG, SVG)...", "cnc.exporter_dxf"), ("Exporter le dessin en PDF...", "cnc.exporter_pdf")] {
+                    if ui.button(label).clicked() {
+                        actions.push(Action::Ribbon(id));
+                        ui.close();
+                    }
+                }
+            }
             ui.separator();
             if ui.button("Options...").clicked() {
                 actions.push(Action::Options(Page::General));

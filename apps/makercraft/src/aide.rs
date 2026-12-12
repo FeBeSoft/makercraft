@@ -18,6 +18,7 @@ pub const TOPICS: &[(&str, &str)] = &[
     ("cnc.machine", "index.html"),
     ("cnc.brut", "index.html"),
     ("cnc.dessin", "index.html"),
+    ("cnc.outils", "cnc-parcours.html"),
     ("cnc.parcours", "cnc-parcours.html"),
     ("cnc.simulation", "index.html"),
     ("cnc.usinage", "index.html"),

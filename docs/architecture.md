@@ -20,6 +20,7 @@
 | L3 | `ext/machine` | transports (série, TCP, émulateur), protocole Grbl 1.1/grblHAL, contrôleur et streaming, codes d'erreur | ✅ v0.1 (aperçu G-code à faire) |
 | L3 | `ext/fiches` | fiches imprimables : modèles Typst (`typst-as-lib`, Typst 0.14 car krilla 0.8 est remplacé par la révision de craft-libs), PDF, aperçu en images, QR code | ✅ fiche outil, étiquette, fiche accessoire |
 | L4 | `ui/assistant-ui` | fenêtre standard des assistants : étapes, aide, fond flouté (capture d'écran et flou sur processeur), champs communs ; trait `Assistant` | ✅ |
+| L4 | `ui/assistant-parcours` | fenêtres de l'atelier CNC : création et réglages d'un parcours, bibliothèque d'outils, ordre conseillé, copies, confirmation | ✅ |
 | L4 | `ui/assistant-reception` | assistant de réception d'un outil ; table des formes `formes.toml`, dessin coté 2D / relief, IA (copier-coller ou requête directe, clé dans le coffre Windows) | 🟡 |
 | L4 | `ui/shell` | egui : coquille commune aux applis (prévue quand une 2e appli à ateliers existera) | à faire |
 | app | `makercraft` | **application de bureau** : atelier CNC (fraisage 2,5D : Machine > Brut > Dessin > Parcours > Simulation > Usinage), Machines ; Laser, PCB, usinage 3D et gravure à venir ; hôte d'extensions | 🟡 |
@@ -99,8 +100,12 @@ apps/makercraft/src/
     view3d.rs      vue 3D en lecture seule : image recalculée seulement quand la scène change,
                    rotation à la souris, zoom
     toolpaths.rs   parcours -> opérations de `ext/cam` (contour, poche, perçage, gravure),
-                   ponts d'attache, copies en grille, ordre par outil, lignes 3D, contrôle des
-                   zones de bridage sur tout le trajet
+                   ponts d'attache, copies en grille, numéros T, lignes 3D, contrôle des zones de
+                   bridage sur tout le trajet ; l'ordre de la liste est l'ordre d'usinage
+    arbre.rs       panneaux Outils et Parcours (arbre groupé par outil, glisser-déposer)
+    fenetres.rs    ouverture et résultat des fenêtres de `ui/assistant-parcours`, annulation
+    gamme.rs       ordre conseillé et sa raison, alertes d'ordre
+    outillage.rs   fiches de la banque et du magasin, vitesses conseillées, écarts avec le projet
   prefs.rs       préférences JSON (%APPDATA%\FeBe\MakerCraft\preferences.json), dernier atelier,
                  options du dessin, version passée
   update.rs      « Mettre à jour » : dernière version publiée sur GitHub, à la demande (curl)

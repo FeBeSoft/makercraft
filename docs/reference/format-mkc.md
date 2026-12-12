@@ -52,6 +52,7 @@ projet.mkc
 │  ├─ dessin.dxf | dessin.dwg  dessin natif CadCraft, inchangé
 │  └─ contours.json            ce que CadCraft ne garde pas : noms affichés, groupes, réseaux
 ├─ modele/modele.sc            modèle natif SolidCraft (facultatif)
+├─ modele/piece.step           pièce 3D importée, type `model/step` (facultatif)
 ├─ usinage/                    G-code produit (facultatif, voir section 7)
 ├─ medias/                     photos, images de fond, PDF joints (facultatif)
 ├─ classe/                     élève, classe, validation du prof, remarques (facultatif)
@@ -91,6 +92,13 @@ valide.
 (`tabs`) ou que le projet est répété sur la plaque (`grid`), en version 1 sinon. Une version de
 MakerCraft qui ne connaît pas les ponts garde alors la partie sans l'ouvrir, au lieu d'écrire un
 programme qui détacherait les pièces.
+
+La version 3 sert quand un parcours a une profondeur de départ (`start_depth`, en mm sous le dessus
+du brut), ou quand un outil revient après un autre : l'ordre de `toolpaths` est alors l'ordre
+d'usinage. Les versions 1 et 2 étaient usinées par outil, quel que soit l'ordre de la liste ; elles
+sont rangées ainsi à la lecture. `tools` (facultatif, toutes versions) est la copie des outils
+retenus pour la pièce ; `number`, `collet` et `shank` d'un outil sont son numéro au magasin, sa pince
+et sa queue.
 
 ## 5. Règles de lecture et d'écriture
 

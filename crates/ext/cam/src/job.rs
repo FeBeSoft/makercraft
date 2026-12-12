@@ -192,7 +192,7 @@ pub fn job_from_c2d(pr: &Project, title: &str, only: Option<&str>) -> Job {
                     op.warnings.push(format!("{wide} trou(s) plus large(s) que l'outil : percé(s) au centre seulement"));
                 }
                 let pts = ops::nearest_order(pts, Vec2::ZERO, |p| *p);
-                ops::drill(h, &pts, tp.end_depth, tp.peck, tp.speeds.plunge)
+                ops::drill(h, &pts, 0.0, tp.end_depth, tp.peck, tp.speeds.plunge)
             }
             ToolpathKind::VCarve => {
                 op.kind = "Gravure (V-carve approché)".into();

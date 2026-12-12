@@ -29,10 +29,27 @@ pub struct Line3 {
     pub on_top: bool,
 }
 
+/// Corps d'une pièce 3D, déplacé de `at`.
+#[derive(Debug, Clone)]
+pub struct Mesh3 {
+    pub mesh: Arc<Mesh>,
+    pub at: [f64; 3],
+    pub rgb: [u8; 3],
+    pub opacity: f32,
+}
+
+/// Même maillage en mémoire : la comparaison sert à savoir s'il faut redessiner.
+impl PartialEq for Mesh3 {
+    fn eq(&self, o: &Self) -> bool {
+        Arc::ptr_eq(&self.mesh, &o.mesh) && self.at == o.at && self.rgb == o.rgb && self.opacity == o.opacity
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Scene3 {
     pub boxes: Vec<Box3>,
     pub lines: Vec<Line3>,
+    pub meshes: Vec<Mesh3>,
 }
 
 /// Point de vue : rotation autour de Z, élévation (radians) et zoom (1 = tout voir).
@@ -108,6 +125,11 @@ impl Scene3 {
                 b.add(v(*p));
             }
         }
+        for m in &self.meshes {
+            for p in &m.mesh.positions {
+                b.add(*p + v(m.at));
+            }
+        }
         b
     }
 
@@ -117,6 +139,11 @@ impl Scene3 {
             let mut m = SceneMesh::solid(Arc::new(box_mesh(bx.min, bx.max)), rgb(bx.rgb));
             m.opacity = bx.opacity;
             s.meshes.push(m);
+        }
+        for m in &self.meshes {
+            let mut sm = SceneMesh::solid(Arc::new(crate::piece::moved(&m.mesh, v(m.at))), rgb(m.rgb));
+            sm.opacity = m.opacity;
+            s.meshes.push(sm);
         }
         for l in &self.lines {
             if l.points.len() < 2 {
@@ -162,6 +189,7 @@ mod tests {
         let scene = Scene3 {
             boxes: vec![Box3 { min: [0.0, 0.0, -10.0], max: [100.0, 60.0, 0.0], rgb: [190, 150, 100], opacity: 1.0 }],
             lines: vec![Line3 { points: vec![[10.0, 10.0, 0.1], [90.0, 10.0, 0.1], [90.0, 50.0, 0.1]], rgb: [80, 140, 255], width: 2.0, on_top: true }],
+            ..Scene3::default()
         };
         let img = render(&scene, &Orbit::default(), 160, 120, ([20, 22, 28], [30, 33, 40]));
         assert_eq!(img.len(), 160 * 120 * 4);

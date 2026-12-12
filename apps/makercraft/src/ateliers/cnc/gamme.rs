@@ -1,0 +1,254 @@
+//! Ordre des parcours (gamme d'usinage) : ce qui doit passer avant quoi, l'ordre conseillé avec
+//! ses raisons, et les groupes d'outils de l'arbre.
+//!
+//! Règles : le détourage traversant en dernier (la pièce n'est plus tenue ensuite), les découpes
+//! intérieures traversantes juste avant, un parcours qui part du fond d'une poche après elle, la
+//! grosse fraise avant la petite dans une même poche. Le reste suit le nombre de changements
+//! d'outil, puis l'ordre habituel : perçages, poches, gravures, contours.
+
+use makercraft_mkc::{PathKind, Project, Toolpath};
+
+const EPS: f64 = 1e-6;
+
+/// Ordre conseillé.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Conseil {
+    /// (rang actuel du parcours, pourquoi il est à cette place), dans le nouvel ordre.
+    pub ordre: Vec<(usize, String)>,
+    /// Changements d'outil avant et après.
+    pub changements: (usize, usize),
+}
+
+#[cfg(test)]
+impl Conseil {
+    pub fn change(&self) -> bool {
+        self.ordre.iter().enumerate().any(|(i, (r, _))| i != *r)
+    }
+}
+
+/// 0 : rien ne se détache ; puis les découpes traversantes, la pièce elle-même en dernier.
+fn detache(p: &Project, t: &Toolpath) -> u8 {
+    if t.depth < p.stock.size[2] - EPS {
+        return 0;
+    }
+    match t.kind {
+        PathKind::ContourInterieur => 1,
+        PathKind::SurLeTrait => 2,
+        PathKind::ContourExterieur => 3,
+        _ => 0,
+    }
+}
+
+/// Raison pour laquelle `a` doit passer avant `b`, s'il y en a une.
+fn avant(p: &Project, a: &Toolpath, b: &Toolpath) -> Option<String> {
+    let (da, db) = (detache(p, a), detache(p, b));
+    if da != db {
+        return (da < db).then(|| match db {
+            3 => "En dernier : la pièce se détache, plus rien ne peut être usiné dessus".to_owned(),
+            _ => "Après les usinages dans la masse : cette découpe traverse la plaque".to_owned(),
+        });
+    }
+    let commun = a.layers.iter().any(|l| b.layers.contains(l));
+    if a.start_depth < b.start_depth - EPS && a.depth >= b.start_depth - EPS && (commun || a.kind == PathKind::Poche) {
+        return Some(format!("Après « {} », qui creuse jusqu'à sa profondeur de départ", a.name));
+    }
+    if (a.start_depth - b.start_depth).abs() < EPS && commun && a.kind == PathKind::Poche && b.kind == PathKind::Poche && a.tool.diameter > b.tool.diameter + EPS {
+        return Some(format!("Après « {} » : la grosse fraise ébauche, la petite finit", a.name));
+    }
+    None
+}
+
+/// Place habituelle d'un type de parcours.
+fn rang(t: &Toolpath) -> u8 {
+    match t.kind {
+        PathKind::Percage => 0,
+        PathKind::Poche => 1,
+        PathKind::Gravure => 2,
+        _ => 3,
+    }
+}
+
+fn raison(p: &Project, place: &[usize], i: usize) -> String {
+    let v = &p.toolpaths;
+    let t = &v[i];
+    let mut motifs = place.iter().rev().filter_map(|a| avant(p, &v[*a], t));
+    if let Some(m) = motifs.next() {
+        if detache(p, t) == 3 && t.tabs.enabled {
+            return format!("{m} ; ses ponts la retiennent");
+        }
+        return m;
+    }
+    if place.last().is_some_and(|a| v[*a].tool.same(&t.tool)) {
+        return "Même outil que le précédent : pas de changement".to_owned();
+    }
+    match t.kind {
+        PathKind::Percage => "Tôt : la plaque est encore entière et bien tenue",
+        PathKind::Poche => "Avant toute découpe : le brut est encore rigide",
+        PathKind::Gravure => "Avant toute découpe : la surface ne bouge pas",
+        _ => "Après les perçages, poches et gravures",
+    }
+    .to_owned()
+}
+
+/// Nombre de changements d'outil dans un ordre (parcours actifs seulement).
+pub fn changements<'a>(v: impl IntoIterator<Item = &'a Toolpath>) -> usize {
+    let mut last: Option<&Toolpath> = None;
+    let mut n = 0;
+    for t in v.into_iter().filter(|t| t.enabled) {
+        if last.is_some_and(|l| !l.tool.same(&t.tool)) {
+            n += 1;
+        }
+        last = Some(t);
+    }
+    n
+}
+
+/// Ordre conseillé pour les parcours du projet.
+pub fn conseiller(p: &Project) -> Conseil {
+    let v = &p.toolpaths;
+    let n = v.len();
+    let mut place: Vec<usize> = Vec::with_capacity(n);
+    let mut ordre = Vec::with_capacity(n);
+    while place.len() < n {
+        let reste: Vec<usize> = (0..n).filter(|i| !place.contains(i)).collect();
+        let libre = |i: usize, sauf: Option<usize>| reste.iter().all(|a| *a == i || sauf.is_some_and(|s| v[*a].tool.same(&v[s].tool)) || avant(p, &v[*a], &v[i]).is_none());
+        // un outil que l'on pourra ranger après coup passe avant celui qu'il faudra reprendre
+        let a_finir = |i: usize| reste.iter().filter(|k| v[**k].tool.same(&v[i].tool)).all(|k| libre(*k, Some(i)));
+        let dernier = place.last().copied();
+        let suivant = reste.iter().copied().filter(|i| libre(*i, None)).min_by_key(|i| {
+            let meme = dernier.is_some_and(|d| v[d].tool.same(&v[*i].tool));
+            (!meme, !a_finir(*i), rang(&v[*i]), *i)
+        });
+        // les règles ne peuvent pas se contredire ; par sûreté, le premier qui reste
+        let Some(i) = suivant.or_else(|| reste.first().copied()) else { break };
+        ordre.push((i, raison(p, &place, i)));
+        place.push(i);
+    }
+    Conseil { changements: (changements(v), changements(place.iter().map(|i| &v[*i]))), ordre }
+}
+
+/// Ce qui ne va pas dans l'ordre actuel des parcours actifs.
+pub fn alertes(p: &Project) -> Vec<String> {
+    let v: Vec<&Toolpath> = p.toolpaths.iter().filter(|t| t.enabled).collect();
+    let mut out = Vec::new();
+    for (i, a) in v.iter().enumerate() {
+        if let Some(b) = v[i + 1..].iter().find(|b| avant(p, b, a).is_some()) {
+            out.push(format!("« {} » devrait passer après « {} »", a.name, b.name));
+        }
+        if a.start_depth > EPS && !v.iter().any(|b| avant(p, b, a).is_some() || (b.start_depth < a.start_depth - EPS && b.depth >= a.start_depth - EPS)) {
+            out.push(format!("« {} » part {} mm sous le dessus, mais aucun parcours ne creuse jusque-là", a.name, a.start_depth));
+        }
+    }
+    out
+}
+
+/// Place d'un nouveau parcours : avant le premier qui doit le suivre, sinon à la fin.
+pub fn place(p: &Project, t: &Toolpath) -> usize {
+    p.toolpaths.iter().position(|x| avant(p, t, x).is_some()).unwrap_or(p.toolpaths.len())
+}
+
+/// Groupes de l'arbre : parcours qui se suivent avec le même outil.
+pub fn groupes(v: &[Toolpath]) -> Vec<std::ops::Range<usize>> {
+    let mut out: Vec<std::ops::Range<usize>> = Vec::new();
+    for (i, t) in v.iter().enumerate() {
+        match out.last_mut() {
+            Some(g) if v[g.start].tool.same(&t.tool) => g.end = i + 1,
+            _ => out.push(i..i + 1),
+        }
+    }
+    out
+}
+
+/// Déplace les parcours `de` devant celui de rang `vers` (rangs d'avant le déplacement).
+/// Renvoie le nouveau rang du premier, ou `None` si rien ne bouge.
+pub fn deplacer(v: &mut Vec<Toolpath>, de: std::ops::Range<usize>, vers: usize) -> Option<usize> {
+    if de.is_empty() || de.end > v.len() || vers > v.len() || (de.start..=de.end).contains(&vers) {
+        return None;
+    }
+    let pris: Vec<Toolpath> = v.drain(de.clone()).collect();
+    let a = if vers > de.start { vers - pris.len() } else { vers };
+    v.splice(a..a, pris);
+    Some(a)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use makercraft_mkc::PathTool;
+
+    fn tp(nom: &str, kind: PathKind, d: f64, depth: f64) -> Toolpath {
+        Toolpath { name: nom.into(), kind, depth, layers: vec![nom.into()], tool: PathTool { name: format!("Ø{d}"), diameter: d, ..PathTool::default() }, ..Toolpath::default() }
+    }
+
+    fn projet(v: Vec<Toolpath>) -> Project {
+        let mut p = Project::default();
+        p.stock.size[2] = 5.0;
+        p.toolpaths = v;
+        p
+    }
+
+    fn noms(p: &Project) -> Vec<&str> {
+        conseiller(p).ordre.iter().map(|(i, _)| p.toolpaths[*i].name.as_str()).collect()
+    }
+
+    #[test]
+    fn the_cutout_goes_last_and_tools_are_not_taken_twice() {
+        let p = projet(vec![
+            tp("Détourage", PathKind::ContourExterieur, 3.175, 5.0),
+            tp("Poche", PathKind::Poche, 3.175, 2.0),
+            tp("Texte", PathKind::Gravure, 0.2, 0.5),
+            tp("Trous", PathKind::Percage, 2.0, 5.0),
+            tp("Fenêtre", PathKind::ContourInterieur, 3.175, 5.0),
+        ]);
+        // la gravure passe avant la poche : la fraise de 3,175 n'est montée qu'une fois
+        assert_eq!(noms(&p), ["Trous", "Texte", "Poche", "Fenêtre", "Détourage"]);
+        let c = conseiller(&p);
+        assert!(c.change() && c.changements == (3, 2), "{c:?}");
+        assert!(c.ordre[4].1.starts_with("En dernier"), "{c:?}");
+        assert!(!alertes(&p).is_empty());
+        let mut q = p.clone();
+        q.toolpaths = c.ordre.iter().map(|(i, _)| p.toolpaths[*i].clone()).collect();
+        assert!(!conseiller(&q).change());
+        assert!(alertes(&q).is_empty(), "{:?}", alertes(&q));
+    }
+
+    #[test]
+    fn a_path_at_the_bottom_of_a_pocket_follows_it() {
+        let mut texte = tp("Texte", PathKind::Gravure, 0.2, 2.5);
+        texte.start_depth = 2.0;
+        let mut p = projet(vec![texte, tp("Poche", PathKind::Poche, 3.0, 2.0)]);
+        assert_eq!(noms(&p), ["Poche", "Texte"]);
+        assert!(alertes(&p).iter().any(|a| a.contains("après « Poche »")), "{:?}", alertes(&p));
+        p.toolpaths.remove(1);
+        assert!(alertes(&p).iter().any(|a| a.contains("aucun parcours ne creuse")), "{:?}", alertes(&p));
+    }
+
+    #[test]
+    fn the_big_cutter_roughs_before_the_small_one() {
+        let mut fine = tp("Finition", PathKind::Poche, 1.0, 2.0);
+        fine.layers = vec!["A".into()];
+        let mut grosse = tp("Ébauche", PathKind::Poche, 6.0, 2.0);
+        grosse.layers = vec!["A".into()];
+        assert_eq!(noms(&projet(vec![fine, grosse])), ["Ébauche", "Finition"]);
+    }
+
+    #[test]
+    fn a_new_path_goes_before_the_cutout() {
+        let p = projet(vec![tp("Trous", PathKind::Percage, 2.0, 5.0), tp("Détourage", PathKind::ContourExterieur, 3.0, 5.0)]);
+        assert_eq!(place(&p, &tp("Poche", PathKind::Poche, 3.0, 2.0)), 1);
+        assert_eq!(place(&p, &tp("Autre", PathKind::ContourExterieur, 3.0, 5.0)), 2);
+    }
+
+    #[test]
+    fn groups_and_moves_follow_the_list() {
+        let mut v = vec![tp("A", PathKind::Poche, 3.0, 1.0), tp("B", PathKind::Poche, 3.0, 1.0), tp("C", PathKind::Poche, 1.0, 1.0)];
+        assert_eq!(groupes(&v), [0..2, 2..3]);
+        assert_eq!(deplacer(&mut v, 0..2, 3), Some(1));
+        let n = |v: &[Toolpath]| v.iter().map(|t| t.name.clone()).collect::<String>();
+        assert_eq!(n(&v), "CAB");
+        assert_eq!(deplacer(&mut v, 2..3, 0), Some(0));
+        assert_eq!(n(&v), "BCA");
+        assert_eq!(groupes(&v).len(), 3);
+        assert_eq!(deplacer(&mut v, 1..2, 2), None);
+    }
+}

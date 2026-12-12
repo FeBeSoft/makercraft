@@ -27,6 +27,11 @@ use std::path::PathBuf;
 use eframe::egui;
 
 fn main() -> eframe::Result {
+    // lecture et écriture DWG : CadCraft les confie à un second processus, ce même programme
+    if let Some(code) = makercraft_dao::sketch::dwg_worker::serve_if_asked() {
+        std::process::exit(code);
+    }
+    makercraft_dao::sketch::dwg_worker::use_own_worker();
     let files: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("MakerCraft")

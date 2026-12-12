@@ -1,0 +1,253 @@
+//! Fenêtres des étapes Outils et Parcours (crate `makercraft-assistant-parcours`, fenêtre
+//! standard des assistants), et annulation des changements de parcours.
+
+use eframe::egui;
+use makercraft_assistant_parcours::{Bibliotheque, Confirmation, Contexte, Copies, LigneOrdre, Ordre, Parcours};
+use makercraft_assistant_ui::{Assistant, Fenetre, Issue, Style};
+use makercraft_mkc::{Grid, PathKind, PathTool, Project, Toolpath};
+
+use super::{Cnc, Request, Step, gamme, outillage, toolpaths};
+use crate::aide;
+use crate::theme::Palette;
+
+/// Fenêtre ouverte.
+pub(super) enum Ouverte {
+    Parcours(Box<Parcours>),
+    Bibliotheque(Box<Bibliotheque>),
+    Ordre(Vec<usize>, Box<Ordre>),
+    Copies(Box<Copies>),
+    /// Parcours à supprimer.
+    Supprimer(usize, Box<Confirmation>),
+}
+
+/// Ce que l'annulation remet en place à l'étape Parcours.
+#[derive(Debug, Clone, PartialEq)]
+struct Etat {
+    toolpaths: Vec<Toolpath>,
+    tools: Vec<PathTool>,
+    grid: Grid,
+}
+
+impl Etat {
+    fn de(p: &Project) -> Self {
+        Self { toolpaths: p.toolpaths.clone(), tools: p.tools.clone(), grid: p.grid.clone() }
+    }
+
+    fn rendre(self, p: &mut Project) {
+        (p.toolpaths, p.tools, p.grid) = (self.toolpaths, self.tools, self.grid);
+    }
+}
+
+/// Annulation et rétablissement des changements de parcours.
+#[derive(Default)]
+pub(super) struct Historique {
+    avant: Vec<(String, Etat)>,
+    apres: Vec<(String, Etat)>,
+    dernier: Option<std::time::Instant>,
+}
+
+/// Changements gardés.
+const MAX: usize = 100;
+
+impl Historique {
+    /// Retient l'état d'avant un changement. `suivi` : un glissement de souris ou une saisie
+    /// continue ne compte que pour un changement.
+    fn retenir(&mut self, quoi: &str, p: &Project, suivi: bool) {
+        let maintenant = std::time::Instant::now();
+        let continu = suivi && self.avant.last().is_some_and(|(q, _)| q == quoi) && self.dernier.is_some_and(|t| maintenant.duration_since(t).as_millis() < 800);
+        self.dernier = Some(maintenant);
+        if continu {
+            return;
+        }
+        self.avant.push((quoi.to_owned(), Etat::de(p)));
+        if self.avant.len() > MAX {
+            self.avant.remove(0);
+        }
+        self.apres.clear();
+    }
+
+    pub(super) fn peut(&self) -> (bool, bool) {
+        (!self.avant.is_empty(), !self.apres.is_empty())
+    }
+}
+
+impl Cnc {
+    /// À appeler juste avant de changer les parcours, les outils retenus ou les copies.
+    pub(super) fn retenir(&mut self, quoi: &str) {
+        self.historique.retenir(quoi, &self.project, false);
+    }
+
+    pub(super) fn retenir_suivi(&mut self, quoi: &str) {
+        self.historique.retenir(quoi, &self.project, true);
+    }
+
+    /// Annule ou rétablit le dernier changement de parcours.
+    pub(super) fn revenir(&mut self, annuler: bool, req: &mut Vec<Request>) {
+        let h = &mut self.historique;
+        let (de, vers) = if annuler { (&mut h.avant, &mut h.apres) } else { (&mut h.apres, &mut h.avant) };
+        let verbe = if annuler { "annuler" } else { "rétablir" };
+        let Some((quoi, etat)) = de.pop() else {
+            req.push(Request::Status(format!("Rien à {verbe} dans les parcours")));
+            return;
+        };
+        vers.push((quoi.clone(), Etat::de(&self.project)));
+        h.dernier = None;
+        etat.rendre(&mut self.project);
+        self.selected_path = self.selected_path.filter(|i| *i < self.project.toolpaths.len());
+        req.push(Request::Status(format!("{} : {quoi}", if annuler { "Annulé" } else { "Rétabli" })));
+    }
+
+    fn contexte(&mut self) -> Contexte {
+        let project = self.project.clone();
+        let eleve = self.eleve;
+        let outils = self.tooldb().and_then(|db| outillage::liste(db, &project, eleve)).unwrap_or_default();
+        Contexte { epaisseur: project.stock.size[2], matiere: project.stock.material.clone(), calques: outillage::calques(&self.sketch), outils, aide: Some(aide::url("cnc.parcours")) }
+    }
+
+    fn ouvrir(&mut self, o: Ouverte, id: &str) {
+        self.fenetre = Some((o, Fenetre::new(id)));
+    }
+
+    /// Assistant de création, au clic sur un type de parcours.
+    pub(super) fn creer_parcours(&mut self, kind: PathKind) {
+        let tp = self.modele_parcours(kind);
+        let ctx = self.contexte();
+        self.step = Step::Parcours;
+        self.ouvrir(Ouverte::Parcours(Box::new(Parcours::nouveau(tp, ctx))), "cnc-parcours");
+    }
+
+    pub(super) fn regler_parcours(&mut self, i: usize) {
+        let Some(tp) = self.project.toolpaths.get(i).cloned() else { return };
+        self.selected_path = Some(i);
+        let ctx = self.contexte();
+        self.ouvrir(Ouverte::Parcours(Box::new(Parcours::reglages(tp, i, ctx))), "cnc-reglages");
+    }
+
+    pub(super) fn demander_suppression(&mut self, i: usize) {
+        let Some(t) = self.project.toolpaths.get(i) else { return };
+        let c = Confirmation::new("Supprimer un parcours", &format!("Supprimer « {} » ?", t.name), "Le dessin n'est pas touché. Annuler (Ctrl+Z) à l'étape Parcours le fait revenir.", "Supprimer");
+        self.ouvrir(Ouverte::Supprimer(i, Box::new(c)), "cnc-supprimer");
+    }
+
+    pub(super) fn ouvrir_bibliotheque(&mut self) {
+        let ctx = self.contexte();
+        self.step = Step::Outils;
+        self.ouvrir(Ouverte::Bibliotheque(Box::new(Bibliotheque::new(ctx))), "cnc-bibliotheque");
+    }
+
+    pub(super) fn ouvrir_copies(&mut self) {
+        let l = self.built().layout.clone();
+        let mut p = self.project.clone();
+        p.grid.gap = None;
+        let l2 = toolpaths::build(&p, &self.sketch, "").layout;
+        let piece = [l.piece[2] - l.piece[0], l.piece[3] - l.piece[1]];
+        let c = Copies::new(self.project.grid.clone(), piece, (l2.gap, l2.margin), Some(aide::url("cnc.parcours")));
+        self.ouvrir(Ouverte::Copies(Box::new(c)), "cnc-copies");
+    }
+
+    pub(super) fn ouvrir_ordre(&mut self) {
+        let c = gamme::conseiller(&self.project);
+        let v = &self.project.toolpaths;
+        let lignes = c
+            .ordre
+            .iter()
+            .filter_map(|(i, raison)| {
+                let t = v.get(*i)?;
+                Some(LigneOrdre { nom: t.name.clone(), outil: format!("{}Ø {} mm", t.tool.number.map_or_else(String::new, |n| format!("T{n} ")), makercraft_cam::gcode::num(t.tool.diameter)), avant: i + 1, raison: raison.clone() })
+            })
+            .collect();
+        let ordre = c.ordre.iter().map(|(i, _)| *i).collect();
+        self.ouvrir(Ouverte::Ordre(ordre, Box::new(Ordre::new(lignes, c.changements, Some(aide::url("cnc.parcours"))))), "cnc-ordre");
+    }
+
+    /// Ajoute l'outil d'un parcours aux outils retenus.
+    fn retenir_outil(&mut self, t: &PathTool) {
+        if !self.project.tools.iter().any(|o| o.same(t)) {
+            self.project.tools.push(t.clone());
+        }
+    }
+
+    /// Enregistre un parcours créé ou réglé.
+    pub(super) fn poser_parcours(&mut self, tp: Toolpath, rang: Option<usize>, req: &mut Vec<Request>) {
+        self.retenir(&match rang {
+            Some(_) => format!("réglages de « {} »", tp.name),
+            None => format!("ajout de « {} »", tp.name),
+        });
+        self.retenir_outil(&tp.tool);
+        let nom = tp.name.clone();
+        match rang.filter(|i| *i < self.project.toolpaths.len()) {
+            Some(i) => {
+                self.project.toolpaths[i] = tp;
+                self.selected_path = Some(i);
+                req.push(Request::Status(format!("Parcours « {nom} » enregistré")));
+            }
+            None => {
+                let i = gamme::place(&self.project, &tp);
+                let suivant = self.project.toolpaths.get(i).map(|t| t.name.clone());
+                self.project.toolpaths.insert(i, tp);
+                self.selected_path = Some(i);
+                req.push(Request::Status(match suivant {
+                    Some(s) => format!("Parcours « {nom} » ajouté avant « {s} », qui doit passer après lui"),
+                    None => format!("Parcours « {nom} » ajouté"),
+                }));
+            }
+        }
+    }
+
+    pub(super) fn supprimer_parcours(&mut self, i: usize, req: &mut Vec<Request>) {
+        let Some(nom) = self.project.toolpaths.get(i).map(|t| t.name.clone()) else { return };
+        self.retenir(&format!("suppression de « {nom} »"));
+        self.project.toolpaths.remove(i);
+        self.selected_path = None;
+        req.push(Request::Status(format!("Parcours « {nom} » supprimé (Ctrl+Z pour annuler)")));
+    }
+
+    /// Affiche la fenêtre ouverte et applique son résultat.
+    pub(super) fn fenetre_ui(&mut self, ctx: &egui::Context, pal: &Palette, req: &mut Vec<Request>) {
+        let Some((mut o, mut f)) = self.fenetre.take() else { return };
+        let st = if pal.dark { Style::SOMBRE } else { Style::CLAIR };
+        let a: &mut dyn Assistant = match &mut o {
+            Ouverte::Parcours(a) => a.as_mut(),
+            Ouverte::Bibliotheque(a) => a.as_mut(),
+            Ouverte::Ordre(_, a) => a.as_mut(),
+            Ouverte::Copies(a) => a.as_mut(),
+            Ouverte::Supprimer(_, a) => a.as_mut(),
+        };
+        let issue = f.show(ctx, a, &st, &self.assistants);
+        match issue {
+            Issue::EnCours => {
+                if let Ouverte::Copies(c) = &mut o
+                    && std::mem::take(&mut c.remplir)
+                {
+                    let mut p = self.project.clone();
+                    p.grid = c.grille.clone();
+                    (c.grille.columns, c.grille.rows) = toolpaths::build(&p, &self.sketch, "").layout.fill(&p);
+                }
+                self.fenetre = Some((o, f));
+            }
+            Issue::Annule => {}
+            Issue::Termine => match o {
+                Ouverte::Parcours(a) => self.poser_parcours(a.tp, a.rang, req),
+                Ouverte::Supprimer(i, _) => self.supprimer_parcours(i, req),
+                Ouverte::Copies(c) => {
+                    self.retenir("copies sur la plaque");
+                    self.project.grid = c.grille;
+                    req.push(Request::Status(format!("{} pièce(s) sur la plaque", self.project.grid.count())));
+                }
+                Ouverte::Ordre(ordre, _) => {
+                    self.retenir("ordre des parcours");
+                    self.project.toolpaths = ordre.iter().filter_map(|i| self.project.toolpaths.get(*i).cloned()).collect();
+                    self.selected_path = None;
+                    req.push(Request::Status("Ordre conseillé appliqué (Ctrl+Z pour annuler)".into()));
+                }
+                Ouverte::Bibliotheque(b) => {
+                    self.retenir("outils retenus");
+                    self.project.tools = b.choisis();
+                    // un outil utilisé par un parcours reste dans la liste
+                    self.project.tools = outillage::de_la_piece(&self.project);
+                    req.push(Request::Status(format!("{} outil(s) retenu(s) pour la pièce", self.project.tools.len())));
+                }
+            },
+        }
+    }
+}

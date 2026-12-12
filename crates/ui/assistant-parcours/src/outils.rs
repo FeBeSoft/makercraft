@@ -1,0 +1,235 @@
+//! Ce que l'application sait du projet et de ses outils, et le choix de l'outil proposé.
+
+use eframe::egui::{self, Align2, CornerRadius, FontFamily, FontId, Sense, Stroke, StrokeKind, Ui, vec2};
+use makercraft_assistant_ui::Style;
+use makercraft_mkc::{PathKind, PathTool};
+
+/// Un calque du dessin qui peut être usiné.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Calque {
+    pub nom: String,
+    pub fermes: usize,
+    pub ouverts: usize,
+    /// Plus petite largeur d'un contour fermé (mm) : un outil plus gros n'y entre pas.
+    pub largeur_min: Option<f64>,
+    /// Diamètre commun si tous les contours fermés sont des cercles égaux (perçage).
+    pub cercle: Option<f64>,
+}
+
+/// Valeurs de coupe d'un outil pour la matière et la machine du projet.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Coupe {
+    pub stepdown: f64,
+    pub stepover: Option<f64>,
+    pub feed: f64,
+    pub plunge: f64,
+    pub rpm: f64,
+    /// D'où viennent ces valeurs, en clair.
+    pub source: String,
+}
+
+/// Outil proposé au choix.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct OutilDispo {
+    pub outil: PathTool,
+    /// Déjà retenu pour la pièce (onglet Outils).
+    pub retenu: bool,
+    /// Rangé dans le magasin ou le profil de la machine (sinon : banque seulement).
+    pub atelier: bool,
+    /// Déjà utilisé par un parcours du projet.
+    pub utilise: bool,
+    /// Raison de ne pas le prendre (plus un seul en état, trop gros pour la broche...).
+    pub souci: Option<String>,
+    pub coupe: Option<Coupe>,
+}
+
+/// Ce que l'application donne à l'assistant.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Contexte {
+    /// Épaisseur du brut (mm).
+    pub epaisseur: f64,
+    /// Matière du brut, en clair (vide : pas choisie).
+    pub matiere: String,
+    pub calques: Vec<Calque>,
+    pub outils: Vec<OutilDispo>,
+    /// Page d'aide (adresse complète).
+    pub aide: Option<String>,
+}
+
+impl Contexte {
+    /// Plus petite largeur et diamètre de cercle des calques choisis.
+    pub(crate) fn mesures(&self, choisis: &[String]) -> (Option<f64>, Option<f64>) {
+        let v: Vec<&Calque> = self.calques.iter().filter(|c| choisis.contains(&c.nom)).collect();
+        let largeur = v.iter().filter_map(|c| c.largeur_min).min_by(f64::total_cmp);
+        let cercle = v.first().and_then(|c| c.cercle).filter(|d| v.iter().all(|c| c.cercle.is_some_and(|x| (x - d).abs() < 0.01)));
+        (largeur, cercle)
+    }
+}
+
+/// Genres d'outils adaptés à un type de parcours, du préféré au dernier recours.
+fn genres(kind: PathKind) -> &'static [&'static str] {
+    match kind {
+        PathKind::Percage => &["drill", "flat"],
+        PathKind::Gravure => &["engraver", "vbit", "tapered_ballnose", "ballnose"],
+        _ => &["flat"],
+    }
+}
+
+/// Outil proposé pour un parcours, et pourquoi. Dans l'ordre : le bon genre, la taille qui entre
+/// dans les contours, puis un outil déjà en place (un changement de moins), retenu pour la pièce,
+/// présent à l'atelier ; à égalité, le plus gros pour les contours et poches, il casse moins.
+pub fn proposer(kind: PathKind, ctx: &Contexte, calques: &[String]) -> Option<(usize, String)> {
+    let (largeur, cercle) = ctx.mesures(calques);
+    let interieur = matches!(kind, PathKind::ContourInterieur | PathKind::Poche);
+    let mut best: Option<(usize, [f64; 6])> = None;
+    for (i, o) in ctx.outils.iter().enumerate() {
+        let d = o.outil.diameter;
+        let Some(genre) = genres(kind).iter().position(|g| *g == o.outil.kind) else { continue };
+        if o.souci.is_some() || (interieur && largeur.is_some_and(|l| d > l - 0.05)) {
+            continue;
+        }
+        let taille = match kind {
+            // perçage : le diamètre des trous d'abord
+            PathKind::Percage => match cercle {
+                Some(c) if (c - d).abs() < 0.06 => 2.0,
+                Some(c) if d > c => continue,
+                _ => 0.0,
+            },
+            _ => 0.0,
+        };
+        let oui = |b: bool| if b { 1.0 } else { 0.0 };
+        let grosseur = if kind == PathKind::Gravure { -d } else { d };
+        let note = [taille, oui(o.retenu), oui(o.atelier), oui(o.utilise), -(genre as f64), grosseur];
+        if best.as_ref().is_none_or(|(_, b)| note.iter().zip(b).find(|(x, y)| (*x - *y).abs() > 1e-9).is_some_and(|(x, y)| x > y)) {
+            best = Some((i, note));
+        }
+    }
+    let (i, note) = best?;
+    let o = &ctx.outils[i];
+    let pourquoi = if note[0] > 1.0 {
+        "il a le diamètre des trous".to_owned()
+    } else if o.utilise {
+        "il sert déjà à un autre parcours : pas de changement d'outil".to_owned()
+    } else if interieur && largeur.is_some() {
+        format!("c'est le plus gros qui entre dans des contours de {:.1} mm", largeur.unwrap_or_default())
+    } else if o.retenu {
+        "il fait partie des outils retenus pour la pièce".to_owned()
+    } else if o.atelier {
+        "il est à l'atelier et convient à ce type de parcours".to_owned()
+    } else {
+        "il convient à ce type de parcours, mais il n'est pas au magasin".to_owned()
+    };
+    Some((i, pourquoi))
+}
+
+/// Genre d'outil en clair.
+pub(crate) fn genre(kind: &str) -> &'static str {
+    match kind {
+        "flat" => "fraise droite",
+        "ballnose" => "fraise boule",
+        "tapered_ballnose" => "boule conique",
+        "vbit" => "fraise en V",
+        "engraver" => "pointe à graver",
+        "drill" => "foret",
+        "counterbore" => "fraise à lamer",
+        "bowl" => "fraise à bol",
+        _ => "fraise de forme",
+    }
+}
+
+/// Ligne d'un outil dans une liste : numéro, nom, cote et remarques. Vrai au clic.
+pub(crate) fn ligne_outil(ui: &mut Ui, st: &Style, o: &OutilDispo, choisi: bool) -> egui::Response {
+    let t = &o.outil;
+    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::click());
+    let numero = t.number.map(|n| format!("T{n}"));
+    let nom = format!("{} {}", numero.as_deref().unwrap_or("Sans numéro"), t.name);
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, choisi, &nom));
+    if !ui.is_rect_visible(r) {
+        return resp;
+    }
+    let p = ui.painter();
+    let r = r.shrink2(vec2(0.0, 1.0));
+    let fond = if choisi { st.accent_doux } else if resp.hovered() { st.survol } else { st.fond };
+    p.rect_filled(r, CornerRadius::same(7), fond);
+    if choisi {
+        p.rect_stroke(r, CornerRadius::same(7), Stroke::new(1.2, st.accent), StrokeKind::Inside);
+    }
+    let gras = FontId::new(13.5, FontFamily::Name("bold".into()));
+    let petit = FontId::new(12.0, FontFamily::Proportional);
+    let x = r.left() + 10.0;
+    p.text(egui::pos2(x, r.center().y), Align2::LEFT_CENTER, numero.as_deref().unwrap_or("-"), gras.clone(), st.accent);
+    let zone = egui::Rect::from_min_max(egui::pos2(x + 44.0, r.top()), egui::pos2(r.right() - 96.0, r.bottom()));
+    let p2 = p.with_clip_rect(zone);
+    p2.text(egui::pos2(zone.left(), r.center().y - 8.0), Align2::LEFT_CENTER, &t.name, FontId::new(13.5, FontFamily::Proportional), st.texte);
+    let mut d = format!("{}, {} dent(s)", genre(&t.kind), t.flutes);
+    if t.angle > 0.0 {
+        d.push_str(&format!(", {:.0}°", t.angle));
+    }
+    let coul = match &o.souci {
+        Some(s) => {
+            d = format!("{d} - {s}");
+            st.alerte
+        }
+        None => {
+            if !o.atelier {
+                d.push_str(" - pas au magasin");
+            }
+            st.faible
+        }
+    };
+    p2.text(egui::pos2(zone.left(), r.center().y + 9.0), Align2::LEFT_CENTER, d, petit, coul);
+    p.text(egui::pos2(r.right() - 10.0, r.center().y), Align2::RIGHT_CENTER, format!("Ø {} mm", cote(t.diameter)), gras, st.texte);
+    resp.on_hover_text(&t.name)
+}
+
+/// Nombre sans zéros inutiles, à la française.
+pub(crate) fn cote(v: f64) -> String {
+    let s = format!("{v:.3}");
+    s.trim_end_matches('0').trim_end_matches('.').replace('.', ",")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn outil(kind: &str, d: f64) -> OutilDispo {
+        OutilDispo { outil: PathTool { kind: kind.into(), diameter: d, name: format!("{kind} {d}"), ..PathTool::default() }, atelier: true, ..OutilDispo::default() }
+    }
+
+    fn contexte(largeur: f64, cercle: Option<f64>) -> Contexte {
+        Contexte {
+            calques: vec![Calque { nom: "C".into(), fermes: 1, largeur_min: Some(largeur), cercle, ..Calque::default() }],
+            outils: vec![outil("flat", 6.0), outil("flat", 3.175), outil("flat", 1.0), outil("drill", 2.0), outil("drill", 3.0), outil("vbit", 3.175), outil("engraver", 3.175)],
+            ..Contexte::default()
+        }
+    }
+
+    fn choix(kind: PathKind, c: &Contexte) -> String {
+        proposer(kind, c, &["C".to_owned()]).map(|(i, _)| c.outils[i].outil.name.clone()).unwrap_or_default()
+    }
+
+    #[test]
+    fn the_proposed_tool_suits_the_path() {
+        assert_eq!(choix(PathKind::ContourExterieur, &contexte(40.0, None)), "flat 6");
+        assert_eq!(choix(PathKind::Poche, &contexte(5.0, None)), "flat 3.175");
+        assert_eq!(choix(PathKind::Poche, &contexte(0.5, None)), "");
+        assert_eq!(choix(PathKind::Percage, &contexte(3.0, Some(3.0))), "drill 3");
+        // trou sans foret à sa taille : rien de plus gros que le trou
+        assert_eq!(choix(PathKind::Percage, &contexte(2.5, Some(2.5))), "drill 2");
+        assert_eq!(choix(PathKind::Gravure, &contexte(40.0, None)), "engraver 3.175");
+    }
+
+    #[test]
+    fn a_tool_already_used_saves_a_change_and_a_worn_out_one_is_skipped() {
+        let mut c = contexte(40.0, None);
+        c.outils[1].utilise = true;
+        assert_eq!(choix(PathKind::ContourExterieur, &c), "flat 3.175");
+        c.outils[1].souci = Some("plus un seul en état".into());
+        assert_eq!(choix(PathKind::ContourExterieur, &c), "flat 6");
+    }
+
+    #[test]
+    fn sizes_are_written_the_french_way() {
+        assert_eq!((cote(3.175), cote(6.0), cote(0.5)), ("3,175".to_owned(), "6".to_owned(), "0,5".to_owned()));
+    }
+}

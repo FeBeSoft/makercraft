@@ -419,15 +419,16 @@ pub fn pocket(h: Heights, regions: &[MultiPolygon<f64>], cut: &Cut, stepover: f6
 }
 
 /// Perçage en plongée à chaque point, avec débourrage tous les `peck` mm (0 = d'une traite).
-pub fn drill(h: Heights, points: &[Vec2], depth: f64, peck: f64, plunge: f64) -> Vec<Step> {
+/// `start` : profondeur déjà creusée ; l'outil y descend quand même en plongée lente.
+pub fn drill(h: Heights, points: &[Vec2], start: f64, depth: f64, peck: f64, plunge: f64) -> Vec<Step> {
     let mut pen = Pen::new(h);
     for &p in points {
         pen.approach(p);
         if peck > 1e-3 {
-            let mut done = 0.0f64;
+            let mut done = start.max(0.0);
             while done < depth - 1e-6 {
                 let next = (done + peck).min(depth);
-                if done > 0.0 {
+                if done > start.max(0.0) {
                     // redescend vite jusqu'à 0,5 mm au-dessus du fond déjà percé
                     pen.rapid_down_to(-(done - 0.5).max(0.0));
                 }
@@ -622,10 +623,10 @@ mod tests {
 
     #[test]
     fn drilling_with_pecks() {
-        let f = feeds(&drill(H, &[Vec2::new(5.0, 5.0)], 9.1, 3.0, 300.0));
+        let f = feeds(&drill(H, &[Vec2::new(5.0, 5.0)], 0.0, 9.1, 3.0, 300.0));
         let bottoms: Vec<f64> = f.iter().map(|p| p.z).filter(|z| *z < -0.6).collect();
         assert!(bottoms.contains(&-3.0) && bottoms.contains(&-6.0) && bottoms.contains(&-9.1), "{bottoms:?}");
-        let one = feeds(&drill(H, &[Vec2::new(5.0, 5.0)], 9.1, 0.0, 300.0));
+        let one = feeds(&drill(H, &[Vec2::new(5.0, 5.0)], 0.0, 9.1, 0.0, 300.0));
         assert_eq!(one.len(), 1);
     }
 }

@@ -750,7 +750,7 @@ impl SketchView {
         let mut kw_clicked = None;
         if let Some(p) = &prompt {
             for k in &p.keywords {
-                if c.small_button(k).on_hover_text("Option de la commande").clicked() {
+                if c.small_button(option_fr(k)).on_hover_text(format!("Option de la commande (au clavier : {k})")).clicked() {
                     kw_clicked = Some(k.clone());
                 }
             }
@@ -784,7 +784,10 @@ impl SketchView {
             } else if s.running.is_some() {
                 // valeur demandée par la commande : expressions évaluées (W, H : brut)
                 let (w, h) = (self.stock[2] - self.stock[0], self.stock[3] - self.stock[1]);
+                // option tapée en français
+                let fr = s.current_prompt().and_then(|p| p.keywords.into_iter().find(|k| option_fr(k).to_lowercase() == text.to_lowercase()));
                 match with_expressions(&text, w, h) {
+                    _ if fr.is_some() => s.input(Input::Keyword(fr.unwrap_or_default())).map_err(|e| e.to_string()),
                     Ok(t) => s.cmdline(&t).map_err(|e| e.to_string()),
                     Err(e) => Err(e),
                 }
@@ -892,6 +895,148 @@ fn translate(msg: &str) -> String {
     m.to_owned()
 }
 
+/// Options des commandes de CadCraft en français. Les majuscules de CadCraft (l'abréviation à taper)
+/// ne comptent pas ; une option inconnue reste en anglais.
+fn option_fr(k: &str) -> &str {
+    const T: &[(&str, &str)] = &[
+        ("yes", "Oui"),
+        ("no", "Non"),
+        ("undo", "Annuler le dernier"),
+        ("close", "Fermer"),
+        ("exit", "Terminer"),
+        ("multiple", "Plusieurs"),
+        ("single", "Un seul"),
+        ("total", "Total"),
+        ("arc", "Arc"),
+        ("line", "Ligne"),
+        ("length", "Longueur"),
+        ("width", "Largeur"),
+        ("halfwidth", "Demi-largeur"),
+        ("height", "Hauteur"),
+        ("angle", "Angle"),
+        ("ang", "Angle"),
+        ("angular", "Angulaire"),
+        ("direction", "Direction"),
+        ("radius", "Rayon"),
+        ("diameter", "Diamètre"),
+        ("center", "Centre"),
+        ("second pt", "Deuxième point"),
+        ("first point", "Premier point"),
+        ("2p", "2 points"),
+        ("3p", "3 points"),
+        ("ttr (tan tan radius)", "Tangent, tangent, rayon"),
+        ("chamfer", "Chanfrein"),
+        ("fillet", "Congé"),
+        ("elevation", "Élévation"),
+        ("thickness", "Épaisseur"),
+        ("area", "Aire"),
+        ("dimensions", "Dimensions"),
+        ("rotation", "Rotation"),
+        ("pick points", "Choisir des points"),
+        ("isocircle", "Cercle isométrique"),
+        ("circumscribed about circle", "Circonscrit au cercle"),
+        ("inscribed in circle", "Inscrit dans le cercle"),
+        ("edge", "Côté"),
+        ("through", "Par un point"),
+        ("erase", "Effacer l'original"),
+        ("layer", "Calque"),
+        ("source", "Origine"),
+        ("current", "Courant"),
+        ("trim", "Ajuster"),
+        ("no trim", "Sans ajuster"),
+        ("polyline", "Polyligne"),
+        ("distance", "Distance"),
+        ("method", "Méthode"),
+        ("copy", "Copier"),
+        ("reference", "Référence"),
+        ("displacement", "Déplacement"),
+        ("array", "Réseau"),
+        ("fit", "Lisser"),
+        ("points", "Points"),
+        ("delta", "Écart"),
+        ("dynamic", "À la souris"),
+        ("percent", "Pourcentage"),
+        ("hor", "Horizontale"),
+        ("ver", "Verticale"),
+        ("horizontal", "Horizontal"),
+        ("vertical", "Vertical"),
+        ("bisect", "Bissectrice"),
+        ("offset", "Décalée"),
+        ("object", "Objet"),
+        ("block", "Bloc"),
+        ("associative", "Associatif"),
+        ("angle between", "Angle entre éléments"),
+        ("axis of rotation", "Axe de rotation"),
+        ("base point", "Point de base"),
+        ("base", "Base"),
+        ("columns", "Colonnes"),
+        ("rows", "Rangées"),
+        ("count", "Nombre"),
+        ("fill angle", "Angle à remplir"),
+        ("items", "Éléments"),
+        ("key point", "Point clé"),
+        ("levels", "Niveaux"),
+        ("path", "Chemin"),
+        ("polar", "Polaire"),
+        ("rectangular", "Rectangulaire"),
+        ("rotate items", "Tourner les éléments"),
+        ("spacing", "Espacement"),
+        ("unit cell", "Cellule"),
+        ("rotate", "Tourner"),
+        ("rotated", "Tournée"),
+        ("scale", "Échelle"),
+        ("move", "Déplacer"),
+        ("mtext", "Texte long"),
+        ("text", "Texte"),
+        ("select", "Choisir"),
+        ("xdatum", "Abscisse"),
+        ("ydatum", "Ordonnée"),
+        ("continuity", "Continuité"),
+        ("smooth", "Lisse"),
+        ("tangent", "Tangent"),
+        ("tangents", "Tangentes"),
+        ("break", "Couper"),
+        ("decurve", "Enlever les courbes"),
+        ("edit vertex", "Modifier un sommet"),
+        ("go", "Exécuter"),
+        ("insert", "Insérer"),
+        ("join", "Joindre"),
+        ("ltype gen", "Type de ligne continu"),
+        ("next", "Suivant"),
+        ("previous", "Précédent"),
+        ("regen", "Régénérer"),
+        ("reverse", "Inverser"),
+        ("spline", "Spline"),
+        ("straighten", "Redresser"),
+        ("cv", "Points de contrôle"),
+        ("knots", "Nœuds"),
+        ("end tangency", "Tangence de fin"),
+        ("start tangency", "Tangence de départ"),
+        ("tolerance", "Tolérance"),
+        ("chord", "Corde"),
+        ("square root", "Racine carrée"),
+        ("uniform", "Uniforme"),
+        ("multiple points", "Plusieurs points"),
+        ("settings", "Réglages"),
+        ("style", "Style"),
+        ("justify", "Justification"),
+        ("add", "Ajouter"),
+        ("remove", "Retirer"),
+        ("all", "Tout"),
+        ("none", "Aucun"),
+        ("last", "Dernier"),
+        ("on", "Oui"),
+        ("off", "Non"),
+        ("auto", "Auto"),
+        ("mode", "Mode"),
+        ("point", "Point"),
+        ("intersection", "Intersection"),
+        ("volume", "Volume"),
+    ];
+    let lower = k.to_lowercase();
+    T.iter().find(|(en, _)| *en == lower).map_or(k, |(_, fr)| fr)
+}
+
 /// Catalogue français de CadCraft (`crates/ui-egui/src/i18n/fr.tsv` de CadCraft 0.20.1,
 /// MIT OR Apache-2.0, traductions originales de @pechnikov2026-star), copié dans
 /// `assets/cadcraft-fr.tsv` : anglais -> français, lignes sans contexte seulement.
@@ -932,7 +1077,7 @@ fn context_menu(ui: &mut Ui, sketch: &mut Sketch, list: &render::DisplayList, ou
             ui.separator();
         }
         for k in keywords {
-            if ui.button(&k).clicked() {
+            if ui.button(option_fr(&k)).clicked() {
                 out.status = status(s.input(Input::Keyword(k)));
             }
         }
@@ -1278,6 +1423,24 @@ mod tests {
         assert_eq!(stock_point(b, WVec::new(99.0, 1.0), 3.0).map(|p| p.1), Some("coin du brut"));
         assert_eq!(stock_point(b, WVec::new(50.5, 30.0), 3.0).map(|p| p.1), Some("centre du brut"));
         assert!(stock_point(b, WVec::new(20.0, 20.0), 3.0).is_none());
+    }
+
+    /// Toutes les options du rectangle, de la ligne et du cercle sont traduites (Manu, 12/12/2026).
+    #[test]
+    fn command_options_are_in_french() {
+        for (cmd, points, options) in [
+            ("rectang", vec![], vec!["Chanfrein", "Centre", "Élévation", "Congé", "Épaisseur", "Largeur"]),
+            ("line", vec!["0,0", "10,0", "10,10"], vec!["Fermer", "Annuler le dernier"]),
+            ("circle", vec![], vec!["3 points", "2 points", "Tangent, tangent, rayon"]),
+        ] {
+            let mut s = Sketch::new();
+            for t in std::iter::once(cmd).chain(points) {
+                s.session.cmdline(t).unwrap_or_else(|e| panic!("{t} : {e}"));
+            }
+            let k = s.session.current_prompt().map(|p| p.keywords).unwrap_or_default();
+            assert_eq!(k.iter().map(|k| option_fr(k)).collect::<Vec<_>>(), options, "{k:?}");
+        }
+        assert_eq!(option_fr("eXit"), "Terminer");
     }
 
     #[test]

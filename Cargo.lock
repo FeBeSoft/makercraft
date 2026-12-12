@@ -4737,6 +4737,7 @@ dependencies = [
  "eframe",
  "image",
  "makercraft-assistant-outils",
+ "makercraft-assistant-parcours",
  "makercraft-assistant-reception",
  "makercraft-assistant-ui",
  "makercraft-c2d",
@@ -4764,6 +4765,15 @@ dependencies = [
  "makercraft-assistant-ui",
  "makercraft-tooldb",
  "rfd",
+]
+
+[[package]]
+name = "makercraft-assistant-parcours"
+version = "0.1.2"
+dependencies = [
+ "eframe",
+ "makercraft-assistant-ui",
+ "makercraft-mkc",
 ]
 
 [[package]]

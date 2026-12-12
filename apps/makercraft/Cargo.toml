@@ -22,6 +22,7 @@ makercraft-cao.workspace = true
 makercraft-assistant-ui.workspace = true
 makercraft-assistant-reception.workspace = true
 makercraft-assistant-outils.workspace = true
+makercraft-assistant-parcours.workspace = true
 makercraft-fiches.workspace = true
 eframe.workspace = true
 rfd.workspace = true

@@ -9,6 +9,7 @@ use std::path::Path;
 pub use cadcraft_doc as doc;
 pub use cadcraft_engine as engine;
 pub use cadcraft_geom as cgeom;
+pub use cadcraft_io::dwg_worker;
 pub use cadcraft_render as render;
 
 use cadcraft_engine::Session;
@@ -68,6 +69,34 @@ impl Sketch {
     pub fn to_bytes(&self, name: &str) -> Result<Vec<u8>, String> {
         let d = self.session.doc().map_err(|e| e.to_string())?;
         cadcraft_io::write(d, name).map_err(|e| e.to_string())
+    }
+
+    /// Le dessin en PDF vectoriel, et la phrase qui dit comment il a été mis en page : à l'échelle
+    /// 1 sur A4 ou A3 s'il y tient (gabarit à coller sur la matière), sinon réduit sur A4.
+    pub fn to_pdf(&self, title: &str) -> Result<(Vec<u8>, String), String> {
+        const MARGIN: f64 = 10.0;
+        let d = self.session.doc().map_err(|e| e.to_string())?;
+        let b = self.display(0.05).bounds;
+        let (w, h) = (b.max.x - b.min.x, b.max.y - b.min.y);
+        if !(w.is_finite() && h.is_finite()) || w < 0.0 || h < 0.0 || self.objects() == 0 {
+            return Err("le dessin est vide".to_owned());
+        }
+        let landscape = w > h;
+        let fits = |short: f64, long: f64| w.min(h) <= short - 2.0 * MARGIN && w.max(h) <= long - 2.0 * MARGIN;
+        let real = [("A4", 210.0, 297.0), ("A3", 297.0, 420.0)].into_iter().find(|(_, s, l)| fits(*s, *l)).map(|(n, ..)| n);
+        let o = cadcraft_io::pdf::PdfOptions {
+            paper: Some(real.unwrap_or("A4").to_owned()),
+            landscape: Some(landscape),
+            fit: Some(real.is_none()),
+            scale: real.map(|_| 1.0),
+            center: Some(true),
+            margins: Some([MARGIN; 4]),
+            compress: true,
+            title: title.to_owned(),
+            ..cadcraft_io::pdf::PdfOptions::default()
+        };
+        let bytes = cadcraft_io::pdf::pdf(d, &doc::Space::Model, &o).map_err(|e| e.to_string())?;
+        Ok((bytes, real.map_or_else(|| "réduit pour tenir sur une page A4".to_owned(), |n| format!("échelle 1 sur {n}"))))
     }
 
     fn drawing(&self) -> Option<&doc::Drawing> {

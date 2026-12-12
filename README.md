@@ -38,12 +38,13 @@ MakerCraft réunit dans une seule application des **ateliers** que l'on choisit 
 
 ### Atelier CNC - Fraisage 2,5D
 
-Six étapes, dans l'ordre de fabrication, une par onglet du ruban :
+Sept étapes, dans l'ordre de fabrication, une par onglet du ruban :
 
 - **Machine** : la machine de la banque (Genmitsu 3018-PRO pour l'instant), ses courses.
 - **Brut** : dimensions, matière, zéro pièce, zones de bridage interdites à l'outil.
 - **Dessin** : le moteur de dessin de CadCraft, avec un ruban à groupes et des variantes au clic droit (cercles, arcs, ellipses, polygone, étoile, oblong, points de perçage...), une sélection à poignées façon Carbide Create (déplacer, mettre à l'échelle, tourner), la boîte des cotes façon Galaad (Entrée), les Propriétés, des réseaux qui restent liés à leur forme d'origine, l'édition des nœuds, les dégagements dogbone et T-bone, les aides au tracé (accroches, grille, ortho, polaire, calculs comme `W/2+5`), les lignes de construction et les cotes. Import DXF / DWG. Un calque = un contour à usiner, dans un arbre avec visibilité, verrou et commentaires.
-- **Parcours** : contour extérieur ou intérieur, sur le trait, poche, perçage, gravure. L'outil se choisit dans chaque parcours, et la banque d'outils propose les vitesses.
+- **Outils** : les outils retenus pour la pièce, copiés dans le projet.
+- **Parcours** : contour extérieur ou intérieur, sur le trait, poche, perçage, gravure, créés par un assistant qui propose outil et vitesses. Ponts d'attache, copies sur la plaque, ordre à la souris ou conseillé selon la gamme.
 - **Simulation** : contrôle des passages dans les brides, de la profondeur et de la durée.
 - **Usinage** : écriture du G-code Grbl, avec le rappel de l'outil et de la pince ER11 à chaque changement d'outil, et envoi direct vers l'atelier Machines.
 

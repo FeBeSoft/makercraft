@@ -26,6 +26,7 @@ makercraft-fiches = { path = "crates/ext/fiches" }
 makercraft-assistant-ui = { path = "crates/ui/assistant-ui" }
 makercraft-assistant-reception = { path = "crates/ui/assistant-reception" }
 makercraft-assistant-outils = { path = "crates/ui/assistant-outils" }
+makercraft-assistant-parcours = { path = "crates/ui/assistant-parcours" }
 
 # --- fondations ---
 thiserror = "2"

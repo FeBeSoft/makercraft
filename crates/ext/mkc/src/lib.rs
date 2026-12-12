@@ -33,6 +33,8 @@ pub const BRUT_PART: &str = "projet/brut.json";
 pub const PARCOURS_PART: &str = "projet/parcours.json";
 pub const CONTOURS_PART: &str = "dessin/contours.json";
 pub const MODELE_PART: &str = "modele/modele.sc";
+/// Pièce 3D importée, fichier STEP d'origine.
+pub const PIECE_PART: &str = "modele/piece.step";
 /// G-code gardé dans le projet (t150) et sa fiche (parties dont il dépend).
 pub const GCODE_PART: &str = "usinage/programme.nc";
 pub const USINAGE_PART: &str = "usinage/usinage.json";
@@ -44,6 +46,9 @@ pub const PART_VERSION: u64 = 1;
 /// MakerCraft qui ne les connaît pas doit refuser la partie : en les ignorant, elle écrirait un
 /// programme qui détache les pièces.
 pub const PARCOURS_PONTS_VERSION: u64 = 2;
+/// Version de `projet/parcours.json` avec une profondeur de départ, ou un ordre qui reprend un
+/// outil plus tard (avant elle, les parcours d'un même outil étaient toujours usinés ensemble).
+pub const PARCOURS_ORDRE_VERSION: u64 = 3;
 /// Versions des natifs écrits (à garder en accord avec le Cargo.toml du dépôt).
 pub const CADCRAFT_VERSION: &str = "0.21.0";
 pub const SOLIDCRAFT_VERSION: &str = "0.61.0";
@@ -164,6 +169,11 @@ impl PathKind {
             Self::Gravure => "Gravure",
         }
     }
+
+    /// Vrai pour les parcours qui détachent une pièce ou une chute (ils peuvent garder des ponts).
+    pub fn is_cutout(self) -> bool {
+        matches!(self, Self::ContourExterieur | Self::ContourInterieur | Self::SurLeTrait)
+    }
 }
 
 /// Outil d'un parcours (copie des valeurs utiles, pour que le projet reste lisible sans la banque).
@@ -178,11 +188,29 @@ pub struct PathTool {
     /// Angle (fraise en V), degrés.
     pub angle: f64,
     pub flutes: u32,
+    /// Numéro T du magasin (absent : outil hors magasin).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub number: Option<u32>,
+    /// Pince à monter et queue (Ø mm), pour le rappel avant un changement d'outil.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub collet: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shank: Option<f64>,
+}
+
+impl PathTool {
+    /// Même outil à monter : même référence ou même nom, mêmes cotes, et pas deux numéros
+    /// différents du magasin.
+    pub fn same(&self, o: &Self) -> bool {
+        let reference = (!self.id.is_empty() && self.id == o.id) || self.name == o.name;
+        let numero = self.number.zip(o.number).is_none_or(|(a, b)| a == b);
+        reference && numero && (self.diameter - o.diameter).abs() < 1e-9 && (self.angle - o.angle).abs() < 1e-9
+    }
 }
 
 impl Default for PathTool {
     fn default() -> Self {
-        Self { id: String::new(), name: "Fraise droite 3,175 mm".into(), kind: "flat".into(), diameter: 3.175, angle: 0.0, flutes: 2 }
+        Self { id: String::new(), name: "Fraise droite 3,175 mm".into(), kind: "flat".into(), diameter: 3.175, angle: 0.0, flutes: 2, number: None, collet: None, shank: None }
     }
 }
 
@@ -254,6 +282,9 @@ pub struct Toolpath {
     /// Calques visés (un calque = un contour).
     pub layers: Vec<String>,
     pub tool: PathTool,
+    /// Profondeur de départ sous le dessus du brut (mm) : 0, ou le fond d'un parcours précédent.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub start_depth: f64,
     /// Profondeur finale (mm, positive) et passe.
     pub depth: f64,
     pub stepdown: f64,
@@ -268,6 +299,11 @@ pub struct Toolpath {
     pub tabs: TabSettings,
 }
 
+#[allow(clippy::trivially_copy_pass_by_ref)] // signature demandée par serde
+fn is_zero(v: &f64) -> bool {
+    *v == 0.0
+}
+
 impl Default for Toolpath {
     fn default() -> Self {
         Self {
@@ -276,6 +312,7 @@ impl Default for Toolpath {
             kind: PathKind::ContourExterieur,
             layers: Vec::new(),
             tool: PathTool::default(),
+            start_depth: 0.0,
             depth: 3.0,
             stepdown: 1.0,
             stepover: 1.5,
@@ -295,7 +332,11 @@ pub struct Project {
     pub machine: MachineSetup,
     pub stock: Stock,
     pub clamps: Vec<Clamp>,
+    /// Parcours, dans l'ordre d'usinage.
     pub toolpaths: Vec<Toolpath>,
+    /// Outils retenus pour la pièce (copie des fiches, pour relire le projet sans la banque).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tools: Vec<PathTool>,
     /// Copies du projet sur la plaque.
     #[serde(skip_serializing_if = "Grid::is_default")]
     pub grid: Grid,
@@ -314,6 +355,7 @@ impl Default for Project {
             stock: Stock::default(),
             clamps: Vec::new(),
             toolpaths: Vec::new(),
+            tools: Vec::new(),
             grid: Grid::default(),
             safe_z: 5.0,
             comments: std::collections::BTreeMap::new(),
@@ -336,6 +378,8 @@ pub struct MkcFile {
     pub drawing: Option<(String, Vec<u8>)>,
     /// Modèle SolidCraft.
     pub model: Option<Vec<u8>>,
+    /// Pièce 3D : le fichier STEP importé, tel quel.
+    pub piece: Option<Vec<u8>>,
     /// Parties que cette version ne lit pas (type inconnu, version plus récente) : recopiées
     /// telles quelles à l'enregistrement, avec leur ligne du manifeste.
     pub extra: Vec<Part>,
@@ -404,22 +448,38 @@ struct BrutPart {
 #[serde(default)]
 struct ParcoursPart {
     toolpaths: Vec<Toolpath>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    tools: Vec<PathTool>,
     #[serde(skip_serializing_if = "Grid::is_default")]
     grid: Grid,
 }
 
 impl ParcoursPart {
-    /// Version 1 tant que rien n'y est nouveau : les projets sans pont ni grille restent
-    /// lisibles par les versions précédentes.
+    /// La plus ancienne version qui dit tout : les projets sans pont, ni grille, ni profondeur de
+    /// départ restent lisibles par les versions précédentes.
     fn version(&self) -> u64 {
+        if self.toolpaths.iter().any(|t| t.start_depth != 0.0) || regroup(&self.toolpaths) != self.toolpaths {
+            return PARCOURS_ORDRE_VERSION;
+        }
         let plain = self.grid.is_default() && self.toolpaths.iter().all(|t| !t.tabs.enabled);
         if plain { PART_VERSION } else { PARCOURS_PONTS_VERSION }
     }
 }
 
+/// Parcours rassemblés par outil, dans l'ordre de première utilisation : c'est ainsi que les
+/// versions 1 et 2 étaient usinées, quel que soit l'ordre de la liste.
+fn regroup(v: &[Toolpath]) -> Vec<Toolpath> {
+    let mut out: Vec<Toolpath> = Vec::with_capacity(v.len());
+    for t in v {
+        let at = out.iter().rposition(|o| o.tool.same(&t.tool)).map_or(out.len(), |i| i + 1);
+        out.insert(at, t.clone());
+    }
+    out
+}
+
 /// Version la plus récente que l'on sait lire, selon le type de la partie.
 fn known_version(kind: &str) -> u64 {
-    if kind == "mkc.parcours" { PARCOURS_PONTS_VERSION } else { PART_VERSION }
+    if kind == "mkc.parcours" { PARCOURS_ORDRE_VERSION } else { PART_VERSION }
 }
 
 /// `dessin/contours.json` : ce que CadCraft ne garde pas.
@@ -448,7 +508,7 @@ impl MkcFile {
     /// chemin identique : une partie trop récente n'est jamais écrasée).
     pub fn parts(&self) -> Result<Vec<Part>, String> {
         let p = &self.project;
-        let parcours = ParcoursPart { toolpaths: p.toolpaths.clone(), grid: p.grid.clone() };
+        let parcours = ParcoursPart { toolpaths: p.toolpaths.clone(), tools: p.tools.clone(), grid: p.grid.clone() };
         let mut parts = vec![
             json_part(PROJET_PART, "mkc.projet", &ProjetPart { units: "mm".into(), safe_z: p.safe_z })?,
             json_part(MACHINE_PART, "mkc.machine", &p.machine)?,
@@ -464,6 +524,9 @@ impl MkcFile {
         }
         if let Some(bytes) = &self.model {
             parts.push(Part::new(MODELE_PART, "solidcraft.sc", SOLIDCRAFT_VERSION.into(), bytes.clone()));
+        }
+        if let Some(bytes) = &self.piece {
+            parts.push(Part::new(PIECE_PART, "model/step", serde_json::Value::Null, bytes.clone()));
         }
         if let Some(g) = &self.gcode {
             let depends = if g.depends.is_empty() {
@@ -579,7 +642,8 @@ impl MkcFile {
             }
             "mkc.parcours" => {
                 let v: ParcoursPart = serde_json::from_slice(b).map_err(bad)?;
-                self.project.toolpaths = v.toolpaths;
+                self.project.toolpaths = if part.int_version() < PARCOURS_ORDRE_VERSION { regroup(&v.toolpaths) } else { v.toolpaths };
+                self.project.tools = v.tools;
                 self.project.grid = v.grid;
             }
             "mkc.contours" => self.project.comments = serde_json::from_slice::<ContoursPart>(b).map_err(bad)?.comments,
@@ -588,6 +652,7 @@ impl MkcFile {
                 self.drawing = Some((name.to_owned(), b.to_vec()));
             }
             "solidcraft.sc" => self.model = Some(b.to_vec()),
+            "model/step" if path == PIECE_PART => self.piece = Some(b.to_vec()),
             _ => self.extra.push(part.clone()),
         }
         Ok(())
@@ -610,10 +675,11 @@ impl MkcFile {
             }
         };
         let json = read(&mut a, PROJECT_ENTRY)?.ok_or_else(|| format!("{PROJECT_ENTRY} absent : ce n'est pas un projet MakerCraft"))?;
-        let project: Project = serde_json::from_slice(&json).map_err(|e| format!("{PROJECT_ENTRY} : {e}"))?;
+        let mut project: Project = serde_json::from_slice(&json).map_err(|e| format!("{PROJECT_ENTRY} : {e}"))?;
         if project.format > FORMAT {
             return Err(format!("projet écrit par une version plus récente de MakerCraft (format {})", project.format));
         }
+        project.toolpaths = regroup(&project.toolpaths);
         let mut drawing = None;
         for name in ["dessin.dwg", "dessin.dxf"] {
             if let Some(b) = read(&mut a, name)? {
@@ -820,6 +886,14 @@ mod tests {
     }
 
     #[test]
+    fn the_imported_step_piece_travels_with_the_project() {
+        let f = MkcFile { piece: Some(b"ISO-10303-21;".to_vec()), ..MkcFile::default() };
+        let back = open(&bytes_of(&f));
+        assert_eq!(back.piece, f.piece);
+        assert!(back.extra.is_empty() && back.warnings.is_empty());
+    }
+
+    #[test]
     fn damaged_or_missing_parts_are_detected() {
         let b = bytes_of(&sample());
         let tampered = rezip(&b, &|n, v| Some(if n == PARCOURS_PART { b"{}".to_vec() } else { v }), &[]);
@@ -938,5 +1012,42 @@ mod tests {
         assert!((p.clearance() - 5.0).abs() < 1e-9);
         p.clamps.push(Clamp { height: 12.0, ..Clamp::default() });
         assert!((p.clearance() - 14.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn start_depth_order_and_tools_survive() {
+        let outil = |n: u32, d: f64| PathTool { name: format!("F{d}"), diameter: d, number: Some(n), collet: Some(d), ..PathTool::default() };
+        let mut f = MkcFile::default();
+        let p = |name: &str, t: &PathTool| Toolpath { name: name.into(), tool: t.clone(), ..Toolpath::default() };
+        let (a, b) = (outil(3, 3.0), outil(7, 1.0));
+        f.project.tools = vec![a.clone(), b.clone()];
+        f.project.toolpaths = vec![p("1", &a), p("2", &a), p("3", &b)];
+        let version = |f: &MkcFile| f.parts().unwrap_or_else(|e| panic!("{e}")).iter().find(|p| p.entry.path == PARCOURS_PART).map(Part::int_version);
+        assert_eq!(version(&f), Some(PART_VERSION));
+        // un outil repris plus tard, puis une profondeur de départ : les anciennes versions n'en
+        // feraient pas la même pièce
+        f.project.toolpaths.push(p("4", &a));
+        assert_eq!(version(&f), Some(PARCOURS_ORDRE_VERSION));
+        f.project.toolpaths.pop();
+        f.project.toolpaths[2].start_depth = 1.0;
+        assert_eq!(version(&f), Some(PARCOURS_ORDRE_VERSION));
+        f.project.toolpaths.push(p("4", &a));
+        let back = MkcFile::from_bytes(&f.to_bytes().unwrap_or_else(|e| panic!("{e}"))).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(back.project, f.project);
+    }
+
+    #[test]
+    fn old_projects_keep_the_order_they_were_machined_in() {
+        let t = |name: &str, d: f64| Toolpath { name: name.into(), tool: PathTool { diameter: d, ..PathTool::default() }, ..Toolpath::default() };
+        let names: Vec<String> = regroup(&[t("a", 3.0), t("b", 1.0), t("c", 3.0)]).into_iter().map(|t| t.name).collect();
+        assert_eq!(names, ["a", "c", "b"]);
+    }
+
+    #[test]
+    fn two_store_numbers_are_two_tools() {
+        let a = PathTool { number: Some(1), ..PathTool::default() };
+        assert!(a.same(&PathTool::default()));
+        assert!(!a.same(&PathTool { number: Some(2), ..PathTool::default() }));
+        assert!(!a.same(&PathTool { diameter: 1.0, ..a.clone() }));
     }
 }
