@@ -9,6 +9,8 @@ Essayez-la d'abord avec l'émulateur intégré, sans machine réelle,
 et ne l'utilisez pas encore pour un travail qui compte.
 Les arcs G2/G3, les ponts, la coupe commune entre copies et l'imbrication
 (en test) n'ont pas encore servi sur une vraie machine.
+Avec plusieurs outils, écrivez un fichier par outil (décochez les autres
+parcours) : Grbl ne permet pas de refaire le Z pendant la pause M0.
 
 
 Contenu
