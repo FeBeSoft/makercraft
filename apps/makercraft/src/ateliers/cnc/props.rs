@@ -131,11 +131,14 @@ pub fn editor(ui: &mut Ui, pal: &Palette, st: &mut PropsState, sketch: &mut Sket
         (false, true) => Xform::Stretch { base: a, sx: k, sy: 1.0 },
         (false, false) => Xform::Stretch { base: a, sx: 1.0, sy: k },
     };
-    if let Some(v) = field(ui, st, Field::W, "Largeur", w, 1e-3, " mm", w > 1e-9) {
-        todo = Some(size(v / w, true));
+    // un trait seul peut être mis d'aplomb : 0 en largeur le rend vertical, 0 en hauteur horizontal
+    let line = matches!(sel, [one] if sketch.is_line(*one));
+    let min = |other: f64| if line && other > 1e-9 { 0.0 } else { 1e-3 };
+    if let Some(v) = field(ui, st, Field::W, "Largeur", w, min(h), " mm", w > 1e-9) {
+        todo = Some(if v <= 0.0 { Xform::Stretch { base: a, sx: 0.0, sy: 1.0 } } else { size(v / w, true) });
     }
-    if let Some(v) = field(ui, st, Field::H, "Hauteur", h, 1e-3, " mm", h > 1e-9) {
-        todo = Some(size(v / h, false));
+    if let Some(v) = field(ui, st, Field::H, "Hauteur", h, min(w), " mm", h > 1e-9) {
+        todo = Some(if v <= 0.0 { Xform::Stretch { base: a, sx: 1.0, sy: 0.0 } } else { size(v / h, false) });
     }
     ui.horizontal(|ui| {
         ui.add_space(94.0);

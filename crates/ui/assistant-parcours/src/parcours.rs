@@ -120,7 +120,15 @@ impl Parcours {
         let choisis = || self.ctx.calques.iter().filter(|c| self.tp.layers.contains(&c.nom));
         let (fermes, ouverts): (usize, usize) = choisis().fold((0, 0), |a, c| (a.0 + c.fermes, a.1 + c.ouverts));
         if ouverts > 0 && !matches!(self.tp.kind, PathKind::SurLeTrait | PathKind::Gravure) {
-            champs::alerte(ui, st, "Les tracés ouverts seront ignorés : ce type de parcours demande des contours fermés.");
+            champs::alerte(
+                ui,
+                st,
+                if self.tp.kind == PathKind::GravureV {
+                    "Les tracés ouverts seront ignorés : la gravure en V suit la largeur de formes fermées. Pour un texte à trait unique, choisis le parcours « Gravure » : il suit le trait, avec la même fraise en V."
+                } else {
+                    "Les tracés ouverts seront ignorés : ce type de parcours demande des contours fermés."
+                },
+            );
         } else if fermes == 0 && ouverts == 0 && !self.tp.layers.is_empty() {
             champs::alerte(ui, st, "Les calques choisis sont vides.");
         }

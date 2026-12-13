@@ -151,7 +151,9 @@ impl Sketch {
     /// d'annulation. Échelle non uniforme : un cercle devient une ellipse, un arc un arc
     /// d'ellipse, les arcs des polylignes des segments fins (0,01 mm). Facteurs positifs.
     pub fn stretch(&mut self, hs: &[doc::Handle], base: cgeom::Vec2, sx: f64, sy: f64) -> Result<(), String> {
-        if !(sx > 0.0 && sy > 0.0 && sx.is_finite() && sy.is_finite()) {
+        // un facteur nul aplatit : permis pour des traits seulement, sur un seul axe
+        let flat = sx.max(sy) > 0.0 && sx.min(sy) >= 0.0 && hs.iter().all(|h| self.is_line(*h));
+        if !((sx > 0.0 && sy > 0.0 || flat) && sx.is_finite() && sy.is_finite()) {
             return Err("facteurs d'échelle invalides".to_owned());
         }
         let selection = self.session.selection();
@@ -358,6 +360,10 @@ impl Sketch {
     }
 
     /// Rayon de l'objet `h` s'il s'agit d'un cercle ou d'un arc.
+    pub fn is_line(&self, h: doc::Handle) -> bool {
+        self.drawing().is_some_and(|d| d.model.iter().any(|e| e.handle == h && matches!(e.kind, doc::EntityKind::Line(_))))
+    }
+
     pub fn radius_of(&self, h: doc::Handle) -> Option<f64> {
         let e = self.drawing()?.model.iter().find(|e| e.handle == h)?;
         match &e.kind {
@@ -787,6 +793,28 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn only_a_line_can_be_flattened() {
+        let mut s = Sketch::new();
+        for t in ["line", "10,10", "12,50", "", "rectang", "0,0", "40,20"] {
+            if let Err(e) = s.session.cmdline(t) {
+                panic!("{t} : {e}");
+            }
+        }
+        let hs = s.objects_on("Contour 1");
+        let (line, other): (Vec<_>, Vec<_>) = hs.into_iter().partition(|h| s.is_line(*h));
+        assert_eq!((line.len(), other.len()), (1, 1));
+        let base = cgeom::Vec2::new(10.0, 10.0);
+        assert!(s.stretch(&other, base, 0.0, 1.0).is_err());
+        assert!(s.stretch(&line, base, 0.0, 0.0).is_err());
+        if let Err(e) = s.stretch(&line, base, 0.0, 1.0) {
+            panic!("{e}");
+        }
+        let c = s.contours("Contour 1", 0.05);
+        let l = c.iter().find(|p| !p.closed).unwrap_or_else(|| panic!("{c:?}"));
+        assert!(l.points.iter().all(|p| p.x == 10.0) && (l.points[0].y - l.points[1].y).abs() == 40.0, "{l:?}");
+    }
 
     #[test]
     fn new_sketch_has_a_current_contour_layer() {

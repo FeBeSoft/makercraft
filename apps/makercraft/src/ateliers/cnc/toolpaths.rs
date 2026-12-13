@@ -322,7 +322,7 @@ fn prepare(project: &Project, cs: &[Contour], tp: &Toolpath, warnings: &mut Vec<
         }
         PathKind::GravureV => {
             if closed.len() < refs.len() {
-                warnings.push("contours ouverts ignorés : une gravure en V demande des formes fermées".to_owned());
+                warnings.push("contours ouverts ignorés : une gravure en V demande des formes fermées ; pour un texte à trait unique, utiliser « Gravure »".to_owned());
             }
             let v = VCut {
                 angle: tp.tool.angle,
@@ -426,6 +426,11 @@ impl Layout {
             n(ox + project.stock.size[0] - self.margin - self.piece[2], self.pitch[0]),
             n(oy + project.stock.size[1] - self.margin - self.piece[3], self.pitch[1]),
         )
+    }
+
+    /// Points du dessin reportés sur chaque copie, sans le dessin lui-même.
+    pub fn on_copies(&self, points: &[Vec2]) -> Vec<Vec2> {
+        self.offsets.iter().skip(1).flat_map(|o| points.iter().map(move |p| *p + *o)).collect()
     }
 
     /// Voisines de la copie `k` déjà usinées quand vient son tour : décalages depuis cette copie.
@@ -945,6 +950,8 @@ mod tests {
         assert!((six.layout.pitch[0] - 43.175).abs() < 1e-6 && (six.layout.pitch[1] - 33.175).abs() < 1e-6, "{:?}", six.layout);
         assert_eq!(six.layout.offsets.len(), 6);
         assert_eq!(six.copies.len(), 5);
+        let marks = six.layout.on_copies(&[Vec2::ZERO]);
+        assert_eq!(marks, six.layout.offsets[1..]);
         assert!(six.job.warnings.is_empty(), "{:?}", six.job.warnings);
         assert_eq!(six.job.groups[0].ops.len(), 2);
         // les bords communs ne sont coupés qu'une fois

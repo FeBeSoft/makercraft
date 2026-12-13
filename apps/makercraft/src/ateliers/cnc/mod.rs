@@ -1191,6 +1191,8 @@ impl Cnc {
         let paths2d: Vec<Vec<[f64; 3]>> = if show_paths { self.feed_lines() } else { Vec::new() };
         let copies: Vec<makercraft_c2d::Contour> = if show_paths { self.apercu().copies.clone() } else { Vec::new() };
         self.view2d.marks_fixed = self.reperes == Reperes::Coins;
+        // ponts des copies : mêmes places que sur le dessin, pour les voir seulement
+        let copies_ponts: Vec<makercraft_geom::Vec2> = self.tab_marks().filter(|_| self.reperes == Reperes::Ponts).map_or_else(Vec::new, |m| self.apercu().layout.on_copies(&m));
         self.view2d.marks = self.tab_marks().map(|v| v.iter().map(|m| cg(m.x, m.y)).collect());
         let blue = pal.blue;
         let stock_fill = pal.stock_fill;
@@ -1223,6 +1225,9 @@ impl Cnc {
                 for l in &paths2d {
                     let pts: Vec<egui::Pos2> = l.iter().map(|q| xf.to_screen(cg(q[0], q[1]))).collect();
                     p.add(egui::Shape::line(pts, egui::Stroke::new(1.2, orange)));
+                }
+                for m in &copies_ponts {
+                    p.circle_filled(xf.to_screen(cg(m.x, m.y)), 3.0, orange);
                 }
             },
         );

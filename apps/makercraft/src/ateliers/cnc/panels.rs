@@ -235,17 +235,15 @@ fn drawing(c: &mut Cnc, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>) {
                 let cur = l.name == current;
                 let editing = c.renaming.as_ref().is_some_and(|(old, _)| *old == l.name);
                 if editing {
-                    // renommage sur place : Entrée valide, Échap annule
-                    let mut commit = false;
-                    if let Some((_, buf)) = c.renaming.as_mut() {
-                        let r = ui.add(egui::TextEdit::singleline(buf).desired_width(150.0));
-                        r.request_focus();
-                        commit = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                    }
-                    if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                        c.renaming = None;
-                    } else if commit && let Some((old, new)) = c.renaming.take() {
-                        keep(&mut msg, rename_contour(c, &old, new.trim()));
+                    // renommage sur place : Entrée ou un clic ailleurs valide, Échap annule
+                    match c.renaming.as_mut().and_then(|(_, buf)| name_field(ui, buf)) {
+                        Some(true) => {
+                            if let Some((old, new)) = c.renaming.take() {
+                                keep(&mut msg, rename_contour(c, &old, new.trim()));
+                            }
+                        }
+                        Some(false) => c.renaming = None,
+                        None => {}
                     }
                 } else {
                     let name = RichText::new(&l.name).strong().color(if l.visible { ui.visuals().text_color() } else { pal.dim });
@@ -313,6 +311,22 @@ fn drawing(c: &mut Cnc, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>) {
         ui.label(RichText::new("Les commandes du ruban (ou tapées : ligne, cercle, rect...) demandent leurs points : clic dans la vue, ou valeurs dans la ligne de commande (x,y ; @dx,dy ; longueur). Clic droit : menu de la commande ou de la sélection ; clic molette : menu des vues.").size(12.5).color(pal.weak));
         ui.label(RichText::new("Sélection : clic, ou rectangle glissé. Le cadre orange déplace, met à l'échelle et tourne (Maj : depuis le centre, pas de 15°) ; Entrée ouvre les cotes.").size(12.5).color(pal.weak));
     });
+}
+
+/// Champ du nouveau nom : `Some(true)` quand il est validé, `Some(false)` quand il est abandonné.
+fn name_field(ui: &mut Ui, buf: &mut String) -> Option<bool> {
+    let r = ui.add(egui::TextEdit::singleline(buf).desired_width(150.0));
+    if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        return Some(false);
+    }
+    if r.lost_focus() {
+        return Some(true);
+    }
+    // à l'ouverture seulement : reprendre la main ensuite empêcherait de valider
+    if !r.has_focus() {
+        r.request_focus();
+    }
+    None
 }
 
 /// Renomme un contour (calque) ; les parcours et commentaires qui le visent suivent.
@@ -578,4 +592,41 @@ pub fn write_gcode(c: &mut Cnc, req: &mut Vec<Request>, send: bool) {
         Err(e) => req.push(Request::Status(format!("Échec : {e}"))),
     }
     c.written = Some(r);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Une image avec ces touches, et ce que le champ du nom en dit.
+    fn frame(ctx: &egui::Context, buf: &mut String, keys: &[egui::Key]) -> Option<bool> {
+        let events = keys.iter().map(|k| egui::Event::Key { key: *k, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }).collect();
+        let mut out = None;
+        let mut full = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| out = name_field(ui, buf));
+        // aucune carte graphique ici : les textures ne servent pas
+        full.textures_delta.clear();
+        out
+    }
+
+    #[test]
+    fn enter_confirms_a_new_contour_name_and_escape_drops_it() {
+        for (key, want) in [(egui::Key::Enter, true), (egui::Key::Escape, false)] {
+            let ctx = egui::Context::default();
+            let mut buf = "Plaquette".to_owned();
+            for _ in 0..3 {
+                assert_eq!(frame(&ctx, &mut buf, &[]), None);
+            }
+            assert_eq!(frame(&ctx, &mut buf, &[key]), Some(want), "{key:?}");
+        }
+    }
+
+    #[test]
+    fn a_renamed_contour_keeps_its_paths() {
+        let mut c = Cnc::default();
+        c.project.toolpaths.push(makercraft_mkc::Toolpath { layers: vec!["Contour 1".into()], ..Default::default() });
+        assert_eq!(rename_contour(&mut c, "Contour 1", "Plaquette"), None);
+        assert!(c.sketch.layers().iter().any(|l| l.name == "Plaquette"));
+        assert_eq!(c.project.toolpaths[0].layers, ["Plaquette"]);
+        assert_eq!(c.sketch.current_layer(), "Plaquette");
+    }
 }

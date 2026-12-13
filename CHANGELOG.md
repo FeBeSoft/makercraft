@@ -91,6 +91,13 @@ l'imbrication n'ont pas encore servi sur une vraie machine. Notes complètes :
 
 ### Corrigé
 
+- Dessin : le nouveau nom d'un contour se valide avec Entrée ou par un clic ailleurs. Le champ
+  reprenait la main à chaque image et rien ne le validait.
+- Dessin : un trait penché devient vertical avec 0 en largeur, horizontal avec 0 en hauteur.
+- Atelier CNC : les ponts d'attache sont aussi marqués sur les copies de la pièce. Le G-code les
+  contenait déjà.
+- Atelier CNC : pour un texte à trait unique, la gravure en V renvoie au parcours « Gravure », qui
+  accepte les tracés ouverts.
 - Dessin : les fichiers DWG s'ouvrent et s'écrivent (le convertisseur n'était pas branché).
 - Atelier CNC, étape Machine : les machines de l'atelier sont proposées, plus seulement leur
   catégorie. Sans elles, les pinces et les ponts propres à la machine n'étaient jamais repris.
