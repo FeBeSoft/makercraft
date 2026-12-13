@@ -14,8 +14,9 @@ Rubriques : **Ajouté**, **Modifié**, **Corrigé**, **Retiré**, **Amont** (pro
 ## v0.2.0 bêta 20261213 - 13/12/2026
 
 Cinquième version test, centrée sur l'atelier CNC : parcours complets, arcs G2 / G3, texte, boîte à
-entures, copies sur la plaque et imbrication en test. Les arcs, les ponts, la coupe commune et
-l'imbrication n'ont pas encore servi sur une vraie machine. Notes complètes :
+entures, copies sur la plaque et imbrication en test. Les arcs, les ponts, la fraisure des trous, la
+gravure en V d'un tracé ouvert, la coupe commune et l'imbrication n'ont pas encore servi sur une
+vraie machine. Notes complètes :
 [docs/versions/v0.2.0-beta.20261213.md](docs/versions/v0.2.0-beta.20261213.md).
 
 ### Ajouté
