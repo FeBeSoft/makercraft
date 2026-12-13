@@ -984,6 +984,63 @@ mod tests {
         assert!(a.bloque("coupe").is_some());
     }
 
+    /// Un clic de souris ne compte qu'une fois : « Suivant » avance d'une seule étape, même quand
+    /// le bouton suivant prend sa place sous le pointeur.
+    #[test]
+    fn one_click_moves_one_step() {
+        use eframe::egui::{Context, Event, FontDefinitions, FontFamily, Modifiers, PointerButton, Pos2, RawInput, accesskit, pos2};
+        use makercraft_assistant_ui::{Fenetre, Issue, ModeFond, Reglages};
+        let ctx = Context::default();
+        let mut polices = FontDefinitions::default();
+        let normale = polices.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
+        polices.families.insert(FontFamily::Name("bold".into()), normale);
+        ctx.set_fonts(polices);
+        ctx.enable_accesskit();
+        let reglages = Reglages { fond: ModeFond::Voile, ..Reglages::default() };
+        let mut a = Parcours::nouveau(Toolpath { name: "Découpe".into(), ..Toolpath::default() }, contexte());
+        let mut f = Fenetre::new("essai");
+        let mut t = 0.0;
+        // une image de l'assistant ; rend le centre des éléments nommés
+        let mut image = |a: &mut Parcours, f: &mut Fenetre, events: Vec<Event>| {
+            t += 0.02;
+            let mut fini = false;
+            let entree = RawInput { screen_rect: Some(eframe::egui::Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 1000.0))), time: Some(t), events, ..RawInput::default() };
+            let mut o = ctx.run_ui(entree, |ui| fini |= matches!(f.show(ui.ctx(), a, &Style::SOMBRE, &reglages), Issue::Termine));
+            o.textures_delta.clear();
+            let noms: Vec<(String, Pos2)> = o
+                .platform_output
+                .accesskit_update
+                .iter()
+                .flat_map(|u| &u.nodes)
+                .filter(|(_, n)| matches!(n.role(), accesskit::Role::Button | accesskit::Role::CheckBox))
+                .filter_map(|(_, n)| Some((n.label()?.to_owned(), n.bounds().map(|b| pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32))?)))
+                .collect();
+            (fini, noms)
+        };
+        let mut cliquer = |a: &mut Parcours, f: &mut Fenetre, nom: &str| {
+            let mut noms = Vec::new();
+            for _ in 0..30 {
+                noms = image(a, f, Vec::new()).1;
+            }
+            let p = noms.iter().find(|(n, _)| n == nom).unwrap_or_else(|| panic!("{nom} : {noms:?}")).1;
+            let bouton = |pressed| Event::PointerButton { pos: p, button: PointerButton::Primary, pressed, modifiers: Modifiers::default() };
+            let mut fini = image(a, f, vec![Event::PointerMoved(p)]).0;
+            fini |= image(a, f, vec![bouton(true)]).0;
+            fini |= image(a, f, vec![bouton(false)]).0;
+            for _ in 0..5 {
+                fini |= image(a, f, Vec::new()).0;
+            }
+            fini
+        };
+        cliquer(&mut a, &mut f, "Petit");
+        assert_eq!(a.tp.layers, ["Petit"]);
+        for etape in ["outil", "coupe", "ponts"] {
+            assert!(!cliquer(&mut a, &mut f, "Suivant"));
+            assert_eq!(f.etape(), etape);
+        }
+        assert!(cliquer(&mut a, &mut f, "Créer le parcours"));
+    }
+
     #[test]
     fn a_countersunk_hole_gives_two_paths() {
         let mut ctx = contexte();
