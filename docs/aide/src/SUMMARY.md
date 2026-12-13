@@ -4,7 +4,7 @@
 
 # Atelier CNC
 
-- [Texte et boîte à entures](cnc-texte.md)
+- [Texte et boîte à tenons](cnc-texte.md)
 - [Imbrication (en test)](cnc-imbrication.md)
 - [Parcours](cnc-parcours.md)
 

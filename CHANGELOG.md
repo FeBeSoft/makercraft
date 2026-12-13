@@ -11,10 +11,15 @@ Rubriques : **Ajouté**, **Modifié**, **Corrigé**, **Retiré**, **Amont** (pro
 
 ## Non publié
 
+### Modifié
+
+- La « boîte à entures » s'appelle maintenant « boîte à tenons ».
+- Aide : la page d'accueil annonce la bonne version.
+
 ## v0.2.0 bêta 20261213 - 13/12/2026
 
 Cinquième version test, centrée sur l'atelier CNC : parcours complets, arcs G2 / G3, texte, boîte à
-entures, copies sur la plaque et imbrication en test. Les arcs, les ponts, la fraisure des trous, la
+tenons, copies sur la plaque et imbrication en test. Les arcs, les ponts, la fraisure des trous, la
 gravure en V d'un tracé ouvert, la coupe commune et l'imbrication n'ont pas encore servi sur une
 vraie machine. Notes complètes :
 [docs/versions/v0.2.0-beta.20261213.md](docs/versions/v0.2.0-beta.20261213.md).
@@ -27,7 +32,7 @@ vraie machine. Notes complètes :
 - Menu Fichier : « Nouveau projet » (Ctrl+N), aussi dans la barre du haut.
 - Atelier CNC : texte à usiner, en sept polices à trait unique (accents compris) ou dans une police
   du poste, écrit droit, autour d'un cercle ou le long d'un tracé.
-- Atelier CNC : boîte à entures, encoches à l'épaisseur mesurée de la plaque, dessus posé, assemblé
+- Atelier CNC : boîte à tenons, encoches à l'épaisseur mesurée de la plaque, dessus posé, assemblé
   ou absent ; la découpe avec angles dégagés est proposée dans la foulée.
 - Atelier Machines : liens vers le constructeur et la page de la machine, logo au choix.
 - Atelier CNC : « Choisir » ouvre une fenêtre avec les machines de l'atelier et les modèles courants.

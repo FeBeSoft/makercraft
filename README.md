@@ -33,7 +33,7 @@ C'est une **préversion** : tout n'est pas fini, et elle sert surtout à recueil
 
 *This is a **pre-release** for feedback. Try it first **with the built-in emulator**, without a real machine, and do not rely on it for real work yet.*
 
-**Nouveau dans la 0.2.0 bêta** : un assistant pour chaque parcours avec une vue en coupe des profondeurs, les trous fraisés, les ponts d'attache, la gravure en V, le chanfrein, la texture et le surfaçage, le texte à usiner et les boîtes à entures, plusieurs copies sur la plaque, l'ouverture des fichiers STEP, et une première imbrication **en test**. Les arcs, les ponts, la fraisure et l'imbrication n'ont pas encore servi sur une vraie machine : commencez par l'émulateur, puis par une chute.
+**Nouveau dans la 0.2.0 bêta** : un assistant pour chaque parcours avec une vue en coupe des profondeurs, les trous fraisés, les ponts d'attache, la gravure en V, le chanfrein, la texture et le surfaçage, le texte à usiner et les boîtes à tenons, plusieurs copies sur la plaque, l'ouverture des fichiers STEP, et une première imbrication **en test**. Les arcs, les ponts, la fraisure et l'imbrication n'ont pas encore servi sur une vraie machine : commencez par l'émulateur, puis par une chute.
 
 *New in 0.2.0 beta: a wizard for each toolpath with a section view of the depths, countersunk holes, tabs, V-carving, chamfer, texture and facing, text and finger-joint boxes, copies on the sheet, STEP files, and a first nesting feature (test). Arcs, tabs, countersinks and nesting have not run on a real machine yet.*
 
@@ -181,7 +181,7 @@ Interopérabilité : MakerCraft lit les fichiers d'autres logiciels dans le resp
 - [Sparrow](https://github.com/JeroenGar/sparrow) et [jagua-rs](https://github.com/JeroenGar/jagua-rs), de Jeroen Gardeyn, pour le calcul de l'imbrication
 - les équipes de Rust, serde, rusqlite, geo et boostvoronoi
 - A. V. Hershey (National Bureau of Standards) et James Hurt pour les polices Hershey, Windell H. Oskay (Evil Mad Scientist) pour les polices EMS, Ellen Wasbo pour les versions lissées, les auteurs de Relief SingleLine : polices à trait unique, licences dans `crates/ext/dao/fonts/`
-- COPO (gbulleryahen-hash, GPL-3.0) pour le regroupement de ces polices et l'idée de la boîte à entures
+- COPO (gbulleryahen-hash, GPL-3.0) pour le regroupement de ces polices et l'idée de la boîte à tenons
 
 ## Liens / Links
 

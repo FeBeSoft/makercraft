@@ -183,7 +183,7 @@ impl Cnc {
             *p = *p + makercraft_geom::Vec2::new(s[0], s[1]);
         }
         let calque = self.sketch.free_layer_name("Boîte");
-        match self.sketch.add_strokes("Boîte à entures", &calque, &v) {
+        match self.sketch.add_strokes("Boîte à tenons", &calque, &v) {
             Ok(h) => {
                 self.sketch.session.set_selection(h);
                 self.project.stock.size[2] = b.spec.thickness;

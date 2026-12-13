@@ -1,4 +1,4 @@
-//! Fenêtres « Texte à usiner » et « Boîte à entures » : réglages, aperçu, puis pose dans le
+//! Fenêtres « Texte à usiner » et « Boîte à tenons » : réglages, aperçu, puis pose dans le
 //! dessin. Les calculs sont dans `makercraft-dao` (`text`, `fingers`).
 
 use eframe::egui::{self, Align2, CornerRadius, FontId, Pos2, Sense, Stroke as Trait, Ui, Vec2, vec2};
@@ -247,7 +247,7 @@ impl Boite {
 
 impl Assistant for Boite {
     fn titre(&self) -> String {
-        "Boîte à entures".to_owned()
+        "Boîte à tenons".to_owned()
     }
 
     fn etapes(&self) -> Vec<Etape> {
@@ -269,7 +269,7 @@ impl Assistant for Boite {
             }
         });
         champs::ligne(ui, st, "Dessus", |ui| {
-            for (l, n) in [(Lid::Laid, "posé"), (Lid::Jointed, "à entures"), (Lid::None, "ouvert")] {
+            for (l, n) in [(Lid::Laid, "posé"), (Lid::Jointed, "à tenons"), (Lid::None, "ouvert")] {
                 ui.selectable_value(&mut s.lid, l, n);
             }
         });

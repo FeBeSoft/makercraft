@@ -1,4 +1,4 @@
-# Texte et boîte à entures
+# Texte et boîte à tenons
 
 Ces deux fenêtres s'ouvrent depuis le groupe **Dessiner** de l'étape Dessin. Elles posent des tracés ordinaires : on les déplace, on les modifie et on les usine comme le reste.
 
@@ -14,7 +14,7 @@ Le texte s'écrit droit, autour d'un cercle (en haut ou en bas) ou le long d'un 
 
 Chaque texte arrive sur un contour à son nom, prêt à être choisi dans un parcours. Pour le corriger, annulez avec Ctrl+Z et rouvrez la fenêtre : elle a gardé vos réglages.
 
-## Construire une boîte à entures
+## Construire une boîte à tenons
 
 Mesurez d'abord la plaque au pied à coulisse. Un contreplaqué vendu pour 5 mm en fait souvent 4,7 ou 5,2, et l'assemblage s'en ressent. L'épaisseur saisie donne la profondeur des encoches, et devient celle du brut.
 

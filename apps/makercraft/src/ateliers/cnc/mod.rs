@@ -154,7 +154,7 @@ pub struct Cnc {
     explode_confirm: bool,
     /// Boîte Étoile / Oblong ouverte.
     shape: Option<ShapeDialog>,
-    /// Derniers réglages des fenêtres Texte et Boîte à entures.
+    /// Derniers réglages des fenêtres Texte et Boîte à tenons.
     dernier_texte: Option<makercraft_dao::text::TextSpec>,
     derniere_boite: Option<makercraft_dao::fingers::BoxSpec>,
     /// Contour en cours de renommage : (ancien nom, saisie).
@@ -786,7 +786,7 @@ impl Cnc {
                             ]),
                             draw("cnc.cmd.spline", "Spline", Icon::Spline).more(),
                             draw("cnc.texte", "Texte", Icon::Text).tip("Texte à graver ou à découper : droit, sur un cercle ou le long d'un tracé"),
-                            draw("cnc.boite", "Boîte", Icon::FingerBox).more().tip("Boîte à entures : panneaux à tenons, à l'épaisseur réelle de la plaque"),
+                            draw("cnc.boite", "Boîte", Icon::FingerBox).more().tip("Boîte à tenons : panneaux qui s'emboîtent, à l'épaisseur réelle de la plaque"),
                             draw("cnc.etoile", "Étoile", Icon::Star).more().tip("Étoile : branches, rayons, rotation"),
                             draw("cnc.oblong", "Oblong", Icon::Oblong).more().tip("Oblong (rainure, boutonnière) : longueur, largeur"),
                         ],

@@ -1,4 +1,4 @@
-//! Boîte à entures : panneaux assemblés par des tenons droits, aux cotes voulues.
+//! Boîte à tenons : panneaux assemblés par des tenons droits, aux cotes voulues.
 //!
 //! Répartition des tenons reprise de l'idée de COPO (GPL-3.0, <https://github.com/gbulleryahen-hash/copo>) :
 //! un nombre impair de tenons égaux entre les coins. Ici, chaque morceau d'arête a un seul
