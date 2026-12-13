@@ -60,6 +60,9 @@ pub fn num(v: f64) -> String {
     if s.is_empty() || s == "-0" { "0".to_owned() } else { s.to_owned() }
 }
 
+/// Longueur d'une ligne de commentaire, parenthèses comprises.
+const LARGEUR: usize = 70;
+
 struct Writer {
     out: String,
     /// Position connue axe par axe (inconnue au démarrage du fichier).
@@ -89,9 +92,22 @@ impl Writer {
         self.out.push('\n');
     }
 
+    /// Commentaire, coupé entre deux mots au-delà de [`LARGEUR`] caractères ; la suite commence
+    /// par « .. », que l'atelier Machines recolle.
     fn comment(&mut self, s: &str) {
         let c = ascii(s);
-        self.line(&format!("({})", c.trim()));
+        let mut l = String::new();
+        for mot in c.split_whitespace() {
+            if !l.is_empty() && l.len() + mot.len() + 3 > LARGEUR {
+                self.line(&format!("({l})"));
+                l = "..".to_owned();
+            }
+            if !l.is_empty() {
+                l.push(' ');
+            }
+            l.push_str(mot);
+        }
+        self.line(&format!("({l})"));
     }
 
     fn mv(&mut self, m: &Move) {
@@ -373,6 +389,18 @@ mod tests {
             lines,
             ["G90 G94 G17", "G21", "G0 Z10", "M3 S10000", "G4 P2", "X5 Y5", "Z1", "G1 Z-2 F300", "X15 F800", "Y9", "G0 Z10", "M5", "X0 Y180", "M2"]
         );
+    }
+
+    #[test]
+    fn long_comments_are_cut_between_words() {
+        let mut j = job();
+        j.groups[0].tool.name = "Plate 2 dents Ø3,175 (outil 2, découpe OSB et contreplaqué de bouleau)".into();
+        let all = write_all(&j);
+        assert!(all.lines().all(|l| l.len() <= LARGEUR), "{all}");
+        assert!(all.contains("\n(.. "), "{all}");
+        // rien ne se perd
+        let recolle = all.replace(")\n(.. ", " ");
+        assert!(recolle.contains("decoupe OSB et contreplaque de bouleau] - fraise droite D3.175 mm"), "{recolle}");
     }
 
     #[test]

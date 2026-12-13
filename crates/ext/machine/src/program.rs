@@ -33,8 +33,11 @@ impl ProgramText {
                     p.lines.push(raw.to_owned());
                 }
                 _ => {
-                    if let Some(c) = comment {
-                        pending.push(c);
+                    match (comment, pending.last_mut()) {
+                        // suite d'un commentaire coupé par l'atelier CNC
+                        (Some(c), Some(d)) if c.starts_with(".. ") => d.push_str(&c[2..]),
+                        (Some(c), _) => pending.push(c),
+                        (None, _) => {}
                     }
                 }
             }
@@ -165,6 +168,8 @@ mod tests {
         assert_eq!(p.note_before(2), None);
         let n = p.note_before(3).unwrap_or_default();
         assert!(n.contains("pince ER11 3.175") && n.contains("CHANGEMENT"), "{n}");
+        let p = ProgramText::parse("(monter T2 Plate)\n(.. 2 dents)\n(pince 3.175)\nM0\n");
+        assert_eq!(p.notes, vec![(0, "monter T2 Plate 2 dents - pince 3.175".to_owned())]);
     }
 
     #[test]

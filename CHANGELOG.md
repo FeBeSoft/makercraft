@@ -105,6 +105,7 @@ vraie machine. Notes complètes :
   contenait déjà.
 - G-code à plusieurs outils : après la pause `M0`, l'outil remonte à la hauteur de sécurité avant de
   se déplacer. Si le Z avait été refait sur le brut, il partait en rapide au ras de la pièce.
+- G-code : les commentaires trop longs sont coupés sur plusieurs lignes de 70 caractères au plus.
 - Gravure en V : les tracés ouverts (texte à trait unique, lignes) étaient ignorés, ils sont suivis à
   la profondeur choisie.
 - Dessin : les fichiers DWG s'ouvrent et s'écrivent (le convertisseur n'était pas branché).
