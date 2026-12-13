@@ -6,6 +6,7 @@ use makercraft_assistant_parcours::{Bibliotheque, ChoixMachine, Confirmation, Co
 use makercraft_assistant_ui::{Assistant, Fenetre, Issue, Style};
 use makercraft_mkc::{Grid, PathKind, PathTool, Project, ReliefKind, Toolpath};
 
+use super::imbrication::Imbrication;
 use super::texte::{Boite, Texte};
 use super::{Cnc, Request, Step, gamme, outillage, toolpaths};
 use crate::aide;
@@ -22,6 +23,7 @@ pub(super) enum Ouverte {
     Machine(Box<ChoixMachine>),
     Texte(Box<Texte>),
     Boite(Box<Boite>),
+    Imbrication(Box<Imbrication>),
 }
 
 /// Ce que l'annulation remet en place à l'étape Parcours.
@@ -108,7 +110,7 @@ impl Cnc {
         Contexte { epaisseur: project.stock.size[2], matiere: project.stock.material.clone(), calques: outillage::calques(&self.sketch), outils, eleve, degagement: project.clearance(), aide: Some(aide::url("cnc.parcours")) }
     }
 
-    fn ouvrir(&mut self, o: Ouverte, id: &str) {
+    pub(super) fn ouvrir(&mut self, o: Ouverte, id: &str) {
         self.fenetre = Some((o, Fenetre::new(id)));
     }
 
@@ -322,6 +324,7 @@ impl Cnc {
             Ouverte::Machine(a) => a.as_mut(),
             Ouverte::Texte(a) => a.as_mut(),
             Ouverte::Boite(a) => a.as_mut(),
+            Ouverte::Imbrication(a) => a.as_mut(),
         };
         let issue = f.show(ctx, a, &st, &self.assistants);
         match issue {
@@ -346,6 +349,7 @@ impl Cnc {
                 }
                 Ouverte::Texte(a) => self.poser_texte(*a, req),
                 Ouverte::Boite(a) => self.poser_boite(*a, req),
+                Ouverte::Imbrication(a) => self.poser_imbrication(&a, req),
                 Ouverte::Copies(c) => {
                     self.retenir("copies sur la plaque");
                     self.project.grid = c.grille;

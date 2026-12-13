@@ -10,6 +10,7 @@ mod arbre;
 mod calcul;
 mod fenetres;
 mod gamme;
+mod imbrication;
 mod outillage;
 mod panels;
 mod props;
@@ -930,6 +931,7 @@ impl Cnc {
                             Item::small("cnc.grille", "Copies...", Icon::Copy).enabled(has_paths).tip("Colonnes, rangées et écart des copies sur la plaque"),
                             Item::small("cnc.grille.remplir", "Remplir la plaque", Icon::Array).enabled(has_paths).tip("Répéter le projet en colonnes et rangées, autant que le brut en contient"),
                             Item::small("cnc.grille.une", "Une seule pièce", Icon::Rect).enabled(self.project.grid.count() > 1).tip("Retirer les copies"),
+                            Item::small("cnc.imbrication", "Imbrication (en test)", Icon::Nest).tip("Ranger les pièces du dessin au plus serré sur la plaque, avec leurs quantités. Fonction en test"),
                         ],
                     },
                     Group {
@@ -1107,6 +1109,7 @@ impl Cnc {
             }
             "cnc.texte" => self.ouvrir_texte(),
             "cnc.boite" => self.ouvrir_boite(),
+            "cnc.imbrication" => self.ouvrir_imbrication(req),
             "cnc.etoile" | "cnc.oblong" => {
                 self.step = Step::Dessin;
                 let s = self.stock_rect();
@@ -1759,6 +1762,46 @@ mod tests {
         let Some((fenetres::Ouverte::Parcours(p), _)) = &c.fenetre else { panic!("parcours") };
         assert_eq!((p.tp.kind, p.tp.depth, p.tp.layers.clone()), (PathKind::ContourExterieur, 5.2, vec!["Boîte".to_owned()]));
         assert!(p.tp.tabs.enabled && p.tp.relief.kind != makercraft_mkc::ReliefKind::Aucun);
+    }
+
+    #[test]
+    fn nesting_moves_the_drawing_and_frees_manual_points() {
+        let mut c = Cnc::default();
+        let mut req = Vec::new();
+        c.command("cnc.imbrication", &mut req);
+        assert!(c.fenetre.is_none() && req.len() == 1);
+        c.project.stock.size = [300.0, 200.0, 5.0];
+        let l = [(500.0, 0.0), (560.0, 0.0), (560.0, 15.0), (515.0, 15.0), (515.0, 50.0), (500.0, 50.0)];
+        let t = makercraft_dao::text::Stroke { points: l.iter().map(|p| makercraft_geom::Vec2::new(p.0, p.1)).collect(), closed: true };
+        c.sketch.add_strokes("essai", "Pièce", &[t]).unwrap_or_else(|e| panic!("{e}"));
+        c.creer_parcours(PathKind::ContourExterieur);
+        c.fenetre = None;
+        let mut tp = c.modele_parcours(PathKind::ContourExterieur);
+        tp.layers = vec!["Pièce".to_owned()];
+        tp.tabs.points = Some(vec![[510.0, 0.0]]);
+        c.project.toolpaths = vec![tp];
+        c.project.grid.columns = 2;
+        c.command("cnc.imbrication", &mut req);
+        let Some((fenetres::Ouverte::Imbrication(mut i), _)) = c.fenetre.take() else { panic!("fenêtre") };
+        assert!(makercraft_assistant_ui::Assistant::terminer(i.as_mut()).is_err());
+        i.quantites[0] = 5;
+        i.lancer();
+        while i.en_calcul() {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            i.relever();
+        }
+        assert!(makercraft_assistant_ui::Assistant::terminer(i.as_mut()).is_ok());
+        // un réglage changé demande un nouveau calcul
+        i.quantites[0] = 6;
+        assert!(makercraft_assistant_ui::Assistant::terminer(i.as_mut()).is_err());
+        i.quantites[0] = 5;
+        c.poser_imbrication(&i, &mut req);
+        let (b, s) = (c.sketch.bounds(), c.stock_rect());
+        assert!(b.min.x > s[0] && b.min.y > s[1] && b.max.x < s[2] && b.max.y < s[3], "{b:?} {s:?}");
+        assert_eq!(c.sketch.contours("Pièce", 0.01).len(), 5);
+        assert!(c.project.grid.count() == 1 && c.project.toolpaths[0].tabs.points.is_none());
+        assert!(c.sketch.session.undo().is_ok());
+        assert_eq!(c.sketch.contours("Pièce", 0.01).len(), 1);
     }
 
     #[test]

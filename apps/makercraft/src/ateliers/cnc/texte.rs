@@ -10,7 +10,7 @@ use makercraft_geom::Vec2 as P2;
 use crate::aide;
 
 /// Aperçu de tracés dans un cadre de hauteur `h`, à l'échelle.
-fn apercu(ui: &mut Ui, st: &Style, h: f32, traces: &[Stroke], fond: Option<&Stroke>) {
+pub(super) fn apercu(ui: &mut Ui, st: &Style, h: f32, traces: &[Stroke], fond: Option<&Stroke>) {
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
     let p = ui.painter().with_clip_rect(r);
     p.rect_filled(r, CornerRadius::same(8), st.carte);

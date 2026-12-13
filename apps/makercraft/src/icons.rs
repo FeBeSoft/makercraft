@@ -115,6 +115,8 @@ pub enum Icon {
     Text,
     /// Panneau à tenons droits.
     FingerBox,
+    /// Pièces rangées sur une plaque.
+    Nest,
     Rotate,
     Mirror,
     Scale,
@@ -579,6 +581,12 @@ pub fn paint(p: &Painter, r: Rect, icon: Icon, c: Color32) {
         Icon::FingerBox => {
             let pts = [(0.1, 0.3), (0.3, 0.3), (0.3, 0.12), (0.5, 0.12), (0.5, 0.3), (0.7, 0.3), (0.7, 0.12), (0.9, 0.12), (0.9, 0.88), (0.1, 0.88), (0.1, 0.3)];
             line(p, r, &pts, s);
+        }
+        Icon::Nest => {
+            p.rect_stroke(Rect::from_min_max(at(r, 0.06, 0.12), at(r, 0.94, 0.88)), CornerRadius::ZERO, s, StrokeKind::Middle);
+            line(p, r, &[(0.18, 0.76), (0.18, 0.26), (0.46, 0.76), (0.18, 0.76)], s);
+            line(p, r, &[(0.32, 0.24), (0.6, 0.24), (0.6, 0.74), (0.32, 0.24)], s);
+            p.circle_stroke(at(r, 0.77, 0.5), r.width() * 0.1, s);
         }
         Icon::Rotate => {
             let pts: Vec<Pos2> = (0..=20).map(|i| { let a = std::f32::consts::PI * (0.25 + 1.5 * i as f32 / 20.0); at(r, 0.5 + 0.36 * a.cos(), 0.5 - 0.36 * a.sin()) }).collect();

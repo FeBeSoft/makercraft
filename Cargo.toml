@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/core/*", "crates/ext/*", "crates/ui/*", "apps/*", "xtask"]
 
 [workspace.package]
-version = "0.1.2"
+version = "0.2.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 rust-version = "1.95"
@@ -22,6 +22,7 @@ makercraft-dao = { path = "crates/ext/dao" }
 makercraft-cao = { path = "crates/ext/cao" }
 makercraft-mkc = { path = "crates/ext/mkc" }
 makercraft-fiches = { path = "crates/ext/fiches" }
+makercraft-nest = { path = "crates/ext/nest" }
 # --- assistants (fenêtre commune et une crate par assistant) ---
 makercraft-assistant-ui = { path = "crates/ui/assistant-ui" }
 makercraft-assistant-reception = { path = "crates/ui/assistant-reception" }
@@ -46,6 +47,10 @@ flate2 = "1"
 # géométrie 2D pour la FAO : décalages d'outil (buffer) et booléens, Rust pur (MIT/Apache)
 geo = "0.33"
 boostvoronoi = "0.12.1"
+# imbrication : Sparrow 0.3.0 (MIT) sur jagua-rs (MPL-2.0), tels quels ; même jagua-rs que Sparrow
+sparrow = { git = "https://github.com/JeroenGar/sparrow", rev = "c5e64b3b7a0e102de851f44c1f8dd2520a30633b" }
+jagua-rs = { version = "=1.0.0", features = ["spp"] }
+rand = "0.10"
 # interface graphique (même pile que CadCraft / SolidCraft)
 eframe = "0.37"
 rfd = "0.17"

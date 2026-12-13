@@ -16,6 +16,7 @@
 | L3 | `ext/c2d` | lecture des projets Carbide Create `.c2d` (formes, calques, outils, parcours) ; commande `c2d.info` | ✅ |
 | L3 | import Galaad | lecture des dessins de la suite Galaad, envisagée pour les ateliers de technologie qui en ont encore | ⚪ envisagé |
 | L3 | `ext/cam` | FAO 2.5D : découpe, poche, perçage, gravure ; G-code Grbl ASCII ; aperçu SVG | 🟡 v0.1 (ponts d'attache ; laser, V-carve vrai à faire) |
+| L3 | `ext/nest` | imbrication : appelle Sparrow 0.3.0 (MIT, sur `jagua-rs` MPL-2.0) hors de l'interface, recontrôle écart, bords et nombre de pièces en double précision ; les pièces viennent de `dao::pieces` | 🟡 en test |
 | L3 | `ext/tooldb` | banque d'outils (`banque/*.toml` compilée en SQLite) : catalogue, classes de machine, calcul Sorotec, valeurs perso ; profils de machines réelles (`banque/profils`, 3018 Pro : courses, pinces, outils 1 à 11, valeurs d'atelier) | ✅ |
 | L3 | `ext/machine` | transports (série, TCP, émulateur), protocole Grbl 1.1/grblHAL, contrôleur et streaming, codes d'erreur | ✅ v0.1 (aperçu G-code à faire) |
 | L3 | `ext/fiches` | fiches imprimables : modèles Typst (`typst-as-lib`, Typst 0.14 car krilla 0.8 est remplacé par la révision de craft-libs), PDF, aperçu en images, QR code | ✅ fiche outil, étiquette, fiche accessoire |

@@ -24,6 +24,14 @@ kind = "dependency"
 license = "MIT OR Apache-2.0"
 
 [[repo]]
+name = "sparrow"
+url = "https://github.com/JeroenGar/sparrow"
+path = "../upstream/sparrow"
+pinned = "v0.3.0"   # crate lié : sparrow (extension nest) ; même version de jagua-rs que la sienne
+kind = "dependency"
+license = "MIT"
+
+[[repo]]
 name = "LaserGRBL"
 url = "https://github.com/arkypita/LaserGRBL"
 path = "../upstream/LaserGRBL"

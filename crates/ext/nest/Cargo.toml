@@ -1,0 +1,17 @@
+[package]
+name = "makercraft-nest"
+description = "MakerCraft : imbrication de pièces 2D sur une plaque (moteur Sparrow)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+makercraft-geom.workspace = true
+geo.workspace = true
+sparrow.workspace = true
+jagua-rs.workspace = true
+rand.workspace = true
+
+[lints]
+workspace = true

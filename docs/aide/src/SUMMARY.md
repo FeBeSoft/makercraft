@@ -5,6 +5,7 @@
 # Atelier CNC
 
 - [Texte et boîte à entures](cnc-texte.md)
+- [Imbrication (en test)](cnc-imbrication.md)
 - [Parcours](cnc-parcours.md)
 
 # Atelier Outils

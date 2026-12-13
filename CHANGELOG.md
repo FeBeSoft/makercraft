@@ -11,8 +11,18 @@ Rubriques : **Ajouté**, **Modifié**, **Corrigé**, **Retiré**, **Amont** (pro
 
 ## Non publié
 
+## v0.2.0 bêta 20261213 - 13/12/2026
+
+Cinquième version test, centrée sur l'atelier CNC : parcours complets, arcs G2 / G3, texte, boîte à
+entures, copies sur la plaque et imbrication en test. Les arcs, les ponts, la coupe commune et
+l'imbrication n'ont pas encore servi sur une vraie machine. Notes complètes :
+[docs/versions/v0.2.0-beta.20261213.md](docs/versions/v0.2.0-beta.20261213.md).
+
 ### Ajouté
 
+- Atelier CNC : imbrication, **en test**. Les pièces du dessin, avec leurs trous et leurs gravures, sont
+  rangées au plus serré sur la plaque selon leurs quantités et les rotations permises ; l'écart et les
+  bords sont recontrôlés avant de placer. Jamais essayée sur une vraie machine.
 - Menu Fichier : « Nouveau projet » (Ctrl+N), aussi dans la barre du haut.
 - Atelier CNC : texte à usiner, en sept polices à trait unique (accents compris) ou dans une police
   du poste, écrit droit, autour d'un cercle ou le long d'un tracé.
@@ -45,6 +55,17 @@ Rubriques : **Ajouté**, **Modifié**, **Corrigé**, **Retiré**, **Amont** (pro
 - `cargo xtask paquet` : dossier et zip d'une version, aide compilée comprise. Refuse d'écraser une
   version existante sans `--remplacer`.
 - Profil Genmitsu 3018 Pro : pince ER11 de 5 mm.
+- Contours et poches : entrée en arc tangent, en hélice ou en rampe, sortie tangente, recouvrement, point de départ au choix. Les arcs restent hors de la pièce et de ses copies.
+- Gravure en V : la profondeur suit la largeur des lettres et des motifs, les coins restent vifs ; le milieu des formes larges est vidé ou laissé en relief.
+- Chanfrein à la fraise en V, autour d'une pièce ou au bord d'un trou.
+- Reprise de matière : une petite fraise ne vide que ce que la grosse a laissé dans une poche.
+- Texture : une forme remplie de petits coups de gouge.
+- Dégagements d'angle en option des contours et des poches : à 45°, horizontal ou vertical, réglables coin par coin dans la vue, à la taille de l'outil du parcours.
+- Nouveau parcours Surfaçage : dresse le dessus du brut, débord et angle des lignes réglables.
+- Perçage : débourrage ou brise-copeaux, plongées de plus en plus courtes, pointe débouchante, trous d'un seul diamètre, chemin plus court entre les trous.
+- Hauteurs de déplacement et d'approche propres à chaque parcours.
+- Pièce 3D : ouvrir ou importer un fichier STEP, affiché dans la vue 3D et gardé dans le projet.
+- Dessin : export en DXF, DWG, SVG et PDF (échelle 1 sur A4 ou A3 quand il y tient).
 
 ### Modifié
 
@@ -59,21 +80,9 @@ Rubriques : **Ajouté**, **Modifié**, **Corrigé**, **Retiré**, **Amont** (pro
 - G-code : les numéros T sont ceux du magasin.
 - G-code : les arcs sont écrits en G2 / G3, fichier plus court et avance plus régulière.
 - Parcours : passes en profondeur égales (la valeur demandée est un maximum), sens avalant ou opposition, poche vidée en lignes à l'angle voulu, surépaisseur et finitions séparées des flancs et du fond.
-- Contours et poches : entrée en arc tangent, en hélice ou en rampe, sortie tangente, recouvrement, point de départ au choix. Les arcs restent hors de la pièce et de ses copies.
 - Poche : l'outil passe d'un tour au suivant sans se relever quand il peut y aller tout droit.
 - Parcours calculés en tâche de fond : la fenêtre ne se fige plus, l'avancement s'affiche et le calcul peut être arrêté.
-- Gravure en V : la profondeur suit la largeur des lettres et des motifs, les coins restent vifs ; le milieu des formes larges est vidé ou laissé en relief.
-- Chanfrein à la fraise en V, autour d'une pièce ou au bord d'un trou.
-- Reprise de matière : une petite fraise ne vide que ce que la grosse a laissé dans une poche.
-- Texture : une forme remplie de petits coups de gouge.
-- Dégagements d'angle en option des contours et des poches : à 45°, horizontal ou vertical, réglables coin par coin dans la vue, à la taille de l'outil du parcours.
-- Nouveau parcours Surfaçage : dresse le dessus du brut, débord et angle des lignes réglables.
-- Perçage : débourrage ou brise-copeaux, plongées de plus en plus courtes, pointe débouchante, trous d'un seul diamètre, chemin plus court entre les trous.
-- Hauteurs de déplacement et d'approche propres à chaque parcours.
 - Poche avec îlot : le tour de l'îlot se fait dans le même mode (opposition ou avalant) que le bord.
-- Pièce 3D : ouvrir ou importer un fichier STEP, affiché dans la vue 3D et gardé dans le projet.
-- Dessin : export en DXF, DWG, SVG et PDF (échelle 1 sur A4 ou A3 quand il y tient).
-- Dessin : les fichiers DWG s'ouvrent et s'écrivent (le convertisseur n'était pas branché).
 - Dessin : les options des commandes (Chanfrein, Fermer, Annuler le dernier...) sont en français, à
   l'écran comme au clavier.
 - L'étiquette 50 x 25 mm est un PDF avec aperçu et QR code ; elle remplace le fichier SVG.
@@ -82,6 +91,7 @@ Rubriques : **Ajouté**, **Modifié**, **Corrigé**, **Retiré**, **Amont** (pro
 
 ### Corrigé
 
+- Dessin : les fichiers DWG s'ouvrent et s'écrivent (le convertisseur n'était pas branché).
 - Atelier CNC, étape Machine : les machines de l'atelier sont proposées, plus seulement leur
   catégorie. Sans elles, les pinces et les ponts propres à la machine n'étaient jamais repris.
 - Atelier CNC : les zones de bridage sont vérifiées sur tout le trajet de la fraise. Seules les
@@ -94,10 +104,15 @@ Rubriques : **Ajouté**, **Modifié**, **Corrigé**, **Retiré**, **Amont** (pro
 
 ### Amont
 
+- Sparrow v0.3.0 (MIT) et jagua-rs 1.0.0 (MPL-2.0) : moteur d'imbrication, lié tel quel (extension nest).
 - SolidCraft v0.51.2 vers v0.61.0 (noyau réorganisé en routeur, sans effet sur l'extension cao ;
   nouveau champ `motion_slot` des lignes du viewport).
 - CadCraft v0.20.1 vers v0.21.0. La lecture DXF passe par `craft-dxf` (dépôt storytold/craft-libs),
   le crate `cadcraft-dxf` n'existant plus ; patchs krilla et hayro alignés sur la révision de CadCraft.
+
+*English summary: fifth test release, focused on the CNC workshop: complete toolpaths, G2/G3 arcs, tabs,
+grid copies, text, finger-joint boxes, STEP import, drawing exports, and nesting as a test feature.
+Arcs, tabs, shared cuts and nesting have not been run on a real machine yet.*
 
 ## v0.1.2 bêta 20261206 - 06/12/2026
 

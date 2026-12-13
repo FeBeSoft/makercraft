@@ -9,7 +9,7 @@ pub const SITE: &str = "https://makercraft.fe-be.fr/";
 /// Adresse propre au logiciel (les autres contacts FeBe sont sur son site).
 pub const CONTACT: &str = "makercraft@fe-be.fr";
 /// Étape de développement affichée avec le numéro de version.
-pub const STAGE: &str = "bêta 20261206";
+pub const STAGE: &str = "bêta 20261213";
 
 /// « v0.1.0 bêta ».
 pub fn version_label() -> String {
@@ -105,6 +105,7 @@ pub const THANKS: &str = "Merci à tous ceux dont le travail a rendu MakerCraft 
 - les équipes de Grbl et de grblHAL ;
 - Emil Ernerfeldt et les contributeurs d'egui et d'eframe, la bibliothèque d'interface de tous les outils FeBe ;
 - les concepteurs de la suite Galaad, qui a équipé tant d'ateliers de technologie ;
+- Jeroen Gardeyn, auteur de Sparrow et de jagua-rs, qui calculent l'imbrication ;
 - les équipes de Rust, serde, rusqlite et geo.
 
 Et merci à vous d'utiliser MakerCraft : vos retours (onglet Contact) aident à l'améliorer.";
@@ -128,6 +129,7 @@ Interopérabilité : MakerCraft lit les fichiers d'autres logiciels (Carbide Cre
 Composants tiers (licences compatibles avec la GPL-3) :
 - CadCraft, SolidCraft : MIT / Apache-2.0, utilisés tels quels
 - LaserGRBL, Candle, Universal G-Code Sender : GPL-3, portages
+- Sparrow : MIT ; jagua-rs : MPL-2.0
 - egui, eframe, serde, rusqlite, geo, rfd, image : MIT / Apache-2.0";
 
 /// (titre, bibliothèque de Cargo.lock pour la version ou "", description, adresse)
@@ -137,6 +139,7 @@ pub const SOURCES: &[(&str, &str, &str, &str)] = &[
     ("LaserGRBL 7.14.1", "", "Pilotage Grbl et émulateur, portés en Rust", "https://github.com/arkypita/LaserGRBL"),
     ("Candle", "", "G-code et carte de hauteur, portés en Rust", "https://github.com/Denvi/Candle"),
     ("Universal G-Code Sender 2.1.27", "", "Architecture du contrôleur", "https://github.com/winder/Universal-G-Code-Sender"),
+    ("Sparrow", "sparrow", "Calcul de l'imbrication (en test), utilisé tel quel", "https://github.com/JeroenGar/sparrow"),
     ("egui / eframe", "eframe", "Bibliothèque d'interface", "https://github.com/emilk/egui"),
     ("Rust", "", "Langage de MakerCraft", "https://www.rust-lang.org/"),
 ];

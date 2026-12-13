@@ -7,6 +7,8 @@ Logiciel libre (GPL-3.0) et gratuit. Un projet FeBe - https://makercraft.fe-be.f
 ATTENTION : c'est une préversion, pour recueillir vos avis.
 Essayez-la d'abord avec l'émulateur intégré, sans machine réelle,
 et ne l'utilisez pas encore pour un travail qui compte.
+Les arcs G2/G3, les ponts, la coupe commune entre copies et l'imbrication
+(en test) n'ont pas encore servi sur une vraie machine.
 
 
 Contenu

@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/FeBeSoft/makercraft/releases/tag/v0.1.2-beta.20261206"><img src="https://img.shields.io/badge/version-0.1.2%20b%C3%AAta%2020261206-orange" alt="Version 0.1.2 bêta 20261206"></a>
+  <a href="https://github.com/FeBeSoft/makercraft/releases/tag/v0.2.0-beta.20261213"><img src="https://img.shields.io/badge/version-0.2.0%20b%C3%AAta%2020261213-orange" alt="Version 0.2.0 bêta 20261213"></a>
   <img src="https://img.shields.io/badge/Windows-10%20%2F%2011%2064%20bits-blue" alt="Windows 10 / 11 64 bits">
   <img src="https://img.shields.io/badge/Rust-egui-blue" alt="Rust / egui">
   <img src="https://img.shields.io/badge/licence-GPL--3.0-green" alt="GPL-3.0">
@@ -20,9 +20,9 @@
   <img src="images/cnc-parcours.png" alt="MakerCraft - atelier CNC, parcours d'usinage" width="900">
 </p>
 
-## Version test / Test release : v0.1.2 bêta 20261206
+## Version test / Test release : v0.2.0 bêta 20261213
 
-**[Télécharger la version test](https://github.com/FeBeSoft/makercraft/releases/tag/v0.1.2-beta.20261206)** (Windows 10 / 11, 64 bits). Nouveautés : [notes de version](docs/versions/v0.1.2-beta.20261206.md) ; historique complet : [CHANGELOG](CHANGELOG.md).
+**[Télécharger la version test](https://github.com/FeBeSoft/makercraft/releases/tag/v0.2.0-beta.20261213)** (Windows 10 / 11, 64 bits). Nouveautés : [notes de version](docs/versions/v0.2.0-beta.20261213.md) ; historique complet : [CHANGELOG](CHANGELOG.md).
 
 C'est une **préversion** : tout n'est pas fini, et elle sert surtout à recueillir vos avis. Essayez-la d'abord **avec l'émulateur intégré**, sans machine réelle. Ne l'utilisez pas encore pour un travail qui compte.
 
@@ -44,7 +44,7 @@ Sept étapes, dans l'ordre de fabrication, une par onglet du ruban :
 - **Brut** : dimensions, matière, zéro pièce, zones de bridage interdites à l'outil.
 - **Dessin** : le moteur de dessin de CadCraft, avec un ruban à groupes et des variantes au clic droit (cercles, arcs, ellipses, polygone, étoile, oblong, points de perçage...), une sélection à poignées façon Carbide Create (déplacer, mettre à l'échelle, tourner), la boîte des cotes façon Galaad (Entrée), les Propriétés, des réseaux qui restent liés à leur forme d'origine, l'édition des nœuds, les dégagements dogbone et T-bone, les aides au tracé (accroches, grille, ortho, polaire, calculs comme `W/2+5`), les lignes de construction et les cotes. Import DXF / DWG. Un calque = un contour à usiner, dans un arbre avec visibilité, verrou et commentaires.
 - **Outils** : les outils retenus pour la pièce, copiés dans le projet.
-- **Parcours** : contour extérieur ou intérieur, sur le trait, poche, perçage, gravure, créés par un assistant qui propose outil et vitesses. Ponts d'attache, copies sur la plaque, ordre à la souris ou conseillé selon la gamme.
+- **Parcours** : contour extérieur ou intérieur, sur le trait, poche, reprise, perçage, gravure, gravure en V, chanfrein, texture et surfaçage, créés par un assistant qui propose outil et vitesses. Ponts d'attache, copies sur la plaque, ordre à la souris ou conseillé selon la gamme. Imbrication des pièces, **en test**.
 - **Simulation** : contrôle des passages dans les brides, de la profondeur et de la durée.
 - **Usinage** : écriture du G-code Grbl, avec le rappel de l'outil et de la pince ER11 à chaque changement d'outil, et envoi direct vers l'atelier Machines.
 
@@ -123,7 +123,7 @@ Chaque retour compte, même court : une capture et deux lignes suffisent. Les id
 
 ## Installation
 
-1. Téléchargez `MakerCraft-v0.1.2-beta.20261206-windows-x64.zip` depuis la [page de la version](https://github.com/FeBeSoft/makercraft/releases/tag/v0.1.2-beta.20261206) et décompressez-le où vous voulez.
+1. Téléchargez `MakerCraft-v0.2.0-beta.20261213-windows-x64.zip` depuis la [page de la version](https://github.com/FeBeSoft/makercraft/releases/tag/v0.2.0-beta.20261213) et décompressez-le où vous voulez.
 2. Lancez `makercraft.exe`. L'exécutable n'est pas encore signé : Windows SmartScreen peut afficher un avertissement ; cliquez sur « Informations complémentaires », puis « Exécuter quand même ».
 3. Pour une 3018 en USB, installez le pilote CH340 si Windows ne reconnaît pas le port.
 
@@ -163,6 +163,7 @@ Interopérabilité : MakerCraft lit les fichiers d'autres logiciels dans le resp
 - [Grbl](https://github.com/gnea/grbl) et [grblHAL](https://github.com/grblHAL)
 - Emil Ernerfeldt et les contributeurs d'[egui / eframe](https://github.com/emilk/egui)
 - les concepteurs de la suite Galaad, qui a équipé tant d'ateliers de technologie
+- [Sparrow](https://github.com/JeroenGar/sparrow) et [jagua-rs](https://github.com/JeroenGar/jagua-rs), de Jeroen Gardeyn, pour le calcul de l'imbrication
 - les équipes de Rust, serde, rusqlite, geo et boostvoronoi
 - A. V. Hershey (National Bureau of Standards) et James Hurt pour les polices Hershey, Windell H. Oskay (Evil Mad Scientist) pour les polices EMS, Ellen Wasbo pour les versions lissées, les auteurs de Relief SingleLine : polices à trait unique, licences dans `crates/ext/dao/fonts/`
 - COPO (gbulleryahen-hash, GPL-3.0) pour le regroupement de ces polices et l'idée de la boîte à entures

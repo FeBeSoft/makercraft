@@ -99,7 +99,7 @@ impl Sketch {
         Ok((bytes, real.map_or_else(|| "réduit pour tenir sur une page A4".to_owned(), |n| format!("échelle 1 sur {n}"))))
     }
 
-    fn drawing(&self) -> Option<&doc::Drawing> {
+    pub(crate) fn drawing(&self) -> Option<&doc::Drawing> {
         self.session.doc().ok()
     }
 
@@ -429,14 +429,21 @@ impl Sketch {
 
     /// Tracé d'un objet, s'il n'en donne qu'un (ligne, arc, cercle, polyligne, courbe).
     pub fn path_of(&self, h: doc::Handle, tolerance: f64) -> Option<Path2> {
-        let d = self.drawing()?;
-        let e = d.model.get(h)?;
+        let mut v = self.paths_of(h, tolerance);
+        if v.len() == 1 { v.pop() } else { None }
+    }
+
+    /// Tous les tracés d'un objet (un bloc ou un réseau en donne plusieurs).
+    pub(crate) fn paths_of(&self, h: doc::Handle, tolerance: f64) -> Vec<Path2> {
+        let Some((d, e)) = self.drawing().and_then(|d| Some((d, d.model.get(h)?))) else { return Vec::new() };
         let opts = render::Options { tolerance, text: false, linetypes: false, ..render::Options::default() };
         let list = render::build_entities(d, std::iter::once(e.as_ref()), &opts);
-        let mut it = list.prims.iter().filter(|p| p.kind == render::Kind::Polyline && p.len > 1);
-        let p = it.next().filter(|_| it.next().is_none())?;
-        let pts = list.verts.get(p.start as usize..(p.start + p.len) as usize)?.iter().map(|v| Vec2::new(v.x, v.y)).collect();
-        Some(close_path(&e.common.layer, pts))
+        list.prims
+            .iter()
+            .filter(|p| p.kind == render::Kind::Polyline && p.len > 1)
+            .filter_map(|p| list.verts.get(p.start as usize..(p.start + p.len) as usize))
+            .map(|v| close_path(&e.common.layer, v.iter().map(|v| Vec2::new(v.x, v.y)).collect()))
+            .collect()
     }
 
     /// Tous les tracés usinables, calque par calque (sans les lignes de construction ni les cotes).

@@ -14,6 +14,8 @@ makercraft-cam.workspace = true
 makercraft-ext-machine.workspace = true
 makercraft-tooldb.workspace = true
 makercraft-mkc.workspace = true
+# imbrication des pièces sur la plaque (moteur Sparrow)
+makercraft-nest.workspace = true
 # DAO 2D greffée sur CadCraft (moteur de dessin, DXF/DWG)
 makercraft-dao.workspace = true
 # CAO 3D greffée sur SolidCraft (noyau B-rep, STEP, rendu de la vue 3D)

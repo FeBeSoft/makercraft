@@ -10,6 +10,7 @@
 //! POINT. Les autres (textes, cotes, splines, blocs) sont comptées et signalées, pas dessinées.
 
 pub mod fingers;
+pub mod pieces;
 pub mod shapes;
 pub mod sketch;
 pub mod text;
