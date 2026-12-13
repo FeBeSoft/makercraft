@@ -285,6 +285,8 @@ pub fn write_all(job: &Job) -> String {
             // juste avant M0 : l'atelier Machines affiche ce rappel pendant la pause
             w.comment(&tool_reminder(g));
             w.line("M0");
+            // Z a pu être refait sur le brut : remonter avant tout déplacement en XY
+            (w.axes[2], w.motion) = (None, 255);
         } else {
             w.comment(&format!("Outil : {}", tool_label(&g.tool)));
             w.comment(&tool_reminder(g));
@@ -378,6 +380,8 @@ mod tests {
         let all = write_all(&job());
         assert_eq!(all.matches("M0\n").count(), 1);
         assert!(all.contains("CHANGEMENT D'OUTIL"));
+        // l'outil remonte avant de se déplacer, le Z ayant pu être refait pendant la pause
+        assert!(all.contains("\nM0\nG0 Z10\n"), "{all}");
         assert!(all.bytes().all(|b| b.is_ascii()));
     }
 

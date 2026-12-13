@@ -103,6 +103,8 @@ vraie machine. Notes complètes :
 - Dessin : un trait penché devient vertical avec 0 en largeur, horizontal avec 0 en hauteur.
 - Atelier CNC : les ponts d'attache sont aussi marqués sur les copies de la pièce. Le G-code les
   contenait déjà.
+- G-code à plusieurs outils : après la pause `M0`, l'outil remonte à la hauteur de sécurité avant de
+  se déplacer. Si le Z avait été refait sur le brut, il partait en rapide au ras de la pièce.
 - Gravure en V : les tracés ouverts (texte à trait unique, lignes) étaient ignorés, ils sont suivis à
   la profondeur choisie.
 - Dessin : les fichiers DWG s'ouvrent et s'écrivent (le convertisseur n'était pas branché).
