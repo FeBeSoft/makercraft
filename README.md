@@ -10,6 +10,11 @@
 </p>
 
 <p align="center">
+  Si MakerCraft vous sert, une étoile ⭐ en haut de la page aide d'autres profs et makers à le trouver.<br>
+  <i>If MakerCraft is useful to you, a star ⭐ at the top of the page helps other teachers and makers find it.</i>
+</p>
+
+<p align="center">
   <a href="https://github.com/FeBeSoft/makercraft/releases/tag/v0.2.0-beta.20261213"><img src="https://img.shields.io/badge/version-0.2.0%20b%C3%AAta%2020261213-orange" alt="Version 0.2.0 bêta 20261213"></a>
   <img src="https://img.shields.io/badge/Windows-10%20%2F%2011%2064%20bits-blue" alt="Windows 10 / 11 64 bits">
   <img src="https://img.shields.io/badge/Rust-egui-blue" alt="Rust / egui">
