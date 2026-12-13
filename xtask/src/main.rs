@@ -1,6 +1,6 @@
 //! `cargo xtask upstream [--fetch]` : état des projets amont.
 //! `cargo xtask ci` : fmt, clippy, tests (porte de qualité avant chaque commit).
-//! `cargo xtask paquet [--dossier D] [--remplacer]` : dossier et zip de la version, aide comprise
+//! `cargo xtask paquet [--dossier D] [--remplacer] [--sans-signature]` : dossier et zip de la version, aide comprise
 //! (après `cargo build --release -p makercraft`). Rien n'est publié.
 
 mod paquet;
@@ -102,7 +102,9 @@ fn main() -> ExitCode {
         Some("upstream") => upstream(args.iter().any(|a| a == "--fetch")),
         Some("ci") => ci(),
         Some("paquet") => paquet::paquet(&root(), &args[1..]),
-        _ => Err("usage : cargo xtask upstream [--fetch] | cargo xtask ci | cargo xtask paquet [--dossier D] [--remplacer]".into()),
+        _ => {
+            Err("usage : cargo xtask upstream [--fetch] | cargo xtask ci | cargo xtask paquet [--dossier D] [--remplacer] [--sans-signature]".into())
+        }
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

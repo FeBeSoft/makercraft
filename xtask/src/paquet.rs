@@ -22,6 +22,45 @@ fn nom_paquet(version: &str, etape: &str) -> String {
     format!("MakerCraft-v{version}{suite}-windows-x64")
 }
 
+/// Empreinte SHA-1 du certificat de signature de code (magasin Windows de l'utilisateur, où
+/// SimplySign Desktop expose le certificat Certum), lue dans la variable `FEBE_SIGNATURE`.
+/// Vide ou absente : pas de signature, le paquet se fait comme avant.
+const VAR_EMPREINTE: &str = "FEBE_SIGNATURE";
+/// Chemin de signtool.exe (Windows SDK) si signtool n'est pas dans le PATH.
+const VAR_SIGNTOOL: &str = "FEBE_SIGNTOOL";
+/// Serveur d'horodatage Certum : la signature reste valable après l'expiration du certificat.
+const HORODATAGE: &str = "http://time.certum.pl";
+
+/// Arguments de signtool pour signer `exe` avec le certificat d'empreinte `empreinte`.
+fn args_signature(empreinte: &str, exe: &Path) -> Vec<String> {
+    let mut a: Vec<String> =
+        ["sign", "/sha1", empreinte, "/fd", "sha256", "/tr", HORODATAGE, "/td", "sha256"].iter().map(|s| s.to_string()).collect();
+    a.extend(["/d".into(), "MakerCraft".into(), "/du".into(), "https://makercraft.fe-be.fr".into()]);
+    a.push(exe.display().to_string());
+    a
+}
+
+/// Signe puis vérifie `exe` si un certificat est configuré ; sinon le dit et continue.
+fn signer(exe: &Path, sans_signature: bool) -> Result<(), String> {
+    let empreinte = std::env::var(VAR_EMPREINTE).unwrap_or_default().replace(' ', "");
+    if sans_signature || empreinte.is_empty() {
+        println!(
+            "Signature : non faite ({}), makercraft.exe n'est pas signé.",
+            if sans_signature { "--sans-signature" } else { "FEBE_SIGNATURE vide" }
+        );
+        return Ok(());
+    }
+    let outil = std::env::var(VAR_SIGNTOOL).unwrap_or_else(|_| "signtool".into());
+    let lancer = |args: &[String]| -> Result<(), String> {
+        let st = Command::new(&outil).args(args).status().map_err(|e| format!("{outil} : {e} (Windows SDK, ou chemin dans {VAR_SIGNTOOL})"))?;
+        if st.success() { Ok(()) } else { Err(format!("{outil} {} : échec", args[0])) }
+    };
+    lancer(&args_signature(&empreinte, exe))?;
+    lancer(&["verify".into(), "/pa".into(), exe.display().to_string()])?;
+    println!("Signature : makercraft.exe signé et vérifié.");
+    Ok(())
+}
+
 fn io(p: &Path) -> impl FnOnce(std::io::Error) -> String + '_ {
     move |e| format!("{} : {e}", p.display())
 }
@@ -75,10 +114,12 @@ fn zipper(dossier: &Path, nom: &str, zip: &Path) -> Result<(), String> {
 pub fn paquet(root: &Path, args: &[String]) -> Result<(), String> {
     let mut sortie = root.join("_essais").join("release");
     let mut remplacer = false;
+    let mut sans_signature = false;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--remplacer" => remplacer = true,
+            "--sans-signature" => sans_signature = true,
             "--dossier" => sortie = PathBuf::from(it.next().ok_or("--dossier attend un chemin")?),
             x => return Err(format!("option inconnue : {x}")),
         }
@@ -108,6 +149,7 @@ pub fn paquet(root: &Path, args: &[String]) -> Result<(), String> {
         std::fs::remove_dir_all(&dst).map_err(io(&dst))?;
     }
     copier(&exe, &dst.join("makercraft.exe"))?;
+    signer(&dst.join("makercraft.exe"), sans_signature)?;
     copier(&root.join("LICENSE"), &dst.join("LICENSE"))?;
     copier(&root.join("docs/paquet/exemple-porte-cles.mkc"), &dst.join("exemple-porte-cles.mkc"))?;
     let lisezmoi = lire(&root.join("docs/paquet/LISEZMOI.txt"))?.replace("{VERSION}", &format!("v{version} {etape}"));
@@ -134,6 +176,14 @@ mod tests {
         assert_eq!(valeur("[a]\nversion = \"0.1.2\"\n", "version = "), Some("0.1.2"));
         assert_eq!(valeur("pub const STAGE: &str = \"bêta 1\";", "pub const STAGE"), Some("bêta 1"));
         assert_eq!(valeur("rien", "version = "), None);
+    }
+
+    #[test]
+    fn arguments_de_signtool() {
+        let a = args_signature("AB12", Path::new("m.exe"));
+        assert_eq!(a[..3], ["sign", "/sha1", "AB12"]);
+        assert!(a.windows(2).any(|w| w == ["/tr", HORODATAGE]));
+        assert_eq!(a.last().map(String::as_str), Some("m.exe"));
     }
 
     #[test]
