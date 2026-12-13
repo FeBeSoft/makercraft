@@ -10,7 +10,7 @@ use makercraft_geom::{Vec2, Vec3};
 
 use crate::leads::{Entry, Lead, Way, choose, enter_pocket, follow_levels};
 use crate::reliefs::relieve;
-use crate::tabs::{Ring, Tabbed, Tabs, auto_places, gap};
+use crate::tabs::{Ring, Tabbed, Tabs, auto_places, counted_places, gap};
 use crate::{Heights, Pen, Step, depth_levels};
 
 /// Région du plan, trous compris.
@@ -322,7 +322,7 @@ impl ProfilePlan {
                 if *side == Side::Inside && inset(&ring_region(&ring.pts), cut.tool_radius).0.is_empty() {
                     continue;
                 }
-                *places = auto_places(ring, half, t.spacing).into_iter().map(|s| (s, half)).collect();
+                *places = t.count.map_or_else(|| auto_places(ring, half, t.spacing), |n| counted_places(ring, half, n)).into_iter().map(|s| (s, half)).collect();
                 *own = places.len();
                 if places.is_empty() {
                     small += 1;
@@ -890,7 +890,7 @@ mod tests {
     }
 
     fn tabs(manual: Option<Vec<Vec2>>) -> Tabs {
-        Tabs { width: 4.0, top_depth: 4.0, spacing: 50.0, manual }
+        Tabs { width: 4.0, top_depth: 4.0, spacing: 50.0, count: None, manual }
     }
 
     /// Vrai si l'outil (rayon `r`) descend sous `z` en enlevant de la matière au point `p`.
@@ -1146,7 +1146,7 @@ mod tests {
     #[test]
     fn the_start_is_chosen_and_tabs_stay_whole() {
         let c = square(0.0, 0.0, 60.0);
-        let t = Tabs { width: 5.0, top_depth: 4.0, spacing: 200.0, manual: Some(vec![Vec2::new(30.0, 0.0), Vec2::new(30.0, 60.0)]) };
+        let t = Tabs { width: 5.0, top_depth: 4.0, spacing: 200.0, count: None, manual: Some(vec![Vec2::new(30.0, 0.0), Vec2::new(30.0, 60.0)]) };
         for entry in [Entry::Plunge, Entry::Arc, Entry::Helix, Entry::Ramp] {
             let mut w = Vec::new();
             let mut plan = ProfilePlan::new(&[(&c, Side::Outside)], &cut(1.5, 6.0, 2.0), Some(&t), &mut w);

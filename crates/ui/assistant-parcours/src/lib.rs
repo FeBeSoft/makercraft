@@ -8,6 +8,7 @@
 mod bibliotheque;
 mod confirmation;
 mod copies;
+mod coupe;
 mod machine;
 mod ordre;
 mod outils;

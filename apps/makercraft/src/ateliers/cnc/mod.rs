@@ -561,6 +561,7 @@ impl Cnc {
         }
         // une pièce détourée reste tenue par ses ponts ; leurs cotes sont celles de la machine
         tp.tabs.enabled = kind == PathKind::ContourExterieur;
+        tp.tabs.count = Some(4);
         let machine = self.project.machine.tooldb_id.clone();
         if let Ok(p) = self.tooldb().and_then(|db| db.profile(&machine).map_err(|e| e.to_string())) {
             if p.tab_height_mm > 0.0 {

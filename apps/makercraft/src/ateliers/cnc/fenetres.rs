@@ -303,6 +303,16 @@ impl Cnc {
         }
     }
 
+    /// Ajoute la fraisure juste avant le perçage qui vient d'être créé ; les deux s'annulent
+    /// ensemble.
+    pub(super) fn poser_fraisure(&mut self, f: Toolpath, req: &mut Vec<Request>) {
+        let Some(i) = self.selected_path.filter(|i| *i < self.project.toolpaths.len()) else { return };
+        self.retenir_outil(&f.tool);
+        req.push(Request::Status(format!("Trou fraisé : « {} » et « {} » ajoutés", f.name, self.project.toolpaths[i].name)));
+        self.project.toolpaths.insert(i, f);
+        self.selected_path = Some(i + 1);
+    }
+
     pub(super) fn supprimer_parcours(&mut self, i: usize, req: &mut Vec<Request>) {
         let Some(nom) = self.project.toolpaths.get(i).map(|t| t.name.clone()) else { return };
         self.retenir(&format!("suppression de « {nom} »"));
@@ -340,7 +350,13 @@ impl Cnc {
             }
             Issue::Annule => {}
             Issue::Termine => match o {
-                Ouverte::Parcours(a) => self.poser_parcours(a.tp, a.rang, req),
+                Ouverte::Parcours(a) => {
+                    let fraisure = a.fraisure();
+                    self.poser_parcours(a.tp, a.rang, req);
+                    if let Some(f) = fraisure {
+                        self.poser_fraisure(f, req);
+                    }
+                }
                 Ouverte::Supprimer(i, _) => self.supprimer_parcours(i, req),
                 Ouverte::Machine(a) => {
                     if let Some(id) = a.choisie {

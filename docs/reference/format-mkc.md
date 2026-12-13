@@ -91,7 +91,8 @@ valide.
 `projet/parcours.json` est écrit en version 2 dès qu'un parcours a des ponts d'attache actifs
 (`tabs`) ou que le projet est répété sur la plaque (`grid`), en version 1 sinon. Une version de
 MakerCraft qui ne connaît pas les ponts garde alors la partie sans l'ouvrir, au lieu d'écrire un
-programme qui détacherait les pièces.
+programme qui détacherait les pièces. Dans `tabs`, `count` est le nombre de ponts par contour, au
+milieu des côtés ; absent, ce nombre vient de `spacing`.
 
 La version 3 sert quand un parcours a une profondeur de départ (`start_depth`, en mm sous le dessus
 du brut), ou quand un outil revient après un autre : l'ordre de `toolpaths` est alors l'ordre

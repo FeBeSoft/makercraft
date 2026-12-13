@@ -20,6 +20,8 @@ pub struct Tabs {
     pub top_depth: f64,
     /// Espacement visé en placement automatique (mm).
     pub spacing: f64,
+    /// Nombre voulu par contour ; `None` : déduit de l'espacement.
+    pub count: Option<usize>,
     /// Positions choisies à la main (points du dessin) ; `None` : placement automatique.
     pub manual: Option<Vec<Vec2>>,
 }
@@ -258,7 +260,46 @@ pub fn auto_places(ring: &Ring, half: f64, spacing: f64) -> Vec<f64> {
     if max == 0 {
         return Vec::new();
     }
-    let n = ((l / spacing.max(1.0)).ceil() as usize).max(2).min(max);
+    spread(ring, half, ((l / spacing.max(1.0)).ceil() as usize).max(2).min(max))
+}
+
+/// `n` ponts par boucle, au milieu des côtés droits : un par côté, puis un de plus sur les plus
+/// longs. Une forme surtout courbe les reçoit à intervalles réguliers. Moins de `n` si la boucle
+/// est trop courte.
+pub fn counted_places(ring: &Ring, half: f64, n: usize) -> Vec<f64> {
+    let l = ring.length();
+    let need = half * 2.0;
+    let n = n.min((l / (need * 1.5)).floor() as usize);
+    if n == 0 {
+        return Vec::new();
+    }
+    let runs = ring.straights(need);
+    let even = spread(ring, half, n);
+    let mut sides = vec![1usize; runs.len()];
+    if runs.len() <= n {
+        let share = |i: usize, sides: &[usize]| (runs[i].1 - runs[i].0) / (sides[i] + 1) as f64;
+        while sides.iter().sum::<usize>() < n {
+            let next = (0..runs.len()).filter(|i| share(*i, &sides) >= need * 1.5).max_by(|a, b| share(*a, &sides).total_cmp(&share(*b, &sides)));
+            let Some(i) = next else { break };
+            sides[i] += 1;
+        }
+    } else {
+        // plus de côtés que de ponts : ceux où tombe la répartition régulière
+        for (k, (a, b)) in sides.iter_mut().zip(&runs) {
+            *k = even.iter().filter(|s| (**s >= *a && **s <= *b) || (**s + l >= *a && **s + l <= *b)).count();
+        }
+    }
+    let mut mids: Vec<f64> = runs.iter().zip(&sides).flat_map(|((a, b), k)| (0..*k).map(move |j| a + (b - a) * (j as f64 + 0.5) / *k as f64)).map(|s| s.rem_euclid(l)).collect();
+    mids.sort_by(f64::total_cmp);
+    // un grand bout de contour sans pont (forme courbe) : la répartition régulière tient mieux
+    let widest = mids.iter().enumerate().map(|(i, s)| mids.get(i + 1).map_or(mids[0] + l - s, |t| t - s)).fold(0.0, f64::max);
+    if mids.len() == n && widest <= 1.8 * l / n as f64 + 1e-6 { mids } else { even }
+}
+
+/// `n` ponts (au moins un) à intervalles réguliers, décalés au besoin vers une partie droite.
+fn spread(ring: &Ring, half: f64, n: usize) -> Vec<f64> {
+    let l = ring.length();
+    let need = half * 2.0;
     let step = l / n as f64;
     let runs = ring.straights(need);
     let place = |ideal: f64| -> (f64, f64) {
@@ -482,6 +523,22 @@ mod tests {
         // trop petit pour deux ponts, puis pour un seul
         assert_eq!(auto_places(&circle(2.5), half, 50.0).len(), 1);
         assert!(auto_places(&circle(1.0), half, 50.0).is_empty());
+    }
+
+    #[test]
+    fn four_tabs_sit_in_the_middle_of_the_four_sides() {
+        let r = rect(70.0, 20.0);
+        let near = |v: &[f64], want: &[f64]| assert!(v.len() == want.len() && v.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-6), "{v:?}");
+        near(&counted_places(&r, 3.5, 4), &[35.0, 80.0, 125.0, 170.0]);
+        // deux de plus : sur les grands côtés
+        near(&counted_places(&r, 3.5, 6), &[17.5, 52.5, 80.0, 107.5, 142.5, 170.0]);
+        assert_eq!(counted_places(&r, 3.5, 2).len(), 2);
+        assert_eq!(counted_places(&circle(20.0), 3.5, 4).len(), 4);
+        // demi-rond : le seul côté droit ne prend pas tous les ponts
+        let half = Ring::new((0..=36).map(|i| (f64::from(i) * 5.0).to_radians()).map(|a| Vec2::new(30.0 * a.cos(), 30.0 * a.sin())).collect());
+        let p = counted_places(&half, 3.5, 4);
+        assert!(p.len() == 4 && p.iter().any(|s| half.point(*s).y > 15.0), "{p:?}");
+        assert!(counted_places(&circle(1.0), 3.5, 4).is_empty());
     }
 
     /// Longueurs parcourues en avance sous `z`, et points bas rencontrés dans les ponts.

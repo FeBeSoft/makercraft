@@ -6,6 +6,7 @@ use makercraft_assistant_ui::{Aide, Assistant, Etape, Style, champs};
 use makercraft_mkc::{EdgeSide, EntryKind, OVERHANG, PathKind, ReliefKind, Toolpath};
 
 use crate::bibliotheque::correspond;
+use crate::coupe::{apercu, niveaux};
 use crate::outils::{Contexte, Coupe, cote, ligne_outil, proposer};
 
 pub struct Parcours {
@@ -19,12 +20,22 @@ pub struct Parcours {
     outil_choisi: bool,
     tout: bool,
     cherche: String,
+    /// Trou fraisé : le cône à faire avant le perçage.
+    cone: Option<Cone>,
+}
+
+/// Fraisure d'un trou : diamètre voulu en surface, et le parcours qui la fait.
+struct Cone {
+    surface: f64,
+    tp: Toolpath,
+    /// Une fraise conique assez grosse a été trouvée.
+    outil: bool,
 }
 
 impl Parcours {
     /// Nouveau parcours : `tp` porte le type, le nom, le calque courant et les ponts de la machine.
     pub fn nouveau(tp: Toolpath, ctx: Contexte) -> Self {
-        let mut a = Self { tp, rang: None, ctx, conseil: None, outil_choisi: false, tout: false, cherche: String::new() };
+        let mut a = Self { tp, rang: None, ctx, conseil: None, outil_choisi: false, tout: false, cherche: String::new(), cone: None };
         // un seul calque à usiner : il est choisi d'office
         a.tp.layers.retain(|l| a.ctx.calques.iter().any(|c| c.nom == *l));
         if a.tp.layers.is_empty()
@@ -38,7 +49,7 @@ impl Parcours {
 
     /// Réglages du parcours de rang `rang`.
     pub fn reglages(tp: Toolpath, rang: usize, ctx: Contexte) -> Self {
-        Self { tp, rang: Some(rang), ctx, conseil: None, outil_choisi: true, tout: false, cherche: String::new() }
+        Self { tp, rang: Some(rang), ctx, conseil: None, outil_choisi: true, tout: false, cherche: String::new(), cone: None }
     }
 
     /// Outil proposé d'après le type et les calques, tant que l'utilisateur n'a pas choisi.
@@ -77,6 +88,130 @@ impl Parcours {
 
     fn origine(&self) -> Option<Coupe> {
         self.ctx.outils.iter().find(|o| o.outil.same(&self.tp.tool)).and_then(|o| o.coupe.clone())
+    }
+
+    /// Fraises coniques capables d'ouvrir `surface` : celles à 90° de l'atelier d'abord.
+    fn fraises_coniques(&self, surface: f64) -> Vec<usize> {
+        let convient = |o: &crate::outils::OutilDispo| {
+            let t = &o.outil;
+            matches!(t.kind.as_str(), "vbit" | "engraver") && (60.0..=120.0).contains(&t.angle) && t.diameter >= surface - 1e-6 && o.souci.is_none()
+        };
+        let mut v: Vec<usize> = (0..self.ctx.outils.len()).filter(|i| convient(&self.ctx.outils[*i])).collect();
+        v.sort_by(|a, b| {
+            let (a, b) = (&self.ctx.outils[*a], &self.ctx.outils[*b]);
+            let ecart = |t: &makercraft_mkc::PathTool| (t.angle - 90.0).abs();
+            ecart(&a.outil).total_cmp(&ecart(&b.outil)).then((!a.retenu, !a.atelier, !a.utilise).cmp(&(!b.retenu, !b.atelier, !b.utilise))).then(a.outil.diameter.total_cmp(&b.outil.diameter))
+        });
+        v
+    }
+
+    /// Met la fraisure d'accord avec le trou : mêmes contours, profondeur tirée du diamètre.
+    fn suivre_cone(&mut self) {
+        let Some(mut c) = self.cone.take() else { return };
+        if self.tp.kind != PathKind::Percage {
+            return;
+        }
+        let possibles = self.fraises_coniques(c.surface);
+        let gardee = c.outil && possibles.iter().any(|i| self.ctx.outils[*i].outil.same(&c.tp.tool));
+        if !gardee {
+            c.outil = false;
+            if let Some(i) = possibles.first() {
+                self.monter_cone(&mut c, *i);
+            }
+        }
+        c.tp.layers.clone_from(&self.tp.layers);
+        c.tp.drill.only = self.tp.drill.only;
+        c.tp.start_depth = self.tp.start_depth;
+        c.tp.name = format!("{} - fraisure", self.tp.name.trim());
+        if let Some(t) = c.tp.half_angle_tan() {
+            c.tp.depth = c.tp.start_depth + c.surface / 2.0 / t;
+        }
+        self.cone = Some(c);
+    }
+
+    fn monter_cone(&self, c: &mut Cone, i: usize) {
+        let Some(o) = self.ctx.outils.get(i) else { return };
+        c.tp.tool = o.outil.clone();
+        c.outil = true;
+        // sans valeurs connues pour cette fraise : celles du perçage
+        let v = o.coupe.as_ref().map_or((self.tp.stepdown, self.tp.feed, self.tp.plunge, self.tp.rpm), |v| (v.stepdown, v.feed, v.plunge, v.rpm));
+        (c.tp.stepdown, c.tp.feed, c.tp.plunge, c.tp.rpm) = v;
+    }
+
+    /// Fraisure à ajouter au projet avec le perçage.
+    pub fn fraisure(&self) -> Option<Toolpath> {
+        self.cone.as_ref().filter(|c| c.outil && self.tp.kind == PathKind::Percage).map(|c| c.tp.clone())
+    }
+
+    /// Type de trou, proposé à la création.
+    fn groupe_trou(&mut self, ui: &mut Ui, st: &Style) {
+        champs::groupe(ui, st, "Type de trou", |ui| {
+            let mut fraise = self.cone.is_some();
+            champs::ligne(ui, st, "Trou", |ui| {
+                ui.selectable_value(&mut fraise, false, "Simple");
+                ui.selectable_value(&mut fraise, true, "Fraisé, pour une vis à tête conique");
+            });
+            if !fraise {
+                self.cone = None;
+                return;
+            }
+            if self.cone.is_none() {
+                let (_, dessine) = self.ctx.mesures(&self.tp.layers);
+                let d = self.tp.drill.only.or(dessine).unwrap_or(self.tp.tool.diameter);
+                let tp = Toolpath { kind: PathKind::Percage, ..Toolpath::default() };
+                self.cone = Some(Cone { surface: (d * 20.0).round() / 10.0, tp, outil: false });
+            }
+            let min = self.tp.tool.diameter;
+            if let Some(c) = &mut self.cone {
+                champs::ligne(ui, st, "Ø en surface", |ui| champs::nombre(ui, &mut c.surface, min, 60.0, "mm"));
+            }
+            self.suivre_cone();
+            let Some(c) = &self.cone else { return };
+            if !c.outil {
+                champs::alerte(ui, st, &format!("Aucune fraise conique de 60° à 120° n'atteint Ø {} mm dans la banque d'outils.", cote(c.surface)));
+                return;
+            }
+            let nom = |o: &makercraft_mkc::PathTool| format!("{}{}", o.number.map(|n| format!("T{n} ")).unwrap_or_default(), o.name);
+            let mut pris = None;
+            champs::ligne(ui, st, "Fraise conique", |ui| {
+                egui::ComboBox::from_id_salt("parcours-cone").width(300.0).selected_text(nom(&c.tp.tool)).show_ui(ui, |ui| {
+                    for i in self.fraises_coniques(c.surface) {
+                        let o = &self.ctx.outils[i].outil;
+                        if ui.selectable_label(o.same(&c.tp.tool), nom(o)).clicked() {
+                            pris = Some(i);
+                        }
+                    }
+                });
+            });
+            champs::note(ui, st, &format!("Le cône descend à {} mm, calculé pour une pointe vive : un méplat au bout élargit le trou d'autant. Deux parcours seront créés, la fraisure puis le perçage.", cote(c.tp.depth)));
+            if c.tp.depth > self.ctx.epaisseur + 1e-6 {
+                champs::note(ui, st, &format!("Sa pointe entre de {} mm dans le martyr.", cote(c.tp.depth - self.ctx.epaisseur)));
+            }
+            if let Some(i) = pris
+                && let Some(mut c) = self.cone.take()
+            {
+                self.monter_cone(&mut c, i);
+                self.cone = Some(c);
+                self.suivre_cone();
+            }
+        });
+    }
+
+    /// Fraisure déjà créée : son diamètre en surface, lié à la profondeur.
+    fn ligne_surface(&mut self, ui: &mut Ui, st: &Style) {
+        if self.tp.kind != PathKind::Percage || !matches!(self.tp.tool.kind.as_str(), "vbit" | "engraver") {
+            return;
+        }
+        let Some(t) = self.tp.half_angle_tan() else { return };
+        let mut d = 2.0 * (self.tp.depth - self.tp.start_depth) * t;
+        champs::ligne(ui, st, "Ø en surface", |ui| {
+            if champs::nombre(ui, &mut d, 0.1, 60.0, "mm").changed() {
+                self.tp.depth = self.tp.start_depth + d / 2.0 / t;
+            }
+        });
+        if d > self.tp.tool.diameter + 1e-6 {
+            champs::alerte(ui, st, &format!("Cette fraise ne dépasse pas Ø {} mm.", cote(self.tp.tool.diameter)));
+        }
     }
 
     fn decoupe(&self) -> bool {
@@ -119,16 +254,10 @@ impl Parcours {
         }
         let choisis = || self.ctx.calques.iter().filter(|c| self.tp.layers.contains(&c.nom));
         let (fermes, ouverts): (usize, usize) = choisis().fold((0, 0), |a, c| (a.0 + c.fermes, a.1 + c.ouverts));
-        if ouverts > 0 && !matches!(self.tp.kind, PathKind::SurLeTrait | PathKind::Gravure) {
-            champs::alerte(
-                ui,
-                st,
-                if self.tp.kind == PathKind::GravureV {
-                    "Les tracés ouverts seront ignorés : la gravure en V suit la largeur de formes fermées. Pour un texte à trait unique, choisis le parcours « Gravure » : il suit le trait, avec la même fraise en V."
-                } else {
-                    "Les tracés ouverts seront ignorés : ce type de parcours demande des contours fermés."
-                },
-            );
+        if ouverts > 0 && self.tp.kind == PathKind::GravureV {
+            champs::note(ui, st, "Les tracés ouverts sont suivis à la profondeur choisie. Dans les formes fermées, la profondeur suit la largeur.");
+        } else if ouverts > 0 && !matches!(self.tp.kind, PathKind::SurLeTrait | PathKind::Gravure) {
+            champs::alerte(ui, st, "Les tracés ouverts seront ignorés : ce type de parcours demande des contours fermés.");
         } else if fermes == 0 && ouverts == 0 && !self.tp.layers.is_empty() {
             champs::alerte(ui, st, "Les calques choisis sont vides.");
         }
@@ -458,23 +587,49 @@ impl Parcours {
         if self.tp.kind.needs_angle() && self.tp.half_angle_tan().is_none() {
             champs::alerte(ui, st, "Cet outil n'a pas d'angle de pointe : choisis une fraise en V ou une pointe à graver, avec son angle.");
         }
-        champs::groupe(ui, st, "Profondeur", |ui| {
-            champs::ligne(ui, st, "Départ, sous le dessus", |ui| champs::nombre(ui, &mut self.tp.start_depth, 0.0, 200.0, "mm"));
+        let percage = self.tp.kind == PathKind::Percage;
+        if percage && self.rang.is_none() {
+            self.groupe_trou(ui, st);
+        }
+        champs::groupe(ui, st, "Profondeurs", |ui| {
             if chanfrein {
                 champs::note(ui, st, &format!("La pointe descend à {} mm, d'après la largeur du chanfrein et l'angle de la fraise.", cote(self.tp.depth)));
-                return;
+            } else {
+                champs::ligne(ui, st, if self.tp.kind == PathKind::GravureV { "Profondeur totale, au plus" } else { "Profondeur totale" }, |ui| {
+                    champs::nombre(ui, &mut self.tp.depth, 0.05, 200.0, "mm");
+                    if champs::bouton(ui, st, "Tout le brut", false, (self.tp.depth - epaisseur).abs() > 1e-6).clicked() {
+                        self.tp.depth = epaisseur;
+                    }
+                });
+                self.ligne_surface(ui, st);
             }
-            champs::ligne(ui, st, if self.tp.kind == PathKind::GravureV { "Profondeur à ne pas dépasser" } else { "Profondeur finale" }, |ui| {
-                champs::nombre(ui, &mut self.tp.depth, 0.05, 200.0, "mm");
-                if champs::bouton(ui, st, "Tout le brut", false, (self.tp.depth - epaisseur).abs() > 1e-6).clicked() {
-                    self.tp.depth = epaisseur;
-                }
-            });
+            valeur(ui, st, "Profondeur de passe", &mut self.tp.stepdown, 0.05, 50.0, "mm", origine.as_ref().map(|o| o.stepdown));
+            champs::ligne(ui, st, "Départ, sous le dessus", |ui| champs::nombre(ui, &mut self.tp.start_depth, 0.0, 200.0, "mm"));
+            self.suivre_cone();
+            let (n, h) = (passes(&self.tp), ebauche(&self.tp));
+            if percage {
+                champs::note(ui, st, &format!("{} plongée(s) par trou.", niveaux(&self.tp).len()));
+            } else if n == 1 {
+                champs::note(ui, st, &format!("1 passe de {} mm.", cote(h)));
+            } else {
+                champs::note(ui, st, &format!("{n} passes égales de {} mm, pour {} mm.", cote(h / f64::from(n)), cote(h)));
+            }
+            apercu(ui, st, &self.tp, epaisseur, self.cone.as_ref().filter(|c| c.outil).map(|c| &c.tp));
             if self.tp.start_depth > 0.0 {
                 champs::note(ui, st, &format!("L'usinage commence {} mm sous le dessus du brut : un autre parcours doit avoir déjà creusé jusque-là.", cote(self.tp.start_depth)));
             }
+            if chanfrein {
+                return;
+            }
             if self.tp.depth > epaisseur + 1e-6 {
                 champs::alerte(ui, st, &format!("{} mm de plus que l'épaisseur du brut : l'outil entre dans le martyr.", cote(self.tp.depth - epaisseur)));
+            } else if percage && self.tp.depth > epaisseur - 1e-6 && self.tp.tip() <= 0.0 {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Le trou s'arrête au ras du dessous du brut.").size(12.5).color(st.texte));
+                    if champs::bouton(ui, st, "Déboucher : 0,2 mm de plus", false, true).clicked() {
+                        self.tp.depth = epaisseur + 0.2;
+                    }
+                });
             }
         });
         champs::groupe(ui, st, "Valeurs de coupe", |ui| {
@@ -484,7 +639,6 @@ impl Parcours {
                 None => champs::alerte(ui, st, &format!("Pas de référence pour cet outil dans « {} » : ces valeurs sont à vérifier.", self.ctx.matiere)),
             }
             let o = origine.as_ref();
-            valeur(ui, st, if self.tp.kind == PathKind::Percage { "Première plongée" } else { "Passe, au plus" }, &mut self.tp.stepdown, 0.05, 50.0, "mm", o.map(|o| o.stepdown));
             if poche {
                 valeur(ui, st, "Écart entre passages", &mut self.tp.stepover, 0.05, 50.0, "mm", o.and_then(|o| o.stepover));
             }
@@ -493,16 +647,6 @@ impl Parcours {
             }
             valeur(ui, st, "Plongée", &mut self.tp.plunge, 10.0, 10_000.0, "mm/min", o.map(|o| o.plunge));
             valeur(ui, st, "Rotation", &mut self.tp.rpm, 0.0, 60_000.0, "tr/min", o.map(|o| o.rpm));
-            let n = passes(&self.tp);
-            let h = ebauche(&self.tp);
-            if self.tp.kind == PathKind::Percage {
-                let n = self.tp.drill.levels(self.tp.start_depth, self.tp.depth + self.tp.tip(), self.tp.stepdown).len();
-                champs::note(ui, st, &format!("{n} plongée(s) par trou."));
-            } else if n == 1 {
-                champs::note(ui, st, &format!("{n} passe(s) pour {} mm.", cote(h)));
-            } else {
-                champs::note(ui, st, &format!("{n} passes égales de {} mm, pour {} mm.", cote(h / f64::from(n)), cote(h)));
-            }
         });
         match self.tp.kind {
             PathKind::Surfacage => self.groupe_surfacage(ui, st),
@@ -580,7 +724,18 @@ impl Parcours {
             champs::ligne(ui, st, "Largeur", |ui| champs::nombre(ui, &mut t.width, 0.5, 50.0, "mm"));
             champs::ligne(ui, st, "Hauteur", |ui| champs::nombre(ui, &mut t.height, 0.1, 50.0, "mm"));
             if t.points.is_none() {
-                champs::ligne(ui, st, "Espacement", |ui| champs::nombre(ui, &mut t.spacing, 5.0, 2000.0, "mm"));
+                let mut compte = t.count.is_some();
+                champs::ligne(ui, st, "Répartition", |ui| {
+                    if champs::coche(ui, st, &mut compte, "Nombre choisi, au milieu des côtés", "Selon un espacement").changed() {
+                        t.count = compte.then_some(4);
+                    }
+                });
+                if let Some(n) = &mut t.count {
+                    champs::ligne(ui, st, "Ponts par contour", |ui| champs::entier(ui, n, 1, 50, ""));
+                    champs::note(ui, st, "4 pour commencer. Davantage si la matière est dure ou la passe profonde ; moins si un double face retient aussi la pièce.");
+                } else {
+                    champs::ligne(ui, st, "Espacement", |ui| champs::nombre(ui, &mut t.spacing, 5.0, 2000.0, "mm"));
+                }
             } else {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("Ponts placés à la main dans la vue 2D.").color(st.texte));
@@ -593,8 +748,16 @@ impl Parcours {
             if !traverse {
                 champs::note(ui, st, "La découpe ne traverse pas le brut : les ponts s'ajoutent au fond qui reste.");
             }
+            if t.height < 0.3 {
+                champs::alerte(ui, st, &format!("{} mm de haut : un pont aussi mince ne retient presque rien.", cote(t.height)));
+            }
         } else if traverse && self.tp.kind == PathKind::ContourExterieur {
             champs::alerte(ui, st, "La pièce sera libre à la dernière passe : elle peut bouger et casser la fraise.");
+        }
+        // en réglages, la coupe est déjà montrée sous les profondeurs
+        if self.rang.is_none() {
+            ui.add_space(6.0);
+            apercu(ui, st, &self.tp, self.ctx.epaisseur, None);
         }
     }
 }
@@ -613,13 +776,13 @@ fn finition(ui: &mut Ui, st: &Style, libelle: &str, faite: &mut bool, avance: &m
 }
 
 /// Hauteur enlevée par l'ébauche (mm).
-fn ebauche(tp: &Toolpath) -> f64 {
+pub(crate) fn ebauche(tp: &Toolpath) -> f64 {
     let fond = if tp.can_finish() { tp.finish.floor_stock.max(0.0) } else { 0.0 };
     (tp.depth - tp.start_depth - fond).max(0.0)
 }
 
 /// Nombre de passes en profondeur.
-fn passes(tp: &Toolpath) -> u32 {
+pub(crate) fn passes(tp: &Toolpath) -> u32 {
     let h = ebauche(tp);
     if tp.stepdown > 1e-6 { ((h / tp.stepdown - 1e-6).ceil() as u32).max(1) } else { 1 }
 }
@@ -733,7 +896,10 @@ impl Assistant for Parcours {
             return Some("Choisir un outil".to_owned());
         }
         if (page || etape == "coupe") && self.tp.start_depth >= self.tp.depth - 1e-6 {
-            return Some("La profondeur finale doit dépasser celle de départ".to_owned());
+            return Some("La profondeur totale doit dépasser celle de départ".to_owned());
+        }
+        if etape == "coupe" && self.tp.kind == PathKind::Percage && self.cone.as_ref().is_some_and(|c| !c.outil) {
+            return Some("Pas de fraise conique pour cette fraisure".to_owned());
         }
         None
     }
@@ -806,6 +972,27 @@ mod tests {
         assert_eq!(a.bloque("coupe"), None);
         a.tp.start_depth = 2.0;
         assert!(a.bloque("coupe").is_some());
+    }
+
+    #[test]
+    fn a_countersunk_hole_gives_two_paths() {
+        let mut ctx = contexte();
+        let cone = |d: f64, angle: f64| OutilDispo { outil: PathTool { name: format!("V{angle}"), kind: "vbit".into(), diameter: d, angle, ..PathTool::default() }, atelier: true, ..OutilDispo::default() };
+        ctx.outils.extend([cone(3.175, 60.0), cone(10.0, 90.0)]);
+        ctx.calques[1].cercle = Some(3.2);
+        let mut a = Parcours::nouveau(Toolpath { kind: PathKind::Percage, name: "FHC".into(), layers: vec!["Petit".into()], ..Toolpath::default() }, ctx);
+        assert_eq!((a.tp.tool.diameter, a.fraisure()), (3.0, None));
+        a.cone = Some(Cone { surface: 6.5, tp: Toolpath { kind: PathKind::Percage, ..Toolpath::default() }, outil: false });
+        a.suivre_cone();
+        let f = a.fraisure().unwrap_or_else(|| panic!("fraisure"));
+        assert_eq!((f.tool.diameter, f.name.as_str(), &f.layers), (10.0, "FHC - fraisure", &a.tp.layers));
+        assert!((f.depth - 3.25).abs() < 1e-9, "{}", f.depth);
+        // trop large pour les fraises connues : l'assistant s'arrête là
+        if let Some(c) = &mut a.cone {
+            c.surface = 12.0;
+        }
+        a.suivre_cone();
+        assert!(a.fraisure().is_none() && a.bloque("coupe").is_some());
     }
 
     #[test]

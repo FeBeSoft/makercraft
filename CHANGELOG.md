@@ -37,6 +37,12 @@ l'imbrication n'ont pas encore servi sur une vraie machine. Notes complètes :
   voisines partagent la même saignée, coupée en un seul passage. Les ponts d'une copie voisine sont
   épargnés.
 - Aide : page Parcours.
+- Assistant de parcours : profondeur totale, profondeur de passe et départ réunis en haut de la page,
+  avec une vue en coupe du brut, du martyr, de l'outil, des passes et des ponts.
+- Assistant de perçage : trou simple ou fraisé. Le diamètre en surface donne la profondeur du cône,
+  et deux parcours sont créés, la fraisure puis le perçage.
+- Ponts d'attache : nombre par contour au choix, 4 pour commencer, au milieu des côtés. L'espacement
+  reste possible.
 - Atelier CNC : assistant à la création d'un parcours (contours, outil, profondeurs et vitesses,
   ponts), avec les valeurs conseillées par la banque. Double-clic pour revenir aux réglages.
 - Atelier CNC : étape Outils, avec la bibliothèque dans une fenêtre. Les outils retenus sont copiés
@@ -96,8 +102,8 @@ l'imbrication n'ont pas encore servi sur une vraie machine. Notes complètes :
 - Dessin : un trait penché devient vertical avec 0 en largeur, horizontal avec 0 en hauteur.
 - Atelier CNC : les ponts d'attache sont aussi marqués sur les copies de la pièce. Le G-code les
   contenait déjà.
-- Atelier CNC : pour un texte à trait unique, la gravure en V renvoie au parcours « Gravure », qui
-  accepte les tracés ouverts.
+- Gravure en V : les tracés ouverts (texte à trait unique, lignes) étaient ignorés, ils sont suivis à
+  la profondeur choisie.
 - Dessin : les fichiers DWG s'ouvrent et s'écrivent (le convertisseur n'était pas branché).
 - Atelier CNC, étape Machine : les machines de l'atelier sont proposées, plus seulement leur
   catégorie. Sans elles, les pinces et les ponts propres à la machine n'étaient jamais repris.

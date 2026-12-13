@@ -260,6 +260,9 @@ pub struct TabSettings {
     pub height: f64,
     /// Espacement visé en placement automatique (mm).
     pub spacing: f64,
+    /// Nombre de ponts par contour, au milieu des côtés ; absent : déduit de l'espacement.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub count: Option<u32>,
     /// Positions choisies à la main (points du dessin) ; absent : placement automatique.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub points: Option<Vec<[f64; 2]>>,
@@ -267,7 +270,7 @@ pub struct TabSettings {
 
 impl Default for TabSettings {
     fn default() -> Self {
-        Self { enabled: false, width: 4.0, height: 2.0, spacing: 50.0, points: None }
+        Self { enabled: false, width: 4.0, height: 2.0, spacing: 50.0, count: None, points: None }
     }
 }
 

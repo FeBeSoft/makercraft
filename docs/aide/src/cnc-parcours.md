@@ -14,6 +14,8 @@ Le numéro T écrit dans le G-code est celui du magasin. Un outil hors magasin r
 
 Un bouton du ruban (**Contour extérieur**, **Poche**, **Perçage**...) ouvre l'assistant. Il demande les contours, puis l'outil, puis les profondeurs et les vitesses, et les ponts pour une découpe. Les vitesses viennent de la banque, pour la matière et la machine du projet ; vous pouvez les changer, la valeur conseillée reste affichée à côté.
 
+La page **Coupe** commence par la **profondeur totale** et la **profondeur de passe**. La vue en coupe en dessous suit ce que vous tapez : le brut, le martyr, la place de la fraise, les passes en pointillés et les ponts.
+
 La **profondeur de départ** vaut 0 quand on part du dessus du brut. Pour graver au fond d'une poche de 3 mm, mettez 3 : la fraise ne repasse pas dans le vide. Attention, si la poche n'est pas creusée avant, l'outil plonge d'un coup dans la matière.
 
 Un double-clic sur un parcours rouvre ses réglages.
@@ -68,6 +70,8 @@ Videz d'abord la poche avec une grosse fraise. Créez ensuite une deuxième poch
 
 **Gravure en V** convient aux lettres et aux motifs fermés. La fraise suit le milieu des formes et descend d'autant plus que le trait est large ; ses flancs touchent les deux bords et les coins restent vifs. L'angle de la fraise doit être renseigné dans sa fiche.
 
+Un tracé ouvert, comme un texte à trait unique, n'a pas de largeur : la fraise le suit à la profondeur réglée. Vous pouvez choisir les deux dans le même parcours.
+
 La profondeur réglée n'est jamais dépassée. Une forme trop large garde un fond plat, vidé à la pointe ou laissé en relief. Pour un fond net, passez avant une poche à la fraise droite : l'assistant donne la surépaisseur à laisser sur les flancs.
 
 ## Chanfreiner une arête
@@ -79,6 +83,8 @@ La profondeur réglée n'est jamais dépassée. Une forme trop large garde un fo
 **Texture** remplit une forme de petits coups de gouge, de longueur et de profondeur un peu irrégulières. **Un autre** tire de nouveaux coups.
 
 ## Percer
+
+À la création, choisissez un trou **simple** ou **fraisé**. Pour une vis à tête conique, donnez le diamètre en surface : 6,5 mm avec une fraise à 90° font un cône de 3,25 mm. MakerCraft crée alors deux parcours, la fraisure puis le perçage. Le calcul suppose une pointe vive. Si la vôtre a un méplat, le trou sera plus large ; essayez sur une chute et corrigez **Ø en surface** dans les réglages de la fraisure.
 
 Entre deux plongées, le foret sort du trou pour évacuer les copeaux (**débourrage**), ou recule un peu sur place (**brise-copeaux**). Les plongées peuvent raccourcir au fil du trou. **Pointe débouchante** ajoute la hauteur du cône, pour qu'un trou traversant ait son diamètre jusqu'en bas.
 
@@ -110,7 +116,7 @@ Cochez **Laisser des ponts** dans les réglages du parcours, ou utilisez **Ponts
 
 La largeur est celle de la matière qui reste vraiment : la fraise se relève plus tôt pour tenir compte de son rayon. La hauteur se mesure depuis le dessous du brut. Une largeur de 4 mm et une hauteur de 2 mm conviennent au contreplaqué et au MDF ; pour une petite pièce en plastique, descendez à 1 mm de haut.
 
-MakerCraft place les ponts tout seul, deux au moins par contour, sur les bords droits quand il y en a. Pour les choisir vous-même, travaillez dans la vue 2D :
+MakerCraft place quatre ponts par contour, au milieu des côtés. Le nombre se règle : mettez-en davantage dans une matière dure ou avec des passes profondes, moins si un double face retient aussi la pièce. Vous pouvez aussi donner un espacement. Pour les choisir vous-même, travaillez dans la vue 2D :
 
 - un clic sur le contour ajoute un pont ;
 - un pont se déplace en le faisant glisser ;

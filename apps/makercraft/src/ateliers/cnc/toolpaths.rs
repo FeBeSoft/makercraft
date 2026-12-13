@@ -172,6 +172,7 @@ fn tabs_of(project: &Project, tp: &Toolpath) -> Option<Tabs> {
         width: t.width.max(0.1),
         top_depth: (tp.depth.abs().min(project.stock.size[2]) - t.height.abs()).max(0.0),
         spacing: t.spacing.max(1.0),
+        count: t.count.map(|n| n.max(1) as usize),
         manual: t.points.as_ref().map(|v| v.iter().map(|p| Vec2::new(p[0], p[1])).collect()),
     })
 }
@@ -321,9 +322,6 @@ fn prepare(project: &Project, cs: &[Contour], tp: &Toolpath, warnings: &mut Vec<
             Prepared::Steps(ops::engrave(h, &refs, &cut))
         }
         PathKind::GravureV => {
-            if closed.len() < refs.len() {
-                warnings.push("contours ouverts ignorés : une gravure en V demande des formes fermées ; pour un texte à trait unique, utiliser « Gravure »".to_owned());
-            }
             let v = VCut {
                 angle: tp.tool.angle,
                 radius: tp.tool.diameter / 2.0,
@@ -335,7 +333,14 @@ fn prepare(project: &Project, cs: &[Contour], tp: &Toolpath, warnings: &mut Vec<
                 plunge: tp.plunge,
                 floor: !tp.keep_middle,
             };
-            Prepared::Steps(vcarve::vcarve(h, &ops::regions(&closed), &v, warnings))
+            let mut steps = if closed.is_empty() { Vec::new() } else { vcarve::vcarve(h, &ops::regions(&closed), &v, warnings) };
+            // tracé ouvert : aucune largeur à suivre, la pointe reste à la profondeur demandée
+            let open: Vec<&Contour> = refs.iter().copied().filter(|c| !c.closed).collect();
+            if !open.is_empty() {
+                let cut = Cut { stepdown: equal_step(cut.start_depth, cut.end_depth, cut.stepdown), ..cut };
+                steps.extend(ops::engrave(h, &open, &cut));
+            }
+            Prepared::Steps(steps)
         }
         PathKind::Chanfrein => {
             if closed.len() < refs.len() {
@@ -394,10 +399,11 @@ impl Layout {
         // place prise autour de la pièce : tout l'outil à l'extérieur, la moitié sur le trait
         let margin = used
             .iter()
-            .map(|(t, _)| match t.kind {
+            .map(|(t, cs)| match t.kind {
                 // surépaisseur : celle de la pièce et celle de sa voisine
                 PathKind::ContourExterieur => t.tool.diameter + 2.0 * t.finish.side_stock.max(0.0),
                 PathKind::SurLeTrait | PathKind::Gravure => t.tool.diameter / 2.0,
+                PathKind::GravureV if cs.iter().any(|c| !c.closed) => t.tool.diameter / 2.0,
                 _ => 0.0,
             })
             .fold(0.0, f64::max);
@@ -1123,6 +1129,37 @@ mod tests {
         assert!(moves(&p) > 0 && low(&p).1.is_empty());
         p.toolpaths[0].rest = Some(d);
         assert!(low(&p).1.iter().any(|w| w.contains("plus petite")));
+    }
+
+    #[test]
+    fn v_carving_follows_open_strokes_at_the_chosen_depth() {
+        let mut s = square_sketch();
+        let mut p = cutout(false);
+        (p.toolpaths[0].kind, p.toolpaths[0].depth, p.toolpaths[0].stepdown, p.toolpaths[0].tool.angle) = (PathKind::GravureV, 1.0, 0.6, 90.0);
+        let longueur = |p: &Project, s: &Sketch| {
+            let b = build(p, s, "essai");
+            assert!(b.paths[0].warnings.is_empty(), "{:?}", b.paths[0].warnings);
+            let m: Vec<Vec3> = b.job.groups[0].ops[0].moves().map(|m| m.target()).collect();
+            // pointe au fond, à l'écart du carré
+            m.windows(2).filter(|w| w.iter().all(|q| (q.z + 1.0).abs() < 1e-9 && q.x > 100.0)).map(|w| (w[1] - w[0]).length()).sum::<f64>()
+        };
+        assert!(longueur(&p, &s) < 1e-9);
+        for t in ["line", "110,10", "130,10", ""] {
+            if let Err(e) = s.session.cmdline(t) {
+                panic!("{t} : {e}");
+            }
+        }
+        assert!((longueur(&p, &s) - 20.0).abs() < 1e-6, "{}", longueur(&p, &s));
+    }
+
+    #[test]
+    fn the_number_of_tabs_is_per_piece() {
+        let s = square_sketch();
+        let mut p = cutout(true);
+        for n in [3, 4, 6] {
+            p.toolpaths[0].tabs.count = Some(n);
+            assert_eq!(build(&p, &s, "essai").paths[0].tabs.len(), n as usize);
+        }
     }
 
     #[test]
