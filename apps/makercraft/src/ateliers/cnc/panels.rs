@@ -106,7 +106,7 @@ fn stock(c: &mut Cnc, ui: &mut Ui, pal: &Palette) {
         let label = materials.iter().find(|(k, _)| *k == s.material).map_or_else(|| if s.material.is_empty() { "à choisir".to_owned() } else { s.material.clone() }, |(_, l)| l.clone());
         ui.horizontal(|ui| {
             widgets::caption(ui, pal, "Matière");
-            egui::ComboBox::from_id_salt("cnc-matiere").width(180.0).selected_text(label).show_ui(ui, |ui| {
+            egui::ComboBox::from_id_salt("cnc-matiere").width(180.0).truncate().selected_text(label).show_ui(ui, |ui| {
                 for (k, l) in &materials {
                     ui.selectable_value(&mut s.material, k.clone(), l);
                 }

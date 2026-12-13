@@ -262,9 +262,12 @@ impl Assistant for Boite {
         let s = &mut self.spec;
         champs::ligne(ui, st, "Épaisseur mesurée", |ui| champs::nombre(ui, &mut s.thickness, 0.5, 50.0, "mm"));
         champs::ligne(ui, st, "Cotes", |ui| champs::coche(ui, st, &mut s.inside, "Intérieures", "Extérieures"));
-        for (i, n) in ["Largeur", "Profondeur", "Hauteur"].into_iter().enumerate() {
-            champs::ligne(ui, st, n, |ui| champs::nombre(ui, &mut s.size[i], 5.0, 5000.0, "mm"));
-        }
+        // sur une ligne : l'aperçu et les alertes restent visibles sans défiler
+        champs::ligne(ui, st, "Largeur, profondeur, hauteur", |ui| {
+            for v in &mut s.size {
+                champs::nombre(ui, v, 5.0, 5000.0, "mm");
+            }
+        });
         champs::ligne(ui, st, "Dessus", |ui| {
             for (l, n) in [(Lid::Laid, "posé"), (Lid::Jointed, "à entures"), (Lid::None, "ouvert")] {
                 ui.selectable_value(&mut s.lid, l, n);
@@ -279,7 +282,6 @@ impl Assistant for Boite {
         let (v, size) = self.panneaux();
         match &self.resultat {
             Ok(b) => {
-                apercu(ui, st, 190.0, &v, None);
                 let o = b.outer;
                 champs::note(ui, st, &format!("Extérieur {:.1} x {:.1} x {:.1} mm, {} panneaux, tenons de {:.1} mm au plus petit.", o[0], o[1], o[2], b.panels.len(), b.smallest));
                 if b.smallest < self.fraise * 1.05 {
@@ -291,6 +293,7 @@ impl Assistant for Boite {
                 if (self.spec.thickness - self.epaisseur_brut).abs() > 1e-6 {
                     champs::note(ui, st, "L'épaisseur du brut du projet prendra cette valeur.");
                 }
+                apercu(ui, st, 150.0, &v, None);
             }
             Err(e) => champs::alerte(ui, st, e),
         }

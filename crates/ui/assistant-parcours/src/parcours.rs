@@ -633,7 +633,12 @@ fn valeur(ui: &mut Ui, st: &Style, libelle: &str, v: &mut f64, min: f64, max: f6
 
 impl Assistant for Parcours {
     fn titre(&self) -> String {
-        if self.rang.is_some() { format!("Réglages : {}", self.tp.name) } else { format!("Nouveau parcours : {}", self.tp.kind.label().to_lowercase()) }
+        if self.rang.is_some() {
+            return format!("Réglages : {}", self.tp.name);
+        }
+        // première lettre seulement : « gravure en V » garde son V
+        let mut l = self.tp.kind.label().chars();
+        format!("Nouveau parcours : {}{}", l.next().map(|c| c.to_lowercase().to_string()).unwrap_or_default(), l.as_str())
     }
 
     fn icone(&self, p: &Painter, r: Rect, c: Color32) {
