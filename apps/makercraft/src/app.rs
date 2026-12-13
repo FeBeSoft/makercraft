@@ -62,11 +62,14 @@ pub struct App {
 /// Ce qui attend la réponse à « Enregistrer les modifications ? ».
 enum Pending {
     Quit,
+    New,
     Open(PathBuf),
     OpenDialog,
 }
 
 enum Action {
+    /// Nouveau projet CNC.
+    New,
     OpenDialog,
     Open(PathBuf),
     Atelier(Atelier),
@@ -252,7 +255,7 @@ impl App {
         };
         self.cnc.dirty()
             && match p {
-                Pending::Quit => true,
+                Pending::Quit | Pending::New => true,
                 Pending::Open(path) => cnc_file(path),
                 Pending::OpenDialog => self.atelier.family() == Family::Cnc,
             }
@@ -265,6 +268,11 @@ impl App {
                 crate::reprise::clear(self.cnc.path.as_deref());
                 self.closing_ok = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            Pending::New => {
+                crate::reprise::clear(self.cnc.path.as_deref());
+                self.set_atelier(Atelier::Cnc);
+                self.ribbon_command("cnc.nouveau");
             }
             Pending::Open(path) => self.open(&path),
             Pending::OpenDialog => self.open_dialog(),
@@ -326,7 +334,9 @@ impl App {
 
     fn run(&mut self, a: Action, ctx: &egui::Context) {
         match a {
-            Action::OpenDialog => self.guarded(Pending::OpenDialog, ctx),
+            // les boutons du ruban posent la même question que le menu Fichier
+            Action::New | Action::Ribbon("cnc.nouveau") => self.guarded(Pending::New, ctx),
+            Action::OpenDialog | Action::Ribbon("cnc.ouvrir") => self.guarded(Pending::OpenDialog, ctx),
             Action::Open(p) => self.guarded(Pending::Open(p), ctx),
             Action::Atelier(at) => self.set_atelier(at),
             Action::Options(page) => self.options.show_page(&self.prefs, page),
@@ -375,6 +385,9 @@ impl eframe::App for App {
         let dropped: Vec<PathBuf> =
             ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect());
         actions.extend(dropped.into_iter().take(1).map(Action::Open));
+        if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::N))) {
+            actions.push(Action::New);
+        }
         if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::O))) {
             actions.push(Action::OpenDialog);
         }
@@ -481,6 +494,9 @@ impl App {
         menu_style(&mut m, pal);
         self.file_menu(&mut m, pal, actions);
         m.add_space(6.0);
+        if quick_button(&mut m, pal, Icon::New, "Nouveau projet (Ctrl+N)", true) {
+            actions.push(Action::New);
+        }
         if quick_button(&mut m, pal, Icon::Open, "Ouvrir (Ctrl+O)", true) {
             actions.push(Action::OpenDialog);
         }
@@ -682,6 +698,10 @@ impl App {
 
     fn file_menu(&self, m: &mut Ui, pal: &Palette, actions: &mut Vec<Action>) {
         m.menu_button("Fichier", |ui| {
+            if ui.add(egui::Button::new("Nouveau projet").shortcut_text("Ctrl+N")).clicked() {
+                actions.push(Action::New);
+                ui.close();
+            }
             if ui.add(egui::Button::new("Ouvrir...").shortcut_text("Ctrl+O")).clicked() {
                 actions.push(Action::OpenDialog);
                 ui.close();

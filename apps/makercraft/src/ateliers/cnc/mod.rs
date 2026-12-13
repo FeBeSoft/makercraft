@@ -692,7 +692,7 @@ impl Cnc {
         let project = Group {
             label: "Projet",
             items: vec![
-                Item::large("cnc.nouveau", "Nouveau", Icon::New).tip("Nouveau projet"),
+                Item::large("cnc.nouveau", "Nouveau", Icon::New).tip("Nouveau projet (Ctrl+N)"),
                 Item::large("cnc.ouvrir", "Ouvrir", Icon::Open).tone(Tone::Design).tip("Ouvrir un projet .mkc, un dessin DXF/DWG ou une pièce STEP (Ctrl+O)"),
                 Item::large("cnc.enregistrer", "Enregistrer", Icon::Save).tone(Tone::Design).tip("Enregistrer le projet .mkc (Ctrl+S)"),
                 Item::small("cnc.enregistrer_sous", "Enregistrer sous", Icon::Save),

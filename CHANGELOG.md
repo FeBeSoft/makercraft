@@ -13,6 +13,7 @@ Rubriques : **Ajouté**, **Modifié**, **Corrigé**, **Retiré**, **Amont** (pro
 
 ### Ajouté
 
+- Menu Fichier : « Nouveau projet » (Ctrl+N), aussi dans la barre du haut.
 - Atelier CNC : texte à usiner, en sept polices à trait unique (accents compris) ou dans une police
   du poste, écrit droit, autour d'un cercle ou le long d'un tracé.
 - Atelier CNC : boîte à entures, encoches à l'épaisseur mesurée de la plaque, dessus posé, assemblé
@@ -47,6 +48,8 @@ Rubriques : **Ajouté**, **Modifié**, **Corrigé**, **Retiré**, **Amont** (pro
 
 ### Modifié
 
+- Atelier CNC : « Nouveau » et « Ouvrir » du ruban demandent s'il faut enregistrer un projet modifié, au lieu
+  de l'effacer sans prévenir.
 - Atelier Machines : le ruban ne garde que ce qui touche à la machine ; bibliothèque d'outils et
   liste d'achat sont dans l'atelier Outils.
 - Vue 3D du pilotage : la broche est un cylindre, dessiné seulement quand la machine est connectée
