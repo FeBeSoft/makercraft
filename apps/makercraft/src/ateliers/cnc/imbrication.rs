@@ -52,9 +52,9 @@ impl Drop for Imbrication {
 }
 
 impl Imbrication {
-    pub(super) fn new(pieces: Vec<Piece>, hors: usize, brut: [f64; 4], outil: f64) -> Self {
+    pub(super) fn new(pieces: Vec<Piece>, hors: usize, brut: [f64; 4], outil: f64, copies: u32) -> Self {
         let ecart = if outil > 0.0 { outil } else { 3.175 };
-        Self { quantites: vec![1; pieces.len()], pieces, hors, brut, outil, ecart, bord: ecart, rotations: Turn::Quarter, duree: 10, calcul: None, resultat: None }
+        Self { quantites: vec![copies.clamp(1, MAX_PIECES); pieces.len()], pieces, hors, brut, outil, ecart, bord: ecart, rotations: Turn::Quarter, duree: 10, calcul: None, resultat: None }
     }
 
     fn demande(&self) -> (Vec<Part>, Options) {
@@ -235,7 +235,8 @@ impl Cnc {
             return;
         }
         let outil = toolpaths::layout(&self.project, &self.sketch).margin;
-        let i = Imbrication::new(pieces, hors, self.stock_rect(), outil);
+        // la grille de copies sera retirée : ses exemplaires deviennent la quantité proposée
+        let i = Imbrication::new(pieces, hors, self.stock_rect(), outil, self.project.grid.count());
         self.ouvrir(Ouverte::Imbrication(Box::new(i)), "cnc-imbrication");
     }
 

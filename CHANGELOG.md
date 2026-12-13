@@ -100,6 +100,8 @@ l'imbrication n'ont pas encore servi sur une vraie machine. Notes complètes :
 - Zéro pièce au centre du brut : en fin de programme, la broche partait une demi-profondeur de brut
   trop loin, au risque de taper en butée. Elle s'arrête 10 mm derrière le brut, et l'en-tête du
   G-code indique le bon zéro.
+- Émulateur : la broche s'arrête sur M5 et en fin de programme, et la pause M0 d'un changement d'outil
+  attend « Reprise », comme sur une vraie carte.
 - Statistiques : la dernière tuile n'est plus rognée à droite.
 
 ### Amont

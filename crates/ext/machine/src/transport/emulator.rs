@@ -38,7 +38,9 @@ pub struct GrblEmulator {
     mpos: Vec3,
     wco: Vec3,
     feed: f64,
+    /// Vitesse demandée (S), et broche mise en marche (M3 / M4).
     spindle: f64,
+    spindle_on: bool,
     ov: [u32; 3],
     settings: BTreeMap<u16, String>,
 }
@@ -108,6 +110,7 @@ impl GrblEmulator {
             wco: Vec3::ZERO,
             feed: 0.0,
             spindle: 0.0,
+            spindle_on: false,
             ov: [100, 100, 100],
             settings: defaults.iter().map(|(k, v)| (*k, (*v).to_owned())).collect(),
         }
@@ -152,7 +155,7 @@ impl GrblEmulator {
             PLANNER_BLOCKS.saturating_sub(self.queue.len()),
             self.rx_size.saturating_sub(self.rx_used),
             self.feed,
-            self.spindle,
+            if self.spindle_on { self.spindle } else { 0.0 },
             self.ov[0],
             self.ov[1],
             self.ov[2],
@@ -167,6 +170,7 @@ impl GrblEmulator {
         self.partial.clear();
         self.rx_used = 0;
         self.hold = false;
+        self.spindle_on = false;
         self.check = false;
         self.absolute = true;
         self.ov = [100, 100, 100];
@@ -293,6 +297,7 @@ impl GrblEmulator {
     fn gcode(&mut self, line: &str) -> Result<(), u16> {
         let words = parse_words(line)?;
         let (mut set_offset, mut machine, mut absolute) = (false, false, self.absolute);
+        let (mut spindle, mut pause) = (self.spindle_on, false);
         for (l, v) in &words {
             match (*l, code10(*v)) {
                 ('G', 0 | 10 | 20 | 30 | 40 | 170 | 180 | 190 | 200 | 210 | 400 | 490 | 610 | 640 | 800 | 930 | 940 | 540..=590) => {}
@@ -301,7 +306,11 @@ impl GrblEmulator {
                 ('G', 920 | 100) => set_offset = true,
                 ('G', 530) => machine = true,
                 ('G', _) => return Err(20),
-                ('M', 0 | 10 | 20 | 30 | 40 | 50 | 70 | 80 | 90 | 300) => {}
+                ('M', 30 | 40) => spindle = true,
+                ('M', 20 | 50 | 300) => spindle = false,
+                // pause programmée : la suite attend la reprise (~), comme sur la carte
+                ('M', 0) => pause = true,
+                ('M', 10 | 70 | 80 | 90) => {}
                 ('M', _) => return Err(20),
                 ('F', _) => self.feed = *v,
                 ('S', _) => self.spindle = *v,
@@ -313,6 +322,8 @@ impl GrblEmulator {
         if self.check {
             return Ok(());
         }
+        self.spindle_on = spindle;
+        self.hold |= pause;
         if set_offset {
             // G92 / G10 L20 : la position actuelle prend les coordonnées de travail données.
             for (l, v) in &words {
@@ -496,5 +507,20 @@ mod tests {
         assert_eq!(drain(&mut e), Vec::<String>::new());
         let _ = e.write(b"~");
         assert_eq!(drain(&mut e), ["ok"]);
+    }
+
+    #[test]
+    fn spindle_and_programmed_pause_follow_the_program() {
+        let mut e = GrblEmulator::new();
+        drain(&mut e);
+        let _ = e.write(b"M3S9000\n");
+        drain(&mut e);
+        assert!(e.status().contains("|FS:0,9000|"), "{}", e.status());
+        let _ = e.write(b"M5\nM0\nG0X5\n");
+        assert_eq!(drain(&mut e), ["ok", "ok"]);
+        assert!(e.status().starts_with("<Hold:0|") && e.status().contains("|FS:0,0|"), "{}", e.status());
+        let _ = e.write(b"~");
+        assert_eq!(drain(&mut e), ["ok"]);
+        assert_eq!(e.mpos.x, 5.0);
     }
 }

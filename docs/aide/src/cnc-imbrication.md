@@ -14,7 +14,7 @@ Les tracés ouverts placés hors de toute pièce ne bougent pas. La fenêtre vou
 
 ## Régler et calculer
 
-Indiquez la quantité de chaque pièce, puis les rotations permises. Choisissez **demi-tour** pour garder le fil du bois dans le même sens, **aucune** si les pièces doivent rester comme vous les avez dessinées.
+Indiquez la quantité de chaque pièce (celle des copies en grille est proposée), puis les rotations permises. Choisissez **demi-tour** pour garder le fil du bois dans le même sens, **aucune** si les pièces doivent rester comme vous les avez dessinées.
 
 L'écart proposé est la place demandée par la fraise du contour extérieur. Vous pouvez l'augmenter, par exemple pour laisser de la matière autour des ponts. Créez le parcours de découpe avant d'ouvrir la fenêtre : sans lui, l'écart proposé est de 3,175 mm.
 
