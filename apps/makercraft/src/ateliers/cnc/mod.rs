@@ -551,7 +551,8 @@ impl Cnc {
         tp.depth = match kind {
             PathKind::Gravure | PathKind::Surfacage => 0.5,
             PathKind::Poche => 2.0,
-            PathKind::GravureV => 3.0,
+            // un tracé ouvert est suivi à cette profondeur : jamais à travers une plaque mince
+            PathKind::GravureV => (self.project.stock.size[2] / 3.0).clamp(0.2, 3.0),
             PathKind::Chanfrein => 1.5,
             PathKind::Texture => 1.0,
             _ => self.project.stock.size[2],

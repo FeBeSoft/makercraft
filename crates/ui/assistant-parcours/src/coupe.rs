@@ -148,16 +148,16 @@ pub(crate) fn apercu(ui: &mut Ui, st: &Style, tp: &Toolpath, epaisseur: f64, fra
             bord = c.last().map_or(bord, |q| q.0);
             p.add(vide(plan.forme(&c)));
         }
-        if etages.len() <= 40 {
-            for z in etages.iter().take(etages.len().saturating_sub(1)) {
-                let w = largeur_a(&v, *z);
-                p.add(Shape::dashed_line(&[plan.at(-w, *z), plan.at(w, *z)], Stroke::new(1.0, st.faible), 4.0, 3.0));
-            }
-        }
         if tp.kind.is_cutout() && tp.tabs.enabled {
             let bas = fond.min(epaisseur);
             p.rect_filled(Rect::from_min_max(plan.at(-rayon, (bas - tp.tabs.height).max(0.0)), plan.at(rayon, bas)), CornerRadius::ZERO, st.accent);
             p.text(plan.at(rayon, bas) + vec2(8.0, -3.0), Align2::LEFT_BOTTOM, format!("pont, {} mm", cote(tp.tabs.height)), petit.clone(), st.texte);
+        }
+        if etages.len() <= 40 {
+            for z in etages.iter().take(etages.len().saturating_sub(1)) {
+                let w = largeur_a(&v, *z);
+                p.add(Shape::dashed_line(&[plan.at(-w, *z), plan.at(w, *z)], Stroke::new(1.2, st.texte), 4.0, 3.0));
+            }
         }
         let (gauche, droite) = match tp.kind {
             PathKind::ContourExterieur => ("chute", "pièce"),

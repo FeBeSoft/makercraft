@@ -180,7 +180,8 @@ impl Fenetre {
         // une seule étape : assistant à une page, sans colonne d'étapes ni bouton Retour
         let une_page = visibles.len() == 1;
         let taille = a.taille();
-        let (l, h) = (taille.x, taille.y);
+        // une fenêtre haute reste dans l'écran : son contenu défile
+        let (l, h) = (taille.x, taille.y.min((ctx.content_rect().height() - 40.0).max(400.0)));
         let derniere = k + 1 == visibles.len();
         let etape = self.courante;
         let mut issue = Issue::EnCours;

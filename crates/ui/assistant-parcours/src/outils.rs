@@ -42,6 +42,8 @@ pub struct OutilDispo {
     pub utilise: bool,
     /// Raison de ne pas le prendre (plus un seul en état, trop gros pour la broche...).
     pub souci: Option<String>,
+    /// Le seul souci est un diamètre au-dessus de celui conseillé pour la machine.
+    pub gros: bool,
     pub coupe: Option<Coupe>,
 }
 

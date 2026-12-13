@@ -85,6 +85,7 @@ pub fn liste(db: &ToolDb, p: &Project, eleve: bool) -> Result<Vec<OutilDispo>, S
         if o.souci.is_none() {
             if max.is_some_and(|m| o.outil.diameter > m + 1e-6) {
                 o.souci = Some("trop gros pour la broche".to_owned());
+                o.gros = true;
             } else if let Some(q) = o.outil.shank.filter(|q| o.outil.collet.is_none() && !pinces.is_empty() && !pinces.iter().any(|c| (c - q).abs() < 0.2)) {
                 o.souci = Some(format!("pas de pince pour sa queue de {q} mm"));
             }

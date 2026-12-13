@@ -90,11 +90,13 @@ impl Parcours {
         self.ctx.outils.iter().find(|o| o.outil.same(&self.tp.tool)).and_then(|o| o.coupe.clone())
     }
 
-    /// Fraises coniques capables d'ouvrir `surface` : celles à 90° de l'atelier d'abord.
+    /// Fraises coniques capables d'ouvrir `surface` : celles à 90° de l'atelier d'abord. Une fraise
+    /// de l'atelier plus grosse que le conseil de la machine reste permise : elle n'engage que le
+    /// diamètre en surface, et la page le dit.
     fn fraises_coniques(&self, surface: f64) -> Vec<usize> {
         let convient = |o: &crate::outils::OutilDispo| {
             let t = &o.outil;
-            matches!(t.kind.as_str(), "vbit" | "engraver") && (60.0..=120.0).contains(&t.angle) && t.diameter >= surface - 1e-6 && o.souci.is_none()
+            matches!(t.kind.as_str(), "vbit" | "engraver") && (60.0..=120.0).contains(&t.angle) && t.diameter >= surface - 1e-6 && (o.souci.is_none() || (o.gros && (o.atelier || o.retenu)))
         };
         let mut v: Vec<usize> = (0..self.ctx.outils.len()).filter(|i| convient(&self.ctx.outils[*i])).collect();
         v.sort_by(|a, b| {
@@ -184,6 +186,9 @@ impl Parcours {
                 });
             });
             champs::note(ui, st, &format!("Le cône descend à {} mm, calculé pour une pointe vive : un méplat au bout élargit le trou d'autant. Deux parcours seront créés, la fraisure puis le perçage.", cote(c.tp.depth)));
+            if self.ctx.outils.iter().any(|o| o.gros && o.outil.same(&c.tp.tool)) {
+                champs::alerte(ui, st, &format!("Ø {} mm dépasse le diamètre conseillé pour cette machine. Descends doucement et essaie d'abord sur une chute.", cote(c.tp.tool.diameter)));
+            }
             if c.tp.depth > self.ctx.epaisseur + 1e-6 {
                 champs::note(ui, st, &format!("Sa pointe entre de {} mm dans le martyr.", cote(c.tp.depth - self.ctx.epaisseur)));
             }
@@ -928,7 +933,12 @@ impl Assistant for Parcours {
     }
 
     fn taille(&self) -> Vec2 {
-        if self.rang.is_some() { vec2(760.0, 640.0) } else { vec2(940.0, 620.0) }
+        match (self.rang, self.tp.kind) {
+            (Some(_), _) => vec2(760.0, 640.0),
+            // le type de trou, les profondeurs et la vue en coupe d'un seul coup d'œil
+            (None, PathKind::Percage) => vec2(940.0, 800.0),
+            (None, _) => vec2(940.0, 620.0),
+        }
     }
 }
 
@@ -978,7 +988,9 @@ mod tests {
     fn a_countersunk_hole_gives_two_paths() {
         let mut ctx = contexte();
         let cone = |d: f64, angle: f64| OutilDispo { outil: PathTool { name: format!("V{angle}"), kind: "vbit".into(), diameter: d, angle, ..PathTool::default() }, atelier: true, ..OutilDispo::default() };
-        ctx.outils.extend([cone(3.175, 60.0), cone(10.0, 90.0)]);
+        // la fraise de l'atelier, plus grosse que le conseil de la machine, reste permise
+        let grosse = OutilDispo { souci: Some("trop gros pour la broche".into()), gros: true, ..cone(10.0, 90.0) };
+        ctx.outils.extend([cone(3.175, 60.0), OutilDispo { atelier: false, souci: grosse.souci.clone(), gros: true, ..cone(12.7, 90.0) }, grosse]);
         ctx.calques[1].cercle = Some(3.2);
         let mut a = Parcours::nouveau(Toolpath { kind: PathKind::Percage, name: "FHC".into(), layers: vec!["Petit".into()], ..Toolpath::default() }, ctx);
         assert_eq!((a.tp.tool.diameter, a.fraisure()), (3.0, None));
