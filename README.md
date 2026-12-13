@@ -28,6 +28,16 @@ C'est une **préversion** : tout n'est pas fini, et elle sert surtout à recueil
 
 *This is a **pre-release** for feedback. Try it first **with the built-in emulator**, without a real machine, and do not rely on it for real work yet.*
 
+**Nouveau dans la 0.2.0 bêta** : un assistant pour chaque parcours avec une vue en coupe des profondeurs, les trous fraisés, les ponts d'attache, la gravure en V, le chanfrein, la texture et le surfaçage, le texte à usiner et les boîtes à entures, plusieurs copies sur la plaque, l'ouverture des fichiers STEP, et une première imbrication **en test**. Les arcs, les ponts, la fraisure et l'imbrication n'ont pas encore servi sur une vraie machine : commencez par l'émulateur, puis par une chute.
+
+*New in 0.2.0 beta: a wizard for each toolpath with a section view of the depths, countersunk holes, tabs, V-carving, chamfer, texture and facing, text and finger-joint boxes, copies on the sheet, STEP files, and a first nesting feature (test). Arcs, tabs, countersinks and nesting have not run on a real machine yet.*
+
+<p align="center">
+  <img src="images/cnc-trou-fraise.png" alt="Assistant de perçage : trou fraisé, vue en coupe" width="290">
+  <img src="images/cnc-ponts.png" alt="Assistant de contour : ponts d'attache" width="290">
+  <img src="images/cnc-gravure-v.png" alt="Assistant de gravure en V" width="290">
+</p>
+
 MakerCraft réunit dans une seule application des **ateliers** que l'on choisit d'un clic, comme les espaces de travail des logiciels de CAO : CNC, laser, PCB et pilotage des machines. Chaque atelier pourra aussi fonctionner seul. Le logiciel est **libre (GPL-3.0) et gratuit**, et le restera.
 
 <p align="center">
@@ -82,8 +92,8 @@ Tous les assistants partagent la même fenêtre : les étapes à gauche, la cons
 ## En cours
 
 - **Machines** : équerrage et planéité du martyr, réglages Grbl (lecture, explication, sauvegarde), entretien et journal, caméra, palpage.
-- **CNC** : simulation de l'enlèvement de matière, V-carve, rampes d'entrée, fonctions de dessin de Carbide Create.
-- **Outils** : lien entre le numéro du magasin et le choix d'outil de l'atelier CNC, catalogue en ligne, webcam pour la photo des outils.
+- **CNC** : assistants de parcours plus détaillés, simulation de l'enlèvement de matière, fonctions de dessin de Carbide Create.
+- **Outils** : catalogue en ligne, webcam pour la photo des outils.
 
 ## Prévu
 
