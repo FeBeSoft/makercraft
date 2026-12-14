@@ -1,0 +1,173 @@
+# Profils machines Charly Robot, relevés dans les fichiers .fpr / .fp1 / .fp9 / .spa
+# du CD CharlyGraal 4.3 (GPilote 4.3.14, mises à jour 4.3.16).
+# Pas/mm = points par tour moteur / pas de vis. Vitesses en mm/min.
+# Valeurs relevées le 14/12/2026, non vérifiées sur machine.
+
+[[machine]]
+id = "cra2_1"
+nom = "CRA2 type 1"
+commande = "CN400 ou CNR"
+course_mm = [600, 375, 90]
+pas_vis_mm = [5, 5, 5]
+points_par_tour = [400, 400, 400]
+pas_par_mm = [80, 80, 80]
+vitesse_max_mm_min = [3000, 3000, 3000]
+sortie_broche = 4
+
+[[machine]]
+id = "cra2_2"
+nom = "CRA2 type 2"
+commande = "CN400 ou CNR"
+course_mm = [600, 375, 90]
+pas_vis_mm = [5, 5, 5]
+points_par_tour = [400, 400, 400]
+pas_par_mm = [80, 80, 80]
+vitesse_max_mm_min = [3000, 3000, 3000]
+sortie_broche = 4
+
+[[machine]]
+id = "cra2_3"
+nom = "CRA2 type 3"
+commande = "CN400 ou CNR"
+course_mm = [600, 420, 100]
+pas_vis_mm = [5, 5, 5]
+points_par_tour = [400, 400, 400]
+pas_par_mm = [80, 80, 80]
+vitesse_max_mm_min = [3000, 3000, 3000]
+sortie_broche = 4
+
+[[machine]]
+id = "cra4_1"
+nom = "CRA4 type 1"
+commande = "CN400 ou CNR"
+course_mm = [310, 250, 90]
+pas_vis_mm = [5, 5, 5]
+points_par_tour = [400, 400, 400]
+pas_par_mm = [80, 80, 80]
+vitesse_max_mm_min = [3000, 3000, 3000]
+sortie_broche = 4
+
+[[machine]]
+id = "cra4_2"
+nom = "CRA4 type 2"
+commande = "CN400 ou CNR"
+course_mm = [300, 210, 100]
+pas_vis_mm = [5, 5, 5]
+points_par_tour = [400, 400, 400]
+pas_par_mm = [80, 80, 80]
+vitesse_max_mm_min = [3000, 3000, 3000]
+sortie_broche = 4
+
+[[machine]]
+id = "cra4_3"
+nom = "CRA4 type 3"
+commande = "CN400 ou CNR"
+course_mm = [300, 210, 100]
+pas_vis_mm = [5, 5, 5]
+points_par_tour = [400, 400, 400]
+pas_par_mm = [80, 80, 80]
+vitesse_max_mm_min = [3000, 3000, 3000]
+sortie_broche = 4
+note = "Comme le type 2, avec un 4e axe déclaré actif (changeur ou axe rotatif, à confirmer)."
+
+[[machine]]
+id = "str400"
+nom = "STR 400"
+commande = "CN400 ou CNR"
+course_mm = [600, 420, 100]
+pas_vis_mm = [5, 5, 5]
+points_par_tour = [400, 400, 400]
+pas_par_mm = [80, 80, 80]
+vitesse_max_mm_min = [3000, 3000, 3000]
+sortie_broche = 4
+
+[[machine]]
+id = "cn300"
+nom = "Machine à commande CN300"
+commande = "CN300"
+course_mm = [1021, 511, 266]
+pas_vis_mm = [5, 5, 5]
+points_par_tour = [400, 400, 16384]
+pas_par_mm = [80, 80, 3276.8]
+vitesse_max_mm_min = [3000, 15000, 15000]
+sortie_broche = 1
+note = "4e axe déclaré actif."
+
+[[machine]]
+id = "crm"
+nom = "CRM"
+commande = "CN300"
+course_mm = [500, 500, 150]
+pas_vis_mm = [25, 25, 5]
+points_par_tour = [24576, 24576, 8192]
+pas_par_mm = [983.04, 983.04, 1638.4]
+vitesse_max_mm_min = [20000, 20000, 10000]
+sortie_broche = 1
+note = "4e axe déclaré actif."
+
+[[machine]]
+id = "str"
+nom = "STR"
+commande = "CN300"
+course_mm = [500, 500, 150]
+pas_vis_mm = [25, 25, 5]
+points_par_tour = [24576, 24576, 8192]
+pas_par_mm = [983.04, 983.04, 1638.4]
+vitesse_max_mm_min = [20000, 20000, 6000]
+sortie_broche = 1
+note = "4e axe déclaré actif."
+
+[[machine]]
+id = "cn400_b1"
+nom = "CN400 bandeau 1"
+commande = "CN400 (ancien bandeau)"
+course_mm = [300, 210, 100]
+pas_vis_mm = [5, 5, 5]
+points_par_tour = [400, 400, 400]
+pas_par_mm = [80, 80, 80]
+vitesse_max_mm_min = [3000, 3000, 3000]
+sortie_broche = "impulsion sortie 1 = marche, impulsion sortie 2 = arrêt"
+
+[[machine]]
+id = "cn400_b2"
+nom = "CN400 bandeau 2"
+commande = "CN400"
+course_mm = [501, 501, 71]
+pas_vis_mm = [5, 5, 5]
+points_par_tour = [4000, 4000, 4000]
+pas_par_mm = [800, 800, 800]
+vitesse_max_mm_min = [3750, 3750, 3750]
+sortie_broche = "non précisée (pas de .spa propre)"
+
+[[machine]]
+id = "minifr_1"
+nom = "Mini-fraiseuse 1re génération"
+commande = "carte rack / mini-fraiseuse"
+course_mm = [200, 240, 115]
+pas_vis_mm = [4, 4, 4]
+points_par_tour = [400, 400, 400]
+pas_par_mm = [100, 100, 100]
+vitesse_max_mm_min = [1800, 1800, 900]
+sortie_broche = "non précisée"
+
+[[machine]]
+id = "minifr_2"
+nom = "Mini-fraiseuse 2e génération"
+commande = "carte rack / mini-fraiseuse"
+course_mm = [200, 240, 115]
+pas_vis_mm = [4, 4, 4]
+points_par_tour = [400, 400, 400]
+pas_par_mm = [100, 100, 100]
+vitesse_max_mm_min = [1800, 1800, 900]
+sortie_broche = "non précisée"
+
+[[machine]]
+id = "rack_v4v5"
+nom = "Rack V4 / V5"
+commande = "rack V4 / V5"
+course_mm = [540, 750, 175]
+pas_vis_mm = [5, 5, 5]
+points_par_tour = [400, 400, 400]
+pas_par_mm = [80, 80, 80]
+vitesse_max_mm_min = [1800, 1800, 900]
+sortie_broche = "non précisée"
