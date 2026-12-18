@@ -115,11 +115,12 @@ impl Rang {
 
 /// Outils que la machine du projet peut prendre, rangés (magasin, profil, reste de la banque),
 /// tirés de [`liste`]. `magasin` : outils de la banque qui ont une fiche au magasin ; `banque` :
-/// tous ceux de la banque. Sont écartés ceux trop gros pour la broche (leur nombre est rendu à
-/// part) et ceux que seul le projet connaît.
-pub fn pour_la_machine(dispo: &[OutilDispo], magasin: &[String], banque: &[String]) -> (Vec<(Rang, OutilDispo)>, usize) {
+/// tous ceux de la banque. Sont écartés ceux que seul le projet connaît, ceux trop gros pour la
+/// broche et, une fois la matière choisie (`matiere`), ceux sans vitesses pour elle : leurs
+/// nombres sont rendus à part.
+pub fn pour_la_machine(dispo: &[OutilDispo], magasin: &[String], banque: &[String], matiere: bool) -> Ecartes {
     let mut v = Vec::new();
-    let mut trop_gros = 0;
+    let (mut trop_gros, mut hors_matiere) = (0, 0);
     for o in dispo {
         let rang = if o.atelier && magasin.contains(&o.outil.id) {
             Rang::Magasin
@@ -132,13 +133,24 @@ pub fn pour_la_machine(dispo: &[OutilDispo], magasin: &[String], banque: &[Strin
         };
         if o.gros {
             trop_gros += 1;
+        } else if matiere && o.coupe.is_none() {
+            hors_matiere += 1;
         } else {
             v.push((rang, o.clone()));
         }
     }
     // tri stable : l'ordre de la liste est gardé dans chaque rang
     v.sort_by_key(|(r, _)| *r);
-    (v, trop_gros)
+    Ecartes { lignes: v, trop_gros, hors_matiere }
+}
+
+/// Outils retenus pour le tableau de l'étape Machine, et combien ont été écartés.
+#[derive(Debug, Clone, Default)]
+pub struct Ecartes {
+    pub lignes: Vec<(Rang, OutilDispo)>,
+    pub trop_gros: usize,
+    /// Sans vitesses pour la matière choisie (la banque n'a rien pour elle ou pour ce type d'outil).
+    pub hors_matiere: usize,
 }
 
 /// Outils de la pièce : ceux retenus, puis ceux des parcours qui n'y sont pas encore.
@@ -287,13 +299,16 @@ mod tests {
 
     #[test]
     fn the_machine_table_ranks_tools_and_hides_the_big_ones() {
-        let dispo = |id: &str, atelier: bool, gros: bool| OutilDispo { outil: outil(id, None), atelier, gros, ..OutilDispo::default() };
-        let v = [dispo("banque", false, false), dispo("profil", true, false), dispo("fiche", true, false), dispo("gros", false, true), dispo("projet", false, false)];
+        let dispo = |id: &str, atelier: bool, gros: bool| OutilDispo { outil: outil(id, None), atelier, gros, coupe: (id != "sec").then(Coupe::default), ..OutilDispo::default() };
+        let v = [dispo("banque", false, false), dispo("profil", true, false), dispo("fiche", true, false), dispo("gros", false, true), dispo("projet", false, false), dispo("sec", true, false)];
         let ids = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
-        let (t, gros) = pour_la_machine(&v, &ids(&["fiche"]), &ids(&["banque", "profil", "fiche", "gros"]));
-        let rangs: Vec<(Rang, &str)> = t.iter().map(|(r, o)| (*r, o.outil.id.as_str())).collect();
+        let (magasin, banque) = (ids(&["fiche"]), ids(&["banque", "profil", "fiche", "gros", "sec"]));
+        let t = pour_la_machine(&v, &magasin, &banque, true);
+        let rangs: Vec<(Rang, &str)> = t.lignes.iter().map(|(r, o)| (*r, o.outil.id.as_str())).collect();
         assert_eq!(rangs, [(Rang::Magasin, "fiche"), (Rang::Profil, "profil"), (Rang::Banque, "banque")]);
-        assert_eq!(gros, 1);
+        assert_eq!((t.trop_gros, t.hors_matiere), (1, 1));
+        // matière pas choisie : rien n'est écarté pour elle
+        assert_eq!(pour_la_machine(&v, &magasin, &banque, false).lignes.len(), 4);
     }
 
     #[test]

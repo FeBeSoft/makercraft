@@ -183,6 +183,8 @@ pub struct Cnc {
     table: Option<((String, String), table_outils::Table)>,
     /// Étape Machine : petit cube des courses en 3D (option, décochée au départ).
     pub(crate) cube_courses: bool,
+    /// Tableau de l'étape Machine : « Reste de la banque » déplié (replié au départ).
+    pub(crate) banque_depliee: bool,
     /// Mode élève : outils ouverts aux élèves seulement, fiches non modifiables.
     eleve: bool,
     /// Réglages communs des assistants (Options).
@@ -254,6 +256,7 @@ impl Default for Cnc {
             fiches: None,
             table: None,
             cube_courses: false,
+            banque_depliee: false,
             eleve: false,
             assistants: makercraft_assistant_ui::Reglages::default(),
         }
@@ -311,7 +314,8 @@ impl Cnc {
         let cle = self.cle_outils();
         if self.table.as_ref().is_none_or(|(k, _)| *k != cle) {
             let dispo = self.fiches_outils();
-            let t = self.tooldb().and_then(|db| table_outils::Table::lire(db, &dispo));
+            let matiere = !self.project.stock.material.is_empty();
+            let t = self.tooldb().and_then(|db| table_outils::Table::lire(db, &dispo, matiere));
             self.table = Some((cle, t.unwrap_or_else(table_outils::Table::erreur)));
         }
         match &self.table {
@@ -1864,7 +1868,7 @@ mod tests {
     fn the_machine_step_lists_tools_with_the_speeds_of_the_material() {
         let dir = std::env::temp_dir().join(format!("makercraft-table-outils-{}", std::process::id()));
         let mut c = Cnc { tooldb: Some(ToolDb::open(&dir).map_err(|e| e.to_string())), ..Cnc::default() };
-        assert!(!c.cube_courses, "le cube des courses est une option décochée");
+        assert!(!c.cube_courses && !c.banque_depliee, "cube des courses et reste de la banque : repliés au départ");
         c.project.machine.tooldb_id = "genmitsu-3018-pro".into();
         c.project.stock.material.clear();
         let t = c.table_outils().clone();
@@ -1874,7 +1878,8 @@ mod tests {
         // la matière choisie à l'étape Machine est celle du brut : le tableau se relit
         let bois = c.tooldb().and_then(|db| db.materials().map_err(|e| e.to_string())).unwrap_or_default().into_iter().find(|m| m.0.contains("bois")).map(|m| m.0).unwrap_or_default();
         c.project.stock.material = bois;
-        assert!(c.table_outils().lignes.iter().any(|(_, o)| o.coupe.is_some()));
+        let t = c.table_outils();
+        assert!(!t.lignes.is_empty() && t.lignes.iter().all(|(_, o)| o.coupe.is_some()), "les outils sans vitesses pour la matière sont écartés");
         c.tooldb = None;
         let _ = std::fs::remove_dir_all(dir);
     }
