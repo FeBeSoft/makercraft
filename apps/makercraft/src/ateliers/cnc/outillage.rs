@@ -18,6 +18,16 @@ fn copie_fiche(t: &Tool, it: &StockItem, profil: &[ProfileTool]) -> PathTool {
     PathTool { name, number: Some(it.number), collet, ..copie(t) }
 }
 
+/// Machine de la banque à prendre pour le projet : celle choisie, sinon (projet neuf, machine pas
+/// encore choisie) la première machine de l'atelier, sinon la classe des petites 3018, qui est
+/// celle du nom donné par défaut.
+pub fn machine(db: &ToolDb, p: &Project) -> String {
+    if !p.machine.tooldb_id.is_empty() {
+        return p.machine.tooldb_id.clone();
+    }
+    db.profiles().ok().and_then(|v| v.into_iter().next()).map_or_else(|| "cnc3018".to_owned(), |x| x.id)
+}
+
 /// Valeurs de coupe pour la machine du projet : un profil d'atelier ou une classe de machine.
 pub fn coupe(db: &ToolDb, tool_id: &str, matiere: &str, machine: &str) -> Result<Option<CutParams>, String> {
     if tool_id.is_empty() || matiere.is_empty() {
@@ -49,7 +59,8 @@ pub fn liste(db: &ToolDb, p: &Project, eleve: bool) -> Result<Vec<OutilDispo>, S
     let err = |e: makercraft_tooldb::Error| e.to_string();
     let outils = db.tools().map_err(err)?;
     let fiches = db.stock_items().map_err(err)?;
-    let machine = p.machine.tooldb_id.as_str();
+    let machine = machine(db, p);
+    let machine = machine.as_str();
     let atelier = db.profile_tools(machine).unwrap_or_default();
     let profil = db.profile(machine).ok();
     let classe = profil.as_ref().map_or(machine, |x| x.class.as_str());
@@ -139,9 +150,16 @@ pub fn pour_la_machine(dispo: &[OutilDispo], magasin: &[String], banque: &[Strin
             v.push((rang, o.clone()));
         }
     }
+    // aucun outil n'a de vitesses pour cette matière : l'atelier reste affiché, sans vitesses
+    let aucune_vitesse = matiere && v.iter().all(|(_, o)| o.coupe.is_none());
+    if aucune_vitesse {
+        v = dispo.iter().filter(|o| o.atelier && !o.gros).map(|o| (if magasin.contains(&o.outil.id) { Rang::Magasin } else { Rang::Profil }, o.clone())).collect();
+        hors_matiere = 0;
+        v.sort_by_key(|(r, _)| *r);
+    }
     // tri stable : l'ordre de la liste est gardé dans chaque rang
     v.sort_by_key(|(r, _)| *r);
-    Ecartes { lignes: v, trop_gros, hors_matiere }
+    Ecartes { lignes: v, trop_gros, hors_matiere, aucune_vitesse }
 }
 
 /// Outils retenus pour le tableau de l'étape Machine, et combien ont été écartés.
@@ -151,6 +169,8 @@ pub struct Ecartes {
     pub trop_gros: usize,
     /// Sans vitesses pour la matière choisie (la banque n'a rien pour elle ou pour ce type d'outil).
     pub hors_matiere: usize,
+    /// La banque n'a de vitesses pour aucun outil dans cette matière : l'atelier est montré sans.
+    pub aucune_vitesse: bool,
 }
 
 /// Outils de la pièce : ceux retenus, puis ceux des parcours qui n'y sont pas encore.
@@ -167,7 +187,7 @@ pub fn de_la_piece(p: &Project) -> Vec<PathTool> {
 /// Complète numéro T, pince et queue des outils que le projet ne portait pas encore.
 pub fn completer(p: &mut Project, db: &ToolDb) {
     let fiches = db.stock_items().unwrap_or_default();
-    let atelier = db.profile_tools(&p.machine.tooldb_id).unwrap_or_default();
+    let atelier = db.profile_tools(&machine(db, p)).unwrap_or_default();
     for t in p.toolpaths.iter_mut().map(|t| &mut t.tool).filter(|t| !t.id.is_empty()) {
         let fiche = fiches.iter().filter(|f| f.tool_id == t.id).min_by_key(|f| (t.number != Some(f.number), f.usable() == 0, f.number));
         let profil = atelier.iter().find(|a| a.tool.id == t.id);
@@ -309,6 +329,30 @@ mod tests {
         assert_eq!((t.trop_gros, t.hors_matiere), (1, 1));
         // matière pas choisie : rien n'est écarté pour elle
         assert_eq!(pour_la_machine(&v, &magasin, &banque, false).lignes.len(), 4);
+        // aucune vitesse pour cette matière : les outils de l'atelier restent, sans vitesses
+        let secs: Vec<OutilDispo> = v.iter().map(|o| OutilDispo { coupe: None, ..o.clone() }).collect();
+        let t = pour_la_machine(&secs, &magasin, &banque, true);
+        assert!(t.aucune_vitesse && t.hors_matiere == 0);
+        let ids: Vec<&str> = t.lignes.iter().map(|(_, o)| o.outil.id.as_str()).collect();
+        assert_eq!(ids, ["fiche", "profil", "sec"]);
+    }
+
+    #[test]
+    fn a_new_project_takes_the_machine_of_the_workshop() {
+        let dir = std::env::temp_dir().join(format!("makercraft-machine-neuve-{}", std::process::id()));
+        let db = ToolDb::open(&dir).unwrap_or_else(|e| panic!("{e}"));
+        let mut p = Project::default();
+        assert!(p.machine.tooldb_id.is_empty());
+        let premier = db.profiles().unwrap_or_else(|e| panic!("{e}")).into_iter().next().map_or_else(|| "cnc3018".to_owned(), |x| x.id);
+        assert_eq!(machine(&db, &p), premier);
+        // les vitesses viennent sans que la machine ait été choisie
+        for m in ["bois", "MDF", "luminium", "PVC", "ousse"] {
+            p.stock.material = db.materials().unwrap_or_else(|e| panic!("{e}")).into_iter().find(|x| x.1.to_lowercase().contains(&m.to_lowercase())).map(|x| x.0).unwrap_or_else(|| panic!("matière {m}"));
+            let v = liste(&db, &p, false).unwrap_or_else(|e| panic!("{e}"));
+            assert!(v.iter().any(|o| o.atelier && o.coupe.is_some()), "{m}");
+        }
+        drop(db);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

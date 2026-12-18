@@ -21,19 +21,27 @@ pub struct Table {
     pub trop_gros: usize,
     /// Outils écartés : sans vitesses pour la matière choisie.
     pub hors_matiere: usize,
+    /// Aucune vitesse pour cette matière : l'atelier est montré sans vitesses.
+    pub aucune_vitesse: bool,
+    /// Machine pas choisie : nom de la machine de la banque prise à sa place.
+    pub machine_prise: Option<String>,
     pub erreur: Option<String>,
 }
 
-pub static VIDE: Table = Table { lignes: Vec::new(), trop_gros: 0, hors_matiere: 0, erreur: None };
+pub static VIDE: Table = Table { lignes: Vec::new(), trop_gros: 0, hors_matiere: 0, aucune_vitesse: false, machine_prise: None, erreur: None };
 
 impl Table {
     /// `matiere` : la matière est choisie, les outils sans vitesses pour elle sont écartés.
-    pub fn lire(db: &ToolDb, dispo: &[OutilDispo], matiere: bool) -> Result<Self, String> {
+    pub fn lire(db: &ToolDb, dispo: &[OutilDispo], matiere: bool, projet: &makercraft_mkc::Project) -> Result<Self, String> {
         let err = |e: makercraft_tooldb::Error| e.to_string();
         let magasin: Vec<String> = db.stock_items().map_err(err)?.into_iter().map(|f| f.tool_id).collect();
         let banque: Vec<String> = db.tools().map_err(err)?.into_iter().map(|t| t.id).collect();
         let e = outillage::pour_la_machine(dispo, &magasin, &banque, matiere);
-        Ok(Self { lignes: e.lignes, trop_gros: e.trop_gros, hors_matiere: e.hors_matiere, erreur: None })
+        let machine_prise = projet.machine.tooldb_id.is_empty().then(|| {
+            let id = outillage::machine(db, projet);
+            db.profile(&id).map(|p| p.name).or_else(|_| db.machine(&id).map(|m| m.name)).unwrap_or(id)
+        });
+        Ok(Self { lignes: e.lignes, trop_gros: e.trop_gros, hors_matiere: e.hors_matiere, aucune_vitesse: e.aucune_vitesse, machine_prise, erreur: None })
     }
 
     pub fn erreur(e: String) -> Self {
@@ -54,6 +62,9 @@ pub fn show(c: &mut Cnc, ui: &mut Ui, r: Rect, pal: &Palette) {
     let ui = &mut cui;
     ui.label(RichText::new("Outils disponibles").font(theme::bold(14.0)).color(pal.text));
     widgets::caption(ui, pal, &format!("pour {}", if machine.is_empty() { "la machine du projet" } else { &machine }));
+    if let Some(m) = &t.machine_prise {
+        widgets::status_line(ui, pal, Icon::Warn, pal.warn, &format!("Machine pas choisie (Choisir la machine...) : valeurs de « {m} »."));
+    }
     if let Some(e) = &t.erreur {
         widgets::status_line(ui, pal, Icon::Warn, pal.warn, &format!("Banque d'outils : {e}"));
         return;
@@ -63,6 +74,9 @@ pub fn show(c: &mut Cnc, ui: &mut Ui, r: Rect, pal: &Palette) {
         widgets::caption(ui, pal, &format!("Vitesses proposées pour : {matiere}"));
     } else {
         widgets::status_line(ui, pal, Icon::Warn, pal.warn, "Matière pas choisie : choisis-la dans la carte Matière, à gauche, pour voir les vitesses.");
+    }
+    if vitesses && t.aucune_vitesse {
+        widgets::status_line(ui, pal, Icon::Warn, pal.warn, "La banque n'a de vitesses pour aucun de ces outils dans cette matière.");
     }
     if t.hors_matiere > 0 {
         widgets::status_line(ui, pal, Icon::Info, pal.blue, &format!("{} outil(s) écarté(s) : pas de vitesses pour cette matière (ou ce type d'outil) dans la banque.", t.hors_matiere));

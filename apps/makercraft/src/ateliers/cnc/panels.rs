@@ -467,8 +467,8 @@ pub fn suggest_speeds(c: &mut Cnc, i: usize) -> String {
     if c.project.stock.material.is_empty() {
         return "Choisir d'abord la matière du brut (étape Brut)".into();
     }
-    let (mat, mach) = (c.project.stock.material.clone(), c.project.machine.tooldb_id.clone());
-    let r = c.tooldb().and_then(|db| outillage::coupe(db, &tp.tool.id, &mat, &mach));
+    let (mat, projet) = (c.project.stock.material.clone(), c.project.clone());
+    let r = c.tooldb().and_then(|db| outillage::coupe(db, &tp.tool.id, &mat, &outillage::machine(db, &projet)));
     match r {
         Ok(Some(p)) => {
             c.retenir(&format!("vitesses de « {} »", tp.name));

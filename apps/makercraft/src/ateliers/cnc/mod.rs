@@ -315,7 +315,8 @@ impl Cnc {
         if self.table.as_ref().is_none_or(|(k, _)| *k != cle) {
             let dispo = self.fiches_outils();
             let matiere = !self.project.stock.material.is_empty();
-            let t = self.tooldb().and_then(|db| table_outils::Table::lire(db, &dispo, matiere));
+            let projet = self.project.clone();
+            let t = self.tooldb().and_then(|db| table_outils::Table::lire(db, &dispo, matiere, &projet));
             self.table = Some((cle, t.unwrap_or_else(table_outils::Table::erreur)));
         }
         match &self.table {
@@ -597,8 +598,8 @@ impl Cnc {
         // une pièce détourée reste tenue par ses ponts ; leurs cotes sont celles de la machine
         tp.tabs.enabled = kind == PathKind::ContourExterieur;
         tp.tabs.count = Some(4);
-        let machine = self.project.machine.tooldb_id.clone();
-        if let Ok(p) = self.tooldb().and_then(|db| db.profile(&machine).map_err(|e| e.to_string())) {
+        let projet = self.project.clone();
+        if let Ok(p) = self.tooldb().and_then(|db| db.profile(&outillage::machine(db, &projet)).map_err(|e| e.to_string())) {
             if p.tab_height_mm > 0.0 {
                 tp.tabs.height = p.tab_height_mm;
             }
