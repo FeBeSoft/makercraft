@@ -2,6 +2,8 @@
 //!
 //! Ctrl-C pendant un envoi : pause immédiate puis reset logiciel de la carte (le laser s'arrête).
 
+mod isel;
+
 use std::io::{BufRead, Write};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -22,6 +24,7 @@ makercraft-send — console Grbl et envoi de G-code
   makercraft-send --port COM3 fichier.nc        envoie un fichier
   makercraft-send --tcp hôte:port [fichier.nc]  liaison réseau (ESP32, grblHAL)
   makercraft-send --emulator [fichier.nc]       émulateur intégré, sans machine
+  makercraft-send isel --help                   fraiseuse Isel (IMC4), sans Grbl
 
 options : --sync            une ligne à la fois (liaison douteuse)
           --no-reset        ne pas réinitialiser la carte à la connexion
@@ -80,6 +83,9 @@ fn main() -> ExitCode {
     if raw.is_empty() || raw.iter().any(|a| a == "-h" || a == "--help") {
         println!("{HELP}");
         return ExitCode::SUCCESS;
+    }
+    if raw.first().is_some_and(|a| a == "isel") {
+        return isel::main(raw.get(1..).unwrap_or(&[]));
     }
     if raw.first().is_some_and(|a| a == "ports") {
         return match list_ports() {

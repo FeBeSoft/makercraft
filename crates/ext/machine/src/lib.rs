@@ -4,17 +4,22 @@
 //! - [`transport`] : série USB, TCP, émulateur intégré ;
 //! - [`protocol`] : décodage des réponses Grbl, octets temps réel ;
 //! - [`controller`] : thread d'envoi (comptage de caractères), états, sûreté ;
-//! - [`codes`] : descriptions des erreurs, alarmes et réglages.
+//! - [`codes`] : descriptions des erreurs, alarmes et réglages ;
+//! - [`isel`] : fraiseuses Isel à contrôleur IMC4 (trames `@0`), sans Grbl ;
+//! - [`pilote`] : gestes de pilotage communs (jog, zéro, broche...), traduits par chaque contrôleur.
 //!
 //! Correspondance avec les sources portées : `upstream.toml` à la racine du dépôt.
 
 pub mod codes;
 pub mod controller;
+pub mod isel;
+pub mod pilote;
 pub mod program;
 pub mod protocol;
 pub mod transport;
 
 pub use controller::{Command, Controller, ControllerOptions, Event, Issue, MachineStatus, OnError, Origin, Progress, StreamMode};
+pub use pilote::Pilote;
 pub use protocol::{MachineState, Response};
 pub use transport::{TransportConfig, TransportError};
 
