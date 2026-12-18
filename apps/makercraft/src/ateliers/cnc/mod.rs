@@ -1874,7 +1874,7 @@ mod tests {
         c.project.stock.material.clear();
         let t = c.table_outils().clone();
         assert!(t.erreur.is_none() && !t.lignes.is_empty());
-        assert!(t.lignes.iter().all(|(_, o)| o.coupe.is_none() && !o.gros));
+        assert!(t.lignes.iter().all(|(_, o)| o.coupe.is_none() && !o.sans_pince));
         assert!(t.lignes.windows(2).all(|w| w[0].0 <= w[1].0), "magasin, profil, puis banque");
         // la matière choisie à l'étape Machine est celle du brut : le tableau se relit
         let bois = c.tooldb().and_then(|db| db.materials().map_err(|e| e.to_string())).unwrap_or_default().into_iter().find(|m| m.0.contains("bois")).map(|m| m.0).unwrap_or_default();

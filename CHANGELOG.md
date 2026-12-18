@@ -15,8 +15,9 @@ Rubriques : **Ajouté**, **Modifié**, **Corrigé**, **Retiré**, **Amont** (pro
 
 - Atelier CNC, étape Machine : un tableau des outils que la machine peut prendre remplace la vue 3D
   (magasin avec numéro T et pince, profil de la machine, reste de la banque replié au départ), avec les
-  vitesses proposées pour la matière ; les outils trop gros pour la broche ou sans vitesses pour la
-  matière sont écartés. La matière se choisit aussi à cette étape,
+  vitesses proposées pour la matière ; les outils sans vitesses pour la matière sont écartés. Un outil
+  plus gros que le Ø conseillé pour la broche reste proposé, en orange, si une pince de l'atelier
+  (profil ou accessoires en stock) prend sa queue ; seul celui qu'aucune pince ne tient est écarté. La matière se choisit aussi à cette étape,
   c'est la même que celle du brut. Le cube des courses devient une option, décochée au départ.
 - Atelier CNC : un projet dont la machine n'est pas choisie prend celle de l'atelier pour les vitesses,
   les ponts et les outils proposés (il n'en avait aucune jusque-là).

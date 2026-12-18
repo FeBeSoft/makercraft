@@ -82,7 +82,7 @@ pub fn show(c: &mut Cnc, ui: &mut Ui, r: Rect, pal: &Palette) {
         widgets::status_line(ui, pal, Icon::Info, pal.blue, &format!("{} outil(s) écarté(s) : pas de vitesses pour cette matière (ou ce type d'outil) dans la banque.", t.hors_matiere));
     }
     if t.trop_gros > 0 {
-        widgets::status_line(ui, pal, Icon::Info, pal.blue, &format!("{} outil(s) écarté(s) : trop gros pour la broche.", t.trop_gros));
+        widgets::status_line(ui, pal, Icon::Info, pal.blue, &format!("{} outil(s) écarté(s) : trop gros pour la broche, et aucune pince de l'atelier pour leur queue.", t.trop_gros));
     }
     ui.add_space(6.0);
     if t.lignes.is_empty() {
@@ -135,7 +135,8 @@ fn ligne(ui: &mut Ui, pal: &Palette, o: &OutilDispo, vitesses: bool) {
         Some(n) => widgets::pill(ui, &format!("T{n}"), pal.orange_soft, pal.orange).on_hover_text("Numéro du magasin, repris dans le G-code"),
         None => ui.label(RichText::new("-").color(pal.dim)),
     };
-    let nom = ui.label(RichText::new(&t.name).size(13.0));
+    // un souci (Ø au-dessus du conseillé, pince à prévoir...) : nom en orange, détail en bulle
+    let nom = ui.label(RichText::new(&t.name).size(13.0).color(if o.souci.is_some() { pal.warn } else { pal.text }));
     if let Some(s) = &o.souci {
         nom.on_hover_text(format!("Attention : {s}"));
     }

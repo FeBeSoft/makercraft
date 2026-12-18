@@ -91,15 +91,14 @@ pub fn liste(db: &ToolDb, p: &Project, eleve: bool) -> Result<Vec<OutilDispo>, S
             None => v.push(OutilDispo { outil: t, retenu: true, ..OutilDispo::default() }),
         }
     }
+    // une pince du profil, ou une pince ER11 en stock dans les accessoires, prend la queue
+    let pince = |q: f64| pinces.iter().any(|c| (c - q).abs() < 0.2) || db.collet_for(q).ok().flatten().is_some_and(|a| a.qty > 0);
     for o in &mut v {
         o.utilise = p.toolpaths.iter().any(|t| t.tool.same(&o.outil));
-        if o.souci.is_none() {
-            if max.is_some_and(|m| o.outil.diameter > m + 1e-6) {
-                o.souci = Some("trop gros pour la broche".to_owned());
-                o.gros = true;
-            } else if let Some(q) = o.outil.shank.filter(|q| o.outil.collet.is_none() && !pinces.is_empty() && !pinces.iter().any(|c| (c - q).abs() < 0.2)) {
-                o.souci = Some(format!("pas de pince pour sa queue de {q} mm"));
-            }
+        if o.souci.is_none()
+            && let Some(t) = taille(&o.outil, max, &pince, !pinces.is_empty())
+        {
+            (o.souci, o.gros, o.sans_pince) = (Some(t.texte), t.gros, t.sans_pince);
         }
         o.coupe = coupe(db, &o.outil.id, &p.stock.material, machine).ok().flatten().map(|c| valeurs(&c));
     }
@@ -142,7 +141,7 @@ pub fn pour_la_machine(dispo: &[OutilDispo], magasin: &[String], banque: &[Strin
         } else {
             continue;
         };
-        if o.gros {
+        if o.sans_pince {
             trop_gros += 1;
         } else if matiere && o.coupe.is_none() {
             hors_matiere += 1;
@@ -153,7 +152,7 @@ pub fn pour_la_machine(dispo: &[OutilDispo], magasin: &[String], banque: &[Strin
     // aucun outil n'a de vitesses pour cette matière : l'atelier reste affiché, sans vitesses
     let aucune_vitesse = matiere && v.iter().all(|(_, o)| o.coupe.is_none());
     if aucune_vitesse {
-        v = dispo.iter().filter(|o| o.atelier && !o.gros).map(|o| (if magasin.contains(&o.outil.id) { Rang::Magasin } else { Rang::Profil }, o.clone())).collect();
+        v = dispo.iter().filter(|o| o.atelier && !o.sans_pince).map(|o| (if magasin.contains(&o.outil.id) { Rang::Magasin } else { Rang::Profil }, o.clone())).collect();
         hors_matiere = 0;
         v.sort_by_key(|(r, _)| *r);
     }
@@ -171,6 +170,38 @@ pub struct Ecartes {
     pub hors_matiere: usize,
     /// La banque n'a de vitesses pour aucun outil dans cette matière : l'atelier est montré sans.
     pub aucune_vitesse: bool,
+}
+
+/// Ce que la taille d'un outil impose.
+#[derive(Debug)]
+struct Taille {
+    texte: String,
+    /// Au-dessus du Ø conseillé pour la machine.
+    gros: bool,
+    /// Gros, et aucune pince de l'atelier pour sa queue : il ne se monte pas.
+    sans_pince: bool,
+}
+
+/// `None` s'il n'y a rien à dire. Au-dessus du Ø conseillé pour la machine, l'outil reste permis
+/// si une pince de l'atelier (profil ou accessoires en stock) prend sa queue : on change de pince
+/// et on prend des passes légères.
+fn taille(t: &PathTool, max: Option<f64>, pince: &dyn Fn(f64) -> bool, pinces_connues: bool) -> Option<Taille> {
+    let queue = t.shank.or(t.collet);
+    if let Some(m) = max.filter(|m| t.diameter > m + 1e-6) {
+        let monte = queue.is_some_and(|q| t.collet.is_some() || pince(q));
+        let texte = match queue {
+            Some(_) if monte => format!("Ø {} mm, au-dessus des {} mm conseillés pour cette broche : passes légères", gnum(t.diameter), gnum(m)),
+            Some(q) => format!("trop gros pour la broche, et aucune pince de l'atelier pour sa queue de {} mm", gnum(q)),
+            None => "trop gros pour la broche".to_owned(),
+        };
+        return Some(Taille { texte, gros: true, sans_pince: !monte });
+    }
+    let q = t.shank.filter(|_| t.collet.is_none() && pinces_connues)?;
+    (!pince(q)).then(|| Taille { texte: format!("pas de pince pour sa queue de {} mm", gnum(q)), gros: false, sans_pince: false })
+}
+
+fn gnum(v: f64) -> String {
+    makercraft_cam::gcode::num(v)
 }
 
 /// Outils de la pièce : ceux retenus, puis ceux des parcours qui n'y sont pas encore.
@@ -319,7 +350,7 @@ mod tests {
 
     #[test]
     fn the_machine_table_ranks_tools_and_hides_the_big_ones() {
-        let dispo = |id: &str, atelier: bool, gros: bool| OutilDispo { outil: outil(id, None), atelier, gros, coupe: (id != "sec").then(Coupe::default), ..OutilDispo::default() };
+        let dispo = |id: &str, atelier: bool, gros: bool| OutilDispo { outil: outil(id, None), atelier, gros, sans_pince: gros, coupe: (id != "sec").then(Coupe::default), ..OutilDispo::default() };
         let v = [dispo("banque", false, false), dispo("profil", true, false), dispo("fiche", true, false), dispo("gros", false, true), dispo("projet", false, false), dispo("sec", true, false)];
         let ids = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
         let (magasin, banque) = (ids(&["fiche"]), ids(&["banque", "profil", "fiche", "gros", "sec"]));
@@ -353,6 +384,20 @@ mod tests {
         }
         drop(db);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_big_tool_is_allowed_when_a_collet_takes_its_shank() {
+        let t = |d: f64, q: f64| PathTool { diameter: d, shank: Some(q), ..outil("x", None) };
+        let pinces = |q: f64| [3.175, 6.0].iter().any(|c| (c - q).abs() < 0.2);
+        // Ø 10 queue 6 : la pince de 6 est là, l'outil reste, avec un avertissement
+        let r = taille(&t(10.0, 6.0), Some(6.0), &pinces, true);
+        assert!(r.as_ref().is_some_and(|x| x.gros && !x.sans_pince && x.texte.contains("conseillés")), "{r:?}");
+        // Ø 12,7 queue 6,35 : pas de pince, il ne se monte pas
+        assert!(taille(&t(12.7, 6.35), Some(6.0), &pinces, true).is_some_and(|x| x.sans_pince));
+        // sous le Ø conseillé, avec sa pince : rien à dire
+        assert!(taille(&t(3.175, 3.175), Some(6.0), &pinces, true).is_none());
+        assert!(taille(&t(4.0, 4.0), Some(6.0), &pinces, true).is_some_and(|x| !x.gros && !x.sans_pince && x.texte.contains("pince")));
     }
 
     #[test]

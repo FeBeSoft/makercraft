@@ -44,6 +44,9 @@ pub struct OutilDispo {
     pub souci: Option<String>,
     /// Le seul souci est un diamètre au-dessus de celui conseillé pour la machine.
     pub gros: bool,
+    /// Trop gros pour la broche, et aucune pince de l'atelier ne prend sa queue : il ne peut pas
+    /// se monter (sans pince adaptée, un outil au-dessus du Ø conseillé reste permis).
+    pub sans_pince: bool,
     pub coupe: Option<Coupe>,
 }
 
