@@ -6,6 +6,7 @@
 //! lame, épaisseur déduite). On peut ensuite aller vérifier les trois autres coins.
 
 use eframe::egui::{self, Color32, RichText, ScrollArea, Ui};
+use makercraft_ext_machine::Pilote;
 
 use super::equip::{self, Procedure, Reference};
 use super::fiche::badge;
@@ -75,8 +76,8 @@ impl Machines {
         let (x, y, z) = (o[0] + at[0] - off[0], o[1] + at[1] - off[1], o[2] + SAFE_Z_MM);
         let feed = self.feed.min(self.rights().max_jog_feed);
         let Some(c) = &self.ctrl else { return };
-        c.send(format!("$J=G53 G90 G21 Z{z:.3} F{feed:.0}"));
-        c.send(format!("$J=G53 G90 G21 X{x:.3} Y{y:.3} F{feed:.0}"));
+        // Z d'abord (dégagement), puis X et Y, en coordonnées machine
+        c.jog_to_machine(Some(x), Some(y), Some(z), feed);
         self.log(format!("Vérification du coin {} : X {:.1}, Y {:.1} sur la table", name.to_lowercase(), at[0], at[1]));
     }
 

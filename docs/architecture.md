@@ -18,7 +18,7 @@
 | L3 | `ext/cam` | FAO 2.5D : découpe, poche, perçage, gravure ; G-code Grbl ASCII ; aperçu SVG | 🟡 v0.1 (ponts d'attache ; laser, V-carve vrai à faire) |
 | L3 | `ext/nest` | imbrication : appelle Sparrow 0.3.0 (MIT, sur `jagua-rs` MPL-2.0) hors de l'interface, recontrôle écart, bords et nombre de pièces en double précision ; les pièces viennent de `dao::pieces` | 🟡 en test |
 | L3 | `ext/tooldb` | banque d'outils (`banque/*.toml` compilée en SQLite) : catalogue, classes de machine, calcul Sorotec, valeurs perso ; profils de machines réelles (`banque/profils`, 3018 Pro : courses, pinces, outils 1 à 11, valeurs d'atelier) | ✅ |
-| L3 | `ext/machine` | transports (série, TCP, émulateur), protocole Grbl 1.1/grblHAL, contrôleur et streaming, codes d'erreur | ✅ v0.1 (aperçu G-code à faire) |
+| L3 | `ext/machine` | transports (série, TCP, émulateur), protocole Grbl 1.1/grblHAL, contrôleur et streaming, codes d'erreur ; gestes de pilotage communs (`Pilote`) ; Isel IMC4 sans Grbl (`isel` : trames `@0`, .nc traduit en `@0A`, envoi et journal des trames, émulateur) | ✅ v0.1 (aperçu G-code à faire) ; Isel : noyau (lot 21) |
 | L3 | `ext/fiches` | fiches imprimables : modèles Typst (`typst-as-lib`, Typst 0.14 car krilla 0.8 est remplacé par la révision de craft-libs), PDF, aperçu en images, QR code | ✅ fiche outil, étiquette, fiche accessoire |
 | L4 | `ui/assistant-ui` | fenêtre standard des assistants : étapes, aide, fond flouté (capture d'écran et flou sur processeur), champs communs ; trait `Assistant` | ✅ |
 | L4 | `ui/assistant-parcours` | fenêtres de l'atelier CNC : création et réglages d'un parcours, bibliothèque d'outils, ordre conseillé, copies, confirmation | ✅ |
@@ -26,7 +26,7 @@
 | L4 | `ui/shell` | egui : coquille commune aux applis (prévue quand une 2e appli à ateliers existera) | à faire |
 | app | `makercraft` | **application de bureau** : atelier CNC (fraisage 2,5D : Machine > Brut > Dessin > Parcours > Simulation > Usinage), Machines ; Laser, PCB, usinage 3D et gravure à venir ; hôte d'extensions | 🟡 |
 | app | `makercraft-cli` | lister / exécuter les commandes | ✅ |
-| app | `makercraft-send` | console Grbl et envoi de fichiers G-code | ✅ |
+| app | `makercraft-send` | console Grbl et envoi de fichiers G-code ; `makercraft-send isel` : .nc vers une fraiseuse Isel (IMC4) | ✅ |
 | app | `makercraft-c2d` | projet `.c2d` → G-code Grbl (un fichier par outil) | ✅ |
 | app | `outils-dev` | binaire `bac-a-sable` : essai d'un assistant (`bac-a-sable reception`) avec de fausses données ; jamais distribué | ✅ |
 | app | `c2d_to_nc` | fenêtre egui : glisser un `.c2d`, vérifications, export des `.nc` à côté du projet | ✅ |
@@ -143,6 +143,17 @@ lue par `$I` ou `Bf:`), modes tamponné / synchrone / répétition sur erreur, c
 prioritaires sur le programme. Filet de sécurité : `tests/emulator_session.rs` rejoue des sessions
 complètes contre l'émulateur (connexion, jog, 2000 lignes sans débordement, erreurs avec numéro
 de ligne, alarme, pause/reset, taille de tampon, délai de connexion).
+
+L'atelier Machines ne compose plus de commande Grbl : il demande des gestes au trait `Pilote`
+(jog, retour au zéro pièce, déplacement en coordonnées machine, zéro pièce, Z sous cale, broche,
+lecture de position), que le contrôleur Grbl écrit en `$J`, `G10`, `G53`, `M3`, `M5`. Seule la
+console de l'onglet Pilotage envoie le texte tapé tel quel.
+
+Isel IMC4 (`isel/`) : l'IMC4 ne lit pas de G-code. `nc::translate` traduit un programme de la FAO
+en pas (`@0A` relatifs depuis des cibles absolues, broche `@0B`, pauses M0, attentes G4) et refuse
+tout ce qui est propre à Grbl ; `runner::IselRun` les envoie un par un dans son fil, journalise
+chaque octet et s'arrête proprement (253, 255 aussitôt après le `F`, broche coupée, position
+relue). Règles détaillées : `docs/reference/isel-envoi-nc.md`.
 
 ## Feuille de route
 

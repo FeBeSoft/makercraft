@@ -255,6 +255,50 @@ impl Controller {
     }
 }
 
+impl crate::pilote::Pilote for Controller {
+    fn jog_by(&self, dx: f64, dy: f64, dz: f64, feed: f64) {
+        self.jog(dx, dy, dz, feed);
+    }
+
+    fn jog_to_work_xy_zero(&self, feed: f64) {
+        self.send(crate::pilote::grbl::jog_to_work_xy_zero(feed));
+    }
+
+    fn jog_to_machine(&self, x: Option<f64>, y: Option<f64>, z: Option<f64>, feed: f64) {
+        for line in crate::pilote::grbl::jog_to_machine(x, y, z, feed) {
+            self.send(line);
+        }
+    }
+
+    fn jog_stop(&self) {
+        self.jog_cancel();
+    }
+
+    fn home(&self) {
+        Controller::home(self);
+    }
+
+    fn unlock(&self) {
+        Controller::unlock(self);
+    }
+
+    fn set_work_zero(&self, x: bool, y: bool, z: bool) {
+        Controller::set_work_zero(self, x, y, z);
+    }
+
+    fn set_work_z(&self, z: f64) {
+        self.send(crate::pilote::grbl::set_work_z(z));
+    }
+
+    fn read_position(&self) {
+        self.realtime(b'?');
+    }
+
+    fn spindle(&self, on: bool, rpm: f64) {
+        self.send(crate::pilote::grbl::spindle(on, rpm));
+    }
+}
+
 impl Drop for Controller {
     fn drop(&mut self) {
         self.shutdown();

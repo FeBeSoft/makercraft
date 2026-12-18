@@ -21,7 +21,7 @@ use eframe::egui::{self, Align2, RichText, Sense, Stroke, Ui, vec2};
 use makercraft_ext_machine::codes;
 use makercraft_ext_machine::program::ProgramText;
 use makercraft_ext_machine::transport::{PortInfo, list_ports};
-use makercraft_ext_machine::{Controller, ControllerOptions, Event, MachineState, MachineStatus, Progress, TransportConfig};
+use makercraft_ext_machine::{Controller, ControllerOptions, Event, MachineState, MachineStatus, Pilote, Progress, TransportConfig};
 use makercraft_tooldb::{CutEntry, Profile, ProfileTool, ToolDb};
 
 use self::calibrage::ZeroStep;
@@ -613,16 +613,16 @@ impl Machines {
         let feed = self.feed.min(self.rights().max_jog_feed);
         let Some(c) = &self.ctrl else { return };
         if absolute {
-            c.send(format!("$J=G90 G21 X0 Y0 F{feed:.0}"));
+            c.jog_to_work_xy_zero(feed);
         } else {
-            c.jog(d[0], d[1], d[2], feed);
+            c.jog_by(d[0], d[1], d[2], feed);
         }
     }
 
     fn spindle_on(&mut self) {
         let rpm = self.rpm.clamp(0.0, self.rpm_max());
         if let Some(c) = &self.ctrl {
-            c.send(format!("M3 S{rpm:.0}"));
+            c.spindle(true, rpm);
             self.log(format!("Broche en marche à {rpm:.0} tr/min"));
         }
     }
@@ -935,7 +935,7 @@ impl Machines {
             }
             "machine.lire" => {
                 if let Some(c) = &self.ctrl {
-                    c.realtime(b'?');
+                    c.read_position();
                 }
             }
             "machine.broche.marche" if !running && r.spindle && self.connected() => {
@@ -947,7 +947,7 @@ impl Machines {
             }
             "machine.broche.arret" => {
                 if let Some(c) = &self.ctrl {
-                    c.send("M5");
+                    c.spindle(false, 0.0);
                     self.log("Broche arrêtée");
                 }
             }

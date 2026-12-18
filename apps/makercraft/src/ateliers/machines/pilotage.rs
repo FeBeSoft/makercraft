@@ -3,7 +3,7 @@
 //! arrêt logiciel | vue 3D / 2D / caméra, rangée de commandes Grbl, programme et console.
 
 use eframe::egui::{self, Align2, Color32, CornerRadius, Key, Rect, Response, RichText, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, pos2, vec2};
-use makercraft_ext_machine::MachineState;
+use makercraft_ext_machine::{MachineState, Pilote};
 
 use super::equip::Reference;
 use super::fiche::badge;
@@ -609,7 +609,7 @@ impl Machines {
         }
         if validate {
             if let Some(c) = &self.ctrl {
-                c.send(format!("G10 L20 P1 Z{cale:.3}"));
+                c.set_work_z(cale);
             }
             self.log(format!("Z refait : dessus de la pièce = Z0 (cale de {} mm déduite)", step_label(cale)));
             close = true;
