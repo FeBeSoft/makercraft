@@ -13,6 +13,10 @@ Rubriques : **Ajouté**, **Modifié**, **Corrigé**, **Retiré**, **Amont** (pro
 
 ### Modifié
 
+- Atelier CNC, étape Machine : un tableau des outils que la machine peut prendre remplace la vue 3D
+  (magasin avec numéro T et pince, profil de la machine, reste de la banque, sans ceux trop gros pour
+  la broche), avec les vitesses proposées pour la matière. La matière se choisit aussi à cette étape,
+  c'est la même que celle du brut. Le cube des courses devient une option, décochée au départ.
 - La « boîte à entures » s'appelle maintenant « boîte à tenons ».
 - Aide : la page d'accueil annonce la bonne version.
 

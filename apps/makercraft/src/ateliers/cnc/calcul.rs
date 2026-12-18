@@ -149,6 +149,7 @@ impl Cnc {
     /// La banque ou le magasin a pu changer dans l'atelier Outils : tout est relu.
     pub fn refresh_tools(&mut self) {
         self.fiches = None;
+        self.table = None;
         self.calcul.outils += 1;
     }
 

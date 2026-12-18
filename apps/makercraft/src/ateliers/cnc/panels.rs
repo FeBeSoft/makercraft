@@ -75,6 +75,11 @@ fn machine(c: &mut Cnc, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>) {
     if choisir {
         c.ouvrir_machines(req);
     }
+    let materials = c.tooldb().and_then(|db| db.materials().map_err(|e| e.to_string())).unwrap_or_default();
+    widgets::card(ui, pal, Some("Matière"), |ui| {
+        choix_matiere(ui, pal, &materials, &mut c.project.stock.material, "cnc-matiere-machine");
+        ui.label(RichText::new("La même que celle du brut. Le tableau des outils donne les vitesses proposées pour elle.").size(12.5).color(pal.weak));
+    });
     widgets::card(ui, pal, Some("Courses"), |ui| {
         let t = &mut c.project.machine.travel;
         num(ui, "X", &mut t[0], 10.0..=5000.0, " mm");
@@ -87,10 +92,29 @@ fn machine(c: &mut Cnc, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>) {
         } else {
             widgets::status_line(ui, pal, Icon::Warn, pal.warn, "Le brut dépasse la course de la machine");
         }
+        ui.checkbox(&mut c.cube_courses, "Voir le cube des courses en 3D");
+        if c.cube_courses {
+            let scene = c.scene3d(pal);
+            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 170.0), Sense::hover());
+            c.view3d.show(ui, r, pal, &scene, "courses");
+        }
     });
     widgets::card(ui, pal, Some("Contrôleur"), |ui| {
         ui.label(&c.project.machine.controller);
         ui.label(RichText::new("Le pilotage (connexion, envoi du programme) se fait dans l'atelier Machines.").size(12.5).color(pal.weak));
+    });
+}
+
+/// Liste des matières : la même valeur sert aux étapes Machine et Brut.
+fn choix_matiere(ui: &mut Ui, pal: &Palette, materials: &[(String, String)], material: &mut String, id: &str) {
+    let label = materials.iter().find(|(k, _)| k == material).map_or_else(|| if material.is_empty() { "à choisir".to_owned() } else { material.clone() }, |(_, l)| l.clone());
+    ui.horizontal(|ui| {
+        widgets::caption(ui, pal, "Matière");
+        egui::ComboBox::from_id_salt(id).width(180.0).truncate().selected_text(label).show_ui(ui, |ui| {
+            for (k, l) in materials {
+                ui.selectable_value(material, k.clone(), l);
+            }
+        });
     });
 }
 
@@ -103,15 +127,7 @@ fn stock(c: &mut Cnc, ui: &mut Ui, pal: &Palette) {
         num(ui, "Largeur (X)", &mut s.size[0], 1.0..=5000.0, " mm");
         num(ui, "Profondeur (Y)", &mut s.size[1], 1.0..=5000.0, " mm");
         num(ui, "Épaisseur (Z)", &mut s.size[2], 0.1..=500.0, " mm");
-        let label = materials.iter().find(|(k, _)| *k == s.material).map_or_else(|| if s.material.is_empty() { "à choisir".to_owned() } else { s.material.clone() }, |(_, l)| l.clone());
-        ui.horizontal(|ui| {
-            widgets::caption(ui, pal, "Matière");
-            egui::ComboBox::from_id_salt("cnc-matiere").width(180.0).truncate().selected_text(label).show_ui(ui, |ui| {
-                for (k, l) in &materials {
-                    ui.selectable_value(&mut s.material, k.clone(), l);
-                }
-            });
-        });
+        choix_matiere(ui, pal, &materials, &mut s.material, "cnc-matiere");
     });
     widgets::card(ui, pal, Some("Zéro pièce"), |ui| {
         let s = &mut c.project.stock;

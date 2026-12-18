@@ -2,7 +2,8 @@
 //! chronologie : Machine > Brut > Dessin > Outils > Parcours > Simulation > Usinage.
 //!
 //! La fenêtre : à gauche le panneau de l'étape, puis le dessin 2D (moteur de CadCraft :
-//! un calque = un contour) et, à droite, la vue 3D en lecture seule (rendu SolidCraft).
+//! un calque = un contour) et, à droite, la vue 3D en lecture seule (rendu SolidCraft), ou à
+//! l'étape Machine le tableau des outils que la machine peut prendre.
 //! Le projet s'enregistre en `.mkc` : dessin CadCraft (DXF ou DWG), modèle SolidCraft (.sc)
 //! et données MakerCraft (machine, brut, brides, parcours).
 
@@ -16,6 +17,7 @@ mod panels;
 mod props;
 mod select_frame;
 pub mod sketch_view;
+mod table_outils;
 mod texte;
 pub mod toolpaths;
 pub mod view3d;
@@ -174,8 +176,13 @@ pub struct Cnc {
     fenetre: Option<(fenetres::Ouverte, makercraft_assistant_ui::Fenetre)>,
     /// Annulation des changements de parcours.
     historique: fenetres::Historique,
-    /// Fiches de la banque, relues en entrant dans l'atelier.
-    fiches: Option<Vec<OutilDispo>>,
+    /// Fiches de la banque, relues en entrant dans l'atelier ou quand la machine ou la matière
+    /// changent (les vitesses en dépendent) : (machine, matière) et la liste.
+    fiches: Option<((String, String), Vec<OutilDispo>)>,
+    /// Tableau des outils de l'étape Machine, pour la même clé que `fiches`.
+    table: Option<((String, String), table_outils::Table)>,
+    /// Étape Machine : petit cube des courses en 3D (option, décochée au départ).
+    pub(crate) cube_courses: bool,
     /// Mode élève : outils ouverts aux élèves seulement, fiches non modifiables.
     eleve: bool,
     /// Réglages communs des assistants (Options).
@@ -245,6 +252,8 @@ impl Default for Cnc {
             fenetre: None,
             historique: fenetres::Historique::default(),
             fiches: None,
+            table: None,
+            cube_courses: false,
             eleve: false,
             assistants: makercraft_assistant_ui::Reglages::default(),
         }
@@ -282,12 +291,33 @@ impl Cnc {
         }
     }
 
+    /// Clé des listes d'outils : les vitesses suivent la machine et la matière.
+    fn cle_outils(&self) -> (String, String) {
+        (self.project.machine.tooldb_id.clone(), self.project.stock.material.clone())
+    }
+
     fn fiches_outils(&mut self) -> Vec<OutilDispo> {
-        if self.fiches.is_none() {
+        let cle = self.cle_outils();
+        if self.fiches.as_ref().is_none_or(|(k, _)| *k != cle) {
             let project = self.project.clone();
-            self.fiches = Some(self.tooldb().and_then(|db| outillage::liste(db, &project, false)).unwrap_or_default());
+            let v = self.tooldb().and_then(|db| outillage::liste(db, &project, false)).unwrap_or_default();
+            self.fiches = Some((cle, v));
         }
-        self.fiches.clone().unwrap_or_default()
+        self.fiches.as_ref().map(|(_, v)| v.clone()).unwrap_or_default()
+    }
+
+    /// Tableau des outils de la machine choisie (étape Machine).
+    pub(crate) fn table_outils(&mut self) -> &table_outils::Table {
+        let cle = self.cle_outils();
+        if self.table.as_ref().is_none_or(|(k, _)| *k != cle) {
+            let dispo = self.fiches_outils();
+            let t = self.tooldb().and_then(|db| table_outils::Table::lire(db, &dispo));
+            self.table = Some((cle, t.unwrap_or_else(table_outils::Table::erreur)));
+        }
+        match &self.table {
+            Some((_, t)) => t,
+            None => &table_outils::VIDE,
+        }
     }
 
     pub fn new_project(&mut self) {
@@ -1284,6 +1314,12 @@ impl Cnc {
             return;
         }
 
+        // étape Machine : les outils que la machine peut prendre, à la place de la 3D
+        if self.step == Step::Machine {
+            table_outils::show(self, ui, r3d, pal);
+            return;
+        }
+
         // 3D
         let scene = self.scene3d(pal);
         let caption = match self.step {
@@ -1822,6 +1858,25 @@ mod tests {
         // un modèle courant garde les courses du projet
         c.prendre_machine("defonceuse", &mut req);
         assert_eq!((c.project.machine.tooldb_id.as_str(), c.project.machine.travel), ("defonceuse", [300.0, 180.0, 45.0]));
+    }
+
+    #[test]
+    fn the_machine_step_lists_tools_with_the_speeds_of_the_material() {
+        let dir = std::env::temp_dir().join(format!("makercraft-table-outils-{}", std::process::id()));
+        let mut c = Cnc { tooldb: Some(ToolDb::open(&dir).map_err(|e| e.to_string())), ..Cnc::default() };
+        assert!(!c.cube_courses, "le cube des courses est une option décochée");
+        c.project.machine.tooldb_id = "genmitsu-3018-pro".into();
+        c.project.stock.material.clear();
+        let t = c.table_outils().clone();
+        assert!(t.erreur.is_none() && !t.lignes.is_empty());
+        assert!(t.lignes.iter().all(|(_, o)| o.coupe.is_none() && !o.gros));
+        assert!(t.lignes.windows(2).all(|w| w[0].0 <= w[1].0), "magasin, profil, puis banque");
+        // la matière choisie à l'étape Machine est celle du brut : le tableau se relit
+        let bois = c.tooldb().and_then(|db| db.materials().map_err(|e| e.to_string())).unwrap_or_default().into_iter().find(|m| m.0.contains("bois")).map(|m| m.0).unwrap_or_default();
+        c.project.stock.material = bois;
+        assert!(c.table_outils().lignes.iter().any(|(_, o)| o.coupe.is_some()));
+        c.tooldb = None;
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

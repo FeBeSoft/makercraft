@@ -95,6 +95,52 @@ pub fn liste(db: &ToolDb, p: &Project, eleve: bool) -> Result<Vec<OutilDispo>, S
     Ok(v)
 }
 
+/// Où se range un outil dans le tableau de l'étape Machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Rang {
+    Magasin,
+    Profil,
+    Banque,
+}
+
+impl Rang {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Magasin => "Magasin",
+            Self::Profil => "Profil de la machine",
+            Self::Banque => "Reste de la banque",
+        }
+    }
+}
+
+/// Outils que la machine du projet peut prendre, rangés (magasin, profil, reste de la banque),
+/// tirés de [`liste`]. `magasin` : outils de la banque qui ont une fiche au magasin ; `banque` :
+/// tous ceux de la banque. Sont écartés ceux trop gros pour la broche (leur nombre est rendu à
+/// part) et ceux que seul le projet connaît.
+pub fn pour_la_machine(dispo: &[OutilDispo], magasin: &[String], banque: &[String]) -> (Vec<(Rang, OutilDispo)>, usize) {
+    let mut v = Vec::new();
+    let mut trop_gros = 0;
+    for o in dispo {
+        let rang = if o.atelier && magasin.contains(&o.outil.id) {
+            Rang::Magasin
+        } else if o.atelier {
+            Rang::Profil
+        } else if banque.contains(&o.outil.id) {
+            Rang::Banque
+        } else {
+            continue;
+        };
+        if o.gros {
+            trop_gros += 1;
+        } else {
+            v.push((rang, o.clone()));
+        }
+    }
+    // tri stable : l'ordre de la liste est gardé dans chaque rang
+    v.sort_by_key(|(r, _)| *r);
+    (v, trop_gros)
+}
+
 /// Outils de la pièce : ceux retenus, puis ceux des parcours qui n'y sont pas encore.
 pub fn de_la_piece(p: &Project) -> Vec<PathTool> {
     let mut v = p.tools.clone();
@@ -237,6 +283,17 @@ mod tests {
         mettre_a_jour(&mut p, &a, &b);
         assert_eq!((p.tools[0].diameter, p.toolpaths[0].tool.diameter), (3.0, 3.0));
         assert_eq!(p.toolpaths[1].tool.name, "v60");
+    }
+
+    #[test]
+    fn the_machine_table_ranks_tools_and_hides_the_big_ones() {
+        let dispo = |id: &str, atelier: bool, gros: bool| OutilDispo { outil: outil(id, None), atelier, gros, ..OutilDispo::default() };
+        let v = [dispo("banque", false, false), dispo("profil", true, false), dispo("fiche", true, false), dispo("gros", false, true), dispo("projet", false, false)];
+        let ids = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        let (t, gros) = pour_la_machine(&v, &ids(&["fiche"]), &ids(&["banque", "profil", "fiche", "gros"]));
+        let rangs: Vec<(Rang, &str)> = t.iter().map(|(r, o)| (*r, o.outil.id.as_str())).collect();
+        assert_eq!(rangs, [(Rang::Magasin, "fiche"), (Rang::Profil, "profil"), (Rang::Banque, "banque")]);
+        assert_eq!(gros, 1);
     }
 
     #[test]
