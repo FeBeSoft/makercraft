@@ -21,6 +21,8 @@ Rubriques : **Ajouté**, **Modifié**, **Corrigé**, **Retiré**, **Amont** (pro
   c'est la même que celle du brut. Le cube des courses devient une option, décochée au départ.
 - Atelier CNC : un projet dont la machine n'est pas choisie prend celle de l'atelier pour les vitesses,
   les ponts et les outils proposés (il n'en avait aucune jusque-là).
+- Atelier CNC : un nouveau projet part sur la machine de l'atelier (premier profil de la banque), avec
+  ses courses.
 - La « boîte à entures » s'appelle maintenant « boîte à tenons ».
 - Aide : la page d'accueil annonce la bonne version.
 

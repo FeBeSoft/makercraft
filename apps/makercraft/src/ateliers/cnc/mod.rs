@@ -185,6 +185,9 @@ pub struct Cnc {
     pub(crate) cube_courses: bool,
     /// Tableau de l'étape Machine : « Reste de la banque » déplié (replié au départ).
     pub(crate) banque_depliee: bool,
+    /// Projet neuf : prendre la machine de l'atelier au premier affichage (la banque n'est pas
+    /// ouverte avant).
+    machine_auto: bool,
     /// Mode élève : outils ouverts aux élèves seulement, fiches non modifiables.
     eleve: bool,
     /// Réglages communs des assistants (Options).
@@ -257,6 +260,7 @@ impl Default for Cnc {
             table: None,
             cube_courses: false,
             banque_depliee: false,
+            machine_auto: true,
             eleve: false,
             assistants: makercraft_assistant_ui::Reglages::default(),
         }
@@ -329,6 +333,21 @@ impl Cnc {
         *self = Self { tooldb: self.tooldb.take(), split: self.split, keep_gcode: self.keep_gcode, ..Self::default() };
     }
 
+    /// Projet neuf : la machine de l'atelier (premier profil de la banque) avec ses courses, sans
+    /// que le projet passe pour modifié. Sans profil, le projet garde la machine par défaut.
+    fn machine_de_l_atelier(&mut self) {
+        let propre = !self.dirty();
+        let Some(p) = self.tooldb().ok().and_then(|db| db.profiles().ok()).and_then(|v| v.into_iter().next()) else { return };
+        let m = &mut self.project.machine;
+        if !m.tooldb_id.is_empty() {
+            return;
+        }
+        (m.tooldb_id, m.name, m.travel, m.controller) = (p.id, p.name, p.travel_mm, p.controller);
+        if propre {
+            self.saved.0 = self.project.clone();
+        }
+    }
+
     /// Ouvre un projet `.mkc` ou un dessin DXF/DWG (nouveau projet autour du dessin).
     pub fn open(&mut self, path: &Path) -> Result<String, String> {
         let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
@@ -340,6 +359,8 @@ impl Cnc {
                     None => (Sketch::new(), "dessin.dxf".to_owned()),
                 };
                 self.new_project();
+                // un projet enregistré garde sa machine, même pas choisie
+                self.machine_auto = false;
                 self.project = f.project;
                 self.sketch = sketch;
                 self.drawing_name = name;
@@ -468,6 +489,7 @@ impl Cnc {
             None => (Sketch::new(), "dessin.dxf".to_owned()),
         };
         self.new_project();
+        self.machine_auto = false;
         self.project = f.project;
         self.sketch = sketch;
         self.drawing_name = name;
@@ -1173,6 +1195,9 @@ impl Cnc {
     // ------------------------------------------------------------------ fenêtre
 
     pub fn ui(&mut self, ui: &mut Ui, pal: &Palette, units: Units, req: &mut Vec<Request>) {
+        if std::mem::take(&mut self.machine_auto) {
+            self.machine_de_l_atelier();
+        }
         let ctx = ui.ctx().clone();
         self.fenetre_ui(&ctx, pal, req);
         self.poll_piece(&ctx, req);
@@ -1881,6 +1906,21 @@ mod tests {
         c.project.stock.material = bois;
         let t = c.table_outils();
         assert!(!t.lignes.is_empty() && t.lignes.iter().all(|(_, o)| o.coupe.is_some()), "les outils sans vitesses pour la matière sont écartés");
+        c.tooldb = None;
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_new_project_starts_on_the_machine_of_the_workshop() {
+        let dir = std::env::temp_dir().join(format!("makercraft-machine-defaut-{}", std::process::id()));
+        let mut c = Cnc { tooldb: Some(ToolDb::open(&dir).map_err(|e| e.to_string())), ..Cnc::default() };
+        let premier = c.tooldb().and_then(|db| db.profiles().map_err(|e| e.to_string())).ok().and_then(|v| v.into_iter().next());
+        assert!(c.machine_auto && c.project.machine.tooldb_id.is_empty());
+        c.machine_de_l_atelier();
+        if let Some(p) = premier {
+            assert_eq!((c.project.machine.tooldb_id.as_str(), c.project.machine.name.as_str()), (p.id.as_str(), p.name.as_str()));
+        }
+        assert!(!c.dirty(), "le projet neuf ne passe pas pour modifié");
         c.tooldb = None;
         let _ = std::fs::remove_dir_all(dir);
     }
