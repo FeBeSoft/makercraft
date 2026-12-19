@@ -11,8 +11,29 @@ Rubriques : **Ajouté**, **Modifié**, **Corrigé**, **Retiré**, **Amont** (pro
 
 ## Non publié
 
+## v0.2.0 bêta 20261220
+
 ### Ajouté
 
+- Perçages complets : lamage, filetage à la fraise (tableau des filetages métriques), trou de
+  serrure pour accrocher une pièce au mur. Z0 possible sous le brut, sur le martyr.
+- Import SVG (calques compris) et import des projets Carbide Create `.c2d` dans l'atelier CNC.
+- Image de fond dans le dessin : mise à l'échelle par sa largeur, calage sur le brut, opacité, et
+  vectorisation en contours fermés.
+- Simulation d'enlèvement de matière : pièce usinée en 2D et en 3D, rejeu bloc par bloc avec le code
+  affiché, vitesse réglable, vue en coupe en X ou en Y, bilan (volume enlevé, rapides dans la
+  matière, passes à vide), durée de chaque parcours.
+- Fiche de gamme A4 (brut, bridage, zéro, outils, parcours dans l'ordre, durée, vigilance) et gabarit
+  papier à l'échelle 1 à poser sur le brut. Programme « contrôle du brut » : tour du brut broche
+  arrêtée, pause à chaque coin.
+- Brut placé sur la table (9 positions et un décalage), zéro pièce sur 9 points du brut, sens du fil
+  du bois.
+- Atelier Machines : onglet Réglages Grbl (les `$$` expliqués en français, modification, sauvegarde
+  et restauration, écarts avec la fiche de la machine) et onglet Entretien et journal (heures de
+  broche, rappels d'entretien, journal des usinages, alarmes, calibrages et réglages).
+- Bilan d'un clic après chaque usinage, noté au journal de la machine.
+- Corrections en direct pendant l'usinage : avance et broche par 10 %, rapides à 25, 50 ou 100 %.
+- Noyau Isel : un `.nc` est traduit en trames `@0A` et envoyé à l'IMC4, sans Grbl.
 - Imbrication : rangement « en rangées imposées » (par exemple 2 rangées), pièces gardées dans leur
   sens, une par case, calculé tout de suite.
 - Copies sur la plaque : un clic sur une case du plan retire cette copie, un second la remet. Les

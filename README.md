@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/FeBeSoft/makercraft/releases/tag/v0.2.0-beta.20261213"><img src="https://img.shields.io/badge/version-0.2.0%20b%C3%AAta%2020261213-orange" alt="Version 0.2.0 bêta 20261213"></a>
+  <a href="https://github.com/FeBeSoft/makercraft/releases/tag/v0.2.0-beta.20261220"><img src="https://img.shields.io/badge/version-0.2.0%20b%C3%AAta%2020261220-orange" alt="Version 0.2.0 bêta 20261220"></a>
   <img src="https://img.shields.io/badge/Windows-10%20%2F%2011%2064%20bits-blue" alt="Windows 10 / 11 64 bits">
   <img src="https://img.shields.io/badge/Rust-egui-blue" alt="Rust / egui">
   <img src="https://img.shields.io/badge/licence-GPL--3.0-green" alt="GPL-3.0">
@@ -25,9 +25,13 @@
   <img src="images/cnc-parcours.png" alt="MakerCraft - atelier CNC, parcours d'usinage" width="900">
 </p>
 
-## Version test / Test release : v0.2.0 bêta 20261213
+## Version test / Test release : v0.2.0 bêta 20261220
 
-**[Télécharger la version test](https://github.com/FeBeSoft/makercraft/releases/tag/v0.2.0-beta.20261213)** (Windows 10 / 11, 64 bits). Nouveautés : [notes de version](docs/versions/v0.2.0-beta.20261213.md) ; historique complet : [CHANGELOG](CHANGELOG.md).
+**[Télécharger la version test](https://github.com/FeBeSoft/makercraft/releases/tag/v0.2.0-beta.20261220)** (Windows 10 / 11, 64 bits). Nouveautés : [notes de version](docs/versions/v0.2.0-beta.20261220.md) ; historique complet : [CHANGELOG](CHANGELOG.md).
+
+**Nouveau dans la bêta du 20/12** : la simulation d'enlèvement de matière avec vue en coupe, la fiche de gamme et le gabarit papier, le brut placé sur la table, les perçages complets (lamage, filetage à la fraise), l'import SVG et Carbide Create, une image de fond à décalquer, les réglages Grbl expliqués, l'entretien et le journal de la machine.
+
+*New in the 20 December beta: material removal simulation with a section view, setup sheet and paper template, stock placed on the table, counterbores and thread milling, SVG and Carbide Create import, background image tracing, Grbl settings explained, machine maintenance log.*
 
 C'est une **préversion** : tout n'est pas fini, et elle sert surtout à recueillir vos avis. Essayez-la d'abord **avec l'émulateur intégré**, sans machine réelle. Ne l'utilisez pas encore pour un travail qui compte.
 
