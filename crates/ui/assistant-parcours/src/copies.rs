@@ -1,6 +1,6 @@
 //! Copies du projet sur la plaque : colonnes, rangées, écart.
 
-use eframe::egui::{Ui, Vec2, vec2};
+use eframe::egui::{Rect, Sense, Stroke, StrokeKind, Ui, Vec2, vec2};
 use makercraft_assistant_ui::{Aide, Assistant, Etape, Style, champs};
 use makercraft_mkc::Grid;
 
@@ -58,6 +58,12 @@ impl Assistant for Copies {
         ui.add_space(6.0);
         if champs::bouton(ui, st, "Remplir la plaque", false, true).clicked() {
             self.remplir = true;
+            g.removed.clear();
+        }
+        if g.columns.max(1).saturating_mul(g.rows.max(1)) > 1 {
+            ui.add_space(6.0);
+            champs::note(ui, st, "Clic sur une case pour retirer cette copie, ou la remettre. La case pleine en bas à gauche est le dessin.");
+            cases(ui, st, g);
         }
         ui.add_space(6.0);
         if g.count() > 1 {
@@ -75,10 +81,39 @@ impl Assistant for Copies {
     }
 
     fn terminer(&mut self) -> Result<(), String> {
+        self.grille.prune();
         Ok(())
     }
 
     fn taille(&self) -> Vec2 {
-        vec2(600.0, 420.0)
+        vec2(600.0, 560.0)
+    }
+}
+
+/// Plan des cases : la rangée 0 en bas, comme sur la plaque. Un clic retire ou remet une copie.
+fn cases(ui: &mut Ui, st: &Style, g: &mut Grid) {
+    let (c, r) = (g.columns.max(1), g.rows.max(1));
+    let cote = (520.0 / c as f32).min(150.0 / r as f32).clamp(4.0, 24.0);
+    let (rect, rep) = ui.allocate_exact_size(vec2(cote * c as f32, cote * r as f32), Sense::click());
+    let case = |i: u32, j: u32| Rect::from_min_size(rect.left_bottom() + vec2(i as f32 * cote, -((j + 1) as f32) * cote), vec2(cote, cote)).shrink(1.0);
+    if rep.clicked()
+        && let Some(p) = rep.interact_pointer_pos()
+    {
+        let i = ((p.x - rect.left()) / cote).floor() as u32;
+        let j = ((rect.bottom() - p.y) / cote).floor() as u32;
+        if i < c && j < r {
+            g.toggle(i, j);
+        }
+    }
+    let peintre = ui.painter_at(rect);
+    for i in 0..c {
+        for j in 0..r {
+            let q = case(i, j);
+            match ((i, j) == (0, 0), g.has(i, j)) {
+                (true, _) => peintre.rect_filled(q, 2.0, st.accent),
+                (false, true) => peintre.rect_filled(q, 2.0, st.accent_doux),
+                (false, false) => peintre.rect_stroke(q, 2.0, Stroke::new(1.0, st.faible), StrokeKind::Inside),
+            };
+        }
     }
 }

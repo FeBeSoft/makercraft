@@ -11,7 +11,7 @@ use makercraft_dao::pieces::{Move, Piece};
 use makercraft_dao::text::Stroke;
 use makercraft_geom::Vec2 as P2;
 use makercraft_mkc::Grid;
-use makercraft_nest::{MAX_PIECES, Options, Part, Plan, Progress, Turn, nest};
+use makercraft_nest::{MAX_PIECES, Options, Part, Plan, Progress, Turn, in_rows, nest};
 
 use super::fenetres::Ouverte;
 use super::texte::apercu;
@@ -23,6 +23,9 @@ struct Calcul {
     debut: Instant,
     tache: JoinHandle<Result<Plan, String>>,
 }
+
+/// Pièces, réglages et rangées imposées d'un calcul.
+type Demande = (Vec<Part>, Options, Option<u32>);
 
 pub(super) struct Imbrication {
     pieces: Vec<Piece>,
@@ -37,9 +40,11 @@ pub(super) struct Imbrication {
     bord: f64,
     rotations: Turn,
     duree: u32,
+    /// Rangées imposées : pièces rangées en cases, sans rotation ni recherche au plus serré.
+    pub rangees: Option<u32>,
     calcul: Option<Calcul>,
     /// Résultat, avec les réglages qui l'ont donné.
-    resultat: Option<(Vec<Part>, Options, Result<Plan, String>)>,
+    resultat: Option<(Demande, Result<Plan, String>)>,
 }
 
 impl Drop for Imbrication {
@@ -54,7 +59,7 @@ impl Drop for Imbrication {
 impl Imbrication {
     pub(super) fn new(pieces: Vec<Piece>, hors: usize, brut: [f64; 4], outil: f64, copies: u32) -> Self {
         let ecart = if outil > 0.0 { outil } else { 3.175 };
-        Self { quantites: vec![copies.clamp(1, MAX_PIECES); pieces.len()], pieces, hors, brut, outil, ecart, bord: ecart, rotations: Turn::Quarter, duree: 10, calcul: None, resultat: None }
+        Self { quantites: vec![copies.clamp(1, MAX_PIECES); pieces.len()], pieces, hors, brut, outil, ecart, bord: ecart, rotations: Turn::Quarter, duree: 10, rangees: None, calcul: None, resultat: None }
     }
 
     fn demande(&self) -> (Vec<Part>, Options) {
@@ -66,9 +71,15 @@ impl Imbrication {
 
     pub(super) fn lancer(&mut self) {
         let (parts, o) = self.demande();
+        if let Some(n) = self.rangees {
+            // rangement direct, sans tâche de fond
+            let r = in_rows(&parts, &o, n);
+            self.resultat = Some(((parts, o, Some(n)), r));
+            return;
+        }
         let progres = Arc::new(Progress::default());
         let (p, v) = (progres.clone(), parts.clone());
-        self.resultat = Some((parts, o, Err(String::new())));
+        self.resultat = Some(((parts, o, None), Err(String::new())));
         self.calcul = Some(Calcul { progres, debut: Instant::now(), tache: std::thread::spawn(move || nest(&v, &o, &p)) });
     }
 
@@ -80,7 +91,7 @@ impl Imbrication {
         let Some(c) = self.calcul.take() else { return };
         let r = c.tache.join().unwrap_or_else(|_| Err("le moteur d'imbrication s'est arrêté sur une erreur interne".to_owned()));
         if let Some(v) = &mut self.resultat {
-            v.2 = r;
+            v.1 = r;
         }
     }
 
@@ -95,7 +106,7 @@ impl Imbrication {
         }
         let (parts, o) = self.demande();
         // la durée du calcul ne change pas la validité d'un rangement
-        self.resultat.as_ref().filter(|(p, q, _)| *p == parts && Options { time: o.time, ..*q } == o).map(|r| &r.2)
+        self.resultat.as_ref().filter(|((p, q, n), _)| *p == parts && Options { time: o.time, ..*q } == o && *n == self.rangees).map(|r| &r.1)
     }
 
     /// Déplacements de chaque pièce, dans le repère du dessin.
@@ -146,14 +157,31 @@ impl Assistant for Imbrication {
         let actif = !self.en_calcul();
         ui.add_enabled_ui(actif, |ui| {
             self.liste(ui, st);
-            champs::ligne(ui, st, "Rotations", |ui| {
-                for (t, n) in [(Turn::None, "aucune"), (Turn::Half, "demi-tour"), (Turn::Quarter, "quarts de tour"), (Turn::Free, "libres")] {
-                    ui.selectable_value(&mut self.rotations, t, n);
+            champs::ligne(ui, st, "Rangement", |ui| {
+                let mut rangs = self.rangees.is_some();
+                ui.selectable_value(&mut rangs, false, "au plus serré");
+                ui.selectable_value(&mut rangs, true, "en rangées imposées");
+                if rangs != self.rangees.is_some() {
+                    self.rangees = rangs.then_some(2);
+                }
+                if let Some(n) = &mut self.rangees {
+                    champs::entier(ui, n, 1, MAX_PIECES, "rangée(s)");
                 }
             });
+            if self.rangees.is_none() {
+                champs::ligne(ui, st, "Rotations", |ui| {
+                    for (t, n) in [(Turn::None, "aucune"), (Turn::Half, "demi-tour"), (Turn::Quarter, "quarts de tour"), (Turn::Free, "libres")] {
+                        ui.selectable_value(&mut self.rotations, t, n);
+                    }
+                });
+            }
             champs::ligne(ui, st, "Écart entre pièces", |ui| champs::nombre(ui, &mut self.ecart, 0.0, 200.0, "mm"));
             champs::ligne(ui, st, "Marge au bord", |ui| champs::nombre(ui, &mut self.bord, 0.0, 200.0, "mm"));
-            champs::ligne(ui, st, "Durée du calcul", |ui| champs::entier(ui, &mut self.duree, 2, 600, "s"));
+            if self.rangees.is_none() {
+                champs::ligne(ui, st, "Durée du calcul", |ui| champs::entier(ui, &mut self.duree, 2, 600, "s"));
+            } else {
+                champs::note(ui, st, "Pièces gardées dans leur sens, une par case, de gauche à droite puis vers le fond.");
+            }
         });
         if self.ecart < self.outil - 1e-6 || self.bord < self.outil - 1e-6 {
             champs::alerte(ui, st, &format!("La fraise du contour extérieur demande {:.2} mm : en dessous, elle entame la pièce voisine ou sort de la plaque.", self.outil));
@@ -258,7 +286,7 @@ impl Cnc {
         if points || self.project.grid.count() > 1 {
             self.retenir("imbrication");
             if self.project.grid.count() > 1 {
-                self.project.grid = Grid { columns: 1, rows: 1, ..self.project.grid.clone() };
+                self.project.grid = Grid { columns: 1, rows: 1, removed: Vec::new(), ..self.project.grid.clone() };
                 msg.push_str(" ; copies en grille retirées");
             }
             for t in &mut self.project.toolpaths {

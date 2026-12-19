@@ -464,6 +464,10 @@ impl Layout {
         for j in 0..rows {
             for i in 0..cols {
                 let i = if j % 2 == 0 { i } else { cols - 1 - i };
+                // case vidée à la main : pas de copie
+                if !project.grid.has(i, j) {
+                    continue;
+                }
                 offsets.push(Vec2::new(f64::from(i) * pitch[0], f64::from(j) * pitch[1]));
             }
         }
@@ -1016,7 +1020,14 @@ mod tests {
         assert!((lengths(&pieces.job) - lengths(&six.job)).abs() < 1e-6);
         // remplir : 200 x 150 à partir de (20, 20)
         assert_eq!(six.layout.fill(&p), (4, 3));
-        p.grid = Grid { columns: 5, rows: 3, gap: Some(1.0), piece_by_piece: false };
+        // une case vidée à la main : cinq pièces, rien à sa place
+        p.grid.toggle(1, 1);
+        let five = build(&p, &s, "essai");
+        let vide = Vec2::new(six.layout.pitch[0], six.layout.pitch[1]);
+        assert_eq!((five.layout.offsets.len(), p.grid.count()), (5, 5));
+        assert!(!five.layout.offsets.iter().any(|o| (*o - vide).length() < 1e-6));
+        assert_eq!(five.job.groups[0].ops.len(), 10);
+        p.grid = Grid { columns: 5, rows: 3, gap: Some(1.0), ..Grid::default() };
         let bad = build(&p, &s, "essai");
         assert_eq!(bad.job.warnings.len(), 2, "{:?}", bad.job.warnings);
     }
@@ -1279,7 +1290,7 @@ mod tests {
         p.toolpaths[0].depth = 3.0;
         p.toolpaths[0].stepdown = 1.0;
         for piece_by_piece in [false, true] {
-            p.grid = Grid { columns: 3, rows: 2, gap: None, piece_by_piece };
+            p.grid = Grid { columns: 3, rows: 2, gap: None, piece_by_piece, ..Grid::default() };
             let b = build(&p, &s, "essai");
             assert!(b.job.warnings.is_empty(), "{:?}", b.job.warnings);
             // passages au fond, au milieu de chaque côté de chaque pièce
@@ -1307,7 +1318,7 @@ mod tests {
             }
         }
         // écart plus grand : chaque pièce a son propre tour
-        p.grid = Grid { columns: 2, rows: 1, gap: Some(10.0), piece_by_piece: false };
+        p.grid = Grid { columns: 2, rows: 1, gap: Some(10.0), ..Grid::default() };
         let two = build(&p, &s, "essai").job;
         p.grid = Grid::default();
         let one = build(&p, &s, "essai").job;

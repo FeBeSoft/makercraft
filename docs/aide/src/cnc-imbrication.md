@@ -20,9 +20,13 @@ L'écart proposé est la place demandée par la fraise du contour extérieur. Vo
 
 **Calculer** lance la recherche pour la durée choisie, et l'aperçu montre le meilleur rangement trouvé. **Arrêter** garde ce résultat. Si tout ne tient pas, la fenêtre donne la longueur de plaque qu'il faudrait et **Placer** reste grisé.
 
+## Rangées imposées
+
+Avec **Rangement : en rangées imposées**, vous choisissez le nombre de rangées, par exemple 2. Chaque pièce garde son sens et prend une case de la taille de la plus grande pièce, de gauche à droite puis vers le fond. Le nombre de colonnes découle de la quantité. **Calculer** donne le résultat tout de suite. Si les rangées ne tiennent pas dans la profondeur de la plaque, la fenêtre le dit.
+
 ## Après le rangement
 
-**Placer** modifie le dessin ; les parcours suivent, car ils portent sur les calques. Ctrl+Z à l'étape Dessin remet les pièces où elles étaient. Les copies en grille sont retirées. Les ponts, les départs et les dégagements posés à la main repassent en automatique : replacez-les si besoin.
+**Placer** modifie le dessin ; les parcours suivent, car ils portent sur les calques. Ctrl+Z à l'étape Dessin remet les pièces où elles étaient. Les pièces posées sont des objets ordinaires du dessin : pour en retirer une, sélectionnez-la par une fenêtre (contour, trous et gravures) et supprimez-la. Les copies en grille sont retirées. Les ponts, les départs et les dégagements posés à la main repassent en automatique : replacez-les si besoin.
 
 Les pièces ne sont pas rangées dans les trous des autres, et une pièce n'est jamais retournée en miroir.
 

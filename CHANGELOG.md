@@ -11,6 +11,13 @@ Rubriques : **Ajouté**, **Modifié**, **Corrigé**, **Retiré**, **Amont** (pro
 
 ## Non publié
 
+### Ajouté
+
+- Imbrication : rangement « en rangées imposées » (par exemple 2 rangées), pièces gardées dans leur
+  sens, une par case, calculé tout de suite.
+- Copies sur la plaque : un clic sur une case du plan retire cette copie, un second la remet. Les
+  projets qui en ont s'enregistrent avec la version 5 de `parcours.json`.
+
 ### Modifié
 
 - Atelier CNC, étape Machine : un tableau des outils que la machine peut prendre remplace la vue 3D

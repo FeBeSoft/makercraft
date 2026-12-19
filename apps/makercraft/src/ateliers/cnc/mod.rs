@@ -733,6 +733,7 @@ impl Cnc {
         self.retenir("copies sur la plaque");
         self.project.grid.columns = columns;
         self.project.grid.rows = rows;
+        self.project.grid.removed.clear();
         match self.project.grid.count() {
             1 => "Pas de place pour une autre pièce à droite ou au-dessus du dessin".to_owned(),
             n => format!("{n} pièces sur la plaque ({columns} x {rows})"),
@@ -1146,6 +1147,7 @@ impl Cnc {
             "cnc.grille.une" => {
                 self.retenir("copies sur la plaque");
                 (self.project.grid.columns, self.project.grid.rows) = (1, 1);
+                self.project.grid.removed.clear();
             }
             "cnc.retourner_h" | "cnc.retourner_v" => self.flip(id == "cnc.retourner_h", req),
             "cnc.historique" => {
@@ -1868,6 +1870,20 @@ mod tests {
         i.quantites[0] = 6;
         assert!(makercraft_assistant_ui::Assistant::terminer(i.as_mut()).is_err());
         i.quantites[0] = 5;
+        // rangées imposées : rangement immédiat, à refaire en revenant au plus serré
+        i.rangees = Some(2);
+        assert!(makercraft_assistant_ui::Assistant::terminer(i.as_mut()).is_err());
+        i.lancer();
+        assert!(!i.en_calcul() && makercraft_assistant_ui::Assistant::terminer(i.as_mut()).is_ok());
+        c.poser_imbrication(&i, &mut req);
+        assert!(c.sketch.session.undo().is_ok());
+        i.rangees = None;
+        assert!(makercraft_assistant_ui::Assistant::terminer(i.as_mut()).is_err());
+        i.lancer();
+        while i.en_calcul() {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            i.relever();
+        }
         c.poser_imbrication(&i, &mut req);
         let (b, s) = (c.sketch.bounds(), c.stock_rect());
         assert!(b.min.x > s[0] && b.min.y > s[1] && b.max.x < s[2] && b.max.y < s[3], "{b:?} {s:?}");

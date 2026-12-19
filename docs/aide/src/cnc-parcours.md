@@ -128,7 +128,7 @@ MakerCraft place quatre ponts par contour, au milieu des côtés. Le nombre se r
 
 ## Plusieurs copies sur la plaque
 
-Le bouton **Copies...** du ruban répète le dessin et tous ses parcours en colonnes et en rangées. Le dessin reste la pièce en bas à gauche : placez-le dans ce coin du brut avant de remplir. **Remplir la plaque** calcule le nombre de copies qui tiennent.
+Le bouton **Copies...** du ruban répète le dessin et tous ses parcours en colonnes et en rangées. Le dessin reste la pièce en bas à gauche : placez-le dans ce coin du brut avant de remplir. **Remplir la plaque** calcule le nombre de copies qui tiennent. Le plan des cases, sous les réglages, retire une copie d'un clic (une pièce ratée à refaire, un défaut du brut) ; un second clic la remet. La case du dessin, en bas à gauche, reste toujours.
 
 L'écart entre deux pièces vaut le diamètre de la fraise du contour extérieur. Deux pièces voisines partagent alors le même trait de coupe, et la fraise n'y passe qu'une fois. Décochez **Écart selon l'outil** pour l'agrandir ; chaque pièce a dans ce cas son propre tour. Si des copies sortent du brut, un avertissement s'affiche.
 

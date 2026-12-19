@@ -52,6 +52,9 @@ pub const PARCOURS_ORDRE_VERSION: u64 = 3;
 /// Version de `parcours.json` avec un sens d'usinage, un balayage, des finitions, des réglages de
 /// perçage, des entrées et sorties, des hauteurs propres ou un surfaçage.
 pub const PARCOURS_FINITION_VERSION: u64 = 4;
+/// Version de `parcours.json` avec des copies retirées de la grille : une version plus ancienne
+/// usinerait aussi les cases vides.
+pub const PARCOURS_CASES_VERSION: u64 = 5;
 /// Versions des natifs écrits (à garder en accord avec le Cargo.toml du dépôt).
 pub const CADCRAFT_VERSION: &str = "0.21.0";
 pub const SOLIDCRAFT_VERSION: &str = "0.61.0";
@@ -602,18 +605,47 @@ pub struct Grid {
     pub gap: Option<f64>,
     /// Avec un même outil, finir une pièce avant de passer à la suivante.
     pub piece_by_piece: bool,
+    /// Cases de la grille laissées vides (colonne, rangée, à partir de 0). La case 0, 0 est le
+    /// dessin : elle reste toujours.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub removed: Vec<[u32; 2]>,
 }
 
 impl Default for Grid {
     fn default() -> Self {
-        Self { columns: 1, rows: 1, gap: None, piece_by_piece: false }
+        Self { columns: 1, rows: 1, gap: None, piece_by_piece: false, removed: Vec::new() }
     }
 }
 
 impl Grid {
     /// Nombre de copies, dessin compris.
     pub fn count(&self) -> u32 {
-        self.columns.max(1).saturating_mul(self.rows.max(1))
+        let (c, r) = (self.columns.max(1), self.rows.max(1));
+        let empty = (0..c).flat_map(|i| (0..r).map(move |j| (i, j))).filter(|(i, j)| !self.has(*i, *j)).count();
+        c.saturating_mul(r).saturating_sub(u32::try_from(empty).unwrap_or(u32::MAX))
+    }
+
+    /// La case `column`, `row` porte une copie.
+    pub fn has(&self, column: u32, row: u32) -> bool {
+        (column, row) == (0, 0) || !self.removed.contains(&[column, row])
+    }
+
+    /// Retire la copie de la case, ou la remet. La case du dessin ne change pas.
+    pub fn toggle(&mut self, column: u32, row: u32) {
+        if (column, row) == (0, 0) {
+            return;
+        }
+        if let Some(k) = self.removed.iter().position(|c| *c == [column, row]) {
+            self.removed.remove(k);
+        } else {
+            self.removed.push([column, row]);
+        }
+    }
+
+    /// Oublie les cases vides qui sortent de la grille.
+    pub fn prune(&mut self) {
+        let (c, r) = (self.columns.max(1), self.rows.max(1));
+        self.removed.retain(|[i, j]| *i < c && *j < r && (*i, *j) != (0, 0));
     }
 
     fn is_default(&self) -> bool {
@@ -904,6 +936,9 @@ impl ParcoursPart {
     /// La plus ancienne version qui dit tout : les projets sans pont, ni grille, ni profondeur de
     /// départ restent lisibles par les versions précédentes.
     fn version(&self) -> u64 {
+        if !self.grid.removed.is_empty() {
+            return PARCOURS_CASES_VERSION;
+        }
         if self.toolpaths.iter().any(Toolpath::has_strategy) {
             return PARCOURS_FINITION_VERSION;
         }
@@ -928,7 +963,7 @@ fn regroup(v: &[Toolpath]) -> Vec<Toolpath> {
 
 /// Version la plus récente que l'on sait lire, selon le type de la partie.
 fn known_version(kind: &str) -> u64 {
-    if kind == "mkc.parcours" { PARCOURS_FINITION_VERSION } else { PART_VERSION }
+    if kind == "mkc.parcours" { PARCOURS_CASES_VERSION } else { PART_VERSION }
 }
 
 /// `dessin/contours.json` : ce que CadCraft ne garde pas.
@@ -1298,12 +1333,17 @@ mod tests {
         // sans pont ni grille : rien de nouveau dans le fichier
         assert!(version(&f).is_some_and(|(v, t)| v == 1 && !t.contains("tabs") && !t.contains("grid")));
         f.project.toolpaths[0].tabs = TabSettings { enabled: true, points: Some(vec![[1.5, 2.0]]), ..TabSettings::default() };
-        f.project.grid = Grid { columns: 3, rows: 2, gap: Some(6.0), piece_by_piece: true };
-        assert_eq!(f.project.grid.count(), 6);
+        f.project.grid = Grid { columns: 3, rows: 2, gap: Some(6.0), piece_by_piece: true, ..Grid::default() };
         assert!(version(&f).is_some_and(|(v, _)| v == 2));
         let back = open(&bytes_of(&f));
         assert!(back.warnings.is_empty(), "{:?}", back.warnings);
         assert_eq!(back.project, f.project);
+        // une copie retirée : les versions qui l'usineraient refusent la partie
+        f.project.grid.toggle(2, 1);
+        assert_eq!(f.project.grid.count(), 5);
+        assert!(version(&f).is_some_and(|(v, _)| v == PARCOURS_CASES_VERSION));
+        assert_eq!(open(&bytes_of(&f)).project, f.project);
+        f.project.grid.toggle(2, 1);
         // finitions : une version plus ancienne usinerait autre chose, elle ne doit pas les ouvrir
         f.project.toolpaths[0].climb = true;
         f.project.toolpaths[0].raster = Some(45.0);

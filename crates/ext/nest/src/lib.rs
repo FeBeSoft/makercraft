@@ -186,12 +186,60 @@ impl Job<'_> {
             let turned = Placement { part, angle, shift: Vec2::ZERO }.apply(a);
             placements.push(Placement { part, angle, shift: Vec2::new(f64::from(x) + edge, f64::from(y) + edge) - turned });
         }
-        check(self.parts, &placements, &self.o)?;
-        let end = placements.iter().flat_map(|p| self.parts[p.part].outline.iter().map(|q| p.apply(*q).x)).fold(0.0, f64::max);
-        let length = end + self.o.margin;
-        let area: f64 = self.parts.iter().map(|p| area(&p.outline) * f64::from(p.quantity)).sum();
-        Ok(Plan { placements, length, fits: length <= self.o.sheet[0] + 0.02, density: area / (length * self.o.sheet[1]).max(1e-9) })
+        finish(self.parts, placements, &self.o)
     }
+}
+
+/// Rangement contrôlé, avec sa longueur.
+fn finish(parts: &[Part], placements: Vec<Placement>, o: &Options) -> Result<Plan, String> {
+    check(parts, &placements, o)?;
+    let end = placements.iter().flat_map(|p| parts[p.part].outline.iter().map(|q| p.apply(*q).x)).fold(0.0, f64::max);
+    let length = end + o.margin;
+    let area: f64 = parts.iter().map(|p| area(&p.outline) * f64::from(p.quantity)).sum();
+    Ok(Plan { placements, length, fits: length <= o.sheet[0] + 0.02, density: area / (length * o.sheet[1]).max(1e-9) })
+}
+
+/// Range les pièces en `rows` rangées imposées, sans les tourner : chaque exemplaire prend une
+/// case de la taille de la plus grande pièce, de gauche à droite puis vers le fond.
+pub fn in_rows(parts: &[Part], o: &Options, rows: u32) -> Result<Plan, String> {
+    let count: u32 = parts.iter().map(|p| p.quantity).fold(0, u32::saturating_add);
+    if count == 0 {
+        return Err("aucune pièce à ranger".to_owned());
+    }
+    if count > MAX_PIECES {
+        return Err(format!("{count} pièces : {MAX_PIECES} au plus"));
+    }
+    let valid = |v: f64| v.is_finite() && v >= 0.0;
+    if rows == 0 || !(valid(o.gap) && valid(o.margin) && o.sheet.iter().all(|v| v.is_finite() && *v > 0.0)) {
+        return Err("plaque, écart, bord ou rangées invalides".to_owned());
+    }
+    let rows = rows.min(count);
+    let cols = count.div_ceil(rows);
+    let mut lows = Vec::with_capacity(parts.len());
+    let mut cell = [0.0_f64; 2];
+    for (i, p) in parts.iter().enumerate() {
+        if p.outline.len() < 3 || area(&p.outline) < 1e-3 {
+            return Err(format!("pièce {} : contour sans surface", i + 1));
+        }
+        let (lo, hi) = p.outline.iter().fold((Vec2::new(f64::MAX, f64::MAX), Vec2::new(f64::MIN, f64::MIN)), |(l, h), q| (Vec2::new(l.x.min(q.x), l.y.min(q.y)), Vec2::new(h.x.max(q.x), h.y.max(q.y))));
+        lows.push(lo);
+        cell = [cell[0].max(hi.x - lo.x), cell[1].max(hi.y - lo.y)];
+    }
+    let depth = f64::from(rows) * cell[1] + f64::from(rows - 1) * o.gap + 2.0 * o.margin;
+    if depth > o.sheet[1] + 0.02 {
+        return Err(format!("{rows} rangée(s) demandent {depth:.0} mm de profondeur, la plaque en fait {:.0}", o.sheet[1]));
+    }
+    let copies = parts.iter().enumerate().flat_map(|(i, p)| std::iter::repeat_n(i, p.quantity as usize));
+    let placements = copies
+        .enumerate()
+        .map(|(k, part)| {
+            let k = k as u32;
+            let (c, r) = (f64::from(k % cols), f64::from(k / cols));
+            let corner = Vec2::new(o.margin + c * (cell[0] + o.gap), o.margin + r * (cell[1] + o.gap));
+            Placement { part, angle: 0.0, shift: corner - lows[part] }
+        })
+        .collect();
+    finish(parts, placements, o)
 }
 
 fn area(p: &[Vec2]) -> f64 {
@@ -352,6 +400,22 @@ mod tests {
         assert!(nest(&[r], &opts([100.0, 55.0], Turn::Quarter), &Progress::default()).is_err_and(|e| e.contains("trop grande")));
         let bow = part(&[(0.0, 0.0), (50.0, 50.0), (50.0, 0.0), (0.0, 50.0)], 1);
         assert!(nest(&[bow], &opts([100.0, 100.0], Turn::None), &Progress::default()).is_err());
+    }
+
+    #[test]
+    fn rows_are_forced() {
+        let r = part(&[(100.0, 100.0), (140.0, 100.0), (140.0, 130.0), (100.0, 130.0)], 5);
+        let o = opts([300.0, 200.0], Turn::Quarter);
+        let p = in_rows(std::slice::from_ref(&r), &o, 2).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(p.placements.len(), 5);
+        let mut ys: Vec<i64> = p.placements.iter().map(|q| q.apply(r.outline[0]).y.round() as i64).collect();
+        ys.sort_unstable();
+        ys.dedup();
+        assert_eq!(ys, [5, 38]);
+        // 3 colonnes de 40 mm, 2 écarts, 2 bords
+        assert!(p.fits && (p.length - (3.0 * 40.0 + 2.0 * 3.175 + 10.0)).abs() < 1e-6, "{}", p.length);
+        // 3 rangées de 30 mm, 2 écarts et 2 bords : 106 mm
+        assert!(in_rows(&[r], &opts([300.0, 100.0], Turn::Quarter), 3).is_err_and(|e| e.contains("profondeur")));
     }
 
     #[test]

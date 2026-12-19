@@ -117,6 +117,10 @@ dégagements d'angle (`relief` : `kind` parmi `Aucun`, `Diagonal`, `Horizontal` 
 (`Chanfrein`, avec `chamfer` : `width`, `tip`, `side` parmi `Auto`, `Piece` et `Trou`) et la texture
 (`Texture`, avec `texture` : `min_length`, `max_length`, `variation`, `seed`).
 
+La version 5 sert quand des copies sont retirées de la grille : `grid.removed` liste les cases
+vides, `[colonne, rangée]` à partir de 0 (la case `[0, 0]`, le dessin, n'y figure jamais). Une
+version plus ancienne usinerait ces cases.
+
 ## 5. Règles de lecture et d'écriture
 
 1. **Le manifeste fait foi** : une entrée du zip absente du manifeste est ignorée (et signalée).
