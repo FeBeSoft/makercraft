@@ -10,12 +10,16 @@
 mod arbre;
 mod calcul;
 mod fenetres;
+mod fond;
 mod gamme;
 mod imbrication;
+mod import_c2d;
+mod matieres;
 mod outillage;
 mod panels;
 mod props;
 mod select_frame;
+mod simulation;
 pub mod sketch_view;
 mod table_outils;
 mod texte;
@@ -100,9 +104,11 @@ impl Step {
 /// Fichiers que l'atelier ouvre.
 pub fn open_filters() -> Vec<(&'static str, Vec<&'static str>)> {
     vec![
-        ("Tout ce que MakerCraft ouvre", vec!["mkc", "dxf", "dwg", "step", "stp", "nc", "gcode", "ngc", "tap"]),
+        ("Tout ce que MakerCraft ouvre", vec!["mkc", "dxf", "dwg", "step", "stp", "c2d", "svg", "nc", "gcode", "ngc", "tap"]),
         ("Projet MakerCraft", vec!["mkc"]),
+        ("Projet Carbide Create", vec!["c2d"]),
         ("Dessin CadCraft (DXF, DWG)", vec!["dxf", "dwg"]),
+        ("Dessin SVG", vec!["svg"]),
         ("Pièce 3D (STEP)", vec!["step", "stp"]),
     ]
 }
@@ -132,6 +138,17 @@ pub struct Cnc {
     saved: (Project, usize),
     pub step: Step,
     view2d: SketchView,
+    /// Image de fond du dessin (t282), à décalquer ou à vectoriser.
+    fond: fond::ImageFond,
+    /// Étape Simulation : matière enlevée, rejeu et coupe (lot 8).
+    rejeu: simulation::Rejeu,
+    /// Réglages des fiches (Options), pour la fiche de gamme.
+    fiches_reglages: makercraft_fiches::Reglages,
+    /// Fiche de gamme demandée (compilée à l'affichage suivant) et son aperçu.
+    gamme_voulue: bool,
+    /// Gabarit papier demandé (t270).
+    gabarit_voulu: bool,
+    apercu_doc: Option<makercraft_assistant_reception::apercu::Apercu>,
     view3d: View3d,
     /// Part du dessin 2D dans la largeur partagée avec la 3D.
     split: f32,
@@ -233,6 +250,12 @@ impl Default for Cnc {
             autosave_at: None,
             step: Step::Brut,
             view2d: SketchView::default(),
+            fond: fond::ImageFond::default(),
+            rejeu: simulation::Rejeu::default(),
+            fiches_reglages: makercraft_fiches::Reglages::default(),
+            gamme_voulue: false,
+            gabarit_voulu: false,
+            apercu_doc: None,
             view3d: View3d::default(),
             split: 0.55,
             selected_path: None,
@@ -335,7 +358,7 @@ impl Cnc {
     }
 
     pub fn new_project(&mut self) {
-        *self = Self { tooldb: self.tooldb.take(), split: self.split, keep_gcode: self.keep_gcode, ..Self::default() };
+        *self = Self { tooldb: self.tooldb.take(), split: self.split, keep_gcode: self.keep_gcode, fiches_reglages: std::mem::take(&mut self.fiches_reglages), ..Self::default() };
     }
 
     /// Projet neuf : la machine de l'atelier (premier profil de la banque) avec ses courses, sans
@@ -374,6 +397,7 @@ impl Cnc {
                     self.piece.read(b, false)?;
                 }
                 self.mkc_extra = f.extra;
+                self.fond = fond::ImageFond::depuis_projet(f.fond);
                 let stale = f.gcode.as_ref().is_some_and(|g| g.stale);
                 self.mkc_gcode = f.gcode;
                 self.path = Some(path.to_path_buf());
@@ -402,6 +426,19 @@ impl Cnc {
                 Ok(format!("Dessin {} importé dans un nouveau projet", path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()))
             }
             "step" | "stp" => self.open_step(path),
+            "svg" => {
+                self.new_project();
+                let msg = self.poser_svg(path)?;
+                self.fit_stock_to_drawing();
+                self.step = Step::Dessin;
+                Ok(msg)
+            }
+            "c2d" => {
+                self.new_project();
+                let msg = self.poser_c2d(path)?;
+                self.step = Step::Parcours;
+                Ok(msg)
+            }
             _ => Err(format!("format non pris en charge ici : .{ext}")),
         }
     }
@@ -461,7 +498,7 @@ impl Cnc {
     fn project_file(&mut self) -> Result<MkcFile, String> {
         let drawing = self.sketch.to_bytes(&self.drawing_name).map_err(|e| format!("Dessin non écrit : {e}"))?;
         let gcode = if self.keep_gcode { self.gcode_for_project() } else { None };
-        Ok(MkcFile { project: self.project.clone(), drawing: Some((self.drawing_name.clone(), drawing)), model: self.model.clone(), piece: self.piece.step.clone(), extra: self.mkc_extra.clone(), gcode, ..MkcFile::default() })
+        Ok(MkcFile { project: self.project.clone(), drawing: Some((self.drawing_name.clone(), drawing)), model: self.model.clone(), piece: self.piece.step.clone(), extra: self.mkc_extra.clone(), gcode, fond: self.fond.fichier.clone(), ..MkcFile::default() })
     }
 
     /// Enregistrement automatique (t006) : copie le projet modifié toutes les 2 minutes. Renvoie
@@ -503,6 +540,7 @@ impl Cnc {
             self.piece.read(b, false)?;
         }
         self.mkc_extra = f.extra;
+        self.fond = fond::ImageFond::depuis_projet(f.fond);
         self.mkc_gcode = f.gcode;
         self.path.clone_from(&r.original);
         self.saved = (Project { safe_z: f64::NAN, ..Project::default() }, usize::MAX);
@@ -796,9 +834,9 @@ impl Cnc {
                         items: vec![
                             Item::large("cnc.importer", "Importer", Icon::Open).tone(Tone::Design).tip("Importer un dessin : choisir le format").menu().variants(vec![
                             Variant::new("cnc.importer", "DXF ou DWG (AutoCAD, CadCraft...)", "Importer", Icon::Open),
-                            Variant::new("cnc.importer_c2d", "Carbide Create (.c2d)", "c2d", Icon::Open).off(),
+                            Variant::new("cnc.importer_c2d", "Carbide Create (.c2d), avec ses parcours", "c2d", Icon::Open),
                             Variant::new("cnc.importer_gal", "Galaad (.gal)", "gal", Icon::Open).off(),
-                            Variant::new("cnc.importer_svg", "SVG (Inkscape...)", "svg", Icon::Open).off(),
+                            Variant::new("cnc.importer_svg", "SVG (Inkscape...)", "svg", Icon::Open),
                             Variant::new("cnc.importer_step", "Pièce 3D, dans la vue 3D (STEP)", "step", Icon::Cube),
                             if self.piece.present() {
                                 Variant::new("cnc.piece_retirer", "Retirer la pièce 3D", "retirer", Icon::Trash)
@@ -962,6 +1000,7 @@ impl Cnc {
                         label: "Ajouter un parcours",
                         items: vec![
                             Item::large("cnc.parcours.ext", "Contour extérieur", Icon::Rect).tone(Tone::Component),
+                            Item::large("cnc.parcours.detourage", "Détourage", Icon::Rect).tone(Tone::Component).tip("Sortir la pièce de la plaque en un clic : contour traversant, ponts conseillés et passe de finition à la cote"),
                             Item::large("cnc.parcours.poche", "Poche", Icon::Pocket).tone(Tone::Component),
                             Item::small("cnc.parcours.int", "Contour intérieur", Icon::Offset),
                             Item::small("cnc.parcours.trait", "Sur le trait", Icon::Line),
@@ -1038,6 +1077,14 @@ impl Cnc {
                 }
                 Step::Simulation => vec![
                     Group { label: "Affichage", items: vec![Item::small("cnc.rapides", "Déplacements rapides", Icon::Rapids).checked(self.show_rapids)] },
+                    Group {
+                        label: "Atelier",
+                        items: vec![
+                            Item::large("cnc.gamme", "Fiche de gamme", Icon::Export).enabled(has_paths).tip("Brut, bridage, zéro, outils, parcours dans l'ordre et points de vigilance, en PDF à imprimer"),
+                            Item::large("cnc.controle_brut", "Contrôle du brut", Icon::Export).enabled(has_paths).tip("Petit programme sans broche : tour du brut à la hauteur de sécurité, pause à chaque coin"),
+                            Item::large("cnc.gabarit", "Gabarit papier", Icon::Export).tip("Contour de la pièce et croix du zéro à l'échelle 1, à poser sur le brut (PDF, plusieurs feuilles si besoin)"),
+                        ],
+                    },
                     view_clone(&view),
                 ],
                 Step::Usinage => vec![Group {
@@ -1097,6 +1144,8 @@ impl Cnc {
             }
             "cnc.importer" => self.import_drawing(req),
             "cnc.importer_step" => self.import_step(req),
+            "cnc.importer_c2d" => self.import_c2d(req),
+            "cnc.importer_svg" => self.import_svg(req),
             "cnc.piece_retirer" => self.remove_piece(),
             "cnc.exporter_dxf" | "cnc.exporter_pdf" => self.export_drawing(id == "cnc.exporter_pdf", req),
             "cnc.contour_nouveau" => {
@@ -1118,6 +1167,7 @@ impl Cnc {
                 }
             }
             "cnc.parcours.ext" => self.creer_parcours(PathKind::ContourExterieur),
+            "cnc.parcours.detourage" => self.creer_detourage(),
             "cnc.parcours.int" => self.creer_parcours(PathKind::ContourInterieur),
             "cnc.parcours.trait" => self.creer_parcours(PathKind::SurLeTrait),
             "cnc.parcours.poche" => self.creer_parcours(PathKind::Poche),
@@ -1223,6 +1273,9 @@ impl Cnc {
                 self.shape = Some(ShapeDialog { star: id == "cnc.etoile", branches: 5, outer: 25.0, inner: 10.0, length: 60.0, width: 20.0, overall: true, rot: 0.0, cx, cy });
             }
             "cnc.rapides" => self.show_rapids = !self.show_rapids,
+            "cnc.gamme" => self.gamme_voulue = true,
+            "cnc.gabarit" => self.gabarit_voulu = true,
+            "cnc.controle_brut" => self.ecrire_controle_brut(req),
             "cnc.gcode" => panels::write_gcode(self, req, false),
             "cnc.envoyer" => panels::write_gcode(self, req, true),
             _ => {}
@@ -1237,6 +1290,7 @@ impl Cnc {
         self.keep_gcode = p.keep_gcode;
         self.eleve = p.mode == crate::prefs::Mode::Eleve;
         self.assistants.clone_from(&p.assistants);
+        self.fiches_reglages.clone_from(&p.fiches);
     }
 
     // ------------------------------------------------------------------ fenêtre
@@ -1248,6 +1302,23 @@ impl Cnc {
         let ctx = ui.ctx().clone();
         self.fenetre_ui(&ctx, pal, req);
         self.poll_piece(&ctx, req);
+        if self.step == Step::Simulation {
+            let job = self.apercu().job.clone();
+            let dt = f64::from(ui.input(|i| i.stable_dt));
+            if self.rejeu.suivre(&job, dt) {
+                ctx.request_repaint();
+            }
+        }
+        if std::mem::take(&mut self.gamme_voulue) {
+            self.fiche_gamme(&ctx, req);
+        }
+        if std::mem::take(&mut self.gabarit_voulu) {
+            self.gabarit_papier(&ctx, req);
+        }
+        let style = if pal.dark { makercraft_assistant_ui::Style::SOMBRE } else { makercraft_assistant_ui::Style::CLAIR };
+        if self.apercu_doc.as_mut().is_some_and(|a| !a.show(&ctx, &style)) {
+            self.apercu_doc = None;
+        }
         let full = ui.available_rect_before_wrap();
         ui.allocate_rect(full, Sense::hover());
         let panel = Rect::from_min_size(full.min, vec2(PANEL_W.min(full.width() * 0.3), full.height()));
@@ -1316,6 +1387,20 @@ impl Cnc {
         let stock_fill = pal.stock_fill;
         let stock_line = pal.stock_line;
         let (orange, orange_soft) = (pal.orange, pal.orange_soft);
+        // image de fond (t282) : posée sur le brut, sous le dessin
+        let image_fond = match self.project.fond.clone() {
+            Some(f) if f.visible && matches!(self.step, Step::Dessin | Step::Brut) => {
+                let h = self.fond.hauteur(f.width);
+                self.fond.texture(ui.ctx()).map(|t| (t, [f.x, f.y, f.x + f.width, f.y + h], f.opacity))
+            }
+            _ => None,
+        };
+        // étape Simulation : la matière restante remplace le brut uni, l'outil et la ligne de coupe
+        let simu = self.step == Step::Simulation;
+        let matiere = if simu { self.rejeu.texture(ui.ctx()).zip(self.rejeu.etendue()) } else { None };
+        let outil_sim = if simu { self.rejeu.outil() } else { None };
+        let ligne_coupe = if simu { self.rejeu.ligne_coupe() } else { None };
+        let (rouge, bleu) = (pal.bad, pal.blue);
         let out = self.view2d.show(
             ui,
             r2d,
@@ -1325,6 +1410,15 @@ impl Cnc {
                 let r = Rect::from_two_pos(xf.to_screen(cg(stock[0], stock[1])), xf.to_screen(cg(stock[2], stock[3])));
                 p.rect_filled(r, CornerRadius::ZERO, stock_fill);
                 p.rect_stroke(r, CornerRadius::ZERO, egui::Stroke::new(1.2, stock_line), egui::StrokeKind::Middle);
+                if let Some((tex, e)) = matiere {
+                    let ri = Rect::from_two_pos(xf.to_screen(cg(e[0], e[3])), xf.to_screen(cg(e[2], e[1])));
+                    p.image(tex, ri, Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
+                }
+                if let Some((tex, b, opacite)) = image_fond {
+                    let ri = Rect::from_two_pos(xf.to_screen(cg(b[0], b[3])), xf.to_screen(cg(b[2], b[1])));
+                    let uv = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+                    p.image(tex, ri, uv, egui::Color32::from_white_alpha((opacite.clamp(0.0, 1.0) * 255.0) as u8));
+                }
                 for (i, c) in clamps.iter().enumerate() {
                     let cr = Rect::from_two_pos(xf.to_screen(cg(c[0], c[1])), xf.to_screen(cg(c[2], c[3])));
                     p.rect_filled(cr, CornerRadius::same(2), orange_soft);
@@ -1351,6 +1445,16 @@ impl Cnc {
                     let mut pts: Vec<egui::Pos2> = c.iter().map(|q| xf.to_screen(cg(q.x, q.y))).collect();
                     pts.extend(pts.first().copied());
                     p.add(egui::Shape::dashed_line(&pts, egui::Stroke::new(1.6, orange), 6.0, 4.0));
+                }
+                if let Some(l) = ligne_coupe {
+                    let pts = [xf.to_screen(cg(l[0], l[1])), xf.to_screen(cg(l[2], l[3]))];
+                    p.add(egui::Shape::dashed_line(&pts, egui::Stroke::new(1.6, bleu), 8.0, 4.0));
+                }
+                if let Some((o, r)) = outil_sim {
+                    let c = xf.to_screen(cg(o.x, o.y));
+                    let rr = (xf.to_screen(cg(o.x + r, o.y)) - c).length().max(3.0);
+                    p.circle_filled(c, rr, rouge.gamma_multiply(0.35));
+                    p.circle_stroke(c, rr, egui::Stroke::new(1.5, rouge));
                 }
             },
         );
@@ -1709,19 +1813,47 @@ impl Cnc {
         let mut sc = Scene3::default();
         let s = self.project.stock.size;
         let (ox, oy) = toolpaths::stock_offset(&self.project);
-        if self.step == Step::Machine {
+        if matches!(self.step, Step::Machine | Step::Brut) {
+            // course de la machine, placée pour que le brut soit à sa position sur la table (t132)
             let t = self.project.machine.travel;
+            let [tx, ty] = self.project.stock.on_table(t);
+            let (bx, by) = (ox - tx, oy - ty);
             let c = rgb(pal.weak);
-            let rect = |z: f64| vec![[0.0, 0.0, z], [t[0], 0.0, z], [t[0], t[1], z], [0.0, t[1], z], [0.0, 0.0, z]];
+            let rect = |z: f64| vec![[bx, by, z], [bx + t[0], by, z], [bx + t[0], by + t[1], z], [bx, by + t[1], z], [bx, by, z]];
             sc.lines.push(Line3 { points: rect(-s[2]), rgb: c, width: 1.5, on_top: false });
-            sc.lines.push(Line3 { points: rect(t[2] - s[2]), rgb: c, width: 1.0, on_top: false });
-            for (x, y) in [(0.0, 0.0), (t[0], 0.0), (t[0], t[1]), (0.0, t[1])] {
-                sc.lines.push(Line3 { points: vec![[x, y, -s[2]], [x, y, t[2] - s[2]]], rgb: c, width: 1.0, on_top: false });
+            if self.step == Step::Machine {
+                sc.lines.push(Line3 { points: rect(t[2] - s[2]), rgb: c, width: 1.0, on_top: false });
+                for (x, y) in [(bx, by), (bx + t[0], by), (bx + t[0], by + t[1]), (bx, by + t[1])] {
+                    sc.lines.push(Line3 { points: vec![[x, y, -s[2]], [x, y, t[2] - s[2]]], rgb: c, width: 1.0, on_top: false });
+                }
             }
         }
+        // t266 : flèche du fil du bois sur le dessus du brut
+        let fil = match self.project.stock.grain {
+            makercraft_mkc::Grain::Aucun => None,
+            makercraft_mkc::Grain::X => Some(([ox + s[0] * 0.2, oy + s[1] * 0.5], [ox + s[0] * 0.8, oy + s[1] * 0.5], [0.0, 1.0])),
+            makercraft_mkc::Grain::Y => Some(([ox + s[0] * 0.5, oy + s[1] * 0.2], [ox + s[0] * 0.5, oy + s[1] * 0.8], [1.0, 0.0])),
+        };
+        if let Some((a, b, n)) = fil
+            && matches!(self.step, Step::Brut | Step::Dessin)
+        {
+            let d = [b[0] - a[0], b[1] - a[1]];
+            let l = d[0].hypot(d[1]).max(1e-9);
+            let (u, k) = ([d[0] / l, d[1] / l], (l * 0.12).min(8.0));
+            let z = 0.1;
+            let c = rgb(pal.warn);
+            sc.lines.push(Line3 { points: vec![[a[0], a[1], z], [b[0], b[1], z]], rgb: c, width: 2.0, on_top: true });
+            let pointe = |sgn: f64| [b[0] - u[0] * k + n[0] * k * 0.5 * sgn, b[1] - u[1] * k + n[1] * k * 0.5 * sgn, z];
+            sc.lines.push(Line3 { points: vec![pointe(1.0), [b[0], b[1], z], pointe(-1.0)], rgb: c, width: 2.0, on_top: true });
+        }
         let see_through = matches!(self.step, Step::Parcours | Step::Imbrication | Step::Simulation | Step::Usinage);
-        sc.boxes.push(Box3 { min: [ox, oy, -s[2]], max: [ox + s[0], oy + s[1], 0.0], rgb: [196, 160, 112], opacity: if self.piece.present() { 0.2 } else if see_through { 0.45 } else { 1.0 } });
+        // étape Simulation : la matière restante (t062) à la place du brut plein
+        let surface = if self.step == Step::Simulation { self.rejeu.surface() } else { None };
+        if surface.is_none() {
+            sc.boxes.push(Box3 { min: [ox, oy, -s[2]], max: [ox + s[0], oy + s[1], 0.0], rgb: [196, 160, 112], opacity: if self.piece.present() { 0.2 } else if see_through { 0.45 } else { 1.0 } });
+        }
         sc.meshes = self.piece_meshes();
+        sc.meshes.extend(surface);
         for c in &self.project.clamps {
             sc.boxes.push(Box3 { min: [c.x + ox, c.y + oy, 0.0], max: [c.x + ox + c.w, c.y + oy + c.h, c.height], rgb: rgb(pal.orange), opacity: 1.0 });
         }
@@ -1761,9 +1893,29 @@ impl Cnc {
         if self.origin_3d {
             // zéro pièce : X rouge, Y vert, Z bleu
             let k = (s[0].max(s[1]) * 0.12).clamp(5.0, 40.0);
-            for (end, c) in [([k, 0.0, 0.0], pal.red), ([0.0, k, 0.0], pal.green), ([0.0, 0.0, k], pal.blue)] {
+            let a = k * 0.18;
+            let axes: [([f64; 3], [f64; 3], [f64; 3], _); 3] = [
+                ([k, 0.0, 0.0], [k - a, 0.0, 0.0], [0.0, a * 0.5, 0.0], pal.red),
+                ([0.0, k, 0.0], [0.0, k - a, 0.0], [a * 0.5, 0.0, 0.0], pal.green),
+                ([0.0, 0.0, k], [0.0, 0.0, k - a], [a * 0.5, 0.0, 0.0], pal.blue),
+            ];
+            for (end, back, side, c) in axes {
                 sc.lines.push(Line3 { points: vec![[0.0, 0.0, 0.0], end], rgb: rgb(c), width: 2.0, on_top: true });
+                // pointe de flèche (t311) : deux traits de biais vers l'origine
+                for sg in [1.0, -1.0] {
+                    let q = [back[0] + sg * side[0], back[1] + sg * side[1], back[2] + sg * side[2]];
+                    sc.lines.push(Line3 { points: vec![end, q], rgb: rgb(c), width: 2.0, on_top: true });
+                }
             }
+            // rond du zéro pièce, à plat sur le dessus du brut
+            let r = k * 0.14;
+            let ring: Vec<[f64; 3]> = (0..=24).map(|i| {
+                let t = std::f64::consts::TAU * i as f64 / 24.0;
+                [r * t.cos(), r * t.sin(), 0.0]
+            }).collect();
+            sc.lines.push(Line3 { points: ring, rgb: rgb(pal.drawing), width: 2.0, on_top: true });
+            sc.lines.push(Line3 { points: vec![[-r, 0.0, 0.0], [r, 0.0, 0.0]], rgb: rgb(pal.drawing), width: 1.4, on_top: true });
+            sc.lines.push(Line3 { points: vec![[0.0, -r, 0.0], [0.0, r, 0.0]], rgb: rgb(pal.drawing), width: 1.4, on_top: true });
         }
         sc
     }

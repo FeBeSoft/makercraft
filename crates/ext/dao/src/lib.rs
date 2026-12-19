@@ -13,6 +13,7 @@ pub mod fingers;
 pub mod pieces;
 pub mod shapes;
 pub mod sketch;
+pub mod svg;
 pub mod text;
 pub use sketch::{LayerInfo, Sketch};
 

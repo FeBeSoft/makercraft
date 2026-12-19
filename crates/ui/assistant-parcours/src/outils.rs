@@ -103,6 +103,13 @@ pub(crate) fn proposer_pointage(ctx: &Contexte, calques: &[String]) -> Option<(u
     choisir(PathKind::Percage, &["engraver", "vbit", "drill"], false, ctx, calques, None)
 }
 
+/// Outil d'un trou parmi les genres donnés, du préféré au dernier recours ; `trou` : diamètre à
+/// usiner quand il diffère des cercles dessinés (avant-trou, alésage), `None` pour un outil qui
+/// ne dépend pas du diamètre (fraise à fileter).
+pub(crate) fn proposer_genres(liste: &[&str], ctx: &Contexte, calques: &[String], trou: Option<f64>, au_trou: bool) -> Option<(usize, String)> {
+    choisir(PathKind::Percage, liste, au_trou, ctx, calques, trou)
+}
+
 /// Choix parmi les genres donnés ; `au_trou` : un perçage cherche le diamètre des trous.
 fn choisir(kind: PathKind, liste: &[&str], au_trou: bool, ctx: &Contexte, calques: &[String], trou: Option<f64>) -> Option<(usize, String)> {
     let (largeur, cercle) = ctx.mesures(calques);
@@ -163,6 +170,8 @@ pub(crate) fn genre(kind: &str) -> &'static str {
         "engraver" => "pointe à graver",
         "drill" => "foret",
         "counterbore" => "fraise à lamer",
+        "thread" => "fraise à fileter",
+        "keyhole" => "fraise en T (trou de serrure)",
         "bowl" => "fraise à bol",
         _ => "fraise de forme",
     }

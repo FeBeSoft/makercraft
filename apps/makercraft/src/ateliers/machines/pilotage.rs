@@ -500,7 +500,48 @@ impl Machines {
                 Run::Aborted => format!("arrêté à la ligne {}", pr.acked),
             };
             widgets::progress(ui, pal, frac, &text);
+            if self.connected() {
+                self.overrides_ui(ui, pal);
+            }
         });
+    }
+
+    /// Corrections en direct (overrides Grbl 1.1) : avance et broche par 10 %, rapides 25 / 50 / 100 %.
+    fn overrides_ui(&mut self, ui: &mut Ui, pal: &Palette) {
+        use makercraft_ext_machine::protocol::rt;
+        let (feed, rapid, spindle) = self.status.overrides;
+        let mut envoi = None;
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            ui.label(RichText::new(format!("Avance {feed} %")).strong());
+            for (t, b, tip) in [("-10", rt::FEED_OV_MINUS_10, "Avance - 10 %"), ("100", rt::FEED_OV_RESET, "Avance programmée"), ("+10", rt::FEED_OV_PLUS_10, "Avance + 10 %")] {
+                if widgets::button(ui, pal, None, t, Kind::Plain, true).on_hover_text(tip).clicked() {
+                    envoi = Some((b, tip));
+                }
+            }
+            ui.add_space(14.0);
+            ui.label(RichText::new(format!("Rapides {rapid} %")).strong());
+            for (t, b, tip) in [("25", rt::RAPID_OV_25, "Rapides à 25 % (conseillé pour la première pièce)"), ("50", rt::RAPID_OV_50, "Rapides à 50 %"), ("100", rt::RAPID_OV_100, "Rapides à 100 %")] {
+                let k = if rapid == t.parse().unwrap_or(0) { Kind::Component } else { Kind::Plain };
+                if widgets::button(ui, pal, None, t, k, true).on_hover_text(tip).clicked() {
+                    envoi = Some((b, tip));
+                }
+            }
+            ui.add_space(14.0);
+            ui.label(RichText::new(format!("Broche {spindle} %")).strong());
+            for (t, b, tip) in [("-10", rt::SPINDLE_OV_MINUS_10, "Broche - 10 %"), ("100", rt::SPINDLE_OV_RESET, "Vitesse programmée"), ("+10", rt::SPINDLE_OV_PLUS_10, "Broche + 10 %")] {
+                if widgets::button(ui, pal, None, t, Kind::Plain, true).on_hover_text(tip).clicked() {
+                    envoi = Some((b, tip));
+                }
+            }
+        });
+        if let Some((b, tip)) = envoi
+            && let Some(c) = &self.ctrl
+        {
+            c.realtime(b);
+            self.log(format!("Correction : {tip}"));
+        }
     }
 
     fn console_card(&mut self, ui: &mut Ui, pal: &Palette) {

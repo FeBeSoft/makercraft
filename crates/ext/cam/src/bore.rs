@@ -14,17 +14,33 @@ pub struct Hole {
     pub center: Vec2,
     /// Rayon du trou droit (mm).
     pub radius: f64,
-    /// Fraisure : rayon au départ et tangente du demi-angle du cône.
+    /// Fraisure (ou chanfrein) : rayon au départ et tangente du demi-angle du cône.
     pub cone: Option<(f64, f64)>,
+    /// Lamage : rayon et profondeur sous le départ.
+    pub counterbore: Option<(f64, f64)>,
 }
 
 impl Hole {
+    /// Trou droit de rayon `radius`, sans fraisure ni lamage.
+    pub fn plain(center: Vec2, radius: f64) -> Self {
+        Self { center, radius, cone: None, counterbore: None }
+    }
+
     /// Rayon du trou à `d` mm sous le départ.
     pub fn radius_at(&self, d: f64) -> f64 {
-        match self.cone {
+        let base = match self.cone {
             Some((top, t)) => (top - d.max(0.0) * t).max(self.radius),
             None => self.radius,
+        };
+        match self.counterbore {
+            Some((r, depth)) if d <= depth + 1e-9 => base.max(r),
+            _ => base,
         }
+    }
+
+    /// Profondeur du fond du lamage sous le départ (0 sans lamage).
+    pub fn counterbore_floor(&self) -> f64 {
+        self.counterbore.filter(|(r, _)| *r > self.radius).map_or(0.0, |(_, d)| d.max(0.0))
     }
 
     /// Profondeur sous le départ où la fraisure rejoint le trou droit (0 sans fraisure).
@@ -95,7 +111,13 @@ fn segments(rho: f64) -> usize {
 /// jusqu'à la paroi (moins la surépaisseur). Sens trigonométrique.
 fn rough(pen: &mut Pen, hole: &Hole, b: &Bore, r: f64, leave: f64) {
     let (s, e) = (b.start_depth.max(0.0), b.end_depth);
-    let levels = depth_levels(s, e, equal_step(s, e, b.stepdown.max(0.05)));
+    let mut levels = depth_levels(s, e, equal_step(s, e, b.stepdown.max(0.05)));
+    // le fond d'un lamage est un niveau : il reste plat
+    let floor = s + hole.counterbore_floor();
+    if floor > s + 1e-6 && floor < e - 1e-6 && !levels.iter().any(|d| (d - floor).abs() < 1e-6) {
+        levels.push(floor);
+        levels.sort_by(f64::total_cmp);
+    }
     let c = hole.center;
     let step = b.stepover.clamp(0.05, r);
     let mut done = s;
@@ -156,6 +178,8 @@ fn finish(pen: &mut Pen, hole: &Hole, b: &Bore, r: f64) {
     pen.up_to(-s);
     pen.feed(at(c, wall(s), 0.0, s), b.feed);
     let n = segments(hole.radius_at(0.0));
+    let floor = s + hole.counterbore_floor();
+    let mut floored = floor <= s + 1e-9;
     let (mut d, mut a) = (s, 0.0);
     let mut guard = 0;
     while d < e - 1e-9 && guard < 1_000_000 {
@@ -167,9 +191,23 @@ fn finish(pen: &mut Pen, hole: &Hole, b: &Bore, r: f64) {
         if d < cone - 1e-9 && next > cone {
             next = cone;
         }
+        // le fond du lamage : on s'y arrête pour le tour de finition
+        if !floored && next > floor {
+            next = floor;
+        }
         d = next.min(e);
         a += da;
         pen.feed(at(c, wall(d), a, d), b.feed);
+        if !floored && (d - floor).abs() < 1e-9 {
+            floored = true;
+            // un tour au fond du lamage, à sa paroi, puis vers la paroi du trou, sans descendre
+            let rho = wall(d);
+            let m = segments(rho);
+            for i in 1..=m {
+                pen.feed(at(c, rho, a + std::f64::consts::TAU * i as f64 / m as f64, d), b.feed);
+            }
+            pen.feed(at(c, (hole.radius - r).max(0.0), a, d), b.feed);
+        }
     }
     let rho = wall(e);
     let n = segments(rho);
@@ -179,10 +217,129 @@ fn finish(pen: &mut Pen, hole: &Hole, b: &Bore, r: f64) {
     pen.feed(Vec3::new(c.x, c.y, -e), b.feed);
 }
 
+/// Filetage intérieur à la fraise à fileter, dans des trous déjà percés.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Thread {
+    pub tool_radius: f64,
+    /// Diamètre nominal (mm) et pas (mm par tour).
+    pub major: f64,
+    pub pitch: f64,
+    /// Profondeurs (positives) du haut et du bas du filet.
+    pub start_depth: f64,
+    pub end_depth: f64,
+    /// Avance au bord de la fraise (mm/min) ; le centre va moins vite dans le trou.
+    pub feed: f64,
+    pub plunge: f64,
+}
+
+impl Thread {
+    /// Rayon de l'hélice décrite par le centre de la fraise.
+    pub fn path_radius(&self) -> f64 {
+        (self.major / 2.0 - self.tool_radius).max(0.0)
+    }
+
+    /// Avance du centre de la fraise pour garder `feed` au bord.
+    pub fn center_feed(&self) -> f64 {
+        let r = self.major / 2.0;
+        if r <= 1e-9 { self.feed } else { (self.feed * self.path_radius() / r).max(1.0) }
+    }
+}
+
+/// Filet à droite en avalant : la fraise descend au fond par le centre, entre en quart de cercle
+/// jusqu'au filet, monte d'un pas par tour en sens trigonométrique, puis revient au centre.
+pub fn thread_mill(h: Heights, centers: &[Vec2], t: &Thread, warnings: &mut Vec<String>) -> Vec<Step> {
+    let mut pen = Pen::new(h);
+    let rho = t.path_radius();
+    if rho < 0.05 {
+        warnings.push("fraise à fileter trop grosse pour ce filetage : rien n'est usiné".to_owned());
+        return pen.steps;
+    }
+    let (s, e) = (t.start_depth.max(0.0), t.end_depth);
+    if e <= s + 1e-6 || t.pitch <= 1e-6 {
+        warnings.push("longueur filetée nulle : rien n'est usiné".to_owned());
+        return pen.steps;
+    }
+    let feed = t.center_feed();
+    for c in centers {
+        let c = *c;
+        pen.approach(c);
+        pen.plunge(-e, t.plunge);
+        // entrée : demi-cercle de rayon moitié, du centre au filet, tangent à l'hélice
+        let half = rho / 2.0;
+        let mid = Vec2::new(c.x + half, c.y);
+        let n = (segments(half) / 2).max(8);
+        for i in 1..=n {
+            let a = std::f64::consts::PI * (1.0 + i as f64 / n as f64);
+            pen.feed(at(mid, half, a, e), feed);
+        }
+        // hélice : un pas par tour, du fond vers le haut
+        let turns = (e - s) / t.pitch;
+        let m = segments(rho);
+        let total = (turns * m as f64).ceil().max(1.0) as usize;
+        for i in 1..=total {
+            let k = i as f64 / m as f64;
+            let d = (e - k * t.pitch).max(s);
+            pen.feed(at(c, rho, std::f64::consts::TAU * k, d), feed);
+        }
+        pen.feed(Vec3::new(c.x, c.y, -s), feed);
+    }
+    pen.lift();
+    pen.steps
+}
+
+/// Trou de serrure (t280) : profondeur de la gorge, fente, vitesses.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Keyhole {
+    pub depth: f64,
+    pub length: f64,
+    /// Direction de la fente, en degrés depuis +X.
+    pub angle: f64,
+    pub feed: f64,
+    pub plunge: f64,
+}
+
+/// Fraise en T : plongée au centre de chaque cercle, aller jusqu'au bout de la fente, retour au
+/// centre, puis remontée par le trou d'entrée (la tête ne peut sortir que là).
+pub fn keyhole(h: Heights, centers: &[Vec2], k: &Keyhole, warnings: &mut Vec<String>) -> Vec<Step> {
+    let mut pen = Pen::new(h);
+    if k.depth <= 1e-6 {
+        warnings.push("trou de serrure sans profondeur : rien n'est usiné".to_owned());
+        return pen.steps;
+    }
+    if k.length <= 1e-6 {
+        warnings.push("fente de longueur nulle : seule la plongée est faite".to_owned());
+    }
+    let a = k.angle.to_radians();
+    let dir = Vec2::new(a.cos(), a.sin());
+    for c in centers {
+        let c = *c;
+        let fin = c + dir * k.length.max(0.0);
+        pen.approach(c);
+        pen.plunge(-k.depth, k.plunge);
+        pen.feed(Vec3::new(fin.x, fin.y, -k.depth), k.feed);
+        pen.feed(Vec3::new(c.x, c.y, -k.depth), k.feed);
+    }
+    pen.lift();
+    pen.steps
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::Move;
+
+    #[test]
+    fn a_keyhole_goes_out_and_back_at_full_depth() {
+        let k = Keyhole { depth: 6.0, length: 10.0, angle: 90.0, feed: 500.0, plunge: 150.0 };
+        let mut w = Vec::new();
+        let steps = keyhole(H, &[Vec2::new(20.0, 20.0)], &k, &mut w);
+        let feeds: Vec<Vec3> = steps.iter().filter_map(|s| if let Step::Move(Move::Feed(p, _)) = s { Some(*p) } else { None }).collect();
+        assert!(w.is_empty());
+        // le bout de la fente, puis le retour au centre, toujours au fond
+        assert!(feeds.iter().any(|p| (p.x - 20.0).abs() < 1e-9 && (p.y - 30.0).abs() < 1e-9 && (p.z + 6.0).abs() < 1e-9), "{feeds:?}");
+        let last = feeds.last().copied().unwrap_or_default();
+        assert!((last.x - 20.0).abs() < 1e-9 && (last.y - 20.0).abs() < 1e-9 && (last.z + 6.0).abs() < 1e-9, "{last:?}");
+    }
 
     const H: Heights = Heights { safe_z: 10.0, clear_z: 1.0, travel_z: 10.0 };
 
@@ -207,7 +364,7 @@ mod tests {
 
     #[test]
     fn a_hole_is_roughed_then_finished_to_size() {
-        let hole = Hole { center: Vec2::new(10.0, 5.0), radius: 1.75, cone: None };
+        let hole = Hole { center: Vec2::new(10.0, 5.0), radius: 1.75, cone: None, counterbore: None };
         let mut w = Vec::new();
         let steps = bore(H, &[hole], &bore_of(0.1), &mut w);
         assert!(w.is_empty(), "{w:?}");
@@ -225,7 +382,7 @@ mod tests {
 
     #[test]
     fn a_wide_hole_is_cleared_to_the_middle() {
-        let hole = Hole { center: Vec2::ZERO, radius: 4.0, cone: None };
+        let hole = Hole { center: Vec2::ZERO, radius: 4.0, cone: None, counterbore: None };
         let steps = bore(H, &[hole], &bore_of(0.0), &mut Vec::new());
         // à chaque niveau, les tours se suivent à moins d'un diamètre de fraise : pas d'îlot
         for d in [1.0, 2.0, 3.0] {
@@ -241,7 +398,7 @@ mod tests {
     #[test]
     fn the_countersink_follows_the_cone() {
         // vis M3 : trou de 3,4, tête de 6,5 à 90°
-        let hole = Hole { center: Vec2::ZERO, radius: 1.7, cone: Some((3.25, 1.0)) };
+        let hole = Hole { center: Vec2::ZERO, radius: 1.7, cone: Some((3.25, 1.0)), counterbore: None };
         assert!((hole.cone_end() - 1.55).abs() < 1e-9);
         let steps = bore(H, &[hole], &bore_of(0.1), &mut Vec::new());
         let pts = feeds(&steps);
@@ -257,9 +414,51 @@ mod tests {
 
     #[test]
     fn a_hole_smaller_than_the_tool_is_skipped() {
-        let hole = Hole { center: Vec2::ZERO, radius: 0.8, cone: None };
+        let hole = Hole { center: Vec2::ZERO, radius: 0.8, cone: None, counterbore: None };
         let mut w = Vec::new();
         assert!(feeds(&bore(H, &[hole], &bore_of(0.1), &mut w)).is_empty());
+        assert_eq!(w.len(), 1);
+    }
+
+    #[test]
+    fn a_counterbore_has_a_flat_floor() {
+        // vis CHC M3 : trou de 3,4, lamage de 6,5 sur 1,5 mm, fraise de Ø 2
+        let hole = Hole { center: Vec2::ZERO, radius: 1.7, cone: None, counterbore: Some((3.25, 1.5)) };
+        let steps = bore(H, &[hole], &bore_of(0.1), &mut Vec::new());
+        let pts = feeds(&steps);
+        // jamais au-delà du lamage en haut, ni du trou en dessous
+        assert!(pts.iter().all(|p| p.xy().length() + 1.0 <= hole.radius_at(-p.z) + 1e-6));
+        // le fond du lamage est atteint à son diamètre, et rien ne passe sous lui hors du trou
+        assert!((reach(&steps, Vec2::ZERO, 1.0, 1.5) - 3.25).abs() < 1e-6);
+        assert!(pts.iter().filter(|p| -p.z > 1.5 + 1e-6).all(|p| p.xy().length() + 1.0 <= 1.7 + 1e-6));
+        // et le trou va au fond à son diamètre
+        assert!((reach(&steps, Vec2::ZERO, 1.0, 3.0) - 1.7).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_thread_climbs_one_pitch_per_turn() {
+        let t = Thread { tool_radius: 1.5, major: 6.0, pitch: 1.0, start_depth: 0.0, end_depth: 5.0, feed: 400.0, plunge: 100.0 };
+        let mut w = Vec::new();
+        let steps = thread_mill(H, &[Vec2::new(5.0, 5.0)], &t, &mut w);
+        assert!(w.is_empty(), "{w:?}");
+        let pts = feeds(&steps);
+        let on: Vec<&Vec3> = pts.iter().filter(|p| ((p.xy() - Vec2::new(5.0, 5.0)).length() - 1.5).abs() < 1e-6).collect();
+        // l'hélice reste au rayon du filet, du fond au haut, et monte toujours
+        assert!(on.len() > 5 * 16);
+        assert!(on.windows(2).all(|w| w[1].z >= w[0].z - 1e-9));
+        assert!((on[0].z + 5.0).abs() < 1e-6 && on[on.len() - 1].z.abs() < 1e-6);
+        // un tour entier fait monter d'un pas
+        let n = segments(1.5);
+        assert!((on[n].z - on[0].z - 1.0).abs() < 1e-6);
+        // le centre va moins vite que le bord
+        assert!((t.center_feed() - 200.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_thread_tool_too_big_does_nothing() {
+        let t = Thread { tool_radius: 3.0, major: 6.0, pitch: 1.0, start_depth: 0.0, end_depth: 5.0, feed: 400.0, plunge: 100.0 };
+        let mut w = Vec::new();
+        assert!(feeds(&thread_mill(H, &[Vec2::ZERO], &t, &mut w)).is_empty());
         assert_eq!(w.len(), 1);
     }
 }

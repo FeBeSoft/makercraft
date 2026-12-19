@@ -786,7 +786,7 @@ pub fn parse_ai_answer(text: &str) -> AiDraft {
             "nom" => d.name = Some(v.to_owned()),
             "type" => {
                 let t = v.to_lowercase();
-                let kind = [("plate", "flat"), ("boule", "ballnose"), ("torique", "bullnose"), ("v", "vbit"), ("pointe", "engraver"), ("foret", "drill"), ("forme", "form"), ("lamer", "counterbore")]
+                let kind = [("plate", "flat"), ("boule", "ballnose"), ("torique", "bullnose"), ("v", "vbit"), ("pointe", "engraver"), ("foret", "drill"), ("forme", "form"), ("lamer", "counterbore"), ("fileter", "thread"), ("serrure", "keyhole")]
                     .into_iter()
                     .find(|(fr, _)| t == *fr || t.starts_with(&format!("{fr} ")) || (fr.len() > 1 && t.starts_with(fr)));
                 d.kind = kind.map(|(_, id)| id.to_owned());

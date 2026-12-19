@@ -101,6 +101,12 @@ pub trait Assistant {
     /// Dernière étape validée : enregistrer. Une erreur s'affiche dans le pied.
     fn terminer(&mut self) -> Result<(), String>;
 
+    /// Toutes les étapes s'ouvrent d'un clic, et l'assistant se termine depuis n'importe
+    /// laquelle : un réglage déjà fait que l'on rouvre (t295).
+    fn etapes_libres(&self) -> bool {
+        false
+    }
+
     /// Fenêtres internes de l'assistant (saisie modale, aperçu plein écran), peintes au-dessus.
     fn par_dessus(&mut self, _ctx: &egui::Context, _st: &Style) {}
 
@@ -188,6 +194,9 @@ impl Fenetre {
         // une fenêtre haute reste dans l'écran : son contenu défile
         let (l, h) = (taille.x, taille.y.min((ctx.content_rect().height() - 40.0).max(400.0)));
         let derniere = k + 1 == visibles.len();
+        let libres = a.etapes_libres();
+        // étape qui empêche de terminer, quand on peut terminer d'ailleurs que la dernière
+        let arret = if libres { visibles.iter().find_map(|e| a.bloque(e.id)) } else { None };
         let etape = self.courante;
         let mut issue = Issue::EnCours;
         let mut aller: Option<usize> = None;
@@ -231,7 +240,7 @@ impl Fenetre {
                 if !une_page {
                     p.rect_filled(col, CornerRadius::ZERO, st.panneau);
                     p.vline(col.right() - 0.5, col.y_range(), Stroke::new(1.0, st.filet));
-                    if let Some(i) = colonne(ui, st, col, &visibles, k) {
+                    if let Some(i) = colonne(ui, st, col, &visibles, k, libres) {
                         aller = Some(i);
                     }
                 }
@@ -274,6 +283,19 @@ impl Fenetre {
                         }
                     } else {
                         aller = Some(k + 1);
+                    }
+                }
+                if libres && !derniere {
+                    let fin = champs::bouton(&mut pui, st, &a.libelle_fin(), false, arret.is_none());
+                    let fin = match &arret {
+                        Some(b) => fin.on_disabled_hover_text(b),
+                        None => fin,
+                    };
+                    if fin.clicked() {
+                        match a.terminer() {
+                            Ok(()) => issue = Issue::Termine,
+                            Err(e) => self.erreur = Some(e),
+                        }
                     }
                 }
                 if champs::bouton(&mut pui, st, "Annuler", false, true).clicked() {
@@ -332,8 +354,8 @@ fn croix(ui: &mut Ui, st: &Style, r: Rect) -> bool {
 }
 
 /// Colonne des étapes : pastilles reliées, faites (coche), en cours (orange), à venir.
-/// Renvoie l'étape cliquée, seulement parmi celles déjà faites.
-fn colonne(ui: &mut Ui, st: &Style, col: Rect, etapes: &[&Etape], k: usize) -> Option<usize> {
+/// Renvoie l'étape cliquée, seulement parmi celles déjà faites, ou parmi toutes si `libres`.
+fn colonne(ui: &mut Ui, st: &Style, col: Rect, etapes: &[&Etape], k: usize, libres: bool) -> Option<usize> {
     let p = ui.painter().clone();
     let mut out = None;
     let x = col.left() + 30.0;
@@ -347,11 +369,12 @@ fn colonne(ui: &mut Ui, st: &Style, col: Rect, etapes: &[&Etape], k: usize) -> O
             p.line_segment([pos2(x, y + 12.0), pos2(x, y + pas - 12.0)], Stroke::new(2.0, c));
         }
         let ligne = Rect::from_min_max(pos2(col.left() + 8.0, y - 20.0), pos2(col.right() - 8.0, y + 20.0));
-        let resp = ui.interact(ligne, ui.scope_id().with(("assistant-etape", i)), if i < k { Sense::click() } else { Sense::hover() });
+        let ouverte = i < k || (libres && i != k);
+        let resp = ui.interact(ligne, ui.scope_id().with(("assistant-etape", i)), if ouverte { Sense::click() } else { Sense::hover() });
         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, i <= k, i == k, &e.nom));
         if i == k {
             p.rect_filled(ligne, CornerRadius::same(8), st.accent_doux);
-        } else if i < k && resp.hovered() {
+        } else if ouverte && resp.hovered() {
             p.rect_filled(ligne, CornerRadius::same(8), st.survol);
         }
         let c = pos2(x, y);

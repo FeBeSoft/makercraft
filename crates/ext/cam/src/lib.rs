@@ -21,6 +21,7 @@ pub mod leads;
 pub mod ops;
 pub mod reliefs;
 pub mod preview;
+pub mod sim;
 pub mod tabs;
 pub mod texture;
 pub mod vcarve;

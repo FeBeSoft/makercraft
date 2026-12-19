@@ -63,6 +63,85 @@ impl Cnc {
         Ok(format!("Lecture de la pièce 3D {}...", path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()))
     }
 
+    /// Ruban, Importer > SVG : ajoute les tracés d'un SVG au dessin, un contour par calque (t157).
+    pub(super) fn import_svg(&mut self, req: &mut Vec<Request>) {
+        let Some(p) = rfd::FileDialog::new().set_title("Importer un dessin SVG").add_filter("Dessin SVG", &["svg"]).pick_file() else { return };
+        let msg = self.poser_svg(&p).unwrap_or_else(|e| format!("Import impossible : {e}"));
+        req.push(Request::Status(msg));
+    }
+
+    /// Pose les tracés d'un SVG, le coin bas gauche de la page sur le coin du brut.
+    pub(super) fn poser_svg(&mut self, path: &Path) -> Result<String, String> {
+        let data = std::fs::read(path).map_err(|e| e.to_string())?;
+        let d = makercraft_dao::svg::lire(&data)?;
+        if d.calques.is_empty() {
+            return Err("aucun tracé dans ce SVG (les textes sont à passer en chemins dans le logiciel de dessin)".into());
+        }
+        let s = self.stock_rect();
+        let o = makercraft_geom::Vec2::new(s[0], s[1]);
+        let mut n = 0;
+        for (nom, traces) in &d.calques {
+            let libre = self.sketch.free_layer_name(nom);
+            let v: Vec<makercraft_dao::text::Stroke> = traces.iter().map(|t| makercraft_dao::text::Stroke { points: t.points.iter().map(|p| *p + o).collect(), closed: t.closed }).collect();
+            n += v.len();
+            self.sketch.add_strokes("Import SVG", &libre, &v)?;
+        }
+        let nom = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let mut msg = format!("{nom} importé : {n} tracés sur {} contours, page de {} x {} mm", d.calques.len(), makercraft_cam::gcode::num(d.page.0), makercraft_cam::gcode::num(d.page.1));
+        if d.ignores > 0 {
+            msg.push_str(&format!(" - {} élément(s) non lu(s) (images ou textes)", d.ignores));
+        }
+        Ok(msg)
+    }
+
+    /// Image de fond (t282) : charge un PNG ou un JPEG, posé sur le coin du brut à la largeur
+    /// du brut (à régler ensuite dans le panneau).
+    pub(super) fn charger_fond(&mut self, req: &mut Vec<Request>) {
+        let Some(p) = rfd::FileDialog::new().set_title("Image de fond").add_filter("Image (PNG, JPEG)", &["png", "jpg", "jpeg"]).pick_file() else { return };
+        let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+        let mime = if ext == "png" { "image/png" } else { "image/jpeg" };
+        let r = std::fs::read(&p).map_err(|e| e.to_string()).and_then(|b| self.fond.charger(mime, b));
+        match r {
+            Ok((w, h)) => {
+                let s = self.stock_rect();
+                let f = self.project.fond.get_or_insert_with(makercraft_mkc::Fond::default);
+                f.x = s[0];
+                f.y = s[1];
+                f.width = (s[2] - s[0]).max(1.0);
+                f.visible = true;
+                req.push(Request::Status(format!("Image de fond chargée ({w} x {h} pixels) : réglez sa largeur réelle dans le panneau")));
+            }
+            Err(e) => req.push(Request::Status(format!("Image non chargée : {e}"))),
+        }
+    }
+
+    /// Calage de l'image de fond sur le brut (coin et largeur).
+    pub(super) fn caler_fond(&mut self) {
+        let s = self.stock_rect();
+        if let Some(f) = &mut self.project.fond {
+            f.x = s[0];
+            f.y = s[1];
+            f.width = (s[2] - s[0]).max(1.0);
+        }
+    }
+
+    pub(super) fn retirer_fond(&mut self) {
+        self.fond.retirer();
+        self.project.fond = None;
+    }
+
+    /// Vectorisation de l'image de fond (t108) : ses zones sombres deviennent un contour.
+    pub(super) fn vectoriser_fond(&mut self, seuil: u8, inverse: bool) -> Result<String, String> {
+        let f = self.project.fond.clone().ok_or("pas d'image de fond")?;
+        let v = self.fond.vectoriser(&f, seuil, inverse);
+        if v.is_empty() {
+            return Err("aucune zone trouvée : changez le seuil ou cochez Inverser".into());
+        }
+        let calque = self.sketch.free_layer_name("Vectorisation");
+        self.sketch.add_strokes("Vectorisation", &calque, &v)?;
+        Ok(format!("{} tracé(s) posé(s) sur le contour {calque}", v.len()))
+    }
+
     /// Ajoute une pièce STEP au projet en cours (remplace la précédente).
     pub(super) fn import_step(&mut self, req: &mut Vec<Request>) {
         let Some(p) = rfd::FileDialog::new().set_title("Importer une pièce 3D").add_filter("Pièce 3D (STEP)", &["step", "stp"]).pick_file() else { return };

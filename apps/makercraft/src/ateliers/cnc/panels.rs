@@ -78,7 +78,8 @@ fn machine(c: &mut Cnc, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>) {
     }
     let materials = c.tooldb().and_then(|db| db.materials().map_err(|e| e.to_string())).unwrap_or_default();
     widgets::card(ui, pal, Some("Matière"), |ui| {
-        choix_matiere(ui, pal, &materials, &mut c.project.stock.material, "cnc-matiere-machine");
+        let machine = c.project.machine.tooldb_id.clone();
+        choix_matiere(ui, pal, &materials, &mut c.project.stock.material, &machine, "cnc-matiere-machine");
         ui.label(RichText::new("La même que celle du brut. Le tableau des outils donne les vitesses proposées pour elle.").size(12.5).color(pal.weak));
     });
     widgets::card(ui, pal, Some("Courses"), |ui| {
@@ -107,36 +108,81 @@ fn machine(c: &mut Cnc, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>) {
 }
 
 /// Liste des matières : la même valeur sert aux étapes Machine et Brut.
-fn choix_matiere(ui: &mut Ui, pal: &Palette, materials: &[(String, String)], material: &mut String, id: &str) {
-    let label = materials.iter().find(|(k, _)| k == material).map_or_else(|| if material.is_empty() { "à choisir".to_owned() } else { material.clone() }, |(_, l)| l.clone());
-    ui.horizontal(|ui| {
-        widgets::caption(ui, pal, "Matière");
-        egui::ComboBox::from_id_salt(id).width(180.0).truncate().selected_text(label).show_ui(ui, |ui| {
-            for (k, l) in materials {
-                ui.selectable_value(material, k.clone(), l);
-            }
-        });
-    });
+fn choix_matiere(ui: &mut Ui, pal: &Palette, materials: &[(String, String)], material: &mut String, machine: &str, id: &str) {
+    super::matieres::choix(ui, pal, materials, material, machine, id);
+}
+
+/// Grille 3 x 3 de points d'un rectangle vu de dessus (arrière en haut), t132.
+fn grille9(ui: &mut Ui, pal: &Palette, choix: &mut XyOrigin, id: &str) {
+    let cote = 22.0;
+    let (r, _) = ui.allocate_exact_size(vec2(cote * 3.0 + 16.0, cote * 3.0 + 16.0), Sense::hover());
+    let cadre = r.shrink(8.0 + cote / 2.0);
+    ui.painter().rect_stroke(cadre, 2.0, egui::Stroke::new(1.5, pal.weak), egui::StrokeKind::Middle);
+    for (i, o) in XyOrigin::ALL.into_iter().enumerate() {
+        let (fx, fy) = o.fraction();
+        let c = egui::pos2(cadre.left() + cadre.width() * fx as f32, cadre.bottom() - cadre.height() * fy as f32);
+        let zone = egui::Rect::from_center_size(c, vec2(cote, cote));
+        let resp = ui.interact(zone, ui.scope_id().with((id, i)), Sense::click()).on_hover_text(o.label());
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::RadioButton, true, o.label()));
+        let on = *choix == o;
+        let couleur = if on { pal.orange } else if resp.hovered() { pal.text } else { pal.weak };
+        ui.painter().circle_filled(c, if on { 7.0 } else { 4.5 }, couleur);
+        if resp.clicked() {
+            *choix = o;
+        }
+    }
 }
 
 // ---------------------------------------------------------------------- 2 Brut
 
 fn stock(c: &mut Cnc, ui: &mut Ui, pal: &Palette) {
     let materials = c.tooldb().and_then(|db| db.materials().map_err(|e| e.to_string())).unwrap_or_default();
+    let machine = c.project.machine.tooldb_id.clone();
     widgets::card(ui, pal, Some("Brut"), |ui| {
         let s = &mut c.project.stock;
         num(ui, "Largeur (X)", &mut s.size[0], 1.0..=5000.0, " mm");
         num(ui, "Profondeur (Y)", &mut s.size[1], 1.0..=5000.0, " mm");
         num(ui, "Épaisseur (Z)", &mut s.size[2], 0.1..=500.0, " mm");
-        choix_matiere(ui, pal, &materials, &mut s.material, "cnc-matiere");
+        choix_matiere(ui, pal, &materials, &mut s.material, &machine, "cnc-matiere");
+        // t266 : sens du fil, dessiné en flèche sur le brut
+        egui::ComboBox::from_id_salt("cnc-fil").selected_text(s.grain.label()).show_ui(ui, |ui| {
+            for g in makercraft_mkc::Grain::ALL {
+                ui.selectable_value(&mut s.grain, g, g.label());
+            }
+        });
+        if s.grain != makercraft_mkc::Grain::Aucun {
+            ui.label(RichText::new("Les détails fins (dents, languettes, lettres) tiennent mieux s'ils suivent le fil : tourner la pièce de 90° sinon.").size(12.5).color(pal.weak));
+        }
+    });
+    let travel = c.project.machine.travel;
+    widgets::card(ui, pal, Some("Brut sur la table"), |ui| {
+        let s = &mut c.project.stock;
+        ui.horizontal(|ui| {
+            grille9(ui, pal, &mut s.table_anchor, "cnc-table");
+            ui.vertical(|ui| {
+                ui.label(RichText::new(s.table_anchor.label()).strong());
+                num(ui, "Décalage X", &mut s.table_offset[0], -5000.0..=5000.0, " mm");
+                num(ui, "Décalage Y", &mut s.table_offset[1], -5000.0..=5000.0, " mm");
+            });
+        });
+        let [x, y] = s.on_table(travel);
+        ui.label(RichText::new(format!("Coin avant gauche du brut à X {} Y {} mm du coin avant gauche de la table (vue 3D de l'étape Machine).", makercraft_cam::gcode::num(x), makercraft_cam::gcode::num(y))).size(12.5).color(pal.weak));
+        if x < -0.01 || y < -0.01 || x + s.size[0] > travel[0] + 0.01 || y + s.size[1] > travel[1] + 0.01 {
+            widgets::status_line(ui, pal, Icon::Warn, pal.warn, "Le brut sort de la course de la machine à cette position");
+        }
     });
     widgets::card(ui, pal, Some("Zéro pièce"), |ui| {
         let s = &mut c.project.stock;
-        for o in XyOrigin::ALL {
-            ui.radio_value(&mut s.xy_origin, o, format!("X0 Y0 : {}", o.label()));
-        }
+        ui.horizontal(|ui| {
+            grille9(ui, pal, &mut s.xy_origin, "cnc-zero9");
+            ui.label(RichText::new(format!("X0 Y0 : {}", s.xy_origin.label())).strong());
+        });
         ui.radio_value(&mut s.z_origin, ZOrigin::Dessus, format!("Z0 : {}", ZOrigin::Dessus.label()));
-        ui.add_enabled(false, egui::RadioButton::new(s.z_origin == ZOrigin::Dessous, format!("Z0 : {} (bientôt)", ZOrigin::Dessous.label())));
+        ui.radio_value(&mut s.z_origin, ZOrigin::Dessous, format!("Z0 : {}", ZOrigin::Dessous.label()));
+        if s.z_origin == ZOrigin::Dessous {
+            // t036 : le zéro se prend sur le martyr, le fichier remonte de l'épaisseur du brut
+            ui.label(RichText::new(format!("Zéro Z pris sur le martyr : chaque Z du G-code est relevé de {} mm. L'épaisseur saisie doit être la vraie.", makercraft_cam::gcode::num(s.size[2]))).size(12.5).color(pal.weak));
+        }
         num(ui, "Hauteur de sécurité", &mut c.project.safe_z, 1.0..=100.0, " mm");
         let cl = c.project.clearance();
         if cl > c.project.safe_z {
@@ -327,6 +373,57 @@ fn drawing(c: &mut Cnc, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>) {
     widgets::card(ui, pal, Some("Dessiner"), |ui| {
         ui.label(RichText::new("Les commandes du ruban (ou tapées : ligne, cercle, rect...) demandent leurs points : clic dans la vue, ou valeurs dans la ligne de commande (x,y ; @dx,dy ; longueur). Clic droit : menu de la commande ou de la sélection ; clic molette : menu des vues.").size(12.5).color(pal.weak));
         ui.label(RichText::new("Sélection : clic, ou rectangle glissé. Le cadre orange déplace, met à l'échelle et tourne (Maj : depuis le centre, pas de 15°) ; Entrée ouvre les cotes.").size(12.5).color(pal.weak));
+    });
+    image_fond(c, ui, pal, req);
+}
+
+/// Carte « Image de fond » (t282, t108) : image à décalquer, posée sous le dessin, et sa
+/// vectorisation en contour.
+fn image_fond(c: &mut Cnc, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>) {
+    widgets::card(ui, pal, Some("Image de fond"), |ui| {
+        let Some(mut f) = c.project.fond.clone().filter(|_| c.fond.presente()) else {
+            ui.label(RichText::new("Une photo, un scan ou un croquis d'élève à décalquer, ou à vectoriser. Elle n'est jamais usinée.").size(12.5).color(pal.weak));
+            if ui.button("Charger une image (PNG, JPEG)...").clicked() {
+                c.charger_fond(req);
+            }
+            return;
+        };
+        num(ui, "Largeur réelle", &mut f.width, 1.0..=5000.0, " mm");
+        ui.label(RichText::new(format!("Hauteur : {} mm", makercraft_cam::gcode::num(c.fond.hauteur(f.width)))).size(12.0).color(pal.weak));
+        num(ui, "Coin bas gauche X", &mut f.x, -5000.0..=5000.0, " mm");
+        num(ui, "Coin bas gauche Y", &mut f.y, -5000.0..=5000.0, " mm");
+        ui.horizontal(|ui| {
+            ui.label("Opacité");
+            ui.add(egui::Slider::new(&mut f.opacity, 0.05..=1.0).show_value(false));
+            ui.checkbox(&mut f.visible, "Visible");
+        });
+        if Some(&f) != c.project.fond.as_ref() {
+            c.project.fond = Some(f);
+        }
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("Caler sur le brut").on_hover_text("Coin bas gauche et largeur du brut").clicked() {
+                c.caler_fond();
+            }
+            if ui.button("Changer...").clicked() {
+                c.charger_fond(req);
+            }
+            if ui.button("Retirer").clicked() {
+                c.retirer_fond();
+            }
+        });
+        ui.separator();
+        let id = egui::Id::unique("cnc-vectoriser");
+        let (mut seuil, mut inverse) = ui.data(|d| d.get_temp::<(u8, bool)>(id)).unwrap_or((128, false));
+        ui.horizontal(|ui| {
+            ui.label("Seuil");
+            ui.add(egui::Slider::new(&mut seuil, 10..=245)).on_hover_text("Les pixels plus sombres que ce seuil forment les zones vectorisées");
+        });
+        ui.checkbox(&mut inverse, "Inverser (zones claires sur fond sombre)");
+        ui.data_mut(|d| d.insert_temp(id, (seuil, inverse)));
+        if ui.button("Vectoriser").on_hover_text("Les contours des zones sombres vont sur un nouveau contour du dessin").clicked() {
+            let m = c.vectoriser_fond(seuil, inverse).unwrap_or_else(|e| format!("Vectorisation impossible : {e}"));
+            req.push(Request::Status(m));
+        }
     });
 }
 
@@ -535,10 +632,19 @@ fn simulation(c: &mut Cnc, ui: &mut Ui, pal: &Palette) {
             let st = g.stats(job.heights);
             total += st.seconds;
             ui.label(RichText::new(format!("{}  -  {:.0} mm usinés, {}", makercraft_cam::job::tool_label(&g.tool), st.cut_length, duration(st.seconds))).size(13.0));
+            // durée de chaque parcours du groupe (t140)
+            let mut pos = makercraft_geom::Vec3::new(0.0, 0.0, job.heights.safe_z);
+            for o in &g.ops {
+                let s = makercraft_cam::stats(o.moves(), pos);
+                if let Some(m) = o.moves().last() {
+                    pos = m.target();
+                }
+                ui.label(RichText::new(format!("      {}  :  {}", o.name, duration(s.seconds))).size(12.0).color(pal.weak));
+            }
         }
         ui.label(RichText::new(format!("Total : {}", duration(total))).font(theme::bold(14.0)));
-        ui.label(RichText::new("La simulation de l'enlèvement de matière viendra dans une prochaine étape.").size(12.5).color(pal.weak));
     });
+    super::simulation::cartes(c, ui, pal);
 }
 
 pub(super) fn duration(s: f64) -> String {

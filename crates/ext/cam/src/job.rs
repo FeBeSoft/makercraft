@@ -43,6 +43,8 @@ pub struct Job {
     pub park: Park,
     /// Écrire les arcs en `G2` / `G3` (sinon en petits segments).
     pub arcs: bool,
+    /// Zéro Z pris sous le brut, sur le martyr (t036) : chaque Z écrit remonte de l'épaisseur.
+    pub z0_under: bool,
 }
 
 impl Job {
@@ -232,5 +234,6 @@ pub fn job_from_c2d(pr: &Project, title: &str, only: Option<&str>) -> Job {
         warnings,
         park: Park::default(),
         arcs: false,
+        z0_under: pr.stock.zero_z > 1e-6,
     }
 }

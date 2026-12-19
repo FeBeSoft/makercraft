@@ -122,6 +122,21 @@ impl Cnc {
         self.ouvrir(Ouverte::Parcours(Box::new(Parcours::nouveau(tp, ctx))), "cnc-parcours");
     }
 
+    /// Détourage en un clic (t281) : contour extérieur à travers tout le brut, ponts conseillés et
+    /// passe de finition à la cote ; l'assistant s'ouvre réglé, il ne reste qu'à valider.
+    pub(super) fn creer_detourage(&mut self) {
+        let mut tp = self.modele_parcours(PathKind::ContourExterieur);
+        let n = self.project.toolpaths.iter().filter(|t| t.name.starts_with("Détourage")).count() + 1;
+        tp.name = format!("Détourage {n}");
+        tp.depth = self.project.stock.size[2];
+        tp.finish.roughing = true;
+        tp.finish.side_stock = 0.2;
+        tp.finish.side = true;
+        let ctx = self.contexte();
+        self.step = Step::Parcours;
+        self.ouvrir(Ouverte::Parcours(Box::new(Parcours::detourage(tp, ctx))), "cnc-parcours");
+    }
+
     pub(super) fn regler_parcours(&mut self, i: usize) {
         let Some(tp) = self.project.toolpaths.get(i).cloned() else { return };
         self.selected_path = Some(i);

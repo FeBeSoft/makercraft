@@ -80,20 +80,65 @@ impl Default for MachineSetup {
     }
 }
 
-/// Où se trouve le zéro pièce X0 Y0.
+/// Un des 9 points d'un rectangle (coins, milieux des côtés, centre) : zéro pièce X0 Y0 dans le
+/// brut, ou position du brut sur la table (t132).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum XyOrigin {
+    ArriereGauche,
+    ArriereMilieu,
+    ArriereDroit,
+    MilieuGauche,
+    Centre,
+    MilieuDroit,
     #[default]
     AvantGauche,
-    Centre,
+    AvantMilieu,
+    AvantDroit,
 }
 
 impl XyOrigin {
-    pub const ALL: [Self; 2] = [Self::AvantGauche, Self::Centre];
+    /// Dans l'ordre de lecture d'une grille 3 x 3 vue de dessus (arrière en haut).
+    pub const ALL: [Self; 9] = [Self::ArriereGauche, Self::ArriereMilieu, Self::ArriereDroit, Self::MilieuGauche, Self::Centre, Self::MilieuDroit, Self::AvantGauche, Self::AvantMilieu, Self::AvantDroit];
+
     pub fn label(self) -> &'static str {
         match self {
+            Self::ArriereGauche => "coin arrière gauche",
+            Self::ArriereMilieu => "milieu du bord arrière",
+            Self::ArriereDroit => "coin arrière droit",
+            Self::MilieuGauche => "milieu du bord gauche",
+            Self::Centre => "centre",
+            Self::MilieuDroit => "milieu du bord droit",
             Self::AvantGauche => "coin avant gauche",
-            Self::Centre => "centre du brut",
+            Self::AvantMilieu => "milieu du bord avant",
+            Self::AvantDroit => "coin avant droit",
+        }
+    }
+
+    /// Position dans le rectangle, en fraction de la largeur (X) et de la profondeur (Y),
+    /// depuis le coin avant gauche.
+    pub fn fraction(self) -> (f64, f64) {
+        let i = Self::ALL.iter().position(|o| *o == self).unwrap_or(6);
+        let (col, row) = (i % 3, i / 3);
+        (col as f64 / 2.0, (2 - row) as f64 / 2.0)
+    }
+}
+
+/// Sens du fil d'un brut en bois massif (t266).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Grain {
+    #[default]
+    Aucun,
+    X,
+    Y,
+}
+
+impl Grain {
+    pub const ALL: [Self; 3] = [Self::Aucun, Self::X, Self::Y];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Aucun => "pas de fil (panneau, plastique, métal)",
+            Self::X => "fil le long de X",
+            Self::Y => "fil le long de Y",
         }
     }
 }
@@ -126,11 +171,30 @@ pub struct Stock {
     pub material: String,
     pub xy_origin: XyOrigin,
     pub z_origin: ZOrigin,
+    /// Position du brut sur la table de la machine (t132) et décalage depuis ce point (mm).
+    pub table_anchor: XyOrigin,
+    pub table_offset: [f64; 2],
+    /// Sens du fil du bois (t266).
+    pub grain: Grain,
 }
 
 impl Default for Stock {
     fn default() -> Self {
-        Self { size: [200.0, 150.0, 10.0], material: String::new(), xy_origin: XyOrigin::AvantGauche, z_origin: ZOrigin::Dessus }
+        Self { size: [200.0, 150.0, 10.0], material: String::new(), xy_origin: XyOrigin::AvantGauche, z_origin: ZOrigin::Dessus, table_anchor: XyOrigin::AvantGauche, table_offset: [0.0; 2], grain: Grain::Aucun }
+    }
+}
+
+impl Stock {
+    /// Coin avant gauche du brut sur la table (mm depuis le coin avant gauche de la course).
+    pub fn on_table(&self, travel: [f64; 3]) -> [f64; 2] {
+        let (fx, fy) = self.table_anchor.fraction();
+        [fx * (travel[0] - self.size[0]) + self.table_offset[0], fy * (travel[1] - self.size[1]) + self.table_offset[1]]
+    }
+
+    /// Coin avant gauche du brut dans le repère du zéro pièce.
+    pub fn corner_from_zero(&self) -> [f64; 2] {
+        let (fx, fy) = self.xy_origin.fraction();
+        [-fx * self.size[0], -fy * self.size[1]]
     }
 }
 
@@ -315,13 +379,125 @@ pub struct DrillSettings {
     /// Fraisure faite par la même fraise droite, par interpolation.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub countersink: Option<Countersink>,
+    /// Genre de trou choisi dans l'assistant (pour le rouvrir tel quel).
+    #[serde(skip_serializing_if = "is_default_kind")]
+    pub hole: HoleKind,
+    /// Diamètre à usiner, à la place de celui des cercles dessinés : avant-trou d'un taraudage,
+    /// alésage à la cote (mm).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub diameter: Option<f64>,
+    /// Lamage pour une vis à tête cylindrique, fait par la même fraise droite.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub counterbore: Option<Counterbore>,
+    /// Filet usiné en hélice avec une fraise à fileter.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread: Option<ThreadMill>,
+    /// Trou de serrure à la fraise en T (t280).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub keyhole: Option<Keyhole>,
+}
+
+/// Fente d'un trou de serrure : la fraise en T plonge au centre du cercle, glisse de `length`
+/// dans la direction `angle`, revient, puis remonte.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Keyhole {
+    /// Longueur de la fente (mm).
+    pub length: f64,
+    /// Direction, en degrés depuis +X (90 : vers le fond de la machine, le haut du dessin).
+    pub angle: f64,
+}
+
+impl Default for Keyhole {
+    fn default() -> Self {
+        Self { length: 10.0, angle: 90.0 }
+    }
+}
+
+fn is_default_kind(k: &HoleKind) -> bool {
+    *k == HoleKind::default()
 }
 
 impl Default for DrillSettings {
     fn default() -> Self {
-        Self { chip_break: false, back: 0.5, decrease: 0.0, min_peck: 0.5, tip_through: false, only: None, finish_stock: 0.1, cone_pitch: 0.1, countersink: None }
+        Self {
+            chip_break: false,
+            back: 0.5,
+            decrease: 0.0,
+            min_peck: 0.5,
+            tip_through: false,
+            only: None,
+            finish_stock: 0.1,
+            cone_pitch: 0.1,
+            countersink: None,
+            hole: HoleKind::Simple,
+            diameter: None,
+            counterbore: None,
+            thread: None,
+            keyhole: None,
+        }
     }
 }
+
+/// Genre de trou de l'assistant Trous.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HoleKind {
+    /// Trou droit (ou déduit des autres réglages pour un ancien projet).
+    #[default]
+    Simple,
+    /// Fraisure pour vis à tête conique.
+    Fraise,
+    /// Chanfrein d'entrée.
+    Chanfrein,
+    /// Lamage pour vis à tête cylindrique.
+    Lame,
+    /// Avant-trou de taraudage, ou filet à la fraise à fileter.
+    Taraude,
+    /// Agrandir un trou existant à la cote.
+    Alesage,
+    /// Empreinte de centrage avant le foret.
+    Pointage,
+    /// Trou de serrure (accroche murale) à la fraise en T.
+    Serrure,
+}
+
+/// Lamage : un cylindre plus large en haut du trou.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Counterbore {
+    /// Diamètre du lamage (mm).
+    pub diameter: f64,
+    /// Profondeur du lamage sous le départ (mm).
+    pub depth: f64,
+}
+
+impl Default for Counterbore {
+    fn default() -> Self {
+        Self { diameter: 6.5, depth: 3.4 }
+    }
+}
+
+/// Filetage intérieur à la fraise à fileter : une hélice d'un pas par tour, du fond vers le haut.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ThreadMill {
+    /// Diamètre nominal du filet (mm), 3 pour un M3.
+    pub major: f64,
+    /// Pas (mm par tour).
+    pub pitch: f64,
+    /// Longueur filetée sous le départ (mm).
+    pub length: f64,
+}
+
+impl Default for ThreadMill {
+    fn default() -> Self {
+        Self { major: 6.0, pitch: 1.0, length: 6.0 }
+    }
+}
+
+/// Filetage métrique ISO à pas gros : diamètre, pas et diamètre de l'avant-trou au foret.
+pub const METRIC_THREADS: [(f64, f64, f64); 8] = [(2.0, 0.4, 1.6), (2.5, 0.45, 2.05), (3.0, 0.5, 2.5), (4.0, 0.7, 3.3), (5.0, 0.8, 4.2), (6.0, 1.0, 5.0), (8.0, 1.25, 6.8), (10.0, 1.5, 8.5)];
 
 /// Fraisure pour une vis à tête conique.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -760,6 +936,11 @@ impl Toolpath {
         self.kind == PathKind::Percage && self.tool.kind == "flat"
     }
 
+    /// Filet usiné en hélice : une fraise à fileter et un filetage réglé.
+    pub fn threaded(&self) -> bool {
+        self.kind == PathKind::Percage && self.tool.kind == "thread" && self.drill.thread.is_some()
+    }
+
     pub fn tip(&self) -> f64 {
         if self.kind != PathKind::Percage || !self.drill.tip_through || self.tool.kind != "drill" {
             return 0.0;
@@ -864,6 +1045,9 @@ pub struct Project {
     /// Commentaires libres, par contour (nom du calque).
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub comments: std::collections::BTreeMap<String, String>,
+    /// Placement de l'image de fond (l'image elle-même est dans [`MkcFile::fond`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fond: Option<Fond>,
 }
 
 impl Default for Project {
@@ -878,6 +1062,7 @@ impl Default for Project {
             grid: Grid::default(),
             safe_z: 5.0,
             comments: std::collections::BTreeMap::new(),
+            fond: None,
         }
     }
 }
@@ -899,6 +1084,8 @@ pub struct MkcFile {
     pub model: Option<Vec<u8>>,
     /// Pièce 3D : le fichier STEP importé, tel quel.
     pub piece: Option<Vec<u8>>,
+    /// Image de fond (t282) : type (`image/png` ou `image/jpeg`) et octets du fichier d'origine.
+    pub fond: Option<(String, Vec<u8>)>,
     /// Parties que cette version ne lit pas (type inconnu, version plus récente) : recopiées
     /// telles quelles à l'enregistrement, avec leur ligne du manifeste.
     pub extra: Vec<Part>,
@@ -1015,7 +1202,32 @@ fn known_version(kind: &str) -> u64 {
 #[serde(default)]
 struct ContoursPart {
     comments: std::collections::BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fond: Option<Fond>,
 }
+
+/// Image de fond à décalquer (t282) : posée sous le dessin, jamais usinée ni exportée.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Fond {
+    /// Coin bas gauche de l'image et largeur réelle (mm, repère du dessin).
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    /// Opacité, de 0 à 1.
+    pub opacity: f64,
+    /// Montrée ou cachée.
+    pub visible: bool,
+}
+
+impl Default for Fond {
+    fn default() -> Self {
+        Self { x: 0.0, y: 0.0, width: 100.0, opacity: 0.5, visible: true }
+    }
+}
+
+/// Image de fond rangée dans le projet.
+pub const FOND_PART: &str = "dessin/fond";
 
 fn json_part<T: Serialize>(path: &str, kind: &str, v: &T) -> Result<Part, String> {
     json_part_version(path, kind, PART_VERSION, v)
@@ -1043,8 +1255,11 @@ impl MkcFile {
             json_part(BRUT_PART, "mkc.brut", &BrutPart { stock: p.stock.clone(), clamps: p.clamps.clone() })?,
             json_part_version(PARCOURS_PART, "mkc.parcours", parcours.version(), &parcours)?,
         ];
-        if !p.comments.is_empty() {
-            parts.push(json_part(CONTOURS_PART, "mkc.contours", &ContoursPart { comments: p.comments.clone() })?);
+        if !p.comments.is_empty() || p.fond.is_some() {
+            parts.push(json_part(CONTOURS_PART, "mkc.contours", &ContoursPart { comments: p.comments.clone(), fond: p.fond.clone() })?);
+        }
+        if let Some((kind, bytes)) = &self.fond {
+            parts.push(Part::new(FOND_PART, kind, serde_json::Value::Null, bytes.clone()));
         }
         if let Some((name, bytes)) = &self.drawing {
             let ext = if name.to_ascii_lowercase().ends_with(".dwg") { "dwg" } else { "dxf" };
@@ -1174,7 +1389,12 @@ impl MkcFile {
                 self.project.tools = v.tools;
                 self.project.grid = v.grid;
             }
-            "mkc.contours" => self.project.comments = serde_json::from_slice::<ContoursPart>(b).map_err(bad)?.comments,
+            "mkc.contours" => {
+                let v = serde_json::from_slice::<ContoursPart>(b).map_err(bad)?;
+                self.project.comments = v.comments;
+                self.project.fond = v.fond;
+            }
+            "image/png" | "image/jpeg" if path == FOND_PART => self.fond = Some((part.entry.kind.clone(), b.to_vec())),
             "cadcraft.dxf" | "cadcraft.dwg" => {
                 let name = if part.entry.kind.ends_with("dwg") { "dessin.dwg" } else { "dessin.dxf" };
                 self.drawing = Some((name.to_owned(), b.to_vec()));
@@ -1357,6 +1577,18 @@ mod tests {
     }
 
     #[test]
+    fn stock_on_table_and_nine_zero_points() {
+        let s = Stock { size: [100.0, 50.0, 10.0], table_anchor: XyOrigin::Centre, table_offset: [5.0, -2.0], xy_origin: XyOrigin::ArriereDroit, ..Stock::default() };
+        assert_eq!(s.on_table([300.0, 180.0, 45.0]), [105.0, 63.0]);
+        assert_eq!(s.corner_from_zero(), [-100.0, -50.0]);
+        assert_eq!(XyOrigin::AvantGauche.fraction(), (0.0, 0.0));
+        assert_eq!(XyOrigin::MilieuDroit.fraction(), (1.0, 0.5));
+        // les anciens projets (« AvantGauche », « Centre ») se relisent
+        let old: Stock = serde_json::from_str(r#"{"size":[10,10,1],"xy_origin":"Centre"}"#).unwrap_or_default();
+        assert_eq!((old.xy_origin, old.table_anchor, old.grain), (XyOrigin::Centre, XyOrigin::AvantGauche, Grain::Aucun));
+    }
+
+    #[test]
     fn round_trip_keeps_everything() {
         let f = sample();
         let back = open(&bytes_of(&f));
@@ -1463,6 +1695,15 @@ mod tests {
         assert!(back.warnings.iter().any(|w| w.contains("projet/outils.json")));
         let again = open(&bytes_of(&back));
         assert_eq!(again.extra, back.extra);
+    }
+
+    #[test]
+    fn the_background_image_and_its_place_travel_with_the_project() {
+        let mut f = MkcFile { fond: Some(("image/png".into(), vec![0x89, b'P', b'N', b'G'])), ..MkcFile::default() };
+        f.project.fond = Some(Fond { x: 5.0, y: 6.0, width: 80.0, opacity: 0.3, visible: true });
+        let back = open(&bytes_of(&f));
+        assert_eq!((back.fond, back.project.fond), (f.fond, f.project.fond));
+        assert!(back.extra.is_empty() && back.warnings.is_empty());
     }
 
     #[test]

@@ -315,8 +315,26 @@ fn prepare(project: &Project, cs: &[Contour], tp: &Toolpath, warnings: &mut Vec<
             }
             let levels = d.levels(cut.start_depth, tp.depth.abs() + tp.tip(), tp.stepdown.abs());
             let retreat = if d.chip_break { ops::Retreat::Break { back: d.back } } else { ops::Retreat::Clear { above: d.back } };
+            if let Some(k) = d.keyhole.filter(|_| d.hole == makercraft_mkc::HoleKind::Serrure) {
+                let pts = ops::nearest_order(pts, Vec2::ZERO, |p| *p);
+                let fente = bore::Keyhole { depth: tp.depth.abs(), length: k.length, angle: k.angle, feed: tp.feed, plunge: tp.plunge };
+                return Prepared::Steps(bore::keyhole(h, &pts, &fente, warnings));
+            }
             if tp.interpolated() {
                 return interpolate(h, closed.iter().copied().filter(|c| chosen(&c)).collect(), tp, &cut, &levels, retreat, warnings);
+            }
+            if let Some(th) = d.thread.filter(|_| tp.threaded()) {
+                let t = bore::Thread {
+                    tool_radius: tp.tool.diameter / 2.0,
+                    major: th.major,
+                    pitch: th.pitch,
+                    start_depth: cut.start_depth,
+                    end_depth: cut.start_depth + th.length.min((tp.depth.abs() - cut.start_depth).max(0.0)).max(0.0),
+                    feed: tp.feed,
+                    plunge: tp.plunge,
+                };
+                let pts = ops::nearest_order(pts, Vec2::ZERO, |p| *p);
+                return Prepared::Steps(bore::thread_mill(h, &pts, &t, warnings));
             }
             let pts = ops::nearest_order(pts, Vec2::ZERO, |p| *p);
             Prepared::Steps(ops::drill_levels(h, &pts, &levels, retreat, tp.plunge))
@@ -383,10 +401,14 @@ fn prepare(project: &Project, cs: &[Contour], tp: &Toolpath, warnings: &mut Vec<
 fn interpolate(h: Heights, cs: Vec<&Contour>, tp: &Toolpath, cut: &Cut, levels: &[f64], retreat: ops::Retreat, warnings: &mut Vec<String>) -> Prepared {
     let r = cut.tool_radius;
     let cone = tp.drill.countersink.map(|c| (c.diameter / 2.0, (c.angle.clamp(10.0, 170.0) / 2.0).to_radians().tan()));
+    let counterbore = tp.drill.counterbore.map(|c| (c.diameter / 2.0, c.depth.max(0.0)));
+    let wider = cone.is_some() || counterbore.is_some();
     let (mut holes, mut plunged, mut odd) = (Vec::new(), Vec::new(), 0);
     for c in cs {
-        match super::outillage::diametre(&c.points) {
-            Some(d) if d / 2.0 > r + 0.01 || cone.is_some() => holes.push(Hole { center: center(c), radius: d / 2.0, cone }),
+        // diamètre imposé (avant-trou, alésage) à la place de celui du cercle dessiné
+        let drawn = super::outillage::diametre(&c.points);
+        match drawn.map(|d| tp.drill.diameter.filter(|x| *x > 0.0).unwrap_or(d)) {
+            Some(d) if d / 2.0 > r + 0.01 || wider => holes.push(Hole { center: center(c), radius: d / 2.0, cone, counterbore }),
             Some(_) => plunged.push(center(c)),
             None => {
                 odd += 1;
@@ -631,6 +653,7 @@ impl Built {
             warnings: Vec::new(),
             park: makercraft_cam::Park::default(),
             arcs: true,
+            z0_under: p.stock.z_origin == makercraft_mkc::ZOrigin::Dessous,
         };
         Self { job, paths: Vec::new(), layout: Layout::new(&p, &[]), copies: Vec::new() }
     }
@@ -916,6 +939,7 @@ pub fn build_from(project: &Project, drawing: &Drawing, title: &str, reserved: &
         warnings: layout.checks(project),
         park: makercraft_cam::Park::default(),
         arcs: true,
+        z0_under: project.stock.z_origin == makercraft_mkc::ZOrigin::Dessous,
     };
     Some(Built { job, paths, layout, copies })
 }
@@ -961,10 +985,8 @@ pub fn polylines(op: &Operation, start: [f64; 3]) -> Vec<(Vec<[f64; 3]>, bool)> 
 
 /// Position du coin avant gauche du brut dans le repère du dessin (zéro pièce).
 pub fn stock_offset(project: &Project) -> (f64, f64) {
-    match project.stock.xy_origin {
-        makercraft_mkc::XyOrigin::AvantGauche => (0.0, 0.0),
-        makercraft_mkc::XyOrigin::Centre => (-project.stock.size[0] / 2.0, -project.stock.size[1] / 2.0),
-    }
+    let [x, y] = project.stock.corner_from_zero();
+    (x, y)
 }
 
 /// Le segment `a`-`b` passe-t-il au-dessus du rectangle (x0, y0, x1, y1) plus bas que `height` ?

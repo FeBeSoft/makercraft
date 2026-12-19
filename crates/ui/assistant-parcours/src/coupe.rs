@@ -120,6 +120,7 @@ pub(crate) fn apercu(ui: &mut Ui, st: &Style, tp: &Toolpath, epaisseur: f64, fra
 
     let brut = Style::melange(st.carte, st.texte, 0.22);
     plan.bande(&p, 0.0, epaisseur, brut);
+    zero(&p, pos2(r.left() + 14.0, plan.y(0.0)), st);
     p.rect_filled(Rect::from_min_max(pos2(r.left(), plan.y(epaisseur)), r.max), CornerRadius::ZERO, Style::melange(st.carte, st.accent, 0.30));
 
     let trait_outil = Stroke::new(1.4, st.accent);
@@ -221,6 +222,13 @@ impl Trou<'_> {
         }
         let rh = self.rayon();
         let mut v = vec![(0.0, fond), (rh, fond)];
+        if let Some(c) = tp.drill.counterbore.filter(|c| c.diameter / 2.0 > rh + 1e-6) {
+            let bas = (tp.start_depth + c.depth).min(fond);
+            v.push((rh, bas));
+            v.push((c.diameter / 2.0, bas));
+            v.push((c.diameter / 2.0, tp.start_depth));
+            return v;
+        }
         match tp.drill.countersink {
             Some(c) if c.diameter / 2.0 > rh + 1e-6 => {
                 let bas = (tp.start_depth + c.depth(rh * 2.0)).min(fond);
@@ -232,6 +240,14 @@ impl Trou<'_> {
             _ => v.push((rh, tp.start_depth)),
         }
         v
+    }
+
+    /// Morceaux convexes du profil, pour le remplir : un lamage fait une marche.
+    fn morceaux(&self, forme: &[(f64, f64)]) -> Vec<Vec<(f64, f64)>> {
+        match forme {
+            [_, a, b, c, d] if (a.0 - b.0).abs() < 1e-9 && (b.1 - c.1).abs() < 1e-9 && (c.0 - d.0).abs() < 1e-9 && c.0 > b.0 => vec![vec![*a, *b], vec![*c, *d]],
+            _ => vec![forme.to_vec()],
+        }
     }
 
     /// Fin de chaque passe d'ébauche.
@@ -277,6 +293,7 @@ pub(crate) fn coupe_trou(ui: &mut Ui, st: &Style, t: &Trou, hauteur: f32) {
 
     let brut = Style::melange(st.carte, st.texte, 0.22);
     plan.bande(&p, 0.0, t.epaisseur, brut);
+    zero(&p, pos2(r.left() + 14.0, plan.y(0.0)), st);
     p.rect_filled(Rect::from_min_max(pos2(r.left(), plan.y(t.epaisseur)), pos2(r.right(), plan.y(t.epaisseur + martyr))), CornerRadius::ZERO, Style::melange(st.carte, st.accent, 0.30));
 
     let trait_trou = Stroke::new(1.6, st.accent);
@@ -285,7 +302,10 @@ pub(crate) fn coupe_trou(ui: &mut Ui, st: &Style, t: &Trou, hauteur: f32) {
         let b = haut_trou(&forme);
         p.rect_filled(Rect::from_min_max(plan.at(-b, 0.0), plan.at(b, tp.start_depth)), CornerRadius::ZERO, Style::melange(st.carte, brut, 0.4));
     }
-    p.add(Shape::convex_polygon(plan.forme(&forme), st.carte, trait_trou));
+    for m in t.morceaux(&forme) {
+        p.add(Shape::convex_polygon(plan.forme(&m), st.carte, Stroke::NONE));
+    }
+    p.add(Shape::closed_line(plan.forme(&forme), trait_trou));
     if let Some(c) = &cone {
         p.add(Shape::convex_polygon(plan.forme(c), st.carte, trait_trou));
         // le trou droit passe sous le cône : son tracé reste visible
@@ -348,6 +368,23 @@ pub(crate) fn coupe_trou(ui: &mut Ui, st: &Style, t: &Trou, hauteur: f32) {
 }
 
 /// Bas d'un profil (sa pointe).
+/// Repère du Z0 (t311), sur le dessus du brut : rond à quartiers et son nom.
+fn zero(p: &Painter, o: Pos2, st: &Style) {
+    let r = 5.5;
+    p.circle_filled(o, r + 1.2, st.carte);
+    p.circle_filled(o, r, Color32::WHITE);
+    for q in [0.0_f32, std::f32::consts::PI] {
+        let mut pts = vec![o];
+        for i in 0..=6 {
+            let a = q + std::f32::consts::FRAC_PI_2 * i as f32 / 6.0;
+            pts.push(o + vec2(a.cos(), -a.sin()) * r);
+        }
+        p.add(Shape::convex_polygon(pts, Color32::from_gray(20), Stroke::NONE));
+    }
+    p.circle_stroke(o, r, Stroke::new(1.0, Color32::from_gray(20)));
+    p.text(o + vec2(r + 3.0, -2.0), Align2::LEFT_BOTTOM, "Z0", FontId::new(11.0, FontFamily::Proportional), st.bleu);
+}
+
 fn plan_bas(v: &[(f64, f64)]) -> f64 {
     v.iter().map(|q| q.1).fold(0.0, f64::max)
 }

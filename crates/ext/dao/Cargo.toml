@@ -19,6 +19,8 @@ cadcraft-io.workspace = true
 cadcraft-render.workspace = true
 thiserror.workspace = true
 geo.workspace = true
+# lecture des SVG (t157) : déjà présent dans l'arbre par typst, sans le texte
+usvg.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true

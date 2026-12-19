@@ -474,12 +474,20 @@ impl SketchView {
         // ----------------------------------------------------------------- dessin
         let p = ui.painter_at(canvas);
         p.rect_filled(canvas, CornerRadius::same(10), pal.canvas);
-        grid(&p, &xf, pal, !self.hide_origin);
+        grid(&p, &xf, pal);
         under(&p, &xf);
         let list = self.list(sketch, tol);
         let sel = sketch.session.selection();
         paint_list(&p, &xf, &list, pal, &sel);
         over(&p, &xf);
+        if !self.hide_origin {
+            let o = xf.to_screen(WVec::new(0.0, 0.0));
+            origin_symbol(&p, o, pal);
+            let zone = egui::Rect::from_center_size(o, vec2(22.0, 22.0));
+            if canvas.contains(o) {
+                ui.interact(zone, ui.scope_id().with("zero-piece"), egui::Sense::hover()).on_hover_text("Zéro pièce : X0 Y0 ici, Z0 sur le dessus du brut (ou sur le martyr, selon le projet).");
+            }
+        }
         for (i, m) in self.marks.iter().flatten().enumerate() {
             let c = match (self.mark_drag == Some(i), pointer) {
                 (true, Some(q)) => q,
@@ -1338,7 +1346,7 @@ fn snap_label(name: &str) -> &str {
     }
 }
 
-fn grid(p: &Painter, xf: &Xf, pal: &Palette, origin: bool) {
+fn grid(p: &Painter, xf: &Xf, pal: &Palette) {
     let r = p.clip_rect();
     // pas de grille : environ 24 px, multiple de 1, 2, 5
     let target = 24.0 / xf.scale;
@@ -1364,13 +1372,36 @@ fn grid(p: &Painter, xf: &Xf, pal: &Palette, origin: bool) {
         y += step;
         n += 1;
     }
-    if !origin {
-        return;
+}
+
+/// Symbole du zéro pièce (t311), dessiné par-dessus le brut, les brides et les parcours : rond à
+/// quartiers, flèches X et Y nommées, Z vers l'opérateur. Taille constante à l'écran.
+pub(crate) fn origin_symbol(p: &Painter, o: egui::Pos2, pal: &Palette) {
+    let r = 8.0;
+    let fond = pal.canvas;
+    let fleche = |p: &Painter, a: egui::Pos2, b: egui::Pos2, c: Color32, nom: &str| {
+        p.line_segment([a, b], Stroke::new(3.2, fond));
+        p.line_segment([a, b], Stroke::new(1.8, c));
+        let d = (b - a).normalized();
+        let n = vec2(-d.y, d.x);
+        p.add(egui::Shape::convex_polygon(vec![b + d * 2.0, b - d * 7.0 + n * 4.0, b - d * 7.0 - n * 4.0], c, Stroke::new(1.0, fond)));
+        p.text(b + d * 9.0, egui::Align2::CENTER_CENTER, nom, egui::FontId::proportional(13.0), c);
+    };
+    fleche(p, o + vec2(r, 0.0), o + vec2(44.0, 0.0), pal.red, "X");
+    fleche(p, o - vec2(0.0, r), o - vec2(0.0, 44.0), pal.green, "Y");
+    // rond à quartiers : deux quarts pleins, deux vides
+    p.circle_filled(o, r + 1.5, fond);
+    p.circle_filled(o, r, Color32::WHITE);
+    for q in [0.0_f32, std::f32::consts::PI] {
+        let mut pts = vec![o];
+        for i in 0..=8 {
+            let a = q + std::f32::consts::FRAC_PI_2 * i as f32 / 8.0;
+            pts.push(o + vec2(a.cos(), -a.sin()) * r);
+        }
+        p.add(egui::Shape::convex_polygon(pts, Color32::from_gray(20), Stroke::NONE));
     }
-    // axes du zéro pièce
-    let o = xf.to_screen(WVec::new(0.0, 0.0));
-    p.line_segment([o, o + vec2(36.0, 0.0)], Stroke::new(1.6, pal.red));
-    p.line_segment([o, o - vec2(0.0, 36.0)], Stroke::new(1.6, pal.green));
+    p.circle_stroke(o, r, Stroke::new(1.4, Color32::from_gray(20)));
+    p.text(o + vec2(-r - 4.0, r + 4.0), egui::Align2::RIGHT_TOP, "Z", egui::FontId::proportional(12.0), pal.blue);
 }
 
 fn color_of(pal: &Palette, prim: &render::DPrim) -> Color32 {

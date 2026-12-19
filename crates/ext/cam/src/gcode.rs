@@ -63,17 +63,49 @@ pub fn num(v: f64) -> String {
 /// Longueur d'une ligne de commentaire, parenthèses comprises.
 const LARGEUR: usize = 70;
 
+/// Langue du G-code écrit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Dialect {
+    /// Grbl 1.1 / grblHAL : fins de ligne LF, pause `M0` aux changements d'outil.
+    #[default]
+    Grbl,
+}
+
+impl Dialect {
+    /// Extension du fichier écrit.
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Grbl => "nc",
+        }
+    }
+
+    /// Nom court pour l'interface.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Grbl => "Grbl",
+        }
+    }
+}
+
 struct Writer {
     out: String,
     /// Position connue axe par axe (inconnue au démarrage du fichier).
     axes: [Option<f64>; 3],
     motion: u8,
     feed: Option<f64>,
+    /// Décalage ajouté à chaque Z écrit (épaisseur du brut si Z0 sur le martyr).
+    dz: f64,
 }
 
 impl Writer {
-    fn new() -> Self {
-        Self { out: String::new(), axes: [None; 3], motion: 255, feed: None }
+    fn with(_dialect: Dialect, job: &Job) -> Self {
+        let dz = if job.z0_under { job.stock_size.2 } else { 0.0 };
+        Self { out: String::new(), axes: [None; 3], motion: 255, feed: None, dz }
+    }
+
+    /// Z tel qu'écrit dans le fichier.
+    fn z(&self, z: f64) -> String {
+        num(z + self.dz)
     }
 
     /// Monte en Z seul (aucun déplacement XY tant que l'outil peut être dans la matière).
@@ -82,7 +114,7 @@ impl Writer {
             return;
         }
         let g = if self.motion == 0 { "" } else { "G0 " };
-        self.line(&format!("{g}Z{}", num(z)));
+        self.line(&format!("{g}Z{}", self.z(z)));
         self.motion = 0;
         self.axes[2] = Some(z);
     }
@@ -118,7 +150,7 @@ impl Writer {
         let mut words = Vec::new();
         for (i, (axis, v)) in [('X', p.x), ('Y', p.y), ('Z', p.z)].into_iter().enumerate() {
             if self.axes[i].is_none_or(|o| num(o) != num(v)) {
-                words.push(format!("{axis}{}", num(v)));
+                words.push(format!("{axis}{}", if i == 2 { self.z(v) } else { num(v) }));
             }
             self.axes[i] = Some(v);
         }
@@ -183,7 +215,8 @@ fn header(w: &mut Writer, job: &Job, what: &str) {
     } else {
         format!("a {} {} du coin avant gauche", num(-x), num(-y))
     };
-    w.comment(&format!("Brut {} x {} x {} mm - X0 Y0 = {zero}, Z0 = dessus du brut", num(sx), num(sy), num(sz)));
+    let z0 = if w.dz > 0.0 { "dessus du MARTYR" } else { "dessus du brut" };
+    w.comment(&format!("Brut {} x {} x {} mm - X0 Y0 = {zero}, Z0 = {z0}", num(sx), num(sy), num(sz)));
     if !job.machine.is_empty() {
         w.comment(&format!("Machine du projet : {}", job.machine));
     }
@@ -279,8 +312,13 @@ fn ending(w: &mut Writer, job: &Job) {
 
 /// Un fichier pour un groupe d'outil (à lancer après avoir fait le zéro avec CET outil).
 pub fn write_group(job: &Job, index: usize) -> Option<String> {
+    write_group_as(job, index, Dialect::Grbl)
+}
+
+/// [`write_group`] dans la langue choisie.
+pub fn write_group_as(job: &Job, index: usize, dialect: Dialect) -> Option<String> {
     let g = job.groups.get(index)?;
-    let mut w = Writer::new();
+    let mut w = Writer::with(dialect, job);
     header(&mut w, job, &format!("Fichier {}/{} - outil {}", index + 1, job.groups.len(), tool_label(&g.tool)));
     w.comment(&tool_reminder(g));
     w.comment("Monter cet outil et faire le zero X Y Z avant de lancer");
@@ -291,7 +329,12 @@ pub fn write_group(job: &Job, index: usize) -> Option<String> {
 
 /// Un seul fichier : pause (M0) à chaque changement d'outil.
 pub fn write_all(job: &Job) -> String {
-    let mut w = Writer::new();
+    write_all_as(job, Dialect::Grbl)
+}
+
+/// [`write_all`] dans la langue choisie.
+pub fn write_all_as(job: &Job, dialect: Dialect) -> String {
+    let mut w = Writer::with(dialect, job);
     header(&mut w, job, &format!("{} outil(s), pause M0 a chaque changement", job.groups.len()));
     for (i, g) in job.groups.iter().enumerate() {
         if i > 0 {
@@ -357,7 +400,23 @@ mod tests {
             warnings: vec![],
             park: Park::default(),
             arcs: false,
+            z0_under: false,
         }
+    }
+
+    /// Zéro Z sous le brut (t036) : tout le fichier remonte de l'épaisseur du brut.
+    #[test]
+    fn z_zero_under_the_stock_lifts_every_z() {
+        let premier = |s: &str| -> f64 {
+            s.lines().find_map(|l| l.strip_prefix("G1 Z")).and_then(|r| r.split_whitespace().next()).and_then(|v| v.parse().ok()).unwrap_or_else(|| panic!("pas de plongée : {s}"))
+        };
+        let mut j = job();
+        let dessus = write_all(&j);
+        j.z0_under = true;
+        let dessous = write_all(&j);
+        assert!((premier(&dessous) - premier(&dessus) - 9.0).abs() < 1e-9, "{dessous}");
+        // la ligne d'en-tête est coupée à la longueur des commentaires
+        assert!(dessous.replace(")\n(.. ", " ").contains("Z0 = dessus du MARTYR"), "{dessous}");
     }
 
     /// Cercle de 8 mm de rayon en 72 segments : deux demi-tours, dont les rayons relus tombent

@@ -156,6 +156,67 @@ impl Scene3 {
     }
 }
 
+/// Surface d'une grille de hauteurs (simulation de la matière, t062) : le dessus en triangles,
+/// les quatre bords jusqu'à `fond`. `z` est rangé par lignes (Y croissant) : `nx` x `ny`
+/// cases de `pas` mm, la première centrée en `origine` + `pas` / 2.
+pub fn surface_mesh(origine: [f64; 2], pas: f64, nx: usize, ny: usize, z: &[f32], fond: f64) -> Mesh {
+    let mut m = Mesh::default();
+    if nx < 2 || ny < 2 || z.len() < nx * ny {
+        return m;
+    }
+    let h = |i: usize, j: usize| z.get(j * nx + i).map_or(0.0, |v| f64::from(*v));
+    let xy = |i: usize, j: usize| (origine[0] + (i as f64 + 0.5) * pas, origine[1] + (j as f64 + 0.5) * pas);
+    for j in 0..ny {
+        for i in 0..nx {
+            let (x, y) = xy(i, j);
+            m.positions.push(v([x, y, h(i, j)]));
+            let gx = (h((i + 1).min(nx - 1), j) - h(i.saturating_sub(1), j)) / (2.0 * pas);
+            let gy = (h(i, (j + 1).min(ny - 1)) - h(i, j.saturating_sub(1))) / (2.0 * pas);
+            let l = (gx * gx + gy * gy + 1.0).sqrt();
+            m.normals.push(v([-gx / l, -gy / l, 1.0 / l]));
+        }
+    }
+    let w = nx as u32;
+    for j in 0..ny - 1 {
+        for i in 0..nx - 1 {
+            let a = (j * nx + i) as u32;
+            m.triangles.push([a, a + 1, a + w + 1]);
+            m.triangles.push([a, a + w + 1, a + w]);
+            m.tri_face.push(0);
+            m.tri_face.push(0);
+        }
+    }
+    // bords : chaque côté parcouru dans le sens trigonométrique vu de l'extérieur
+    type Cote = (Vec<(usize, usize)>, [f64; 3]);
+    let cotes: [Cote; 4] = [
+        ((0..nx).map(|i| (i, 0)).collect(), [0.0, -1.0, 0.0]),
+        ((0..ny).map(|j| (nx - 1, j)).collect(), [1.0, 0.0, 0.0]),
+        ((0..nx).rev().map(|i| (i, ny - 1)).collect(), [0.0, 1.0, 0.0]),
+        ((0..ny).rev().map(|j| (0, j)).collect(), [-1.0, 0.0, 0.0]),
+    ];
+    for (k, (pts, n)) in cotes.iter().enumerate() {
+        for p in pts.windows(2) {
+            let [(i0, j0), (i1, j1)] = [p[0], p[1]];
+            let (x0, y0) = xy(i0, j0);
+            let (x1, y1) = xy(i1, j1);
+            let base = m.positions.len() as u32;
+            for c in [[x0, y0, fond], [x1, y1, fond], [x1, y1, h(i1, j1)], [x0, y0, h(i0, j0)]] {
+                m.positions.push(v(c));
+                m.normals.push(v(*n));
+            }
+            m.triangles.push([base, base + 1, base + 2]);
+            m.triangles.push([base, base + 2, base + 3]);
+            m.tri_face.push(k as u32 + 1);
+            m.tri_face.push(k as u32 + 1);
+        }
+    }
+    let (x0, y0) = xy(0, 0);
+    let (x1, y1) = xy(nx - 1, ny - 1);
+    m.edges = vec![vec![v([x0, y0, fond]), v([x1, y0, fond]), v([x1, y1, fond]), v([x0, y1, fond]), v([x0, y0, fond])]];
+    m.display_only_edges = true;
+    m
+}
+
 /// Dessine la scène en `w` x `h` pixels ; renvoie l'image RGBA (vide si la scène l'est).
 pub fn render(scene: &Scene3, orbit: &Orbit, w: usize, h: usize, background: ([u8; 3], [u8; 3])) -> Vec<u8> {
     if w == 0 || h == 0 {

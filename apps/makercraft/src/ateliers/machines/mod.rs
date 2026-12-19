@@ -8,9 +8,12 @@
 //! Le mode d'utilisation (maker, prof, élève) règle ce qui est permis (`equip::Rights`).
 
 mod calibrage;
+mod entretien;
 pub mod equip;
 mod fiche;
+mod journal;
 mod pilotage;
+mod reglages;
 mod vue;
 
 use std::collections::VecDeque;
@@ -222,6 +225,13 @@ pub struct Machines {
     zero_jog: f64,
     /// Fenêtre « Refaire le Z » ouverte : pas choisi et épaisseur de la cale (mm).
     z_redo: Option<(f64, f64)>,
+    /// Réglages `$n` lus sur la carte (onglet Réglages Grbl).
+    reglages: reglages::Reglages,
+    /// Journal et entretien de la machine choisie.
+    journal: journal::Journal,
+    journal_filtre: Option<journal::Genre>,
+    /// Bilan demandé après un programme terminé.
+    bilan: Option<entretien::Bilan>,
 }
 
 impl Default for Machines {
@@ -272,6 +282,10 @@ impl Default for Machines {
             zero_step: None,
             zero_jog: 1.0,
             z_redo: None,
+            reglages: reglages::Reglages::default(),
+            journal: journal::Journal::default(),
+            journal_filtre: None,
+            bilan: None,
         }
     }
 }
@@ -294,6 +308,7 @@ impl Machines {
                 if let Some(p) = m.profiles.first() {
                     m.tools = db.profile_tools(&p.id).unwrap_or_default();
                     m.equipment = prefs.equipment.get(&p.id).cloned().unwrap_or_default();
+                    m.journal = journal::Journal::ouvrir(&p.id);
                 }
             }
             Err(e) => m.db_error = Some(e.to_string()),
@@ -365,6 +380,7 @@ impl Machines {
         self.table_origin = origin;
         self.reference = Reference::TableZero;
         self.log(format!("Zéro table pris pour la séance : {measure}"));
+        self.noter(journal::Genre::Calibrage, format!("Zéro table : {measure}"));
         self.equipment.record(Procedure::TableZero, CalResult::today(measure));
         self.save_equipment(req);
     }
@@ -451,14 +467,27 @@ impl Machines {
                 Event::Alarm(code) => {
                     let d = codes::alarm(code).map_or_else(|| "alarme inconnue".to_owned(), |c| c.explain());
                     self.log(format!("ALARME {code} : {d}"));
+                    if self.alarm != Some(code) {
+                        self.noter(journal::Genre::Alarme, format!("{code} : {d}"));
+                    }
                     self.alarm = Some(code);
                     self.lose_reference("alarme");
                 }
-                Event::Line(l) => self.log(l),
+                Event::Line(l) => {
+                    if let Some((n, v)) = reglages::ligne(&l) {
+                        self.reglages.valeurs.insert(n, v);
+                    }
+                    self.log(l);
+                }
                 Event::Progress(p) => self.progress = p,
                 Event::ProgramFinished(p) => {
                     self.progress = p;
+                    let minutes = self.clock.as_ref().map_or(0.0, RunClock::minutes);
                     self.finish_run(p.acked);
+                    if minutes >= 0.05 {
+                        let programme = self.program.as_ref().and_then(|g| g.path.file_name()).map_or_else(|| "Programme".to_owned(), |n| n.to_string_lossy().into_owned());
+                        self.bilan = Some(entretien::Bilan { programme, minutes, resultat: None, note: String::new() });
+                    }
                     self.run = Run::Finished;
                     self.paused = false;
                     self.log(format!("Programme terminé : {} ligne(s), {} erreur(s)", p.acked, p.errors));
@@ -540,9 +569,21 @@ impl Machines {
         }
         let machine = self.profile().map_or_else(|| "Machine".to_owned(), |p| p.name.clone());
         let date = equip::today();
+        let name = p.path.file_name().map_or_else(|| "programme".to_owned(), |n| n.to_string_lossy().into_owned());
+        let mut outils = Vec::new();
         for (number, share) in p.text.tool_shares(acked) {
+            outils.push(format!("T{number}"));
             self.cuts.push(CutEntry { date: date.clone(), machine: machine.clone(), number, minutes: minutes * share });
         }
+        // journal de la machine : heures de broche et ligne d'usinage, corrections comprises
+        let ov = match self.status.overrides {
+            (f, r, s) if (f, r, s) != (100, 100, 100) && f > 0 => format!(", corrections avance {f} % rapides {r} % broche {s} %"),
+            _ => String::new(),
+        };
+        let fin = if acked < p.text.lines.len() { format!(", arrêté à la ligne {acked}") } else { String::new() };
+        let outils = if outils.is_empty() { String::new() } else { format!(", outils {}", outils.join(" ")) };
+        self.journal.broche_minutes += minutes;
+        self.noter(journal::Genre::Usinage, format!("{name} : {minutes:.0} min{outils}{ov}{fin}"));
     }
 
     /// Temps de coupe à noter dans le journal du magasin (vidé à la lecture).
@@ -632,6 +673,8 @@ impl Machines {
         self.profile = i;
         self.equipment = prefs_equipment.unwrap_or_default();
         self.photo_tex = None;
+        self.journal = self.profiles.get(i).map_or_else(journal::Journal::default, |p| journal::Journal::ouvrir(&p.id));
+        self.reglages = reglages::Reglages::default();
         self.tools = match ToolDb::open(&Prefs::dir().join("outils")) {
             Ok(db) => self.profiles.get(i).and_then(|p| db.profile_tools(&p.id).ok()).unwrap_or_default(),
             Err(_) => Vec::new(),
@@ -774,13 +817,19 @@ impl Machines {
                     vec![Group {
                         label: "Réglages Grbl",
                         items: vec![
-                            Item::large("machine.reglages.lire", "Lire ($$)", Icon::Sliders).enabled(false).tip(later),
-                            Item::small("machine.reglages.sauver", "Sauvegarder", Icon::Save).enabled(false).tip(later),
-                            Item::small("machine.reglages.restaurer", "Restaurer", Icon::Open).enabled(false).tip(later),
+                            Item::large("machine.reglages.lire", "Lire ($$)", Icon::Sliders).enabled(on).tip("Demander les réglages à la carte"),
+                            Item::small("machine.reglages.sauver", "Sauvegarder", Icon::Save).enabled(!self.reglages.valeurs.is_empty()).tip("Enregistrer les réglages lus dans un fichier texte"),
+                            Item::small("machine.reglages.restaurer", "Restaurer", Icon::Open).enabled(on && r.edit_fiche).tip("Écrire dans la carte les réglages d'un fichier"),
                         ],
                     }],
                 ),
-                Page::Entretien => Tab::new(page.tab_label(), vec![Group { label: "Entretien", items: vec![Item::large("machine.journal", "Journal", Icon::Journal).enabled(false).tip(later)] }]),
+                Page::Entretien => Tab::new(
+                    page.tab_label(),
+                    vec![Group {
+                        label: "Entretien",
+                        items: vec![Item::large("machine.journal", "Exporter le journal", Icon::Journal).enabled(!self.journal.entrees.is_empty()).tip("Enregistrer le journal de la machine en texte")],
+                    }],
+                ),
             })
             .collect()
     }
@@ -945,6 +994,10 @@ impl Machines {
                     self.confirm = Some(Confirm::Spindle);
                 }
             }
+            "machine.reglages.lire" => self.reglages_lire(),
+            "machine.reglages.sauver" => self.reglages_sauver(req),
+            "machine.reglages.restaurer" if r.edit_fiche => self.reglages_restaurer(req),
+            "machine.journal" => self.journal_exporter(req),
             "machine.broche.arret" => {
                 if let Some(c) = &self.ctrl {
                     c.spindle(false, 0.0);
@@ -980,11 +1033,14 @@ impl Machines {
             Page::Fiche => self.fiche_ui(ui, pal, req),
             Page::Pilotage => self.pilotage_ui(ui, pal, units, req),
             Page::Calibrage => self.calibrage_ui(ui, pal, req),
-            Page::Reglages => soon(ui, pal, "Réglages Grbl", &["Lecture des réglages $$ avec l'explication de chacun en français", "Sauvegarde et restauration", "Comparaison avec la fiche machine (courses, pas par mm, vitesses, broche $30 / $31)"]),
-            Page::Entretien => soon(ui, pal, "Entretien et journal", &["Heures de broche cumulées", "Graissage des vis trapézoïdales et des tiges lisses, serrages", "Journal des alarmes, des calibrages et des changements de réglages Grbl"]),
+            Page::Reglages => self.reglages_ui(ui, pal, req),
+            Page::Entretien => self.entretien_ui(ui, pal, req),
         }
         if self.confirm.is_some() {
             self.confirm_window(ui.ctx(), pal);
+        }
+        if self.bilan.is_some() {
+            self.bilan_window(ui.ctx(), pal);
         }
     }
 
@@ -1101,6 +1157,33 @@ mod tests {
         assert_eq!(m.progress.errors, 0);
         m.disconnect();
         assert!(!m.connected());
+    }
+
+    #[test]
+    fn emulator_settings_are_read_and_finished_program_asks_for_a_review() {
+        let ctx = egui::Context::default();
+        let mut m = Machines::default();
+        assert!(m.connect().is_ok());
+        assert!(wait_until(&mut m, &ctx, |m| m.status.state == MachineState::Idle));
+        m.reglages_lire();
+        assert!(wait_until(&mut m, &ctx, |m| m.reglages.valeurs.contains_key(&110)), "$$ sans réponse");
+        assert!(m.reglages.valeurs.get(&110).is_some_and(|v| v.parse::<f64>().is_ok_and(|x| x > 0.0)));
+        assert!(m.reglages.valeurs.len() > 20, "tous les $n de l'émulateur");
+        // programme terminé : minutes au journal, bilan proposé
+        let dir = std::env::temp_dir().join("makercraft-test-prog");
+        let _ = std::fs::create_dir_all(&dir);
+        let f = dir.join("ligne.nc");
+        let _ = std::fs::write(&f, "G21 G90\nG1 X5 F600\nM2\n");
+        assert!(m.load_program(&f).is_ok());
+        m.start();
+        if let Some(k) = &mut m.clock {
+            k.started -= Duration::from_secs(120);
+        }
+        assert!(wait_until(&mut m, &ctx, |m| m.run == Run::Finished));
+        assert!(m.journal.broche_minutes > 1.9, "{}", m.journal.broche_minutes);
+        assert!(m.journal.entrees.iter().any(|e| e.genre == journal::Genre::Usinage && e.texte.contains("ligne.nc")));
+        assert!(m.bilan.as_ref().is_some_and(|b| b.programme == "ligne.nc"));
+        m.disconnect();
     }
 
     #[test]

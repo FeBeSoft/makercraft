@@ -25,9 +25,21 @@ pub const FICHIER_ETIQUETTE: &str = "etiquette.typ";
 /// Modèle livré de la fiche accessoire.
 pub const MODELE_FICHE_ACCESSOIRE: &str = include_str!("../modeles/fiche-accessoire.typ");
 pub const FICHIER_FICHE_ACCESSOIRE: &str = "fiche-accessoire.typ";
+/// Modèle livré de la fiche de gamme d'un projet (t063).
+pub const MODELE_FICHE_GAMME: &str = include_str!("../modeles/fiche-gamme.typ");
+pub const FICHIER_FICHE_GAMME: &str = "fiche-gamme.typ";
+/// Modèle livré du gabarit papier à l'échelle 1 (t270).
+pub const MODELE_GABARIT: &str = include_str!("../modeles/gabarit.typ");
+pub const FICHIER_GABARIT: &str = "gabarit.typ";
 
 /// Modèles livrés : nom de fichier et contenu.
-pub const MODELES: [(&str, &str); 3] = [(FICHIER_FICHE_OUTIL, MODELE_FICHE_OUTIL), (FICHIER_ETIQUETTE, MODELE_ETIQUETTE), (FICHIER_FICHE_ACCESSOIRE, MODELE_FICHE_ACCESSOIRE)];
+pub const MODELES: [(&str, &str); 5] = [
+    (FICHIER_FICHE_OUTIL, MODELE_FICHE_OUTIL),
+    (FICHIER_ETIQUETTE, MODELE_ETIQUETTE),
+    (FICHIER_FICHE_ACCESSOIRE, MODELE_FICHE_ACCESSOIRE),
+    (FICHIER_FICHE_GAMME, MODELE_FICHE_GAMME),
+    (FICHIER_GABARIT, MODELE_GABARIT),
+];
 
 /// Pose les modèles livrés dans `dossier` pour les adapter. Un fichier déjà présent est laissé
 /// tel quel ; renvoie les noms des fichiers écrits.
@@ -235,6 +247,64 @@ pub fn fiche_accessoire(a: &FicheAccessoire, photo: Option<Image>, r: &Reglages,
     compiler(FICHIER_FICHE_ACCESSOIRE, MODELE_FICHE_ACCESSOIRE, a, &format!("MakerCraft {} : {}", a.famille, a.nom), photo, r, logiciel)
 }
 
+/// Une ligne de la fiche de gamme : un parcours.
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
+pub struct LigneGamme {
+    pub ordre: u32,
+    pub nom: String,
+    pub genre: String,
+    pub outil: String,
+    pub profondeur: String,
+    pub duree: String,
+}
+
+/// Données de la fiche de gamme d'un projet (t063) : brut, bridage, zéro, outils, parcours
+/// dans l'ordre, durée et points de vigilance.
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
+pub struct FicheGamme {
+    pub projet: String,
+    pub machine: String,
+    pub brut: String,
+    pub matiere: String,
+    pub zero: String,
+    pub brides: Vec<String>,
+    pub outils: Vec<String>,
+    pub parcours: Vec<LigneGamme>,
+    pub duree: String,
+    pub vigilance: Vec<String>,
+    /// Date AAAA-MM-JJ.
+    pub date: String,
+}
+
+/// Compile la fiche de gamme ; `apercu` : image de la pièce usinée (simulation).
+pub fn fiche_gamme(g: &FicheGamme, apercu: Option<Image>, r: &Reglages, logiciel: &str) -> Result<Document> {
+    compiler(FICHIER_FICHE_GAMME, MODELE_FICHE_GAMME, g, &format!("MakerCraft gamme : {}", g.projet), apercu, r, logiciel)
+}
+
+/// Un contour du gabarit papier : points en mm depuis le coin avant gauche du brut.
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
+pub struct ContourGabarit {
+    pub points: Vec<[f64; 2]>,
+    pub ferme: bool,
+}
+
+/// Gabarit papier à l'échelle 1 (t270) : brut, contours et zéro pièce (mm, depuis le coin avant
+/// gauche du brut).
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
+pub struct Gabarit {
+    pub projet: String,
+    pub brut: [f64; 2],
+    pub zero: [f64; 2],
+    pub contours: Vec<ContourGabarit>,
+    /// Date AAAA-MM-JJ.
+    pub date: String,
+}
+
+/// Compile le gabarit papier, sur autant de feuilles A4 que le brut en demande.
+pub fn gabarit(g: &Gabarit, r: &Reglages, logiciel: &str) -> Result<Document> {
+    compiler(FICHIER_GABARIT, MODELE_GABARIT, g, &format!("MakerCraft gabarit : {}", g.projet), None, r, logiciel)
+}
+
 /// Compile un modèle (`livre`, ou le fichier `nom` du dossier des modèles) avec ses données.
 fn compiler<D: Serialize>(nom: &str, livre: &str, d: &D, qr: &str, photo: Option<Image>, r: &Reglages, logiciel: &str) -> Result<Document> {
     let perso = (!r.dossier_modeles.as_os_str().is_empty()).then(|| r.dossier_modeles.join(nom)).filter(|p| p.is_file());
@@ -397,6 +467,30 @@ mod tests {
         let doc = fiche_accessoire(&a, None, &r, "MakerCraft essai").unwrap_or_else(|e| panic!("{e}"));
         assert!(doc.pdf.starts_with(b"%PDF"));
         assert_eq!(doc.pages.len(), 1);
+        let g = FicheGamme {
+            projet: "Planche".into(),
+            machine: "CNC 3018".into(),
+            brut: "120 x 50 x 20 mm".into(),
+            matiere: "Contreplaqué".into(),
+            zero: "coin avant gauche, dessus du brut".into(),
+            brides: vec!["Bride 1 : X 0, Y 60".into()],
+            outils: vec!["T1 Fraise plate 3,175".into()],
+            parcours: vec![LigneGamme { ordre: 1, nom: "Poche".into(), genre: "Poche".into(), outil: "T1".into(), profondeur: "3 mm".into(), duree: "4 min".into() }],
+            duree: "4 min".into(),
+            vigilance: vec!["Vérifier les brides".into()],
+            date: "2026-12-19".into(),
+        };
+        let doc = fiche_gamme(&g, None, &Reglages { papier: Papier::A4, paysage: false, ..r.clone() }, "MakerCraft essai").unwrap_or_else(|e| panic!("{e}"));
+        assert!(doc.pdf.starts_with(b"%PDF"));
+    }
+
+    #[test]
+    fn gabarit_sur_plusieurs_feuilles() {
+        let carre = ContourGabarit { points: vec![[10.0, 10.0], [290.0, 10.0], [290.0, 140.0], [10.0, 140.0]], ferme: true };
+        let g = Gabarit { projet: "Plaque".into(), brut: [300.0, 150.0], zero: [0.0, 0.0], contours: vec![carre], date: "2026-12-20".into() };
+        let doc = gabarit(&g, &Reglages::default(), "MakerCraft essai").unwrap_or_else(|e| panic!("{e}"));
+        assert!(doc.pdf.starts_with(b"%PDF"));
+        assert_eq!(doc.pages.len(), 2, "300 mm de large : deux feuilles A4");
     }
 
     #[test]
@@ -404,7 +498,7 @@ mod tests {
         let d = std::env::temp_dir().join(format!("mc-fiches-modeles-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         let ok = |r: Result<Vec<&'static str>>| r.unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(ok(copier_modeles(&d)).len(), 3);
+        assert_eq!(ok(copier_modeles(&d)).len(), MODELES.len());
         assert!(modeles_modifies(&d).is_empty());
         let p = d.join(FICHIER_ETIQUETTE);
         std::fs::write(&p, "#set page(width: 30mm, height: 20mm)\nessai").unwrap_or_else(|e| panic!("{e}"));
