@@ -81,6 +81,11 @@ pub trait Assistant {
 
     fn illustration(&mut self, _ui: &mut Ui, _etape: &str, _st: &Style) {}
 
+    /// Largeur de la colonne d'illustration (pixels), sur toute la hauteur du contenu.
+    fn largeur_illustration(&self, _etape: &str) -> f32 {
+        ILLU
+    }
+
     /// Raison pour laquelle on ne peut pas encore passer à la suite (Suivant grisé).
     fn bloque(&self, _etape: &str) -> Option<String> {
         None
@@ -232,7 +237,7 @@ impl Fenetre {
                 }
                 // contenu et illustration
                 let illu = a.a_illustration(etape);
-                let droite = if illu { tout.right() - ILLU } else { tout.right() };
+                let droite = if illu { tout.right() - a.largeur_illustration(etape) } else { tout.right() };
                 let zone = Rect::from_min_max(pos2(col.right(), tete.bottom()), pos2(droite, pied.top())).shrink2(vec2(24.0, 16.0));
                 let mut cui = ui.new_child(UiBuilder::new().max_rect(zone).id_salt(("contenu", etape)));
                 let aide_r = en_tete(&mut cui, st, &visibles[k].nom, &a.consigne(etape), reglages.aide);

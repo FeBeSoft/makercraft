@@ -84,13 +84,21 @@ La profondeur réglée n'est jamais dépassée. Une forme trop large garde un fo
 
 ## Percer
 
-À la création, choisissez un trou **simple** ou **fraisé**. Pour une vis à tête conique, donnez le diamètre en surface : 6,5 mm avec une fraise à 90° font un cône de 3,25 mm. MakerCraft crée alors deux parcours, la fraisure puis le perçage. Le calcul suppose une pointe vive. Si la vôtre a un méplat, le trou sera plus large ; essayez sur une chute et corrigez **Ø en surface** dans les réglages de la fraisure.
+L'assistant **Perçage** avance en étapes, avec la vue en coupe du trou à droite, sur toute la hauteur : elle suit chaque réglage, fraisure comprise.
+
+1. **Trou à percer** : choisissez dans la liste le contour qui porte les cercles, puis le type de trou d'un clic sur sa vignette, **Trou simple**, **Trou fraisé** (vis à tête conique) ou **Pointage**. S'il y a des cercles de plusieurs diamètres, indiquez celui à percer.
+2. **Outil** : l'outil proposé peut être remplacé par un autre de la liste.
+3. **Perçage** : l'épaisseur du brut rappelée, la profondeur totale (**Tout le brut**, ou 0,2 mm de plus pour déboucher), le départ, puis la façon de faire le trou selon l'outil.
+4. **Fraisure, outil 2** : seulement pour un trou fraisé au foret. Donnez le diamètre en surface et choisissez la fraise conique : 6,5 mm avec une fraise à 90° font un cône de 3,25 mm. Le calcul suppose une pointe vive. Si la vôtre a un méplat, le trou sera plus large ; essayez sur une chute.
+5. **Valeurs de coupe** : l'ébauche, la finition quand la fraise tourne dans le trou, et les valeurs de la fraise conique s'il y en a une.
+
+Un trou fraisé au foret donne **deux parcours liés**, la fraisure puis le perçage. Un double-clic sur l'un ou l'autre rouvre l'assistant pour les deux à la fois ; repasser en trou simple retire la fraisure.
 
 Entre deux plongées, le foret sort du trou pour évacuer les copeaux (**débourrage**), ou recule un peu sur place (**brise-copeaux**). Les plongées peuvent raccourcir au fil du trou. **Pointe débouchante** ajoute la hauteur du cône, pour qu'un trou traversant ait son diamètre jusqu'en bas.
 
-Avec une **fraise droite plus petite que le trou**, il n'y a plus de plongée : la fraise tourne dans chaque cercle (interpolation). Une ébauche par niveaux laisse un peu de matière sur le rayon (**Surépaisseur de finition**, 0,1 mm par défaut), puis une hélice de finition descend le long de la paroi jusqu'au fond. Un trou **fraisé** se fait alors dans le même parcours, avec la même fraise : donnez le diamètre en surface et l'angle de la tête (90° en général). Dans le cône, l'hélice de finition descend à petit pas (**Pas de la finition dans le cône**, 0,1 mm par tour) : une fraise droite y laisse de fines marches de cette hauteur. Une seule fraise plate de Ø 2 mm suffit ainsi pour une plaquette : trous, fraisures, gravure et découpe.
+Avec une **fraise droite plus petite que le trou**, il n'y a plus de plongée : la fraise tourne dans chaque cercle (interpolation). Une ébauche par niveaux laisse un peu de matière sur le rayon (**Surépaisseur laissée**, 0,1 mm par défaut), puis une hélice de finition descend le long de la paroi jusqu'au fond. Un trou **fraisé** se fait alors dans le même parcours, avec la même fraise : donnez le diamètre en surface et l'angle de la tête (90° en général). Dans le cône, l'hélice de finition descend à petit pas (**Pas dans le cône**, 0,1 mm par tour) : une fraise droite y laisse de fines marches de cette hauteur. Une seule fraise plate de Ø 2 mm suffit ainsi pour une plaquette : trous, fraisures, gravure et découpe.
 
-Si les calques choisis contiennent des cercles de plusieurs diamètres, indiquez celui à percer. Pour que le foret ne dévie pas, faites avant un perçage de pointage : 0,5 mm de profondeur, avec une pointe à graver.
+Pour que le foret ne dévie pas, faites avant un **Pointage** : 0,5 mm de profondeur, avec une pointe à graver, sur le même contour.
 
 ## Dresser une planche
 
@@ -128,7 +136,7 @@ MakerCraft place quatre ponts par contour, au milieu des côtés. Le nombre se r
 
 ## Plusieurs copies sur la plaque
 
-Le bouton **Copies...** du ruban répète le dessin et tous ses parcours en colonnes et en rangées. Le dessin reste la pièce en bas à gauche : placez-le dans ce coin du brut avant de remplir. **Remplir la plaque** calcule le nombre de copies qui tiennent. Le plan des cases, sous les réglages, retire une copie d'un clic (une pièce ratée à refaire, un défaut du brut) ; un second clic la remet. La case du dessin, en bas à gauche, reste toujours.
+Dans l'onglet **Imbrication** du ruban, le bouton **Grille...** répète le dessin et tous ses parcours en colonnes et en rangées. Le dessin reste la pièce en bas à gauche : placez-le dans ce coin du brut avant de remplir. **Remplir la plaque** calcule le nombre de copies qui tiennent. Le plan des cases, sous les réglages, retire une copie d'un clic (une pièce ratée à refaire, un défaut du brut) ; un second clic la remet. La case du dessin, en bas à gauche, reste toujours.
 
 L'écart entre deux pièces vaut le diamètre de la fraise du contour extérieur. Deux pièces voisines partagent alors le même trait de coupe, et la fraise n'y passe qu'une fois. Décochez **Écart selon l'outil** pour l'agrandir ; chaque pièce a dans ce cas son propre tour. Si des copies sortent du brut, un avertissement s'affiche.
 

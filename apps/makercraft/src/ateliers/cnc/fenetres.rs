@@ -126,7 +126,61 @@ impl Cnc {
         let Some(tp) = self.project.toolpaths.get(i).cloned() else { return };
         self.selected_path = Some(i);
         let ctx = self.contexte();
-        self.ouvrir(Ouverte::Parcours(Box::new(Parcours::reglages(tp, i, ctx))), "cnc-reglages");
+        // trou fraisé fait par deux outils : la fraisure et le perçage se règlent ensemble
+        let a = match self.parcours_lie(i) {
+            Some(j) if tp.kind == PathKind::Percage => {
+                let conique = |t: &Toolpath| matches!(t.tool.kind.as_str(), "vbit" | "engraver");
+                let autre = self.project.toolpaths[j].clone();
+                let (perce, i_perce, cone, i_cone) = if conique(&tp) && !conique(&autre) { (autre, j, tp, i) } else { (tp, i, autre, j) };
+                Parcours::reglages(perce, i_perce, ctx).avec_fraisure(i_cone, cone)
+            }
+            _ => Parcours::reglages(tp, i, ctx),
+        };
+        self.ouvrir(Ouverte::Parcours(Box::new(a)), "cnc-reglages");
+    }
+
+    /// Parcours lié à celui de rang `i` (l'autre moitié d'un trou fraisé à deux outils).
+    /// Projets d'avant le lien : la fraisure se reconnaît à son nom, « <perçage> - fraisure ».
+    fn parcours_lie(&self, i: usize) -> Option<usize> {
+        let v = &self.project.toolpaths;
+        let tp = v.get(i)?;
+        let autre = |j: &usize, t: &Toolpath| *j != i && t.kind == PathKind::Percage;
+        if let Some(n) = tp.link {
+            return v.iter().enumerate().find(|(j, t)| autre(j, t) && t.link == Some(n)).map(|(j, _)| j);
+        }
+        let paire = |a: &Toolpath, b: &Toolpath| a.link.is_none() && b.link.is_none() && a.name.trim() == format!("{} - fraisure", b.name.trim());
+        v.iter().enumerate().find(|(j, t)| autre(j, t) && (paire(t, tp) || paire(tp, t))).map(|(j, _)| j)
+    }
+
+    /// Perçage validé : le parcours, et sa fraisure liée quand elle se fait avec un second outil
+    /// (ajoutée, remplacée ou retirée selon le type de trou choisi).
+    fn poser_percage(&mut self, a: Parcours, req: &mut Vec<Request>) {
+        let fraisure = a.fraisure();
+        let rang_cone = a.rang_fraisure().filter(|j| *j < self.project.toolpaths.len());
+        let mut tp = a.tp;
+        let lien = tp.link.or_else(|| rang_cone.and_then(|j| self.project.toolpaths[j].link)).unwrap_or_else(|| self.project.toolpaths.iter().filter_map(|t| t.link).max().map_or(1, |n| n + 1));
+        tp.link = fraisure.is_some().then_some(lien);
+        match (fraisure, rang_cone) {
+            (Some(mut f), Some(j)) => {
+                f.link = Some(lien);
+                self.poser_parcours(tp, a.rang, req);
+                self.retenir_outil(&f.tool);
+                self.project.toolpaths[j] = f;
+            }
+            (Some(mut f), None) => {
+                f.link = Some(lien);
+                self.poser_parcours(tp, a.rang, req);
+                self.poser_fraisure(f, req);
+            }
+            (None, Some(j)) => {
+                self.poser_parcours(tp, a.rang, req);
+                let nom = self.project.toolpaths[j].name.clone();
+                self.project.toolpaths.remove(j);
+                self.selected_path = self.selected_path.map(|i| if j < i { i - 1 } else { i });
+                req.push(Request::Status(format!("Plus de fraisure à part : « {nom} » retiré")));
+            }
+            (None, None) => self.poser_parcours(tp, a.rang, req),
+        }
     }
 
     pub(super) fn demander_suppression(&mut self, i: usize) {
@@ -250,7 +304,7 @@ impl Cnc {
         p.grid.gap = None;
         let l2 = toolpaths::layout(&p, &self.sketch);
         let piece = [l.piece[2] - l.piece[0], l.piece[3] - l.piece[1]];
-        let c = Copies::new(self.project.grid.clone(), piece, (l2.gap, l2.margin), Some(aide::url("cnc.parcours")));
+        let c = Copies::new(Grid { placed: Vec::new(), ..self.project.grid.clone() }, piece, (l2.gap, l2.margin), Some(aide::url("cnc.parcours")));
         self.ouvrir(Ouverte::Copies(Box::new(c)), "cnc-copies");
     }
 
@@ -350,13 +404,8 @@ impl Cnc {
             }
             Issue::Annule => {}
             Issue::Termine => match o {
-                Ouverte::Parcours(a) => {
-                    let fraisure = a.fraisure();
-                    self.poser_parcours(a.tp, a.rang, req);
-                    if let Some(f) = fraisure {
-                        self.poser_fraisure(f, req);
-                    }
-                }
+                Ouverte::Parcours(a) if a.tp.kind == PathKind::Percage => self.poser_percage(*a, req),
+                Ouverte::Parcours(a) => self.poser_parcours(a.tp, a.rang, req),
                 Ouverte::Supprimer(i, _) => self.supprimer_parcours(i, req),
                 Ouverte::Machine(a) => {
                     if let Some(id) = a.choisie {
@@ -368,7 +417,8 @@ impl Cnc {
                 Ouverte::Imbrication(a) => self.poser_imbrication(&a, req),
                 Ouverte::Copies(c) => {
                     self.retenir("copies sur la plaque");
-                    self.project.grid = c.grille;
+                    self.project.grid = Grid { placed: Vec::new(), ..c.grille };
+                    self.copie = None;
                     req.push(Request::Status(format!("{} pièce(s) sur la plaque", self.project.grid.count())));
                 }
                 Ouverte::Ordre(ordre, _) => {

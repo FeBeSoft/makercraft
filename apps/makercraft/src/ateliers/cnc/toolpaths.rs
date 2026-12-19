@@ -430,8 +430,46 @@ pub struct Layout {
     pub pitch: [f64; 2],
     /// Place à garder autour des pièces pour l'outil de découpe.
     pub margin: f64,
-    /// Décalage de chaque copie ; la première est le dessin lui-même.
-    pub offsets: Vec<Vec2>,
+    /// Place de chaque copie ; la première est le dessin lui-même.
+    pub offsets: Vec<Place>,
+}
+
+/// Place d'une copie : le dessin tourné de `angle` degrés autour de son origine, puis déplacé de
+/// `shift`. Une copie de la grille est seulement déplacée.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Place {
+    pub shift: Vec2,
+    pub angle: f64,
+}
+
+impl Place {
+    pub fn at(shift: Vec2) -> Self {
+        Self { shift, angle: 0.0 }
+    }
+
+    /// Point du dessin reporté sur la copie.
+    pub fn apply(&self, p: Vec2) -> Vec2 {
+        self.turn(p) + self.shift
+    }
+
+    /// Rotation seule (un écart, une direction).
+    pub fn turn(&self, v: Vec2) -> Vec2 {
+        if self.angle.abs() < 1e-12 {
+            return v;
+        }
+        let (s, c) = self.angle.to_radians().sin_cos();
+        Vec2::new(v.x * c - v.y * s, v.x * s + v.y * c)
+    }
+
+    /// Rotation inverse.
+    fn unturn(&self, v: Vec2) -> Vec2 {
+        Place { angle: -self.angle, ..Place::default() }.turn(v)
+    }
+
+    fn same_angle(&self, o: &Place) -> bool {
+        let d = (self.angle - o.angle).rem_euclid(360.0);
+        d < 1e-6 || d > 360.0 - 1e-6
+    }
 }
 
 impl Layout {
@@ -460,6 +498,12 @@ impl Layout {
         let pitch = [piece[2] - piece[0] + gap, piece[3] - piece[1] + gap];
         let (cols, rows) = (project.grid.columns.max(1), project.grid.rows.max(1));
         let mut offsets = Vec::new();
+        if !project.grid.placed.is_empty() {
+            // copies posées une à une : le dessin, puis chacune à sa place
+            offsets.push(Place::default());
+            offsets.extend(project.grid.placed.iter().map(|q| Place { shift: Vec2::new(q.x, q.y), angle: q.angle }));
+            return Self { piece, gap, pitch, margin, offsets };
+        }
         // en serpentin : une rangée dans un sens, la suivante dans l'autre
         for j in 0..rows {
             for i in 0..cols {
@@ -468,7 +512,7 @@ impl Layout {
                 if !project.grid.has(i, j) {
                     continue;
                 }
-                offsets.push(Vec2::new(f64::from(i) * pitch[0], f64::from(j) * pitch[1]));
+                offsets.push(Place::at(Vec2::new(f64::from(i) * pitch[0], f64::from(j) * pitch[1])));
             }
         }
         Self { piece, gap, pitch, margin, offsets }
@@ -486,17 +530,40 @@ impl Layout {
 
     /// Points du dessin reportés sur chaque copie, sans le dessin lui-même.
     pub fn on_copies(&self, points: &[Vec2]) -> Vec<Vec2> {
-        self.offsets.iter().skip(1).flat_map(|o| points.iter().map(move |p| *p + *o)).collect()
+        self.offsets.iter().skip(1).flat_map(|o| points.iter().map(move |p| o.apply(*p))).collect()
+    }
+
+    /// Écart de la copie `j` à la copie `k`, vu dans le dessin de `k`, quand elles ont le même
+    /// sens ; une copie tournée autrement ne partage pas de trait avec elle.
+    fn relative(&self, j: usize, k: usize) -> Option<Vec2> {
+        let (a, b) = (self.offsets.get(j)?, self.offsets.get(k)?);
+        a.same_angle(b).then(|| b.unturn(a.shift - b.shift))
+    }
+
+    fn near(&self, d: &Vec2) -> bool {
+        d.x.abs() < self.pitch[0] * 1.5 && d.y.abs() < self.pitch[1] * 1.5
     }
 
     /// Voisines de la copie `k` déjà usinées quand vient son tour : décalages depuis cette copie.
     fn done_before(&self, k: usize) -> Vec<Vec2> {
-        let near = |d: &Vec2| d.x.abs() < self.pitch[0] * 1.5 && d.y.abs() < self.pitch[1] * 1.5;
-        self.offsets[..k].iter().map(|o| *o - self.offsets[k]).filter(near).collect()
+        (0..k).filter_map(|j| self.relative(j, k)).filter(|d| self.near(d)).collect()
     }
 
     /// Décalages d'une copie à ses voisines (la copie elle-même comprise).
     fn neighbours(&self, project: &Project) -> Vec<Vec2> {
+        if !project.grid.placed.is_empty() {
+            let mut out = vec![Vec2::ZERO];
+            for k in 0..self.offsets.len() {
+                for j in 0..self.offsets.len() {
+                    if let Some(d) = self.relative(j, k).filter(|d| j != k && self.near(d))
+                        && !out.iter().any(|o: &Vec2| (*o - d).length() < 1e-6)
+                    {
+                        out.push(d);
+                    }
+                }
+            }
+            return out;
+        }
         let span = |n: u32| if n > 1 { vec![0.0, -1.0, 1.0] } else { vec![0.0] };
         let rows = span(project.grid.rows);
         span(project.grid.columns).into_iter().flat_map(|i| rows.iter().map(move |j| Vec2::new(i * self.pitch[0], j * self.pitch[1])).collect::<Vec<_>>()).collect()
@@ -511,9 +578,11 @@ impl Layout {
             out.push(format!("Copies trop serrées : {:.2} mm d'écart pour un outil qui en demande {:.2}, il entamerait la pièce voisine", self.gap, self.margin));
         }
         let (ox, oy) = stock_offset(project);
-        let end = self.offsets.iter().fold(Vec2::ZERO, |a, o| Vec2::new(a.x.max(o.x), a.y.max(o.y)));
         let s = project.stock.size;
-        if self.piece[0] < ox - 1e-6 || self.piece[1] < oy - 1e-6 || self.piece[2] + end.x > ox + s[0] + 1e-6 || self.piece[3] + end.y > oy + s[1] + 1e-6 {
+        let [x0, y0, x1, y1] = self.piece;
+        let coins = [Vec2::new(x0, y0), Vec2::new(x1, y0), Vec2::new(x1, y1), Vec2::new(x0, y1)];
+        let dehors = self.offsets.iter().flat_map(|o| coins.iter().map(move |c| o.apply(*c))).any(|q| q.x < ox - 1e-6 || q.y < oy - 1e-6 || q.x > ox + s[0] + 1e-6 || q.y > oy + s[1] + 1e-6);
+        if dehors {
             out.push("Des copies dépassent du brut".to_owned());
         }
         out
@@ -567,11 +636,14 @@ impl Built {
     }
 }
 
-fn shifted(steps: &[Step], o: Vec2) -> impl Iterator<Item = Step> + '_ {
-    let d = Vec3::new(o.x, o.y, 0.0);
+fn shifted(steps: &[Step], o: Place) -> impl Iterator<Item = Step> + '_ {
+    let at = move |p: Vec3| {
+        let q = o.apply(Vec2::new(p.x, p.y));
+        Vec3::new(q.x, q.y, p.z)
+    };
     steps.iter().map(move |s| match s {
-        Step::Move(Move::Rapid(p)) => Step::Move(Move::Rapid(*p + d)),
-        Step::Move(Move::Feed(p, f)) => Step::Move(Move::Feed(*p + d, *f)),
+        Step::Move(Move::Rapid(p)) => Step::Move(Move::Rapid(at(*p))),
+        Step::Move(Move::Feed(p, f)) => Step::Move(Move::Feed(at(*p), *f)),
         Step::Comment(c) => Step::Comment(c.clone()),
     })
 }
@@ -613,17 +685,17 @@ impl Repeated {
         Self { once: false, op, steps: variants.into_iter().map(|v| v.1).collect(), which }
     }
 
-    fn copy(&self, k: usize, o: Vec2) -> impl Iterator<Item = Step> + '_ {
+    fn copy(&self, k: usize, o: Place) -> impl Iterator<Item = Step> + '_ {
         shifted(&self.steps[self.which[k]], o)
     }
 }
 
 /// Répète les opérations d'un outil sur toutes les copies : parcours par parcours, ou pièce par
 /// pièce.
-fn repeat(ops: &[Repeated], offsets: &[Vec2], piece_by_piece: bool) -> Vec<Operation> {
+fn repeat(ops: &[Repeated], offsets: &[Place], piece_by_piece: bool) -> Vec<Operation> {
     let n = offsets.len();
     if n < 2 {
-        return ops.iter().map(|r| Operation { steps: r.copy(0, Vec2::ZERO).collect(), ..r.op.clone() }).collect();
+        return ops.iter().map(|r| Operation { steps: r.copy(0, Place::default()).collect(), ..r.op.clone() }).collect();
     }
     if piece_by_piece {
         return offsets
@@ -642,7 +714,7 @@ fn repeat(ops: &[Repeated], offsets: &[Vec2], piece_by_piece: bool) -> Vec<Opera
     ops.iter()
         .map(|r| {
             if r.once {
-                return Operation { steps: r.copy(0, Vec2::ZERO).collect(), ..r.op.clone() };
+                return Operation { steps: r.copy(0, Place::default()).collect(), ..r.op.clone() };
             }
             let mut steps = Vec::new();
             for (k, o) in offsets.iter().enumerate() {
@@ -685,6 +757,38 @@ pub fn build(project: &Project, sketch: &Sketch, title: &str) -> Built {
 pub fn layout(project: &Project, sketch: &Sketch) -> Layout {
     let used: Vec<(&Toolpath, Vec<Contour>)> = project.toolpaths.iter().filter(|t| t.enabled).map(|t| (t, contours_of(sketch, &t.layers))).collect();
     Layout::new(project, &used)
+}
+
+/// Silhouette de la pièce à imbriquer : l'enveloppe convexe des contours découpés (sinon de tous
+/// les contours usinés), dans le repère du dessin. Vide sans parcours.
+pub fn silhouette(project: &Project, sketch: &Sketch) -> Vec<Vec2> {
+    let used: Vec<(&Toolpath, Vec<Contour>)> = project.toolpaths.iter().filter(|t| t.enabled && t.kind != PathKind::Surfacage).map(|t| (t, contours_of(sketch, &t.layers))).collect();
+    let cut: Vec<Vec2> = used.iter().filter(|(t, _)| t.kind.is_cutout()).flat_map(|(_, cs)| cs).flat_map(|c| c.points.iter().copied()).collect();
+    let points = if cut.len() >= 3 { cut } else { used.iter().flat_map(|(_, cs)| cs).flat_map(|c| c.points.iter().copied()).collect() };
+    hull(points)
+}
+
+/// Enveloppe convexe (chaîne monotone), dans le sens trigonométrique.
+fn hull(mut v: Vec<Vec2>) -> Vec<Vec2> {
+    v.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
+    v.dedup_by(|a, b| (*a - *b).length() < 1e-9);
+    if v.len() < 3 {
+        return v;
+    }
+    let cross = |o: Vec2, a: Vec2, b: Vec2| (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+    let mut h: Vec<Vec2> = Vec::with_capacity(v.len() * 2);
+    for pass in 0..2 {
+        let start = h.len();
+        let it: Box<dyn Iterator<Item = &Vec2>> = if pass == 0 { Box::new(v.iter()) } else { Box::new(v.iter().rev()) };
+        for p in it {
+            while h.len() >= start + 2 && cross(h[h.len() - 2], h[h.len() - 1], *p) <= 0.0 {
+                h.pop();
+            }
+            h.push(*p);
+        }
+        h.pop();
+    }
+    h
 }
 
 /// Travail complet, dans l'ordre des parcours : ceux qui se suivent avec le même outil forment un
@@ -794,7 +898,7 @@ pub fn build_from(project: &Project, drawing: &Drawing, title: &str, reserved: &
         seen.push(l);
         for c in drawing.contours(std::slice::from_ref(l)) {
             for o in layout.offsets.iter().skip(1) {
-                copies.push(Contour { points: c.points.iter().map(|p| *p + *o).collect(), closed: c.closed });
+                copies.push(Contour { points: c.points.iter().map(|p| o.apply(*p)).collect(), closed: c.closed });
             }
         }
     }
@@ -925,6 +1029,13 @@ mod tests {
     }
 
     #[test]
+    fn the_silhouette_is_a_convex_hull() {
+        let pts = [(0.0, 0.0), (10.0, 0.0), (5.0, 2.0), (10.0, 4.0), (0.0, 4.0), (5.0, 1.0)];
+        let h = hull(pts.iter().map(|p| Vec2::new(p.0, p.1)).collect());
+        assert_eq!(h.len(), 4, "{h:?}");
+    }
+
+    #[test]
     fn outside_profile_follows_the_layer() {
         let s = square_sketch();
         let mut p = Project::default();
@@ -1007,7 +1118,7 @@ mod tests {
         assert_eq!(six.layout.offsets.len(), 6);
         assert_eq!(six.copies.len(), 5);
         let marks = six.layout.on_copies(&[Vec2::ZERO]);
-        assert_eq!(marks, six.layout.offsets[1..]);
+        assert_eq!(marks, six.layout.offsets[1..].iter().map(|o| o.shift).collect::<Vec<_>>());
         assert!(six.job.warnings.is_empty(), "{:?}", six.job.warnings);
         assert_eq!(six.job.groups[0].ops.len(), 2);
         // les bords communs ne sont coupés qu'une fois
@@ -1025,7 +1136,7 @@ mod tests {
         let five = build(&p, &s, "essai");
         let vide = Vec2::new(six.layout.pitch[0], six.layout.pitch[1]);
         assert_eq!((five.layout.offsets.len(), p.grid.count()), (5, 5));
-        assert!(!five.layout.offsets.iter().any(|o| (*o - vide).length() < 1e-6));
+        assert!(!five.layout.offsets.iter().any(|o| (o.shift - vide).length() < 1e-6));
         assert_eq!(five.job.groups[0].ops.len(), 10);
         p.grid = Grid { columns: 5, rows: 3, gap: Some(1.0), ..Grid::default() };
         let bad = build(&p, &s, "essai");
@@ -1313,7 +1424,7 @@ mod tests {
             let r = 3.175 / 2.0;
             for o in &b.layout.offsets {
                 for q in [Vec2::new(20.0 - r, 33.0), Vec2::new(60.0 + r, 33.0), Vec2::new(39.0, 20.0 - r), Vec2::new(39.0, 50.0 + r)] {
-                    assert_eq!(passes(q + *o), 1, "{:?}", q + *o);
+                    assert_eq!(passes(q + o.shift), 1, "{:?}", q + o.shift);
                 }
             }
         }

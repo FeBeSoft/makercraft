@@ -1,7 +1,7 @@
 //! Prévisualisation en coupe : le brut, le martyr, ce que l'outil enlève, ses passes et les ponts.
 //! Elle suit les valeurs saisies ; l'échelle est la même en largeur et en profondeur.
 
-use eframe::egui::{self, Align2, Color32, CornerRadius, FontFamily, FontId, Painter, Pos2, Rect, Sense, Shape, Stroke, Ui, pos2, vec2};
+use eframe::egui::{self, Align2, Color32, CornerRadius, FontFamily, FontId, Painter, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
 use makercraft_assistant_ui::Style;
 use makercraft_mkc::{PathKind, Toolpath};
 
@@ -191,6 +191,165 @@ pub(crate) fn apercu(ui: &mut Ui, st: &Style, tp: &Toolpath, epaisseur: f64, fra
     let droite = r.right() - 8.0;
     p.text(pos2(droite, plan.y(epaisseur) - 3.0), Align2::RIGHT_BOTTOM, format!("brut, {} mm", cote(epaisseur)), petit.clone(), st.texte);
     p.text(pos2(droite, plan.y(epaisseur) + 3.0), Align2::RIGHT_TOP, "martyr", petit, st.texte);
+}
+
+/// Ce que montre l'aperçu d'un perçage, à droite de l'assistant.
+pub(crate) struct Trou<'a> {
+    pub tp: &'a Toolpath,
+    /// Second outil : la fraise conique qui fait la fraisure avant le perçage.
+    pub fraisure: Option<&'a Toolpath>,
+    /// Diamètre des cercles dessinés (mm), quand il est connu.
+    pub diametre: Option<f64>,
+    pub epaisseur: f64,
+}
+
+impl Trou<'_> {
+    /// Rayon du trou obtenu : celui des cercles quand la fraise tourne dedans, sinon celui de
+    /// l'outil.
+    fn rayon(&self) -> f64 {
+        let r = self.tp.tool.diameter / 2.0;
+        if self.tp.interpolated() { self.diametre.map_or(r, |d| (d / 2.0).max(r)) } else { r }
+    }
+
+    /// Profil du trou obtenu, d'un seul côté, de la pointe vers le haut (même forme que
+    /// [`profil`]). Fraise droite qui tourne : fond plat, paroi droite, cône éventuel en haut.
+    fn forme(&self) -> Vec<(f64, f64)> {
+        let tp = self.tp;
+        let fond = (tp.depth + tp.tip()).max(tp.start_depth);
+        if !tp.interpolated() {
+            return profil(tp, tp.start_depth, fond);
+        }
+        let rh = self.rayon();
+        let mut v = vec![(0.0, fond), (rh, fond)];
+        match tp.drill.countersink {
+            Some(c) if c.diameter / 2.0 > rh + 1e-6 => {
+                let bas = (tp.start_depth + c.depth(rh * 2.0)).min(fond);
+                v.push((rh, bas));
+                // le cône coupé au fond du trou s'il est plus profond que lui
+                let t = (c.angle.clamp(10.0, 170.0) / 2.0).to_radians().tan();
+                v.push((rh + (bas - tp.start_depth) * t, tp.start_depth));
+            }
+            _ => v.push((rh, tp.start_depth)),
+        }
+        v
+    }
+
+    /// Fin de chaque passe d'ébauche.
+    fn passes(&self) -> Vec<f64> {
+        let tp = self.tp;
+        if !tp.interpolated() {
+            return niveaux(tp);
+        }
+        let span = tp.depth - tp.start_depth;
+        if span <= 1e-6 {
+            return Vec::new();
+        }
+        let n = (span / tp.stepdown.max(0.05) - 1e-6).ceil().max(1.0) as usize;
+        (1..=n).map(|i| tp.start_depth + span * i as f64 / n as f64).collect()
+    }
+}
+
+/// Coupe d'un trou sur toute la hauteur donnée : le brut, le martyr, le trou obtenu (fraisure
+/// comprise), les niveaux de l'ébauche, l'outil et les cotes.
+pub(crate) fn coupe_trou(ui: &mut Ui, st: &Style, t: &Trou, hauteur: f32) {
+    let tp = t.tp;
+    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), hauteur.max(120.0)), Sense::hover());
+    let forme = t.forme();
+    let fond = forme.first().map_or(tp.depth, |p| p.1);
+    let cone = t.fraisure.map(|f| profil(f, f.start_depth, f.depth));
+    let haut_trou = |v: &[(f64, f64)]| v.last().map_or(0.0, |q| q.0);
+    let surface = haut_trou(&forme).max(cone.as_deref().map_or(0.0, haut_trou));
+    let resume = format!("Vue en coupe du trou : profondeur {} mm, Ø {} mm en surface", cote(fond), cote(surface * 2.0));
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, &resume));
+    if !ui.is_rect_visible(r) {
+        return;
+    }
+    let p = ui.painter().with_clip_rect(r.intersect(ui.clip_rect()));
+    p.rect_filled(r, CornerRadius::same(6), st.carte);
+
+    let rayon = tp.tool.diameter / 2.0;
+    let demi = [surface, t.rayon(), rayon, t.fraisure.map_or(0.0, |f| f.tool.diameter / 2.0)].into_iter().fold(0.1, f64::max);
+    let plus_bas = t.fraisure.map_or(fond, |f| f.depth.max(fond)).max(t.epaisseur);
+    let martyr = (t.epaisseur * 0.3).clamp(0.8, 6.0);
+    let dessus = (r.height() * 0.16).clamp(30.0, 70.0);
+    let k = ((r.height() - dessus - 34.0) / (plus_bas + martyr) as f32).min(r.width() * 0.30 / demi as f32);
+    let plan = Plan { r, axe: r.center().x + 10.0, haut: r.top() + dessus, k };
+
+    let brut = Style::melange(st.carte, st.texte, 0.22);
+    plan.bande(&p, 0.0, t.epaisseur, brut);
+    p.rect_filled(Rect::from_min_max(pos2(r.left(), plan.y(t.epaisseur)), pos2(r.right(), plan.y(t.epaisseur + martyr))), CornerRadius::ZERO, Style::melange(st.carte, st.accent, 0.30));
+
+    let trait_trou = Stroke::new(1.6, st.accent);
+    let petit = FontId::new(12.0, FontFamily::Proportional);
+    if tp.start_depth > 0.0 {
+        let b = haut_trou(&forme);
+        p.rect_filled(Rect::from_min_max(plan.at(-b, 0.0), plan.at(b, tp.start_depth)), CornerRadius::ZERO, Style::melange(st.carte, brut, 0.4));
+    }
+    p.add(Shape::convex_polygon(plan.forme(&forme), st.carte, trait_trou));
+    if let Some(c) = &cone {
+        p.add(Shape::convex_polygon(plan.forme(c), st.carte, trait_trou));
+        // le trou droit passe sous le cône : son tracé reste visible
+        p.add(Shape::closed_line(plan.forme(&forme), trait_trou));
+    }
+    // niveaux de l'ébauche
+    let passes = t.passes();
+    if passes.len() <= 40 {
+        for z in passes.iter().take(passes.len().saturating_sub(1)) {
+            let w = largeur_a(&forme, *z);
+            p.add(Shape::dashed_line(&[plan.at(-w, *z), plan.at(w, *z)], Stroke::new(1.0, st.texte), 4.0, 3.0));
+        }
+    }
+    // l'outil : contre la paroi quand il tourne dans le trou, dans l'axe sinon
+    let outil = Stroke::new(1.3, st.bleu);
+    let decal = if tp.interpolated() { t.rayon() - rayon } else { 0.0 };
+    let bas = if tp.interpolated() { fond } else { plan_bas(&profil(tp, 0.0, fond)) };
+    let (g, d) = ((decal - rayon) as f32 * k, (decal + rayon) as f32 * k);
+    let yb = plan.y(bas);
+    if tp.interpolated() {
+        let corps = Rect::from_min_max(pos2(plan.axe + g, r.top() + 4.0), pos2(plan.axe + d, yb));
+        p.rect_filled(corps, CornerRadius::ZERO, Style::alpha(st.bleu, 0.16));
+        p.rect_stroke(corps, CornerRadius::ZERO, outil, StrokeKind::Inside);
+        // le tour qu'elle fait autour de l'axe
+        let y = plan.haut - 12.0;
+        let rx = t.rayon() as f32 * k;
+        p.add(Shape::dashed_line(&[pos2(plan.axe - rx, y), pos2(plan.axe + rx, y)], Stroke::new(1.0, st.bleu), 3.0, 3.0));
+        p.text(pos2(plan.axe - rx - 6.0, y), Align2::RIGHT_CENTER, "tourne", petit.clone(), st.bleu);
+    } else {
+        for x in [g, d] {
+            p.line_segment([pos2(plan.axe + x, r.top() + 4.0), pos2(plan.axe + x, plan.haut)], outil);
+        }
+    }
+    p.line_segment([pos2(plan.axe, r.top() + 2.0), pos2(plan.axe, plan.y(plus_bas + martyr * 0.5))], Stroke::new(0.8, st.discret));
+
+    // cotes : profondeur à gauche, diamètres
+    let cotes = Stroke::new(1.2, st.bleu);
+    let x = (plan.axe - demi as f32 * k - 22.0).max(r.left() + 56.0);
+    let (a, b) = (pos2(x, plan.haut), pos2(x, plan.y(fond)));
+    p.line_segment([a, b], cotes);
+    for q in [a, b] {
+        p.line_segment([q - vec2(4.0, 0.0), q + vec2(4.0, 0.0)], cotes);
+    }
+    p.text(pos2(x - 6.0, (a.y + b.y) / 2.0), Align2::RIGHT_CENTER, format!("{} mm", cote(fond)), petit.clone(), st.bleu);
+    let trou = haut_trou(&forme[..2.min(forme.len())]).max(t.rayon());
+    let y = plan.y(fond) + 4.0;
+    p.text(pos2(plan.axe, y), Align2::CENTER_TOP, format!("Ø {} mm", cote(trou * 2.0)), petit.clone(), st.bleu);
+    if surface > trou + 1e-6 {
+        let y = plan.haut - 26.0;
+        let (a, b) = (pos2(plan.axe - surface as f32 * k, y), pos2(plan.axe + surface as f32 * k, y));
+        p.line_segment([a, b], cotes);
+        for q in [a, b] {
+            p.line_segment([q - vec2(0.0, 4.0), q + vec2(0.0, 4.0)], cotes);
+        }
+        p.text(pos2(plan.axe, y - 4.0), Align2::CENTER_BOTTOM, format!("Ø {} mm en surface", cote(surface * 2.0)), petit.clone(), st.bleu);
+    }
+    let droite = r.right() - 8.0;
+    p.text(pos2(droite, plan.y(t.epaisseur) - 3.0), Align2::RIGHT_BOTTOM, format!("brut, {} mm", cote(t.epaisseur)), petit.clone(), st.texte);
+    p.text(pos2(droite, plan.y(t.epaisseur) + 3.0), Align2::RIGHT_TOP, "martyr", petit, st.texte);
+}
+
+/// Bas d'un profil (sa pointe).
+fn plan_bas(v: &[(f64, f64)]) -> f64 {
+    v.iter().map(|q| q.1).fold(0.0, f64::max)
 }
 
 #[cfg(test)]

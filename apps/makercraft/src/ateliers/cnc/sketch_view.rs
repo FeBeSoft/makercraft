@@ -210,6 +210,15 @@ impl SketchView {
         l
     }
 
+    /// Repère choisi d'un clic (une copie à l'étape Imbrication).
+    pub fn mark_selected(&self) -> Option<usize> {
+        self.mark_sel
+    }
+
+    pub fn select_mark(&mut self, i: Option<usize>) {
+        self.mark_sel = i;
+    }
+
     /// Souris et clavier sur les ponts : clic pour choisir ou ajouter, glisser, Suppr.
     fn marks_input(&mut self, ui: &Ui, resp: &egui::Response, xf: &Xf, out: &mut Outcome) {
         let Some(marks) = &self.marks else {

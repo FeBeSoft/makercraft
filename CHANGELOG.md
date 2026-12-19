@@ -20,6 +20,18 @@ Rubriques : **Ajouté**, **Modifié**, **Corrigé**, **Retiré**, **Amont** (pro
 
 ### Modifié
 
+- Assistant Perçage refait en étapes : trou à percer (contour dans une liste, type de trou en
+  vignettes : simple, fraisé, pointage), outil, perçage, fraisure à la fraise conique si elle est
+  nécessaire, valeurs de coupe en ébauche et finition. La vue en coupe du trou obtenu, fraisure
+  comprise, reste à droite sur toute la hauteur et suit chaque réglage. Un trou fraisé au foret
+  donne deux parcours liés (champ `link`), rouverts ensemble dans l'assistant. L'avance d'un
+  perçage par interpolation se règle enfin.
+- Imbrication refaite : elle ne recopie plus le dessin. Le projet garde la place de chaque copie
+  (position et angle quelconque) et les parcours sont rejoués sur chacune ; les ponts, départs et
+  dégagements posés à la main sont gardés. Nouvel onglet « Imbrication » après Parcours, où l'on
+  reste : grille, remplir la plaque, imbriquer (sans rotation par défaut), puis copie choisie à la
+  souris pour la déplacer, la tourner (angle libre, 0/90/180/270°) ou la retirer. Projets en
+  version 6 de `parcours.json` dès qu'une copie est posée.
 - Atelier CNC, étape Machine : un tableau des outils que la machine peut prendre remplace la vue 3D
   (magasin avec numéro T et pince, profil de la machine, reste de la banque replié au départ), avec les
   vitesses proposées pour la matière ; les outils sans vitesses pour la matière sont écartés. Un outil

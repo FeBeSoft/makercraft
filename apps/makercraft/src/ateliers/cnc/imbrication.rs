@@ -1,22 +1,31 @@
-//! Fenêtre « Imbrication (en test) » : pièces reconnues dans le dessin, quantités, rotations et
-//! écart, puis calcul en tâche de fond (`makercraft-nest`) et pose dans le dessin.
+//! Imbrication : des copies de la pièce posées sur la plaque, sans rien ajouter au dessin.
+//!
+//! Le dessin reste une seule pièce. Chaque copie est une place (déplacement et angle) gardée dans
+//! le projet (`Grid::placed`) ; les parcours sont rejoués sur chacune, avec leurs ponts, départs et
+//! dégagements. L'onglet « Imbrication » du ruban range les copies au plus serré (calcul en tâche
+//! de fond, `makercraft-nest`), en rangées, ou une à une : tourner d'un angle quelconque ou d'un
+//! quart de tour, déplacer, retirer. Le dessin est la première copie ; il ne bouge que si le
+//! rangement le demande, d'un seul déplacement que Ctrl+Z annule.
 
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use eframe::egui::{self, Ui, Vec2, vec2};
+use eframe::egui::{self, DragValue, RichText, Ui, Vec2, vec2};
 use makercraft_assistant_ui::{Aide, Assistant, Etape, Style, champs};
-use makercraft_dao::pieces::{Move, Piece};
 use makercraft_dao::text::Stroke;
 use makercraft_geom::Vec2 as P2;
-use makercraft_mkc::Grid;
+use makercraft_mkc::{Grid, Placed};
 use makercraft_nest::{MAX_PIECES, Options, Part, Plan, Progress, Turn, in_rows, nest};
 
 use super::fenetres::Ouverte;
 use super::texte::apercu;
-use super::{Cnc, Request, Step, toolpaths};
+use super::toolpaths::{self, Place};
+use super::{Cnc, Request};
 use crate::aide;
+use crate::icons::Icon;
+use crate::theme::Palette;
+use crate::widgets::{self, Kind};
 
 struct Calcul {
     progres: Arc<Progress>,
@@ -24,14 +33,15 @@ struct Calcul {
     tache: JoinHandle<Result<Plan, String>>,
 }
 
-/// Pièces, réglages et rangées imposées d'un calcul.
+/// Pièce, réglages et rangées imposées d'un calcul.
 type Demande = (Vec<Part>, Options, Option<u32>);
 
+/// Fenêtre « Imbriquer » : combien de pièces, comment les ranger, puis le calcul.
 pub(super) struct Imbrication {
-    pieces: Vec<Piece>,
-    pub quantites: Vec<u32>,
-    /// Objets du dessin hors de toute pièce : ils ne bougent pas.
-    hors: usize,
+    /// Silhouette de la pièce dans le repère du dessin.
+    contour: Vec<P2>,
+    /// Nombre de pièces sur la plaque, dessin compris.
+    pub quantite: u32,
     /// Brut dans le dessin : xmin, ymin, xmax, ymax.
     brut: [f64; 4],
     /// Place demandée par l'outil du contour extérieur.
@@ -57,13 +67,13 @@ impl Drop for Imbrication {
 }
 
 impl Imbrication {
-    pub(super) fn new(pieces: Vec<Piece>, hors: usize, brut: [f64; 4], outil: f64, copies: u32) -> Self {
+    pub(super) fn new(contour: Vec<P2>, brut: [f64; 4], outil: f64, copies: u32) -> Self {
         let ecart = if outil > 0.0 { outil } else { 3.175 };
-        Self { quantites: vec![copies.clamp(1, MAX_PIECES); pieces.len()], pieces, hors, brut, outil, ecart, bord: ecart, rotations: Turn::Quarter, duree: 10, rangees: None, calcul: None, resultat: None }
+        Self { contour, quantite: copies.clamp(2, MAX_PIECES), brut, outil, ecart, bord: ecart, rotations: Turn::None, duree: 10, rangees: None, calcul: None, resultat: None }
     }
 
     fn demande(&self) -> (Vec<Part>, Options) {
-        let parts = self.pieces.iter().zip(&self.quantites).map(|(p, q)| Part { outline: p.outline.clone(), quantity: *q }).collect();
+        let parts = vec![Part { outline: self.contour.clone(), quantity: self.quantite }];
         let b = self.brut;
         let o = Options { sheet: [b[2] - b[0], b[3] - b[1]], gap: self.ecart, margin: self.bord, turn: self.rotations, time: Duration::from_secs(u64::from(self.duree)) };
         (parts, o)
@@ -109,54 +119,39 @@ impl Imbrication {
         self.resultat.as_ref().filter(|((p, q, n), _)| *p == parts && Options { time: o.time, ..*q } == o && *n == self.rangees).map(|r| &r.1)
     }
 
-    /// Déplacements de chaque pièce, dans le repère du dessin.
-    fn deplacements(&self, plan: &Plan) -> Vec<Vec<Move>> {
+    /// Place de chaque pièce rangée, dans le repère du dessin.
+    fn places(&self, plan: &Plan) -> Vec<Place> {
         let coin = P2::new(self.brut[0], self.brut[1]);
-        (0..self.pieces.len()).map(|i| plan.placements.iter().filter(|p| p.part == i).map(|p| (p.angle, p.shift + coin)).collect()).collect()
+        plan.placements.iter().map(|p| Place { shift: p.shift + coin, angle: p.angle }).collect()
     }
 
     fn traces(&self, plan: Option<&Plan>) -> Vec<Stroke> {
-        let coin = P2::new(self.brut[0], self.brut[1]);
         let ferme = |points| Stroke { points, closed: true };
         match plan {
-            Some(p) => p.placements.iter().filter_map(|q| Some(ferme(self.pieces.get(q.part)?.outline.iter().map(|v| q.apply(*v) + coin).collect()))).collect(),
-            None => self.pieces.iter().map(|p| ferme(p.outline.clone())).collect(),
+            Some(p) => self.places(p).iter().map(|q| ferme(self.contour.iter().map(|v| q.apply(*v)).collect())).collect(),
+            None => vec![ferme(self.contour.clone())],
         }
-    }
-
-    fn liste(&mut self, ui: &mut Ui, st: &Style) {
-        egui::ScrollArea::vertical().max_height(118.0).auto_shrink([false, true]).show(ui, |ui| {
-            for (i, (p, q)) in self.pieces.iter().zip(&mut self.quantites).enumerate() {
-                let [w, h] = p.size();
-                champs::ligne(ui, st, &format!("Pièce {}", i + 1), |ui| {
-                    champs::entier(ui, q, 1, MAX_PIECES, "");
-                    ui.add(egui::Label::new(egui::RichText::new(format!("{w:.1} x {h:.1} mm, contour « {} »", p.layer)).size(12.5).color(st.faible)).truncate());
-                });
-            }
-        });
     }
 }
 
 impl Assistant for Imbrication {
     fn titre(&self) -> String {
-        "Imbrication (en test)".to_owned()
+        "Imbriquer les copies".to_owned()
     }
 
     fn etapes(&self) -> Vec<Etape> {
-        vec![Etape::new("imbrication", "Pièces", true)]
+        vec![Etape::new("imbrication", "Copies", true)]
     }
 
     fn consigne(&self, _etape: &str) -> String {
-        "Range les pièces du dessin sur la plaque, avec leurs trous et leurs gravures.".to_owned()
+        "Range des copies de la pièce sur la plaque. Le dessin n'est pas recopié : les parcours sont rejoués sur chaque copie.".to_owned()
     }
 
     fn contenu(&mut self, ui: &mut Ui, _etape: &str, st: &Style) {
         self.relever();
-        champs::alerte(ui, st, "Fonction en test, jamais essayée sur une vraie machine : contrôlez le rangement et la simulation avant d'usiner.");
-        ui.add_space(4.0);
         let actif = !self.en_calcul();
         ui.add_enabled_ui(actif, |ui| {
-            self.liste(ui, st);
+            champs::ligne(ui, st, "Pièces sur la plaque", |ui| champs::entier(ui, &mut self.quantite, 2, MAX_PIECES, "dessin compris"));
             champs::ligne(ui, st, "Rangement", |ui| {
                 let mut rangs = self.rangees.is_some();
                 ui.selectable_value(&mut rangs, false, "au plus serré");
@@ -186,9 +181,6 @@ impl Assistant for Imbrication {
         if self.ecart < self.outil - 1e-6 || self.bord < self.outil - 1e-6 {
             champs::alerte(ui, st, &format!("La fraise du contour extérieur demande {:.2} mm : en dessous, elle entame la pièce voisine ou sort de la plaque.", self.outil));
         }
-        if self.hors > 0 {
-            champs::alerte(ui, st, &format!("{} objet(s) hors de toute pièce (tracés ouverts, texte isolé) resteront en place, peut-être sur une pièce rangée.", self.hors));
-        }
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             if let Some(c) = &self.calcul {
@@ -216,7 +208,8 @@ impl Assistant for Imbrication {
         }
         let [x0, y0, x1, y1] = self.brut;
         let plaque = Stroke { points: vec![P2::new(x0, y0), P2::new(x1, y0), P2::new(x1, y1), P2::new(x0, y1)], closed: true };
-        apercu(ui, st, 190.0, &self.traces(plan), Some(&plaque));
+        apercu(ui, st, 230.0, &self.traces(plan), Some(&plaque));
+        champs::note(ui, st, "Ensuite, dans l'onglet Imbrication, une copie se choisit d'un clic sur sa poignée : la tourner, la déplacer ou la retirer.");
     }
 
     fn bloque(&self, _etape: &str) -> Option<String> {
@@ -232,7 +225,7 @@ impl Assistant for Imbrication {
     }
 
     fn aide(&self, _etape: &str) -> Aide {
-        Aide { texte: "« Demi-tour » garde le fil du bois dans le même sens. Un calcul plus long range souvent mieux.".to_owned(), page: Some(aide::url("cnc.imbrication")) }
+        Aide { texte: "« Aucune » rotation garde le sens des gravures et du fil du bois. Un calcul plus long range souvent mieux.".to_owned(), page: Some(aide::url("cnc.imbrication")) }
     }
 
     fn libelle_fin(&self) -> String {
@@ -245,60 +238,290 @@ impl Assistant for Imbrication {
     }
 
     fn taille(&self) -> Vec2 {
-        vec2(720.0, 780.0)
+        vec2(720.0, 720.0)
     }
+}
+
+/// Angles proposés d'un clic pour une copie.
+pub(super) const ANGLES: [f64; 4] = [0.0, 90.0, 180.0, 270.0];
+
+/// Angle ramené entre 0 et 360°.
+fn normal(a: f64) -> f64 {
+    let a = a.rem_euclid(360.0);
+    if a > 360.0 - 1e-9 { 0.0 } else { a }
 }
 
 impl Cnc {
     pub(super) fn ouvrir_imbrication(&mut self, req: &mut Vec<Request>) {
-        let (pieces, hors) = match self.sketch.pieces() {
-            Ok(v) => v,
-            Err(e) => {
-                req.push(Request::Status(e));
-                return;
-            }
-        };
-        if pieces.is_empty() {
-            req.push(Request::Status("Imbrication : aucun contour fermé dans le dessin".into()));
+        let contour = toolpaths::silhouette(&self.project, &self.sketch);
+        if contour.len() < 3 {
+            req.push(Request::Status("Imbrication : il faut d'abord un parcours sur un contour fermé".into()));
             return;
         }
         let outil = toolpaths::layout(&self.project, &self.sketch).margin;
-        // la grille de copies sera retirée : ses exemplaires deviennent la quantité proposée
-        let i = Imbrication::new(pieces, hors, self.stock_rect(), outil, self.project.grid.count());
+        let i = Imbrication::new(contour, self.stock_rect(), outil, self.project.grid.count());
         self.ouvrir(Ouverte::Imbrication(Box::new(i)), "cnc-imbrication");
     }
 
-    /// Déplace et copie les pièces. La grille de copies et les points posés à la main (ponts,
-    /// départs, coins) ne correspondent plus au dessin : ils reviennent à l'automatique.
+    /// Pose les copies rangées. Le dessin devient la pièce sans rotation la plus proche de lui :
+    /// il est déplacé jusque-là (avec les points posés à la main), et les autres copies sont
+    /// comptées depuis lui. Sans pièce droite dans le rangement, le dessin reste où il est.
     pub(super) fn poser_imbrication(&mut self, i: &Imbrication, req: &mut Vec<Request>) {
         let Some(Ok(plan)) = i.plan() else { return };
-        if !plan.fits {
+        if !plan.fits || plan.placements.is_empty() {
             return;
         }
-        let groupes: Vec<_> = i.pieces.iter().map(|p| p.handles.clone()).zip(i.deplacements(plan)).collect();
-        if let Err(e) = self.sketch.place("Imbrication", &groupes) {
+        let places = i.places(plan);
+        let droit = |p: &&Place| normal(p.angle) < 1e-6;
+        let reference = places.iter().filter(droit).min_by(|a, b| a.shift.length().total_cmp(&b.shift.length())).copied();
+        self.retenir("imbrication");
+        let mut msg = format!("{} pièce(s) rangées : le dessin n'est pas recopié, les parcours sont rejoués sur chaque copie", places.len());
+        let placed: Vec<Placed> = match reference {
+            Some(r) => {
+                let t = r.shift;
+                if t.length() > 1e-6 {
+                    self.deplacer_dessin(t, req);
+                    msg.push_str(&format!(" ; dessin déplacé de {:.1} ; {:.1} mm", t.x, t.y));
+                }
+                let mut first = true;
+                places
+                    .iter()
+                    .filter(|p| {
+                        // la référence devient le dessin lui-même
+                        let moi = first && normal(p.angle) < 1e-6 && (p.shift - t).length() < 1e-9;
+                        first &= !moi;
+                        !moi
+                    })
+                    .map(|p| {
+                        let s = p.shift - p.turn(t);
+                        Placed { x: s.x, y: s.y, angle: normal(p.angle) }
+                    })
+                    .collect()
+            }
+            None => {
+                // toutes tournées : la première devient le dessin, les autres sont comptées depuis elle
+                let r = places[0];
+                let inverse = Place { angle: -r.angle, ..Place::default() };
+                msg.push_str(" ; aucune pièce droite : le dessin garde sa place, vérifier le brut");
+                places[1..]
+                    .iter()
+                    .map(|p| {
+                        let s = inverse.turn(p.shift - r.shift);
+                        Placed { x: s.x, y: s.y, angle: normal(p.angle - r.angle) }
+                    })
+                    .collect()
+            }
+        };
+        self.project.grid = Grid { columns: 1, rows: 1, removed: Vec::new(), placed, ..self.project.grid.clone() };
+        self.copie = None;
+        req.push(Request::Status(msg));
+    }
+
+    /// Déplace tout le dessin, et avec lui les points posés à la main des parcours.
+    fn deplacer_dessin(&mut self, t: P2, req: &mut Vec<Request>) {
+        let handles: Vec<_> = self.sketch.layers().iter().filter(|l| !makercraft_dao::sketch::is_reference_layer(&l.name)).flat_map(|l| self.sketch.objects_on(&l.name)).collect();
+        if let Err(e) = self.sketch.place("Imbrication", &[(handles, vec![(0.0, t)])]) {
             req.push(Request::Status(e));
             return;
         }
-        let mut msg = format!("{} pièce(s) rangées (imbrication en test : contrôler la simulation)", plan.placements.len());
-        let manuel = |t: &makercraft_mkc::Toolpath| t.tabs.points.is_some() || !t.lead.starts.is_empty() || !t.relief.corners.is_empty();
-        let points = self.project.toolpaths.iter().any(manuel);
-        if points || self.project.grid.count() > 1 {
-            self.retenir("imbrication");
-            if self.project.grid.count() > 1 {
-                self.project.grid = Grid { columns: 1, rows: 1, removed: Vec::new(), ..self.project.grid.clone() };
-                msg.push_str(" ; copies en grille retirées");
-            }
-            for t in &mut self.project.toolpaths {
-                t.tabs.points = None;
-                t.lead.starts.clear();
-                t.relief.corners.clear();
-            }
-            if points {
-                msg.push_str(" ; ponts, départs et coins posés à la main remis en automatique");
-            }
+        let d = |p: &mut [f64; 2]| {
+            p[0] += t.x;
+            p[1] += t.y;
+        };
+        for tp in &mut self.project.toolpaths {
+            tp.tabs.points.iter_mut().flatten().for_each(d);
+            tp.lead.starts.iter_mut().for_each(d);
+            tp.relief.corners.iter_mut().for_each(|c| d(&mut c.0));
         }
-        self.step = Step::Dessin;
-        req.push(Request::Status(msg));
+    }
+
+    /// Copies de la grille changées en copies posées, pour en tourner ou en déplacer une.
+    fn figer(&mut self) {
+        if !self.project.grid.placed.is_empty() || self.project.grid.count() < 2 {
+            return;
+        }
+        let l = toolpaths::layout(&self.project, &self.sketch);
+        let placed = l.offsets.iter().skip(1).map(|o| Placed { x: o.shift.x, y: o.shift.y, angle: o.angle }).collect();
+        self.project.grid = Grid { columns: 1, rows: 1, removed: Vec::new(), placed, ..self.project.grid.clone() };
+    }
+
+    /// Centre de la pièce dans le dessin.
+    fn centre_piece(&self) -> P2 {
+        let p = toolpaths::layout(&self.project, &self.sketch).piece;
+        P2::new((p[0] + p[2]) / 2.0, (p[1] + p[3]) / 2.0)
+    }
+
+    /// Centre de chaque copie sur la plaque (sans le dessin), d'après le dernier calcul.
+    pub(super) fn poignees(&mut self) -> Vec<P2> {
+        let l = &self.apercu().layout;
+        let c = P2::new((l.piece[0] + l.piece[2]) / 2.0, (l.piece[1] + l.piece[3]) / 2.0);
+        l.offsets.iter().skip(1).map(|o| o.apply(c)).collect()
+    }
+
+    fn place_de(&self, k: usize) -> Option<Place> {
+        self.project.grid.placed.get(k).map(|q| Place { shift: P2::new(q.x, q.y), angle: q.angle })
+    }
+
+    /// Tourne la copie `k` de `delta` degrés autour de son centre.
+    pub(super) fn tourner_copie(&mut self, k: usize, delta: f64) {
+        self.figer();
+        let c = self.centre_piece();
+        let Some(p) = self.place_de(k) else { return };
+        let centre = p.apply(c);
+        self.retenir_suivi("rotation d'une copie");
+        if let Some(q) = self.project.grid.placed.get_mut(k) {
+            *q = q.turned(delta, [centre.x, centre.y]);
+        }
+    }
+
+    /// Donne à la copie `k` l'angle `angle`, autour de son centre.
+    pub(super) fn angle_copie(&mut self, k: usize, angle: f64) {
+        self.figer();
+        let Some(p) = self.place_de(k) else { return };
+        let delta = normal(angle) - p.angle;
+        if delta.abs() > 1e-9 {
+            self.tourner_copie(k, delta);
+        }
+    }
+
+    /// Amène le centre de la copie `k` en `centre`.
+    pub(super) fn deplacer_copie(&mut self, k: usize, centre: P2) {
+        self.figer();
+        let c = self.centre_piece();
+        let Some(p) = self.place_de(k) else { return };
+        let d = centre - p.apply(c);
+        self.retenir_suivi("déplacement d'une copie");
+        if let Some(q) = self.project.grid.placed.get_mut(k) {
+            q.x += d.x;
+            q.y += d.y;
+        }
+    }
+
+    pub(super) fn retirer_copie(&mut self, k: usize, req: &mut Vec<Request>) {
+        self.figer();
+        if k >= self.project.grid.placed.len() {
+            return;
+        }
+        self.retenir("copie retirée");
+        self.project.grid.placed.remove(k);
+        self.copie = None;
+        req.push(Request::Status(format!("Copie retirée : {} pièce(s) sur la plaque (Ctrl+Z pour la remettre)", self.project.grid.count())));
+    }
+
+    /// Copie dont l'encombrement contient le point `p` (clic dans la vue).
+    pub(super) fn copie_sous(&mut self, p: P2) -> Option<usize> {
+        let l = self.apercu().layout.clone();
+        let [x0, y0, x1, y1] = l.piece;
+        l.offsets.iter().skip(1).position(|o| {
+            // le point ramené dans le dessin
+            let q = Place { angle: -o.angle, ..Place::default() }.turn(p - o.shift);
+            q.x >= x0 && q.x <= x1 && q.y >= y0 && q.y <= y1
+        })
+    }
+}
+
+impl Cnc {
+    /// Panneau de gauche de l'étape Imbrication : les copies, et la copie choisie.
+    pub(super) fn panneau_imbrication(&mut self, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>) {
+        let n = self.project.grid.count() as usize;
+        if self.copie.is_some_and(|k| k + 1 >= n) {
+            self.copie = None;
+        }
+        let poignees = self.poignees();
+        let grille = self.project.grid.placed.is_empty() && n > 1;
+        widgets::card(ui, pal, Some("Copies sur la plaque"), |ui| {
+            if n < 2 {
+                ui.label(RichText::new("Une seule pièce : le dessin. « Imbriquer », « Grille » ou « Remplir la plaque » ajoutent des copies.").size(12.5).color(pal.weak));
+                return;
+            }
+            ui.label(RichText::new(format!("{n} pièces : le dessin et {} copie(s). Le dessin n'est pas recopié, les parcours sont rejoués sur chaque copie.", n - 1)).size(12.5).color(pal.weak));
+            if grille {
+                ui.label(RichText::new(format!("Copies en grille, {} x {}. Tourner ou déplacer une copie les rend libres.", self.project.grid.columns.max(1), self.project.grid.rows.max(1))).size(12.5).color(pal.weak));
+            }
+            ui.add_space(4.0);
+            egui::ScrollArea::vertical().id_salt("cnc-copies-liste").max_height(220.0).auto_shrink([false, true]).show(ui, |ui| {
+                ui.label(RichText::new("Dessin : copie 1, fixe ici (le déplacer à l'étape Dessin)").size(12.5).color(pal.dim));
+                for (k, c) in poignees.iter().enumerate() {
+                    let angle = self.project.grid.placed.get(k).map_or(0.0, |q| q.angle);
+                    let texte = format!("Copie {} : {:.1} ; {:.1}, {:.0}°", k + 2, c.x, c.y, angle);
+                    if ui.selectable_label(self.copie == Some(k), texte).clicked() {
+                        self.copie = if self.copie == Some(k) { None } else { Some(k) };
+                    }
+                }
+            });
+        });
+        if let Some(k) = self.copie
+            && let Some(c) = poignees.get(k).copied()
+        {
+            let angle = self.project.grid.placed.get(k).map_or(0.0, |q| q.angle);
+            widgets::card(ui, pal, Some(&format!("Copie {}", k + 2)), |ui| {
+                let (mut x, mut y, mut a) = (c.x, c.y, angle);
+                let ligne = |ui: &mut Ui, libelle: &str, v: &mut f64, suffixe: &str| {
+                    ui.horizontal(|ui| {
+                        ui.add_sized(vec2(110.0, 20.0), egui::Label::new(RichText::new(libelle).size(13.0).color(pal.weak)));
+                        ui.add(DragValue::new(v).speed(0.5).max_decimals(3).suffix(suffixe)).changed()
+                    })
+                    .inner
+                };
+                if ligne(ui, "Centre X", &mut x, " mm") | ligne(ui, "Centre Y", &mut y, " mm") {
+                    self.deplacer_copie(k, P2::new(x, y));
+                }
+                if ligne(ui, "Angle", &mut a, "°") {
+                    self.angle_copie(k, a);
+                }
+                ui.horizontal(|ui| {
+                    ui.add_sized(vec2(110.0, 20.0), egui::Label::new(RichText::new("Positions").size(13.0).color(pal.weak)));
+                    for v in ANGLES {
+                        if ui.selectable_label((normal(angle) - v).abs() < 1e-6, format!("{v:.0}°")).clicked() {
+                            self.angle_copie(k, v);
+                        }
+                    }
+                });
+                ui.add_space(4.0);
+                if widgets::button(ui, pal, Some(Icon::Trash), "Retirer cette copie", Kind::Plain, true).clicked() {
+                    self.retirer_copie(k, req);
+                }
+            });
+        }
+        widgets::card(ui, pal, None, |ui| {
+            ui.label(RichText::new("Dans la vue : clic sur le point d'une copie pour la choisir, glisser ce point pour la déplacer, Suppr pour la retirer. Les angles se comptent dans le sens trigonométrique, autour du centre de la copie.").size(12.0).color(pal.weak));
+        });
+        let alertes = self.apercu().job.warnings.clone();
+        for w in alertes.iter().filter(|w| w.contains("copies") || w.contains("Copies")) {
+            widgets::status_line(ui, pal, Icon::Warn, pal.warn, w);
+        }
+    }
+
+    /// Geste sur la poignée d'une copie, dans la vue.
+    pub(super) fn geste_copie(&mut self, e: super::sketch_view::MarkEdit, req: &mut Vec<Request>) {
+        use super::sketch_view::MarkEdit;
+        match e {
+            MarkEdit::Move(k, p) => {
+                self.copie = Some(k);
+                self.deplacer_copie(k, P2::new(p.x, p.y));
+            }
+            MarkEdit::Remove(k) => self.retirer_copie(k, req),
+            MarkEdit::Click(k) => self.copie = Some(k),
+            MarkEdit::Add(p, _) => self.copie = self.copie_sous(P2::new(p.x, p.y)),
+        }
+    }
+
+    /// Encombrement de la copie choisie, pour la montrer dans la vue.
+    pub(super) fn cadre_copie(&mut self) -> Option<Vec<P2>> {
+        let k = self.copie?;
+        let l = &self.apercu().layout;
+        let o = l.offsets.get(k + 1)?;
+        let [x0, y0, x1, y1] = l.piece;
+        Some([P2::new(x0, y0), P2::new(x1, y0), P2::new(x1, y1), P2::new(x0, y1)].iter().map(|c| o.apply(*c)).collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn angles_stay_between_0_and_360() {
+        assert_eq!((normal(-90.0), normal(360.0), normal(450.0)), (270.0, 0.0, 90.0));
     }
 }

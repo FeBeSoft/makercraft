@@ -67,12 +67,13 @@ pub enum Step {
     Dessin,
     Outils,
     Parcours,
+    Imbrication,
     Simulation,
     Usinage,
 }
 
 impl Step {
-    pub const ALL: [Step; 7] = [Step::Machine, Step::Brut, Step::Dessin, Step::Outils, Step::Parcours, Step::Simulation, Step::Usinage];
+    pub const ALL: [Step; 8] = [Step::Machine, Step::Brut, Step::Dessin, Step::Outils, Step::Parcours, Step::Imbrication, Step::Simulation, Step::Usinage];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -81,6 +82,7 @@ impl Step {
             Self::Dessin => "Dessin",
             Self::Outils => "Outils",
             Self::Parcours => "Parcours",
+            Self::Imbrication => "Imbrication",
             Self::Simulation => "Simulation",
             Self::Usinage => "Usinage",
         }
@@ -139,6 +141,8 @@ pub struct Cnc {
     tooldb: Option<Result<ToolDb, String>>,
     /// Ce que montre la vue 2D sur le parcours choisi.
     reperes: Reperes,
+    /// Copie choisie à l'étape Imbrication (rang dans `grid.placed`).
+    copie: Option<usize>,
     calcul: calcul::Calcul,
     pub(crate) written: Option<Result<PathBuf, String>>,
     /// Panneau de droite de l'étape Dessin : onglet affiché et champs des propriétés.
@@ -236,6 +240,7 @@ impl Default for Cnc {
             show_rapids: false,
             tooldb: None,
             reperes: Reperes::default(),
+            copie: None,
             calcul: calcul::Calcul::default(),
             written: None,
             side_tab: props::SideTab::Props,
@@ -734,6 +739,8 @@ impl Cnc {
         self.project.grid.columns = columns;
         self.project.grid.rows = rows;
         self.project.grid.removed.clear();
+        self.project.grid.placed.clear();
+        self.copie = None;
         match self.project.grid.count() {
             1 => "Pas de place pour une autre pièce à droite ou au-dessus du dessin".to_owned(),
             n => format!("{n} pièces sur la plaque ({columns} x {rows})"),
@@ -988,10 +995,6 @@ impl Cnc {
                                 .enabled(self.corners_selected().is_some())
                                 .tip("Montrer les coins que la fraise laisse arrondis ; un clic sur un coin change son dégagement"),
                             Item::small("cnc.ponts", "Ponts d'attache", Icon::Link).checked(has_tabs).enabled(self.cutout_selected().is_some()).tip("Laisser de la matière au fond de la découpe pour retenir la pièce"),
-                            Item::small("cnc.grille", "Copies...", Icon::Copy).enabled(has_paths).tip("Colonnes, rangées et écart des copies sur la plaque"),
-                            Item::small("cnc.grille.remplir", "Remplir la plaque", Icon::Array).enabled(has_paths).tip("Répéter le projet en colonnes et rangées, autant que le brut en contient"),
-                            Item::small("cnc.grille.une", "Une seule pièce", Icon::Rect).enabled(self.project.grid.count() > 1).tip("Retirer les copies"),
-                            Item::small("cnc.imbrication", "Imbrication (en test)", Icon::Nest).tip("Ranger les pièces du dessin au plus serré sur la plaque, avec leurs quantités. Fonction en test"),
                         ],
                     },
                     Group {
@@ -1003,6 +1006,36 @@ impl Cnc {
                     },
                     view_clone(&view),
                 ],
+                Step::Imbrication => {
+                    let choisie = self.copie.is_some_and(|k| k + 1 < self.project.grid.count() as usize);
+                    vec![
+                        Group {
+                            label: "Copies",
+                            items: vec![
+                                Item::large("cnc.imbrication", "Imbriquer", Icon::Nest).tone(Tone::Component).enabled(has_paths).tip("Ranger des copies de la pièce au plus serré, ou en rangées, sur la plaque"),
+                                Item::small("cnc.grille", "Grille...", Icon::Copy).enabled(has_paths).tip("Colonnes, rangées et écart des copies sur la plaque"),
+                                Item::small("cnc.grille.remplir", "Remplir la plaque", Icon::Array).enabled(has_paths).tip("Répéter la pièce en colonnes et rangées, autant que le brut en contient"),
+                                Item::small("cnc.grille.une", "Une seule pièce", Icon::Rect).enabled(self.project.grid.count() > 1).tip("Retirer toutes les copies"),
+                            ],
+                        },
+                        Group {
+                            label: "Copie choisie",
+                            items: vec![
+                                Item::small("cnc.copie.quart", "Tourner de 90°", Icon::Rotate).enabled(choisie).tip("Quart de tour autour de son centre, sens trigonométrique"),
+                                Item::small("cnc.copie.demi", "Demi-tour", Icon::Rotate).enabled(choisie).tip("Tourner de 180° par rapport au plateau"),
+                                Item::small("cnc.copie.retirer", "Retirer", Icon::Trash).enabled(choisie).tip("Retirer cette copie de la plaque (Suppr dans la vue)"),
+                            ],
+                        },
+                        Group {
+                            label: "Historique",
+                            items: vec![
+                                Item::small("cnc.annuler", "Annuler", Icon::Undo).enabled(undo).tip("Annuler le dernier changement (Ctrl+Z)"),
+                                Item::small("cnc.retablir", "Rétablir", Icon::Redo).enabled(redo),
+                            ],
+                        },
+                        view_clone(&view),
+                    ]
+                }
                 Step::Simulation => vec![
                     Group { label: "Affichage", items: vec![Item::small("cnc.rapides", "Déplacements rapides", Icon::Rapids).checked(self.show_rapids)] },
                     view_clone(&view),
@@ -1073,7 +1106,7 @@ impl Cnc {
             }
             // une fenêtre est ouverte : elle a son propre bouton Annuler
             "cnc.annuler" | "cnc.retablir" if self.fenetre.is_some() => {}
-            "cnc.annuler" | "cnc.retablir" if matches!(self.step, Step::Outils | Step::Parcours | Step::Simulation | Step::Usinage) => self.revenir(id == "cnc.annuler", req),
+            "cnc.annuler" | "cnc.retablir" if matches!(self.step, Step::Outils | Step::Parcours | Step::Imbrication | Step::Simulation | Step::Usinage) => self.revenir(id == "cnc.annuler", req),
             "cnc.annuler" => {
                 if let Err(e) = self.sketch.session.undo() {
                     req.push(Request::Status(e.to_string()));
@@ -1148,6 +1181,18 @@ impl Cnc {
                 self.retenir("copies sur la plaque");
                 (self.project.grid.columns, self.project.grid.rows) = (1, 1);
                 self.project.grid.removed.clear();
+                self.project.grid.placed.clear();
+                self.copie = None;
+            }
+            "cnc.copie.quart" | "cnc.copie.demi" => {
+                if let Some(k) = self.copie {
+                    self.tourner_copie(k, if id == "cnc.copie.quart" { 90.0 } else { 180.0 });
+                }
+            }
+            "cnc.copie.retirer" => {
+                if let Some(k) = self.copie {
+                    self.retirer_copie(k, req);
+                }
             }
             "cnc.retourner_h" | "cnc.retourner_v" => self.flip(id == "cnc.retourner_h", req),
             "cnc.historique" => {
@@ -1251,13 +1296,22 @@ impl Cnc {
             self.project.clamps.iter().map(|c| [c.x + ox, c.y + oy, c.x + ox + c.w, c.y + oy + c.h]).collect()
         };
         let sel_clamp = self.selected_clamp;
-        let show_paths = matches!(self.step, Step::Outils | Step::Parcours | Step::Simulation | Step::Usinage);
+        let show_paths = matches!(self.step, Step::Outils | Step::Parcours | Step::Imbrication | Step::Simulation | Step::Usinage);
         let paths2d: Vec<Vec<[f64; 3]>> = if show_paths { self.feed_lines() } else { Vec::new() };
         let copies: Vec<makercraft_c2d::Contour> = if show_paths { self.apercu().copies.clone() } else { Vec::new() };
         self.view2d.marks_fixed = self.reperes == Reperes::Coins;
         // ponts des copies : mêmes places que sur le dessin, pour les voir seulement
         let copies_ponts: Vec<makercraft_geom::Vec2> = self.tab_marks().filter(|_| self.reperes == Reperes::Ponts).map_or_else(Vec::new, |m| self.apercu().layout.on_copies(&m));
         self.view2d.marks = self.tab_marks().map(|v| v.iter().map(|m| cg(m.x, m.y)).collect());
+        let imbrication = self.step == Step::Imbrication;
+        let mut cadre_copie = None;
+        if imbrication {
+            let poignees = self.poignees();
+            self.view2d.marks = (!poignees.is_empty()).then(|| poignees.iter().map(|m| cg(m.x, m.y)).collect());
+            self.view2d.marks_fixed = false;
+            self.view2d.select_mark(self.copie);
+            cadre_copie = self.cadre_copie();
+        }
         let blue = pal.blue;
         let stock_fill = pal.stock_fill;
         let stock_line = pal.stock_line;
@@ -1293,13 +1347,25 @@ impl Cnc {
                 for m in &copies_ponts {
                     p.circle_filled(xf.to_screen(cg(m.x, m.y)), 3.0, orange);
                 }
+                if let Some(c) = &cadre_copie {
+                    let mut pts: Vec<egui::Pos2> = c.iter().map(|q| xf.to_screen(cg(q.x, q.y))).collect();
+                    pts.extend(pts.first().copied());
+                    p.add(egui::Shape::dashed_line(&pts, egui::Stroke::new(1.6, orange), 6.0, 4.0));
+                }
             },
         );
         if let Some(s) = out.status {
             req.push(Request::Status(s));
         }
         if let Some(m) = out.mark {
-            self.edit_tab(m, req);
+            if imbrication {
+                self.geste_copie(m, req);
+            } else {
+                self.edit_tab(m, req);
+            }
+        }
+        if imbrication && out.mark.is_none() && self.view2d.mark_selected() != self.copie {
+            self.copie = self.view2d.mark_selected();
         }
         if show_paths {
             self.bandeau_calcul(&ctx, r2d, pal);
@@ -1358,7 +1424,7 @@ impl Cnc {
             Step::Machine => "courses de la machine",
             Step::Brut => "brut et brides",
             Step::Dessin => "contours posés sur le brut",
-            Step::Outils | Step::Parcours | Step::Usinage => "trajectoires de l'outil",
+            Step::Outils | Step::Parcours | Step::Imbrication | Step::Usinage => "trajectoires de l'outil",
             Step::Simulation => "trajectoires (enlèvement de matière : à venir)",
         };
         self.view3d.show(ui, r3d, pal, &scene, caption);
@@ -1653,7 +1719,7 @@ impl Cnc {
                 sc.lines.push(Line3 { points: vec![[x, y, -s[2]], [x, y, t[2] - s[2]]], rgb: c, width: 1.0, on_top: false });
             }
         }
-        let see_through = matches!(self.step, Step::Parcours | Step::Simulation | Step::Usinage);
+        let see_through = matches!(self.step, Step::Parcours | Step::Imbrication | Step::Simulation | Step::Usinage);
         sc.boxes.push(Box3 { min: [ox, oy, -s[2]], max: [ox + s[0], oy + s[1], 0.0], rgb: [196, 160, 112], opacity: if self.piece.present() { 0.2 } else if see_through { 0.45 } else { 1.0 } });
         sc.meshes = self.piece_meshes();
         for c in &self.project.clamps {
@@ -1750,12 +1816,12 @@ mod tests {
     #[test]
     fn steps_follow_the_making_order() {
         let labels: Vec<&str> = Step::ALL.iter().map(|s| s.label()).collect();
-        assert_eq!(labels, ["Machine", "Brut", "Dessin", "Outils", "Parcours", "Simulation", "Usinage"]);
+        assert_eq!(labels, ["Machine", "Brut", "Dessin", "Outils", "Parcours", "Imbrication", "Simulation", "Usinage"]);
         for s in Step::ALL {
             assert_eq!(Step::from_index(s.index()), s);
         }
         let c = Cnc::default();
-        assert_eq!(c.ribbon().len(), 7);
+        assert_eq!(c.ribbon().len(), 8);
     }
 
     #[test]
@@ -1840,7 +1906,7 @@ mod tests {
     }
 
     #[test]
-    fn nesting_moves_the_drawing_and_frees_manual_points() {
+    fn nesting_places_copies_without_copying_the_drawing() {
         let mut c = Cnc::default();
         let mut req = Vec::new();
         c.command("cnc.imbrication", &mut req);
@@ -1855,42 +1921,77 @@ mod tests {
         tp.layers = vec!["Pièce".to_owned()];
         tp.tabs.points = Some(vec![[510.0, 0.0]]);
         c.project.toolpaths = vec![tp];
-        c.project.grid.columns = 2;
+        c.step = Step::Imbrication;
         c.command("cnc.imbrication", &mut req);
         let Some((fenetres::Ouverte::Imbrication(mut i), _)) = c.fenetre.take() else { panic!("fenêtre") };
         assert!(makercraft_assistant_ui::Assistant::terminer(i.as_mut()).is_err());
-        i.quantites[0] = 5;
+        i.quantite = 5;
+        // rangées imposées : rangement immédiat
+        i.rangees = Some(2);
+        i.lancer();
+        assert!(!i.en_calcul() && makercraft_assistant_ui::Assistant::terminer(i.as_mut()).is_ok());
+        // un réglage changé demande un nouveau calcul
+        i.quantite = 6;
+        assert!(makercraft_assistant_ui::Assistant::terminer(i.as_mut()).is_err());
+        i.quantite = 5;
+        assert!(makercraft_assistant_ui::Assistant::terminer(i.as_mut()).is_ok());
+        c.poser_imbrication(&i, &mut req);
+        // le dessin n'est pas recopié : une pièce dans le dessin, quatre copies posées
+        assert_eq!(c.sketch.contours("Pièce", 0.01).len(), 1);
+        assert_eq!((c.project.grid.placed.len(), c.project.grid.count()), (4, 5));
+        assert_eq!(c.step, Step::Imbrication, "on reste dans l'onglet");
+        let (b, s) = (c.sketch.bounds(), c.stock_rect());
+        assert!(b.min.x > s[0] && b.min.y > s[1] && b.max.x < s[2] && b.max.y < s[3], "{b:?} {s:?}");
+        // le point posé à la main suit le dessin
+        let p = c.project.toolpaths[0].tabs.points.clone().unwrap_or_default();
+        assert!((p[0][0] - 10.0 - b.min.x).abs() < 1e-6 && (p[0][1] - b.min.y).abs() < 1e-6, "{p:?} {b:?}");
+        let w = c.apercu().job.warnings.clone();
+        assert!(w.iter().all(|w| !w.contains("dépassent")), "{w:?}");
+        assert!(c.sketch.session.undo().is_ok());
+        assert_eq!(c.sketch.contours("Pièce", 0.01).len(), 1);
+        // calcul au plus serré, sans rotation par défaut
+        i.rangees = None;
         i.lancer();
         while i.en_calcul() {
             std::thread::sleep(std::time::Duration::from_millis(50));
             i.relever();
         }
         assert!(makercraft_assistant_ui::Assistant::terminer(i.as_mut()).is_ok());
-        // un réglage changé demande un nouveau calcul
-        i.quantites[0] = 6;
-        assert!(makercraft_assistant_ui::Assistant::terminer(i.as_mut()).is_err());
-        i.quantites[0] = 5;
-        // rangées imposées : rangement immédiat, à refaire en revenant au plus serré
-        i.rangees = Some(2);
-        assert!(makercraft_assistant_ui::Assistant::terminer(i.as_mut()).is_err());
-        i.lancer();
-        assert!(!i.en_calcul() && makercraft_assistant_ui::Assistant::terminer(i.as_mut()).is_ok());
         c.poser_imbrication(&i, &mut req);
-        assert!(c.sketch.session.undo().is_ok());
-        i.rangees = None;
-        assert!(makercraft_assistant_ui::Assistant::terminer(i.as_mut()).is_err());
-        i.lancer();
-        while i.en_calcul() {
-            std::thread::sleep(std::time::Duration::from_millis(50));
-            i.relever();
-        }
-        c.poser_imbrication(&i, &mut req);
-        let (b, s) = (c.sketch.bounds(), c.stock_rect());
-        assert!(b.min.x > s[0] && b.min.y > s[1] && b.max.x < s[2] && b.max.y < s[3], "{b:?} {s:?}");
-        assert_eq!(c.sketch.contours("Pièce", 0.01).len(), 5);
-        assert!(c.project.grid.count() == 1 && c.project.toolpaths[0].tabs.points.is_none());
-        assert!(c.sketch.session.undo().is_ok());
-        assert_eq!(c.sketch.contours("Pièce", 0.01).len(), 1);
+        assert_eq!(c.project.grid.count(), 5);
+        assert!(c.project.grid.placed.iter().all(|q| q.angle.abs() < 1e-9));
+    }
+
+    #[test]
+    fn a_copy_turns_moves_and_goes_away() {
+        let mut c = Cnc::default();
+        let mut req = Vec::new();
+        c.project.stock.size = [400.0, 300.0, 5.0];
+        let l = [(10.0, 10.0), (70.0, 10.0), (70.0, 30.0), (10.0, 30.0)];
+        let t = makercraft_dao::text::Stroke { points: l.iter().map(|p| makercraft_geom::Vec2::new(p.0, p.1)).collect(), closed: true };
+        c.sketch.add_strokes("essai", "Pièce", &[t]).unwrap_or_else(|e| panic!("{e}"));
+        let mut tp = c.modele_parcours(PathKind::ContourExterieur);
+        tp.layers = vec!["Pièce".to_owned()];
+        c.project.toolpaths = vec![tp];
+        c.project.grid.columns = 3;
+        c.step = Step::Imbrication;
+        let avant = c.poignees();
+        assert_eq!(avant.len(), 2);
+        // tourner fige la grille en copies posées, autour du centre de la copie
+        c.angle_copie(0, 90.0);
+        assert_eq!((c.project.grid.placed.len(), c.project.grid.columns), (2, 1));
+        assert!((c.project.grid.placed[0].angle - 90.0).abs() < 1e-9);
+        let apres = c.poignees();
+        assert!((apres[0] - avant[0]).length() < 1e-6, "{apres:?} {avant:?}");
+        assert_eq!(c.copie_sous(apres[0]), Some(0));
+        c.tourner_copie(0, 300.0);
+        assert!((c.project.grid.placed[0].angle - 30.0).abs() < 1e-9);
+        c.deplacer_copie(1, makercraft_geom::Vec2::new(200.0, 150.0));
+        assert!((c.poignees()[1] - makercraft_geom::Vec2::new(200.0, 150.0)).length() < 1e-6);
+        c.retirer_copie(0, &mut req);
+        assert_eq!(c.project.grid.count(), 2);
+        c.command("cnc.grille.une", &mut req);
+        assert!(c.project.grid.placed.is_empty() && c.project.grid.count() == 1);
     }
 
     #[test]

@@ -55,6 +55,9 @@ pub const PARCOURS_FINITION_VERSION: u64 = 4;
 /// Version de `parcours.json` avec des copies retirées de la grille : une version plus ancienne
 /// usinerait aussi les cases vides.
 pub const PARCOURS_CASES_VERSION: u64 = 5;
+/// Version de `parcours.json` avec des copies posées une à une (imbrication) : une version plus
+/// ancienne n'usinerait que le dessin.
+pub const PARCOURS_PLACES_VERSION: u64 = 6;
 /// Versions des natifs écrits (à garder en accord avec le Cargo.toml du dépôt).
 pub const CADCRAFT_VERSION: &str = "0.21.0";
 pub const SOLIDCRAFT_VERSION: &str = "0.61.0";
@@ -609,17 +612,50 @@ pub struct Grid {
     /// dessin : elle reste toujours.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub removed: Vec<[u32; 2]>,
+    /// Copies posées une à une (imbrication, copie déplacée ou tournée à la main), en plus du
+    /// dessin. Quand il y en a, elles remplacent les colonnes et les rangées.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub placed: Vec<Placed>,
+}
+
+/// Une copie posée : le dessin tourné de `angle` degrés autour de son origine, puis déplacé de
+/// `x`, `y` (mm).
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Placed {
+    pub x: f64,
+    pub y: f64,
+    pub angle: f64,
+}
+
+impl Placed {
+    /// Point du dessin reporté sur cette copie.
+    pub fn apply(&self, p: [f64; 2]) -> [f64; 2] {
+        let (s, c) = self.angle.to_radians().sin_cos();
+        [p[0] * c - p[1] * s + self.x, p[0] * s + p[1] * c + self.y]
+    }
+
+    /// La même copie tournée de `delta` degrés autour du point `pivot` (sur la plaque).
+    pub fn turned(&self, delta: f64, pivot: [f64; 2]) -> Self {
+        let (s, c) = delta.to_radians().sin_cos();
+        let (dx, dy) = (self.x - pivot[0], self.y - pivot[1]);
+        let angle = (self.angle + delta).rem_euclid(360.0);
+        Self { x: pivot[0] + dx * c - dy * s, y: pivot[1] + dx * s + dy * c, angle: if (angle - 360.0).abs() < 1e-9 { 0.0 } else { angle } }
+    }
 }
 
 impl Default for Grid {
     fn default() -> Self {
-        Self { columns: 1, rows: 1, gap: None, piece_by_piece: false, removed: Vec::new() }
+        Self { columns: 1, rows: 1, gap: None, piece_by_piece: false, removed: Vec::new(), placed: Vec::new() }
     }
 }
 
 impl Grid {
     /// Nombre de copies, dessin compris.
     pub fn count(&self) -> u32 {
+        if !self.placed.is_empty() {
+            return u32::try_from(self.placed.len()).unwrap_or(u32::MAX).saturating_add(1);
+        }
         let (c, r) = (self.columns.max(1), self.rows.max(1));
         let empty = (0..c).flat_map(|i| (0..r).map(move |j| (i, j))).filter(|(i, j)| !self.has(*i, *j)).count();
         c.saturating_mul(r).saturating_sub(u32::try_from(empty).unwrap_or(u32::MAX))
@@ -711,6 +747,10 @@ pub struct Toolpath {
     /// Débord d'un surfaçage autour du brut (mm) ; absent : [`OVERHANG`].
     #[serde(skip_serializing_if = "Option::is_none")]
     pub overhang: Option<f64>,
+    /// Parcours liés : un trou fait par deux outils (la fraisure à la fraise conique, puis le
+    /// perçage) porte le même numéro sur ses deux parcours, réglés ensemble dans l'assistant.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub link: Option<u32>,
 }
 
 impl Toolpath {
@@ -798,6 +838,7 @@ impl Default for Toolpath {
             chamfer: ChamferSettings::default(),
             texture: TextureSettings::default(),
             overhang: None,
+            link: None,
         }
     }
 }
@@ -936,6 +977,9 @@ impl ParcoursPart {
     /// La plus ancienne version qui dit tout : les projets sans pont, ni grille, ni profondeur de
     /// départ restent lisibles par les versions précédentes.
     fn version(&self) -> u64 {
+        if !self.grid.placed.is_empty() {
+            return PARCOURS_PLACES_VERSION;
+        }
         if !self.grid.removed.is_empty() {
             return PARCOURS_CASES_VERSION;
         }
@@ -963,7 +1007,7 @@ fn regroup(v: &[Toolpath]) -> Vec<Toolpath> {
 
 /// Version la plus récente que l'on sait lire, selon le type de la partie.
 fn known_version(kind: &str) -> u64 {
-    if kind == "mkc.parcours" { PARCOURS_CASES_VERSION } else { PART_VERSION }
+    if kind == "mkc.parcours" { PARCOURS_PLACES_VERSION } else { PART_VERSION }
 }
 
 /// `dessin/contours.json` : ce que CadCraft ne garde pas.
@@ -1321,6 +1365,21 @@ mod tests {
         assert_eq!(back.project, f.project);
         assert_eq!(back.drawing, f.drawing);
         assert_eq!(back.model, f.model);
+    }
+
+    #[test]
+    fn placed_copies_raise_the_part_version_and_turn_around_a_point() {
+        let mut f = sample();
+        f.project.grid.placed = vec![Placed { x: 50.0, y: 0.0, angle: 0.0 }, Placed { x: 0.0, y: 40.0, angle: 90.0 }];
+        let parts = f.parts().unwrap_or_else(|e| panic!("{e}"));
+        assert!(parts.iter().any(|p| p.entry.path == PARCOURS_PART && p.int_version() == PARCOURS_PLACES_VERSION));
+        let back = open(&bytes_of(&f));
+        assert_eq!((back.project.grid.placed.len(), back.project.grid.count()), (2, 3));
+        assert_eq!(back.project, f.project);
+        // demi-tour autour du centre d'une pièce de 10 x 4 posée en 50, 0
+        let p = Placed { x: 50.0, y: 0.0, angle: 0.0 }.turned(180.0, [55.0, 2.0]);
+        let q = p.apply([0.0, 0.0]);
+        assert!((p.angle - 180.0).abs() < 1e-9 && (q[0] - 60.0).abs() < 1e-9 && (q[1] - 4.0).abs() < 1e-9, "{p:?} {q:?}");
     }
 
     #[test]

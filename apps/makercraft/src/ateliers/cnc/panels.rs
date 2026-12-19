@@ -32,6 +32,7 @@ pub fn show(c: &mut Cnc, ui: &mut Ui, pal: &Palette, units: Units, req: &mut Vec
         Step::Dessin => drawing(c, ui, pal, req),
         Step::Outils => arbre::outils(c, ui, pal, req),
         Step::Parcours => arbre::parcours(c, ui, pal, req),
+        Step::Imbrication => c.panneau_imbrication(ui, pal, req),
         Step::Simulation => simulation(c, ui, pal),
         Step::Usinage => machining(c, ui, pal, req),
     }

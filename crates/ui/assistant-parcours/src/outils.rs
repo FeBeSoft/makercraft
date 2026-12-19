@@ -94,13 +94,24 @@ fn genres(kind: PathKind) -> &'static [&'static str] {
 /// présent à l'atelier ; à égalité, le plus gros pour les contours et poches, il casse moins.
 /// `trou` : diamètre des seuls cercles à percer.
 pub fn proposer(kind: PathKind, ctx: &Contexte, calques: &[String], trou: Option<f64>) -> Option<(usize, String)> {
+    choisir(kind, genres(kind), true, ctx, calques, trou)
+}
+
+/// Outil proposé pour pointer les trous : une pointe à graver ou une fraise en V, sinon un foret,
+/// quel que soit le diamètre des trous.
+pub(crate) fn proposer_pointage(ctx: &Contexte, calques: &[String]) -> Option<(usize, String)> {
+    choisir(PathKind::Percage, &["engraver", "vbit", "drill"], false, ctx, calques, None)
+}
+
+/// Choix parmi les genres donnés ; `au_trou` : un perçage cherche le diamètre des trous.
+fn choisir(kind: PathKind, liste: &[&str], au_trou: bool, ctx: &Contexte, calques: &[String], trou: Option<f64>) -> Option<(usize, String)> {
     let (largeur, cercle) = ctx.mesures(calques);
     let cercle = trou.or(cercle);
     let interieur = matches!(kind, PathKind::ContourInterieur | PathKind::Poche);
     let mut best: Option<(usize, [f64; 6])> = None;
     for (i, o) in ctx.outils.iter().enumerate() {
         let d = o.outil.diameter;
-        let Some(genre) = genres(kind).iter().position(|g| *g == o.outil.kind) else { continue };
+        let Some(genre) = liste.iter().position(|g| *g == o.outil.kind) else { continue };
         // sans angle connu, ni la profondeur ni la largeur ne se calculent
         if kind.needs_angle() && o.outil.angle < 5.0 {
             continue;
@@ -110,7 +121,7 @@ pub fn proposer(kind: PathKind, ctx: &Contexte, calques: &[String], trou: Option
         }
         let taille = match kind {
             // perçage : le diamètre des trous d'abord
-            PathKind::Percage => match cercle {
+            PathKind::Percage if au_trou => match cercle {
                 Some(c) if (c - d).abs() < 0.06 => 2.0,
                 Some(c) if d > c => continue,
                 _ => 0.0,
