@@ -1117,6 +1117,67 @@ mod tests {
         assert!(cliquer(&mut a, &mut f, "Créer le parcours"));
     }
 
+    /// Essai t325 : une seule fraise droite Ø2, le trou fraisé se choisit à l'étape Coupe et
+    /// reste un seul parcours, sans fraise conique.
+    #[test]
+    fn a_flat_end_mill_offers_the_countersunk_hole() {
+        use eframe::egui::{Context, Event, FontDefinitions, FontFamily, Modifiers, PointerButton, Pos2, RawInput, pos2};
+        use makercraft_assistant_ui::{Fenetre, Issue, ModeFond, Reglages};
+        let ctx = Context::default();
+        let mut polices = FontDefinitions::default();
+        let normale = polices.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
+        polices.families.insert(FontFamily::Name("bold".into()), normale);
+        ctx.set_fonts(polices);
+        ctx.enable_accesskit();
+        let reglages = Reglages { fond: ModeFond::Voile, ..Reglages::default() };
+        let mut c = contexte();
+        c.outils = vec![OutilDispo { outil: PathTool { name: "Plate 2 dents".into(), kind: "flat".into(), diameter: 2.0, flutes: 2, ..PathTool::default() }, atelier: true, ..OutilDispo::default() }];
+        c.calques[1].cercle = Some(3.4);
+        c.calques[1].trous = vec![(3.4, 4)];
+        let mut a = Parcours::nouveau(Toolpath { kind: PathKind::Percage, name: "Trous".into(), layers: vec!["Petit".into()], depth: 3.2, ..Toolpath::default() }, c);
+        assert_eq!((a.tp.tool.diameter, a.tp.interpolated()), (2.0, true));
+        let mut f = Fenetre::new("essai");
+        let mut t = 0.0;
+        let mut image = |a: &mut Parcours, f: &mut Fenetre, events: Vec<Event>| {
+            t += 0.02;
+            let mut fini = false;
+            let entree = RawInput { screen_rect: Some(eframe::egui::Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 1000.0))), time: Some(t), events, ..RawInput::default() };
+            let mut o = ctx.run_ui(entree, |ui| fini |= matches!(f.show(ui.ctx(), a, &Style::SOMBRE, &reglages), Issue::Termine));
+            o.textures_delta.clear();
+            let noms: Vec<(String, Pos2)> = o
+                .platform_output
+                .accesskit_update
+                .iter()
+                .flat_map(|u| &u.nodes)
+                .filter_map(|(_, n)| Some((n.label()?.to_owned(), n.bounds().map(|b| pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32))?)))
+                .collect();
+            (fini, noms)
+        };
+        let mut cliquer = |a: &mut Parcours, f: &mut Fenetre, nom: &str| {
+            let mut noms = Vec::new();
+            for _ in 0..30 {
+                noms = image(a, f, Vec::new()).1;
+            }
+            let p = noms.iter().find(|(n, _)| n == nom).unwrap_or_else(|| panic!("{nom} : {noms:?}")).1;
+            let bouton = |pressed| Event::PointerButton { pos: p, button: PointerButton::Primary, pressed, modifiers: Modifiers::default() };
+            let mut fini = image(a, f, vec![Event::PointerMoved(p)]).0;
+            fini |= image(a, f, vec![bouton(true)]).0;
+            fini |= image(a, f, vec![bouton(false)]).0;
+            for _ in 0..5 {
+                fini |= image(a, f, Vec::new()).0;
+            }
+            fini
+        };
+        while f.etape() != "coupe" {
+            assert!(!cliquer(&mut a, &mut f, "Suivant"), "{}", f.etape());
+        }
+        cliquer(&mut a, &mut f, "Fraisé, pour une vis à tête conique");
+        let cs = a.tp.drill.countersink.unwrap_or_else(|| panic!("pas de fraisure"));
+        assert!((cs.diameter - 6.8).abs() < 1e-9 && (cs.angle - 90.0).abs() < 1e-9, "{cs:?}");
+        assert_eq!(a.bloque("coupe"), None);
+        assert!(a.fraisure().is_none(), "un seul parcours");
+    }
+
     #[test]
     fn a_countersunk_hole_gives_two_paths() {
         let mut ctx = contexte();
