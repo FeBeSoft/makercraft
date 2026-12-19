@@ -5,6 +5,7 @@
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use makercraft_c2d::{Contour, Tool, ToolKind};
+use makercraft_cam::bore::{self, Bore, Hole};
 use makercraft_cam::job::{Job, ToolGroup};
 use makercraft_cam::leads::{Entry, Lead};
 use makercraft_cam::ops::{self, Clearing, Cut, ProfilePlan, Side};
@@ -314,6 +315,9 @@ fn prepare(project: &Project, cs: &[Contour], tp: &Toolpath, warnings: &mut Vec<
             }
             let levels = d.levels(cut.start_depth, tp.depth.abs() + tp.tip(), tp.stepdown.abs());
             let retreat = if d.chip_break { ops::Retreat::Break { back: d.back } } else { ops::Retreat::Clear { above: d.back } };
+            if tp.interpolated() {
+                return interpolate(h, closed.iter().copied().filter(|c| chosen(&c)).collect(), tp, &cut, &levels, retreat, warnings);
+            }
             let pts = ops::nearest_order(pts, Vec2::ZERO, |p| *p);
             Prepared::Steps(ops::drill_levels(h, &pts, &levels, retreat, tp.plunge))
         }
@@ -372,6 +376,48 @@ fn prepare(project: &Project, cs: &[Contour], tp: &Toolpath, warnings: &mut Vec<
         // traité plus haut : il ne suit aucun calque
         PathKind::Surfacage => Prepared::Steps(Vec::new()),
     }
+}
+
+/// Perçage à la fraise droite : les cercles plus larges qu'elle, et tous ceux d'une fraisure, se
+/// font par interpolation (ébauche puis finition) ; les autres, à sa taille, en plongée.
+fn interpolate(h: Heights, cs: Vec<&Contour>, tp: &Toolpath, cut: &Cut, levels: &[f64], retreat: ops::Retreat, warnings: &mut Vec<String>) -> Prepared {
+    let r = cut.tool_radius;
+    let cone = tp.drill.countersink.map(|c| (c.diameter / 2.0, (c.angle.clamp(10.0, 170.0) / 2.0).to_radians().tan()));
+    let (mut holes, mut plunged, mut odd) = (Vec::new(), Vec::new(), 0);
+    for c in cs {
+        match super::outillage::diametre(&c.points) {
+            Some(d) if d / 2.0 > r + 0.01 || cone.is_some() => holes.push(Hole { center: center(c), radius: d / 2.0, cone }),
+            Some(_) => plunged.push(center(c)),
+            None => {
+                odd += 1;
+                plunged.push(center(c));
+            }
+        }
+    }
+    if odd > 0 {
+        warnings.push(format!("{odd} contour(s) qui ne sont pas des cercles : la fraise y plonge au centre"));
+    }
+    if cone.is_some_and(|(top, _)| holes.iter().any(|h| top <= h.radius + 1e-6)) {
+        warnings.push("fraisure pas plus large que le trou : seul le trou droit est fait".to_owned());
+    }
+    let holes = ops::nearest_order(holes, Vec2::ZERO, |h| h.center);
+    let b = Bore {
+        tool_radius: r,
+        start_depth: cut.start_depth,
+        end_depth: cut.end_depth,
+        stepdown: cut.stepdown,
+        stepover: tp.stepover,
+        feed: tp.feed,
+        plunge: tp.plunge,
+        finish_stock: tp.drill.finish_stock,
+        cone_pitch: tp.drill.cone_pitch,
+    };
+    let mut steps = bore::bore(h, &holes, &b, warnings);
+    if !plunged.is_empty() {
+        let pts = ops::nearest_order(plunged, Vec2::ZERO, |p| *p);
+        steps.extend(ops::drill_levels(h, &pts, levels, retreat, tp.plunge));
+    }
+    Prepared::Steps(steps)
 }
 
 /// Grille de copies calculée pour le dessin.
@@ -1181,7 +1227,9 @@ mod tests {
             }
         }
         let mut p = Project::default();
-        p.toolpaths.push(Toolpath { kind: PathKind::Percage, layers: vec!["Contour 1".into()], depth: 5.0, stepdown: 2.0, ..Toolpath::default() });
+        // un foret plonge ; une fraise droite plus petite tournerait dans le Ø8 (interpolation)
+        let drill = PathTool { kind: "drill".into(), diameter: 4.0, ..PathTool::default() };
+        p.toolpaths.push(Toolpath { kind: PathKind::Percage, tool: drill, layers: vec!["Contour 1".into()], depth: 5.0, stepdown: 2.0, ..Toolpath::default() });
         let holes = |p: &Project| {
             let mut x: Vec<i64> = job(p, &s, "essai").groups[0].ops[0].moves().filter(|m| m.target().z < 0.0).map(|m| m.target().x.round() as i64).collect();
             x.dedup();
@@ -1190,6 +1238,37 @@ mod tests {
         assert_eq!(holes(&p), [20, 40, 60]);
         p.toolpaths[0].drill.only = Some(4.0);
         assert_eq!(holes(&p), [20, 40]);
+    }
+
+    /// Essai t325 (18/12/2026) : une seule fraise droite Ø2 fait le trou de Ø3,4 et sa fraisure
+    /// de Ø6,5, par interpolation, ébauche puis finition.
+    #[test]
+    fn a_flat_end_mill_makes_the_whole_countersunk_hole() {
+        let mut s = Sketch::new();
+        if let Err(e) = s.session.cmdline("circle 20,20 1.7") {
+            panic!("{e}");
+        }
+        let flat = PathTool { kind: "flat".into(), diameter: 2.0, flutes: 2, ..PathTool::default() };
+        let mut p = Project::default();
+        let mut tp = Toolpath { kind: PathKind::Percage, tool: flat, layers: vec!["Contour 1".into()], depth: 3.2, stepdown: 1.0, ..Toolpath::default() };
+        tp.drill.countersink = Some(makercraft_mkc::Countersink { diameter: 6.5, angle: 90.0 });
+        p.toolpaths.push(tp);
+        let b = build(&p, &s, "essai");
+        assert!(b.job.warnings.is_empty(), "{:?}", b.job.warnings);
+        let c = Vec2::new(20.0, 20.0);
+        let cuts: Vec<Vec3> = b.job.groups[0].ops[0].moves().filter(|m| matches!(m, Move::Feed(..)) && m.target().z < 0.0).map(Move::target).collect();
+        // bord de la fraise : jamais hors du cône ni du trou, et il les atteint
+        let wall = |z: f64| (3.25 + z).max(1.7);
+        assert!(cuts.iter().all(|q| (q.xy() - c).length() + 1.0 <= wall(q.z) + 0.02));
+        let at = |lo: f64, hi: f64| cuts.iter().filter(|q| -q.z > lo && -q.z <= hi).map(|q| (q.xy() - c).length() + 1.0 - wall(q.z)).fold(f64::MIN, f64::max);
+        assert!(at(0.0, 1.5).abs() < 0.02, "fraisure : {}", at(0.0, 1.5));
+        assert!(at(3.1, 3.2).abs() < 0.02, "fond du trou : {}", at(3.1, 3.2));
+        assert!((cuts.iter().map(|q| q.z).fold(0.0, f64::min) + 3.2).abs() < 1e-6);
+        // plus de fraisure : le trou droit seul, toujours fini au diamètre
+        p.toolpaths[0].drill.countersink = None;
+        let b = build(&p, &s, "essai");
+        let far = b.job.groups[0].ops[0].moves().filter(|m| m.target().z < -0.5).map(|m| (m.target().xy() - c).length()).fold(0.0, f64::max);
+        assert!((far - 0.7).abs() < 0.02, "{far}");
     }
 
     /// Remarque de Manu (12/12/2026) : deux pièces voisines, un seul passage entre elles.

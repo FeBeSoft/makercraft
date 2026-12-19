@@ -81,7 +81,8 @@ impl Contexte {
 fn genres(kind: PathKind) -> &'static [&'static str] {
     match kind {
         PathKind::Percage => &["drill", "flat"],
-        PathKind::Gravure => &["engraver", "vbit", "tapered_ballnose", "ballnose"],
+        // une petite fraise droite grave aussi, à fond plat : en dernier recours
+        PathKind::Gravure => &["engraver", "vbit", "tapered_ballnose", "ballnose", "flat"],
         PathKind::GravureV | PathKind::Chanfrein => &["vbit", "engraver"],
         PathKind::Texture => &["ballnose", "tapered_ballnose", "vbit", "engraver"],
         _ => &["flat"],

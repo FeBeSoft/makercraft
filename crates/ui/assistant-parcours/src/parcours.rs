@@ -3,7 +3,7 @@
 
 use eframe::egui::{self, Color32, Painter, Rect, RichText, Stroke, Ui, Vec2, pos2, vec2};
 use makercraft_assistant_ui::{Aide, Assistant, Etape, Style, champs};
-use makercraft_mkc::{EdgeSide, EntryKind, OVERHANG, PathKind, ReliefKind, Toolpath};
+use makercraft_mkc::{Countersink, EdgeSide, EntryKind, OVERHANG, PathKind, ReliefKind, Toolpath};
 
 use crate::bibliotheque::correspond;
 use crate::coupe::{apercu, niveaux};
@@ -70,6 +70,10 @@ impl Parcours {
     fn prendre(&mut self, i: usize) {
         let Some(o) = self.ctx.outils.get(i) else { return };
         self.tp.tool = o.outil.clone();
+        // la fraisure par interpolation demande une fraise droite
+        if !self.tp.interpolated() {
+            self.tp.drill.countersink = None;
+        }
         if let Some(c) = o.coupe.clone() {
             self.appliquer(&c);
         }
@@ -147,6 +151,11 @@ impl Parcours {
 
     /// Type de trou, proposé à la création.
     fn groupe_trou(&mut self, ui: &mut Ui, st: &Style) {
+        if self.tp.interpolated() {
+            self.cone = None;
+            self.groupe_trou_interpole(ui, st);
+            return;
+        }
         champs::groupe(ui, st, "Type de trou", |ui| {
             let mut fraise = self.cone.is_some();
             champs::ligne(ui, st, "Trou", |ui| {
@@ -171,6 +180,7 @@ impl Parcours {
             let Some(c) = &self.cone else { return };
             if !c.outil {
                 champs::alerte(ui, st, &format!("Aucune fraise conique de 60° à 120° n'atteint Ø {} mm dans la banque d'outils.", cote(c.surface)));
+                champs::note(ui, st, "Avec une fraise droite plus petite que le trou (étape Outil), le trou et sa fraisure se font en un seul parcours, par interpolation.");
                 return;
             }
             let nom = |o: &makercraft_mkc::PathTool| format!("{}{}", o.number.map(|n| format!("T{n} ")).unwrap_or_default(), o.name);
@@ -198,6 +208,47 @@ impl Parcours {
                 self.monter_cone(&mut c, i);
                 self.cone = Some(c);
                 self.suivre_cone();
+            }
+        });
+    }
+
+    /// Fraise droite : trou et fraisure tournés par interpolation, en un seul parcours.
+    fn groupe_trou_interpole(&mut self, ui: &mut Ui, st: &Style) {
+        let (_, dessine) = self.ctx.mesures(&self.tp.layers);
+        let trou = self.tp.drill.only.or(dessine);
+        let outil = self.tp.tool.diameter;
+        champs::groupe(ui, st, "Type de trou", |ui| {
+            let mut fraise = self.tp.drill.countersink.is_some();
+            champs::ligne(ui, st, "Trou", |ui| {
+                ui.selectable_value(&mut fraise, false, "Simple");
+                ui.selectable_value(&mut fraise, true, "Fraisé, pour une vis à tête conique");
+            });
+            if !fraise {
+                self.tp.drill.countersink = None;
+            } else if self.tp.drill.countersink.is_none() {
+                let d = trou.unwrap_or(outil);
+                self.tp.drill.countersink = Some(Countersink { diameter: (d * 20.0).round() / 10.0, angle: 90.0 });
+            }
+            let min = trou.unwrap_or(outil).max(outil);
+            if let Some(c) = &mut self.tp.drill.countersink {
+                champs::ligne(ui, st, "Ø en surface", |ui| champs::nombre(ui, &mut c.diameter, min, 60.0, "mm"));
+                champs::ligne(ui, st, "Angle de la tête", |ui| champs::nombre(ui, &mut c.angle, 60.0, 120.0, "°"));
+                if let Some(d) = trou {
+                    champs::note(ui, st, &format!("Le cône descend à {} mm sous le départ, où il rejoint le trou de Ø {} mm.", cote(c.depth(d)), cote(d)));
+                }
+            }
+            match trou {
+                Some(d) if d < outil - 1e-6 => champs::alerte(ui, st, &format!("Les trous de Ø {} mm sont plus petits que la fraise de Ø {} mm.", cote(d), cote(outil))),
+                Some(d) if d < outil + 0.02 && self.tp.drill.countersink.is_none() => champs::note(ui, st, "Les trous ont le diamètre de la fraise : elle y plonge, comme un foret."),
+                _ => champs::note(
+                    ui,
+                    st,
+                    &format!(
+                        "La fraise de Ø {} mm tourne dans chaque trou : une ébauche par niveaux qui laisse un peu de matière, puis une hélice de finition le long de la paroi{}. Un seul parcours, un seul outil.",
+                        cote(outil),
+                        if self.tp.drill.countersink.is_some() { ", fraisure comprise" } else { "" }
+                    ),
+                ),
             }
         });
     }
@@ -300,6 +351,21 @@ impl Parcours {
 
     /// Perçage : plongées et remontées.
     fn groupe_percage(&mut self, ui: &mut Ui, st: &Style) {
+        if self.tp.interpolated() {
+            let d = &mut self.tp.drill;
+            let fraisure = d.countersink.is_some();
+            champs::groupe(ui, st, "Interpolation", |ui| {
+                champs::ligne(ui, st, "Surépaisseur de finition", |ui| champs::nombre(ui, &mut d.finish_stock, 0.0, 1.0, "mm"));
+                if d.finish_stock <= 0.0 {
+                    champs::note(ui, st, "Sans surépaisseur, l'ébauche va directement au diamètre : pas de passe de finition.");
+                }
+                if fraisure {
+                    champs::ligne(ui, st, "Pas de la finition dans le cône", |ui| champs::nombre(ui, &mut d.cone_pitch, 0.02, 1.0, "mm par tour"));
+                    champs::note(ui, st, "La fraise droite laisse de petites marches dans le cône : leur hauteur est ce pas.");
+                }
+            });
+            return;
+        }
         let foret = self.tp.tool.kind == "drill";
         let pointe = {
             let mut t = self.tp.clone();
@@ -593,7 +659,7 @@ impl Parcours {
             champs::alerte(ui, st, "Cet outil n'a pas d'angle de pointe : choisis une fraise en V ou une pointe à graver, avec son angle.");
         }
         let percage = self.tp.kind == PathKind::Percage;
-        if percage && self.rang.is_none() {
+        if percage && (self.rang.is_none() || self.tp.interpolated()) {
             self.groupe_trou(ui, st);
         }
         champs::groupe(ui, st, "Profondeurs", |ui| {
@@ -612,7 +678,11 @@ impl Parcours {
             champs::ligne(ui, st, "Départ, sous le dessus", |ui| champs::nombre(ui, &mut self.tp.start_depth, 0.0, 200.0, "mm"));
             self.suivre_cone();
             let (n, h) = (passes(&self.tp), ebauche(&self.tp));
-            if percage {
+            if percage && self.tp.interpolated() {
+                let n = niveaux_ebauche(&self.tp);
+                let fin = if self.tp.drill.finish_stock > 0.0 { ", puis une hélice de finition" } else { ", sans finition" };
+                champs::note(ui, st, &format!("Trous plus larges que la fraise : {n} niveau(x) d'ébauche{fin}."));
+            } else if percage {
                 champs::note(ui, st, &format!("{} plongée(s) par trou.", niveaux(&self.tp).len()));
             } else if n == 1 {
                 champs::note(ui, st, &format!("1 passe de {} mm.", cote(h)));
@@ -765,6 +835,12 @@ impl Parcours {
             apercu(ui, st, &self.tp, self.ctx.epaisseur, None);
         }
     }
+}
+
+/// Niveaux d'ébauche d'un perçage par interpolation.
+fn niveaux_ebauche(tp: &Toolpath) -> usize {
+    let span = tp.depth - tp.start_depth;
+    if span <= 1e-6 { 0 } else { (span / tp.stepdown.max(0.05) - 1e-6).ceil().max(1.0) as usize }
 }
 
 /// Passe de finition : faite ou non, avec son avance.

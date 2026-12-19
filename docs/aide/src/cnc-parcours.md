@@ -88,6 +88,8 @@ La profondeur réglée n'est jamais dépassée. Une forme trop large garde un fo
 
 Entre deux plongées, le foret sort du trou pour évacuer les copeaux (**débourrage**), ou recule un peu sur place (**brise-copeaux**). Les plongées peuvent raccourcir au fil du trou. **Pointe débouchante** ajoute la hauteur du cône, pour qu'un trou traversant ait son diamètre jusqu'en bas.
 
+Avec une **fraise droite plus petite que le trou**, il n'y a plus de plongée : la fraise tourne dans chaque cercle (interpolation). Une ébauche par niveaux laisse un peu de matière sur le rayon (**Surépaisseur de finition**, 0,1 mm par défaut), puis une hélice de finition descend le long de la paroi jusqu'au fond. Un trou **fraisé** se fait alors dans le même parcours, avec la même fraise : donnez le diamètre en surface et l'angle de la tête (90° en général). Dans le cône, l'hélice de finition descend à petit pas (**Pas de la finition dans le cône**, 0,1 mm par tour) : une fraise droite y laisse de fines marches de cette hauteur. Une seule fraise plate de Ø 2 mm suffit ainsi pour une plaquette : trous, fraisures, gravure et découpe.
+
 Si les calques choisis contiennent des cercles de plusieurs diamètres, indiquez celui à percer. Pour que le foret ne dévie pas, faites avant un perçage de pointage : 0,5 mm de profondeur, avec une pointe à graver.
 
 ## Dresser une planche

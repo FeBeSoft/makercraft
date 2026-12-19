@@ -2,6 +2,7 @@
 //! trajectoires d'outil, puis en G-code pour Grbl.
 //!
 //! - [`ops`] : découpe de contour (extérieur/intérieur), poche, perçage, gravure sur le trait ;
+//! - [`bore`] : trous et fraisures à la fraise droite, par interpolation circulaire ;
 //! - [`tabs`] : ponts d'attache laissés au fond des découpes ;
 //! - [`job`] : construction d'un travail complet depuis un projet Carbide Create (`.c2d`) ;
 //! - [`arcs`] : arcs retrouvés dans les trajets, écrits en G2 / G3 ;
@@ -12,6 +13,7 @@
 //! X0 Y0 = coin avant gauche du brut. Fraisage en opposition par défaut (broche horaire).
 
 pub mod arcs;
+pub mod bore;
 pub mod ext;
 pub mod gcode;
 pub mod job;

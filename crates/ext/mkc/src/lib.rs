@@ -300,11 +300,44 @@ pub struct DrillSettings {
     /// Ne percer que les cercles de ce diamètre (mm).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub only: Option<f64>,
+    /// Fraise droite plus petite que le trou : matière laissée sur le rayon par l'ébauche,
+    /// enlevée ensuite par une passe de finition (mm ; 0 : pas de finition).
+    pub finish_stock: f64,
+    /// Pas de l'hélice de finition dans la fraisure (mm par tour) : plus il est petit, moins
+    /// le cône garde de marches.
+    pub cone_pitch: f64,
+    /// Fraisure faite par la même fraise droite, par interpolation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub countersink: Option<Countersink>,
 }
 
 impl Default for DrillSettings {
     fn default() -> Self {
-        Self { chip_break: false, back: 0.5, decrease: 0.0, min_peck: 0.5, tip_through: false, only: None }
+        Self { chip_break: false, back: 0.5, decrease: 0.0, min_peck: 0.5, tip_through: false, only: None, finish_stock: 0.1, cone_pitch: 0.1, countersink: None }
+    }
+}
+
+/// Fraisure pour une vis à tête conique.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Countersink {
+    /// Diamètre en surface (mm).
+    pub diameter: f64,
+    /// Angle de la tête de vis (degrés), 90° pour les vis métriques et la plupart des vis à bois.
+    pub angle: f64,
+}
+
+impl Default for Countersink {
+    fn default() -> Self {
+        Self { diameter: 6.0, angle: 90.0 }
+    }
+}
+
+impl Countersink {
+    /// Profondeur où le cône rejoint un trou de diamètre `hole`, sous le départ.
+    pub fn depth(&self, hole: f64) -> f64 {
+        let t = (self.angle.clamp(10.0, 170.0) / 2.0).to_radians().tan();
+        ((self.diameter - hole) / 2.0 / t).max(0.0)
     }
 }
 
@@ -650,6 +683,11 @@ pub struct Toolpath {
 
 impl Toolpath {
     /// Hauteur de la pointe à ajouter pour qu'un foret débouche (mm).
+    /// Perçage fait par interpolation : une fraise droite, pas un foret ni une fraise conique.
+    pub fn interpolated(&self) -> bool {
+        self.kind == PathKind::Percage && self.tool.kind == "flat"
+    }
+
     pub fn tip(&self) -> f64 {
         if self.kind != PathKind::Percage || !self.drill.tip_through || self.tool.kind != "drill" {
             return 0.0;
@@ -684,6 +722,7 @@ impl Toolpath {
             || self.retract.is_some()
             || self.approach.is_some()
             || self.rest.is_some()
+            || self.interpolated()
             || matches!(self.kind, PathKind::Surfacage | PathKind::GravureV | PathKind::Chanfrein | PathKind::Texture)
     }
 }
