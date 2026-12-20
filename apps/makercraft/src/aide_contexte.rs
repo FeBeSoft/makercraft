@@ -338,23 +338,71 @@ fn page(ui: &mut egui::Ui, md: &str, accent: Color32) {
             }
             Bloc::Tableau(lignes) => {
                 ui.add_space(4.0);
-                egui::Grid::new(ui.next_auto_id()).striped(true).spacing([14.0, 4.0]).show(ui, |ui| {
-                    for (i, l) in lignes.iter().enumerate() {
-                        for case in l {
-                            let job = en_ligne(case, 13.0, texte, fort);
-                            if i == 0 {
-                                ui.label(RichText::new(job.text).strong().color(fort));
-                            } else {
-                                ui.add(egui::Label::new(job).wrap());
+                // largeurs de colonnes posées à la main : toute la largeur de la fenêtre, les
+                // premières colonnes à leur largeur naturelle (plafonnée), la dernière prend le reste
+                let total = ui.available_width();
+                let largeurs = colonnes(ui, &lignes, total);
+                let bande = ui.visuals().faint_bg_color;
+                for (i, l) in lignes.iter().enumerate() {
+                    let fond = if i % 2 == 1 { bande } else { Color32::TRANSPARENT };
+                    egui::Frame::new().fill(fond).inner_margin(egui::Margin::symmetric(0, 3)).show(ui, |ui| {
+                        ui.set_width(total);
+                        ui.horizontal_top(|ui| {
+                            ui.spacing_mut().item_spacing.x = ESPACE_COL;
+                            for (case, w) in l.iter().zip(&largeurs) {
+                                ui.vertical(|ui| {
+                                    ui.set_width(*w);
+                                    if i == 0 {
+                                        ui.add(egui::Label::new(RichText::new(en_ligne(case, 13.0, texte, fort).text).strong().color(fort)).wrap());
+                                    } else {
+                                        ui.add(egui::Label::new(en_ligne(case, 13.0, texte, fort)).wrap());
+                                    }
+                                });
                             }
-                        }
-                        ui.end_row();
-                    }
-                });
+                        });
+                    });
+                }
                 ui.add_space(4.0);
             }
         }
     }
+}
+
+/// Écart entre deux colonnes d'un tableau.
+const ESPACE_COL: f32 = 14.0;
+
+/// Largeurs des colonnes d'un tableau sur `total` pixels : chaque colonne sauf la dernière à la
+/// largeur de son plus long texte sur une ligne, plafonnée à 40 % ; la dernière prend le reste,
+/// au moins 30 %.
+fn colonnes(ui: &egui::Ui, lignes: &[Vec<String>], total: f32) -> Vec<f32> {
+    let n = lignes.iter().map(Vec::len).max().unwrap_or(0);
+    if n == 0 {
+        return Vec::new();
+    }
+    let dispo = (total - ESPACE_COL * (n as f32 - 1.0)).max(40.0 * n as f32);
+    let naturelle = |j: usize| {
+        lignes
+            .iter()
+            .filter_map(|l| l.get(j))
+            .map(|c| ui.painter().layout_no_wrap(en_ligne(c, 13.0, Color32::WHITE, Color32::WHITE).text, FontId::proportional(13.5), Color32::WHITE).size().x + 4.0)
+            .fold(0.0_f32, f32::max)
+    };
+    largeurs(&(0..n).map(naturelle).collect::<Vec<_>>(), dispo)
+}
+
+/// Répartition des largeurs (sans egui, pour les tests).
+fn largeurs(naturelles: &[f32], dispo: f32) -> Vec<f32> {
+    let n = naturelles.len();
+    let mut w: Vec<f32> = naturelles.iter().take(n.saturating_sub(1)).map(|x| x.min(dispo * 0.4)).collect();
+    let debut: f32 = w.iter().sum();
+    let reste_min = if n > 1 { dispo * 0.3 } else { dispo };
+    if debut > dispo - reste_min && debut > 0.0 {
+        let k = (dispo - reste_min) / debut;
+        w.iter_mut().for_each(|x| *x *= k);
+    }
+    let debut: f32 = w.iter().sum();
+    w.push((dispo - debut).max(40.0));
+    w
 }
 
 /// Fenêtre surgissante avec la page entière de la rubrique ouverte par `zone` ou Maj+F1.
@@ -428,6 +476,16 @@ mod tests {
         assert_eq!(b[3], Bloc::Puce("un deux".into()));
         let job = en_ligne("a **b** [lien](x.md) `c`", 13.0, Color32::GRAY, Color32::WHITE);
         assert_eq!(job.text, "a b lien c");
+    }
+
+    #[test]
+    fn tableau_sur_toute_la_largeur() {
+        let w = largeurs(&[60.0, 300.0], 500.0);
+        assert_eq!(w, vec![60.0, 440.0]);
+        let w = largeurs(&[400.0, 400.0, 100.0], 600.0);
+        assert!((w.iter().sum::<f32>() - 600.0).abs() < 0.01);
+        assert!(w[2] >= 180.0 - 0.01);
+        assert_eq!(largeurs(&[50.0], 300.0), vec![300.0]);
     }
 
     #[test]
