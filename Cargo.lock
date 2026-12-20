@@ -20,9 +20,8 @@ checksum = "366ffbaa4442f4684d91e2cd7c5ea7c4ed8add41959a31447066e279e432b618"
 
 [[package]]
 name = "acadrust"
-version = "0.6.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8923c99ea1f151cb7fc17ce2fc14f8b1e330fa22611e535602d985c0cc3c89a2"
+version = "0.6.9"
+source = "git+https://github.com/storytold/acadrust.git?rev=468b9d8e317755209020d5d3f2f1c8a76210c47f#468b9d8e317755209020d5d3f2f1c8a76210c47f"
 dependencies = [
  "anyhow",
  "bitflags 2.13.2",
@@ -32,6 +31,7 @@ dependencies = [
  "foldhash 0.2.0",
  "indexmap",
  "itoa",
+ "memchr",
  "memmap2",
  "nom 7.1.3",
  "oem_cp",
@@ -40,6 +40,7 @@ dependencies = [
  "ryu",
  "thiserror 2.0.21",
  "web-time",
+ "whichever",
 ]
 
 [[package]]
@@ -858,7 +859,7 @@ dependencies = [
  "cpp_map",
  "libm",
  "num-traits",
- "ordered-float 5.5.1",
+ "ordered-float",
  "rustc-hash 2.1.3",
  "smallvec",
  "thiserror 2.0.21",
@@ -874,6 +875,17 @@ dependencies = [
  "alloc-no-stdlib 2.0.4",
  "alloc-stdlib 0.2.4",
  "brotli-decompressor 5.0.3",
+]
+
+[[package]]
+name = "brotli"
+version = "9.1.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3f0a0059e8bade81e72d4f7f1c4a13f23b8463f325e2c847b0eb144fd795d8d2"
+dependencies = [
+ "alloc-no-stdlib 3.0.0",
+ "alloc-stdlib 0.3.0",
+ "brotli-decompressor 6.4.2",
 ]
 
 [[package]]
@@ -957,7 +969,7 @@ checksum = "fc652a48c352aef3ea3aed32080501cf3ef6ed5da78602a020c991775b0aff04"
 
 [[package]]
 name = "c2d_to_nc"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "eframe",
  "makercraft-c2d",
@@ -969,10 +981,11 @@ dependencies = [
 [[package]]
 name = "cad-geom"
 version = "0.1.0"
-source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.61.0#4779e45a4dc7e81bded1b43a708281fc55cd3988"
+source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.68.0#97d97b0cb535c328de0f4f559961b2e1be29ff61"
 dependencies = [
  "cad-mesh",
  "cad-values",
+ "libm",
  "serde",
  "solidcore-numerics",
 ]
@@ -980,7 +993,7 @@ dependencies = [
 [[package]]
 name = "cad-mesh"
 version = "0.1.0"
-source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.61.0#4779e45a4dc7e81bded1b43a708281fc55cd3988"
+source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.68.0#97d97b0cb535c328de0f4f559961b2e1be29ff61"
 dependencies = [
  "cad-values",
  "serde",
@@ -989,7 +1002,7 @@ dependencies = [
 [[package]]
 name = "cad-refusals"
 version = "0.1.0"
-source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.61.0#4779e45a4dc7e81bded1b43a708281fc55cd3988"
+source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.68.0#97d97b0cb535c328de0f4f559961b2e1be29ff61"
 dependencies = [
  "thiserror 2.0.21",
 ]
@@ -997,23 +1010,23 @@ dependencies = [
 [[package]]
 name = "cad-values"
 version = "0.1.0"
-source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.61.0#4779e45a4dc7e81bded1b43a708281fc55cd3988"
+source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.68.0#97d97b0cb535c328de0f4f559961b2e1be29ff61"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "cadcraft-color"
-version = "0.21.0"
-source = "git+https://github.com/storytold/cadcraft?tag=v0.21.0#8c0f7658a3cadea9c9b303bd1cc80b5108328bc6"
+version = "0.22.1"
+source = "git+https://github.com/storytold/cadcraft?tag=v0.22.1#298515c692d8e90ad93683275c3fbb76b3a4a687"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "cadcraft-constraints"
-version = "0.21.0"
-source = "git+https://github.com/storytold/cadcraft?tag=v0.21.0#8c0f7658a3cadea9c9b303bd1cc80b5108328bc6"
+version = "0.22.1"
+source = "git+https://github.com/storytold/cadcraft?tag=v0.22.1#298515c692d8e90ad93683275c3fbb76b3a4a687"
 dependencies = [
  "cadcraft-doc",
  "cadcraft-geom",
@@ -1023,8 +1036,8 @@ dependencies = [
 
 [[package]]
 name = "cadcraft-doc"
-version = "0.21.0"
-source = "git+https://github.com/storytold/cadcraft?tag=v0.21.0#8c0f7658a3cadea9c9b303bd1cc80b5108328bc6"
+version = "0.22.1"
+source = "git+https://github.com/storytold/cadcraft?tag=v0.22.1#298515c692d8e90ad93683275c3fbb76b3a4a687"
 dependencies = [
  "cadcraft-color",
  "cadcraft-geom",
@@ -1036,8 +1049,8 @@ dependencies = [
 
 [[package]]
 name = "cadcraft-engine"
-version = "0.21.0"
-source = "git+https://github.com/storytold/cadcraft?tag=v0.21.0#8c0f7658a3cadea9c9b303bd1cc80b5108328bc6"
+version = "0.22.1"
+source = "git+https://github.com/storytold/cadcraft?tag=v0.22.1#298515c692d8e90ad93683275c3fbb76b3a4a687"
 dependencies = [
  "cadcraft-color",
  "cadcraft-constraints",
@@ -1045,13 +1058,15 @@ dependencies = [
  "cadcraft-fonts",
  "cadcraft-geom",
  "cadcraft-render",
+ "chrono",
+ "craft-control",
  "craft-csv",
  "craft-docpath",
  "craft-dxf",
  "craft-mime",
  "libc",
  "log",
- "rstar 0.13.1",
+ "rstar 0.14.0",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -1059,32 +1074,32 @@ dependencies = [
 
 [[package]]
 name = "cadcraft-fonts"
-version = "0.21.0"
-source = "git+https://github.com/storytold/cadcraft?tag=v0.21.0#8c0f7658a3cadea9c9b303bd1cc80b5108328bc6"
+version = "0.22.1"
+source = "git+https://github.com/storytold/cadcraft?tag=v0.22.1#298515c692d8e90ad93683275c3fbb76b3a4a687"
 dependencies = [
  "cadcraft-geom",
  "craft-dxf",
  "craft-font-catalog",
  "craft-shx",
  "encoding_rs",
- "harfrust 0.14.0",
+ "harfrust 0.16.2",
  "icu_segmenter 2.3.0",
- "skrifa 0.48.0",
+ "skrifa 0.50.0",
  "unicode-bidi",
 ]
 
 [[package]]
 name = "cadcraft-geom"
-version = "0.21.0"
-source = "git+https://github.com/storytold/cadcraft?tag=v0.21.0#8c0f7658a3cadea9c9b303bd1cc80b5108328bc6"
+version = "0.22.1"
+source = "git+https://github.com/storytold/cadcraft?tag=v0.22.1#298515c692d8e90ad93683275c3fbb76b3a4a687"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "cadcraft-io"
-version = "0.21.0"
-source = "git+https://github.com/storytold/cadcraft?tag=v0.21.0#8c0f7658a3cadea9c9b303bd1cc80b5108328bc6"
+version = "0.22.1"
+source = "git+https://github.com/storytold/cadcraft?tag=v0.22.1#298515c692d8e90ad93683275c3fbb76b3a4a687"
 dependencies = [
  "cadcraft-color",
  "cadcraft-doc",
@@ -1105,8 +1120,8 @@ dependencies = [
 
 [[package]]
 name = "cadcraft-render"
-version = "0.21.0"
-source = "git+https://github.com/storytold/cadcraft?tag=v0.21.0#8c0f7658a3cadea9c9b303bd1cc80b5108328bc6"
+version = "0.22.1"
+source = "git+https://github.com/storytold/cadcraft?tag=v0.22.1#298515c692d8e90ad93683275c3fbb76b3a4a687"
 dependencies = [
  "cadcraft-color",
  "cadcraft-doc",
@@ -1120,25 +1135,25 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-freecad"
-version = "0.6.12"
+version = "0.7.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e1471cfda38efa118fc045973b7ffc0a33b62968960677d37b3e94d3b771a210"
+checksum = "ab03ad359bebf49719f5574630a6638f213b0e9bf9870ed17d3c7e77d3f5aceb"
 dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
+ "cadmpeg-derive",
  "cadmpeg-ir",
  "roxmltree 0.21.2",
  "serde",
  "serde_json",
- "tempfile",
  "zip",
 ]
 
 [[package]]
 name = "cadmpeg-codec-iges"
-version = "0.6.12"
+version = "0.7.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1046e958878d8d52df443b516bb275bb611a2853f5d91369888e8e7bfbc66a66"
+checksum = "c202a26588fe32eb1b75b37c8b53ce103845c191a6aa30b6eb0e102941de6ad6"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
@@ -1151,9 +1166,9 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-rhino"
-version = "0.6.12"
+version = "0.7.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dc9f134b98b6cb4aa9b32237596d4db9ad657c1b81c05265841447b4d164ba83"
+checksum = "32e52712e7f4a3dac1bfa50c8741d94e0c88b872887069208554b1739e0b6c1d"
 dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
@@ -1165,14 +1180,13 @@ dependencies = [
  "serde_json",
  "sha1 0.11.0",
  "sha2 0.11.1",
- "tempfile",
 ]
 
 [[package]]
 name = "cadmpeg-codec-step"
-version = "0.6.12"
+version = "0.7.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "02968bddd3770292f0b8bca2de8c309358021028ab54df817951bdd462e8de97"
+checksum = "4f1bebe755170ba478c1088f2e6d480735fdba932e5848e8343cda60831b7e93"
 dependencies = [
  "base64 0.23.1",
  "cadmpeg-container",
@@ -1186,9 +1200,9 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-usd"
-version = "0.6.12"
+version = "0.7.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "382d92e3a553c226d9bd28dd0cb5ea84d84f4112c364cffa9b3706757e7bbeed"
+checksum = "eb8129180db4b892d8066ebefed079b43cf2d921e9d6232d9e2d8896e4e78eb4"
 dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
@@ -1200,9 +1214,9 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-container"
-version = "0.6.12"
+version = "0.7.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f4ba0d9c310f46c3c626b1ec5b9e1a4db113eb711b65cd4ee4b41b53ac7742b1"
+checksum = "06ff8f26eada70490f4c84ca7c5922e09eb22ef5851289800842b29158f8eb84"
 dependencies = [
  "cadmpeg-core",
  "crc32fast",
@@ -1212,32 +1226,41 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-core"
-version = "0.6.12"
+version = "0.7.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5f5b7d2834b48bd9929f8428bd511ca5e03d331d36e5f4fbcf20e93fde8e3498"
+checksum = "6480d5baa4fe2dc7a4260c8f4fc1f7ff40e2a5b80dda3553e320e8cd6289ae18"
 dependencies = [
+ "cadmpeg-derive",
  "flate2",
  "memchr",
  "roxmltree 0.21.2",
  "ruzstd",
- "schemars",
+ "self_cell",
  "serde",
  "serde_json",
+ "sha2 0.11.1",
  "thiserror 2.0.21",
+ "xmlparser",
 ]
 
 [[package]]
-name = "cadmpeg-ir"
-version = "0.6.12"
+name = "cadmpeg-derive"
+version = "0.7.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8f7ea9d8e4e61ef5a2d607d76eafd58f51813170090f89049d9ce0eedb733691"
+checksum = "eecc62ce97137aee3b4435f3b8000d50f0085be8d9b79b51db339899047e847a"
+
+[[package]]
+name = "cadmpeg-ir"
+version = "0.7.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f40f2953a817fe56ec2a6bf2fcba43343bbd8d8f83db18ce4412182def1706a0"
 dependencies = [
  "base64 0.23.1",
  "cadmpeg-core",
+ "cadmpeg-derive",
  "libm",
- "schemars",
+ "memchr",
  "serde",
- "serde-value",
  "serde_json",
  "sha2 0.11.1",
  "thiserror 2.0.21",
@@ -1245,9 +1268,9 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-measure"
-version = "0.6.12"
+version = "0.7.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3e891c8e87b0b0c1b8eabde1deb75351d9f51367c54368fd40637ff4151774bf"
+checksum = "e07d6c9b10ed062ce241d799e7a576aefaa66a4d650648f77e2c2a05de02ce42"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
@@ -1257,9 +1280,9 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-registry"
-version = "0.6.12"
+version = "0.7.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b101aa07edb4e12a2b0afcf7d5583793ebd45a131422b956a4fd2f7bd22a275a"
+checksum = "9f55c1e041681790a62c83ae97116d628592324a3a552f1827db9bf22c39d974"
 dependencies = [
  "cadmpeg-codec-freecad",
  "cadmpeg-codec-iges",
@@ -1278,12 +1301,22 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-tessellate"
-version = "0.6.12"
+version = "0.7.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d3eb1cde284412b5389fb9e462321be8f05497e0b426d38be4dc9e46321e583f"
+checksum = "18f331c7fd91965edf0d16312216d46d54b0a69febb4725a7bb18d304845f035"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
+]
+
+[[package]]
+name = "calendrical_calculations"
+version = "0.2.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5abbd6eeda6885048d357edc66748eea6e0268e3dd11f326fff5bd248d779c26"
+dependencies = [
+ "core_maths",
+ "displaydoc",
 ]
 
 [[package]]
@@ -1459,7 +1492,7 @@ dependencies = [
  "js-sys",
  "num-traits",
  "wasm-bindgen",
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -1832,22 +1865,53 @@ dependencies = [
 ]
 
 [[package]]
+name = "craft-atomic"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=85856141f16244b6487273426b6b72973bc1225c#85856141f16244b6487273426b6b72973bc1225c"
+dependencies = [
+ "rustix 1.1.6",
+ "winapi-util",
+]
+
+[[package]]
 name = "craft-codepage"
 version = "0.1.0"
-source = "git+https://github.com/storytold/craft-libs?rev=8fa4db64a9bb943520259ea95331a303ba788f21#8fa4db64a9bb943520259ea95331a303ba788f21"
+source = "git+https://github.com/storytold/craft-libs?rev=85856141f16244b6487273426b6b72973bc1225c#85856141f16244b6487273426b6b72973bc1225c"
+
+[[package]]
+name = "craft-control"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=85856141f16244b6487273426b6b72973bc1225c#85856141f16244b6487273426b6b72973bc1225c"
+dependencies = [
+ "craft-control-protocol",
+ "craft-platform",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "craft-control-protocol"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=85856141f16244b6487273426b6b72973bc1225c#85856141f16244b6487273426b6b72973bc1225c"
+dependencies = [
+ "getrandom 0.3.4",
+ "serde_json",
+ "subtle",
+]
 
 [[package]]
 name = "craft-csv"
 version = "0.1.0"
-source = "git+https://github.com/storytold/craft-libs?rev=8fa4db64a9bb943520259ea95331a303ba788f21#8fa4db64a9bb943520259ea95331a303ba788f21"
+source = "git+https://github.com/storytold/craft-libs?rev=85856141f16244b6487273426b6b72973bc1225c#85856141f16244b6487273426b6b72973bc1225c"
 dependencies = [
+ "memchr",
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "craft-dds"
 version = "0.1.0"
-source = "git+https://github.com/storytold/craft-libs?rev=8fa4db64a9bb943520259ea95331a303ba788f21#8fa4db64a9bb943520259ea95331a303ba788f21"
+source = "git+https://github.com/storytold/craft-libs?rev=85856141f16244b6487273426b6b72973bc1225c#85856141f16244b6487273426b6b72973bc1225c"
 dependencies = [
  "rayon",
 ]
@@ -1855,7 +1919,7 @@ dependencies = [
 [[package]]
 name = "craft-docpath"
 version = "0.1.0"
-source = "git+https://github.com/storytold/craft-libs?rev=8fa4db64a9bb943520259ea95331a303ba788f21#8fa4db64a9bb943520259ea95331a303ba788f21"
+source = "git+https://github.com/storytold/craft-libs?rev=85856141f16244b6487273426b6b72973bc1225c#85856141f16244b6487273426b6b72973bc1225c"
 dependencies = [
  "serde",
 ]
@@ -1863,16 +1927,17 @@ dependencies = [
 [[package]]
 name = "craft-dwg"
 version = "0.1.0"
-source = "git+https://github.com/storytold/craft-libs?rev=8fa4db64a9bb943520259ea95331a303ba788f21#8fa4db64a9bb943520259ea95331a303ba788f21"
+source = "git+https://github.com/storytold/craft-libs?rev=85856141f16244b6487273426b6b72973bc1225c#85856141f16244b6487273426b6b72973bc1225c"
 dependencies = [
  "acadrust",
+ "craft-dxf",
  "log",
 ]
 
 [[package]]
 name = "craft-dxf"
 version = "0.1.0"
-source = "git+https://github.com/storytold/craft-libs?rev=8fa4db64a9bb943520259ea95331a303ba788f21#8fa4db64a9bb943520259ea95331a303ba788f21"
+source = "git+https://github.com/storytold/craft-libs?rev=85856141f16244b6487273426b6b72973bc1225c#85856141f16244b6487273426b6b72973bc1225c"
 dependencies = [
  "craft-codepage",
  "encoding_rs",
@@ -1884,7 +1949,7 @@ dependencies = [
 [[package]]
 name = "craft-font-catalog"
 version = "0.1.0"
-source = "git+https://github.com/storytold/craft-libs?rev=8fa4db64a9bb943520259ea95331a303ba788f21#8fa4db64a9bb943520259ea95331a303ba788f21"
+source = "git+https://github.com/storytold/craft-libs?rev=85856141f16244b6487273426b6b72973bc1225c#85856141f16244b6487273426b6b72973bc1225c"
 dependencies = [
  "harfrust 0.13.3",
  "kurbo 0.13.1",
@@ -1896,10 +1961,61 @@ dependencies = [
 ]
 
 [[package]]
+name = "craft-geom"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=85856141f16244b6487273426b6b72973bc1225c#85856141f16244b6487273426b6b72973bc1225c"
+dependencies = [
+ "kurbo 0.13.1",
+ "serde",
+]
+
+[[package]]
+name = "craft-host"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=85856141f16244b6487273426b6b72973bc1225c#85856141f16244b6487273426b6b72973bc1225c"
+dependencies = [
+ "bitflags 2.13.2",
+ "craft-i18n",
+ "serde",
+ "toml 1.1.8+spec-1.1.0",
+ "web-time",
+]
+
+[[package]]
+name = "craft-i18n"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=85856141f16244b6487273426b6b72973bc1225c#85856141f16244b6487273426b6b72973bc1225c"
+dependencies = [
+ "brotli 9.1.6",
+ "brotli-decompressor 6.4.2",
+ "chrono",
+ "fixed_decimal",
+ "icu_calendar",
+ "icu_datetime",
+ "icu_decimal",
+ "icu_locale_core",
+ "icu_locale_fallback",
+ "icu_normalizer",
+ "icu_plurals",
+ "icu_properties 2.3.0",
+ "icu_provider 2.3.1",
+ "icu_provider_adapters 2.3.0",
+ "icu_provider_blob 2.3.0",
+ "icu_time",
+ "log",
+ "objc2-foundation 0.3.2",
+ "sys-locale",
+ "unicode-bidi",
+ "windows-registry",
+ "writeable 0.6.4",
+]
+
+[[package]]
 name = "craft-image-codecs"
 version = "0.1.0"
-source = "git+https://github.com/storytold/craft-libs?rev=8fa4db64a9bb943520259ea95331a303ba788f21#8fa4db64a9bb943520259ea95331a303ba788f21"
+source = "git+https://github.com/storytold/craft-libs?rev=85856141f16244b6487273426b6b72973bc1225c#85856141f16244b6487273426b6b72973bc1225c"
 dependencies = [
+ "bytemuck",
  "craft-dds",
  "craft-jpeg",
  "craft-metadata",
@@ -1925,7 +2041,7 @@ dependencies = [
 [[package]]
 name = "craft-jpeg"
 version = "0.1.0"
-source = "git+https://github.com/storytold/craft-libs?rev=8fa4db64a9bb943520259ea95331a303ba788f21#8fa4db64a9bb943520259ea95331a303ba788f21"
+source = "git+https://github.com/storytold/craft-libs?rev=85856141f16244b6487273426b6b72973bc1225c#85856141f16244b6487273426b6b72973bc1225c"
 dependencies = [
  "thiserror 2.0.21",
 ]
@@ -1933,7 +2049,7 @@ dependencies = [
 [[package]]
 name = "craft-metadata"
 version = "0.1.0"
-source = "git+https://github.com/storytold/craft-libs?rev=8fa4db64a9bb943520259ea95331a303ba788f21#8fa4db64a9bb943520259ea95331a303ba788f21"
+source = "git+https://github.com/storytold/craft-libs?rev=85856141f16244b6487273426b6b72973bc1225c#85856141f16244b6487273426b6b72973bc1225c"
 dependencies = [
  "brotli-decompressor 6.4.2",
  "chrono",
@@ -1945,7 +2061,7 @@ dependencies = [
 [[package]]
 name = "craft-mime"
 version = "0.1.0"
-source = "git+https://github.com/storytold/craft-libs?rev=8fa4db64a9bb943520259ea95331a303ba788f21#8fa4db64a9bb943520259ea95331a303ba788f21"
+source = "git+https://github.com/storytold/craft-libs?rev=85856141f16244b6487273426b6b72973bc1225c#85856141f16244b6487273426b6b72973bc1225c"
 dependencies = [
  "chrono",
  "craft-codepage",
@@ -1953,9 +2069,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "craft-pathops"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=85856141f16244b6487273426b6b72973bc1225c#85856141f16244b6487273426b6b72973bc1225c"
+dependencies = [
+ "craft-geom",
+ "kurbo 0.13.1",
+ "linesweeper",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "craft-pdf"
 version = "0.1.0"
-source = "git+https://github.com/storytold/craft-libs?rev=8fa4db64a9bb943520259ea95331a303ba788f21#8fa4db64a9bb943520259ea95331a303ba788f21"
+source = "git+https://github.com/storytold/craft-libs?rev=85856141f16244b6487273426b6b72973bc1225c#85856141f16244b6487273426b6b72973bc1225c"
 dependencies = [
  "hayro-interpret 0.7.0",
  "hayro-syntax 0.7.2",
@@ -1965,29 +2092,46 @@ dependencies = [
 ]
 
 [[package]]
+name = "craft-platform"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=85856141f16244b6487273426b6b72973bc1225c#85856141f16244b6487273426b6b72973bc1225c"
+dependencies = [
+ "craft-atomic",
+ "craft-docpath",
+ "craft-host",
+ "craft-i18n",
+ "log",
+ "notify",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "web-time",
+]
+
+[[package]]
 name = "craft-shx"
 version = "0.1.0"
-source = "git+https://github.com/storytold/craft-libs?rev=8fa4db64a9bb943520259ea95331a303ba788f21#8fa4db64a9bb943520259ea95331a303ba788f21"
+source = "git+https://github.com/storytold/craft-libs?rev=85856141f16244b6487273426b6b72973bc1225c#85856141f16244b6487273426b6b72973bc1225c"
 
 [[package]]
 name = "craft-svg"
 version = "0.1.0"
-source = "git+https://github.com/storytold/craft-libs?rev=8fa4db64a9bb943520259ea95331a303ba788f21#8fa4db64a9bb943520259ea95331a303ba788f21"
+source = "git+https://github.com/storytold/craft-libs?rev=85856141f16244b6487273426b6b72973bc1225c#85856141f16244b6487273426b6b72973bc1225c"
 dependencies = [
+ "craft-geom",
+ "craft-pathops",
  "craft-xml",
  "flate2",
  "kurbo 0.13.1",
  "quick-xml 0.41.0",
  "roxmltree 0.21.2",
  "thiserror 2.0.21",
- "vectorcraft-geom",
- "vectorcraft-pathops",
 ]
 
 [[package]]
 name = "craft-tiff"
 version = "0.1.0"
-source = "git+https://github.com/storytold/craft-libs?rev=8fa4db64a9bb943520259ea95331a303ba788f21#8fa4db64a9bb943520259ea95331a303ba788f21"
+source = "git+https://github.com/storytold/craft-libs?rev=85856141f16244b6487273426b6b72973bc1225c#85856141f16244b6487273426b6b72973bc1225c"
 dependencies = [
  "serde",
  "thiserror 2.0.21",
@@ -1997,7 +2141,7 @@ dependencies = [
 [[package]]
 name = "craft-xml"
 version = "0.1.0"
-source = "git+https://github.com/storytold/craft-libs?rev=8fa4db64a9bb943520259ea95331a303ba788f21#8fa4db64a9bb943520259ea95331a303ba788f21"
+source = "git+https://github.com/storytold/craft-libs?rev=85856141f16244b6487273426b6b72973bc1225c#85856141f16244b6487273426b6b72973bc1225c"
 dependencies = [
  "quick-xml 0.41.0",
  "serde",
@@ -2433,12 +2577,6 @@ name = "dunce"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813"
-
-[[package]]
-name = "dyn-clone"
-version = "1.0.20"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
 
 [[package]]
 name = "earcut"
@@ -2946,6 +3084,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1c66915cc5391097de7a2b0b972e8505aa33c0df401fd3a6811dbdb32881ba48"
 
 [[package]]
+name = "fixed_decimal"
+version = "0.7.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2214fb00f669ee96bee5bb29dfb1ddabe058b2bc426817efc79afa03c9bc55ae"
+dependencies = [
+ "displaydoc",
+ "smallvec",
+ "writeable 0.6.4",
+]
+
+[[package]]
 name = "fixedbitset"
 version = "0.5.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3277,7 +3426,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1bd49230192a3797a9a4d6abe9b3eed6f7fa4c8a8a4947977c6f80025f92cbd8"
 dependencies = [
  "rustix 1.1.6",
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -3570,14 +3719,15 @@ dependencies = [
 
 [[package]]
 name = "harfrust"
-version = "0.14.0"
+version = "0.16.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "86aa776d6d32b072119e1f1650f4db843ff4382a4aaa6a2c9c4e35703cd377cb"
+checksum = "d29463af2039b1bd7ccf60cb9f11fafbfe14b18ab6fb1790dab57aba456e155f"
 dependencies = [
  "bitflags 2.13.2",
  "bytemuck",
- "read-fonts 0.45.1",
+ "read-fonts 0.47.0",
  "smallvec",
+ "yoke 0.8.4",
 ]
 
 [[package]]
@@ -3672,7 +3822,7 @@ version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "06be914cba56425c59b792fcfbb8af6ffa1e9c75c8bdb0fbca56037459c182e3"
 dependencies = [
- "brotli",
+ "brotli 8.0.4",
  "hayro-postscript",
 ]
 
@@ -3709,7 +3859,7 @@ dependencies = [
 [[package]]
 name = "hayro-interpret"
 version = "0.7.0"
-source = "git+https://github.com/storytold/craft-libs?rev=8fa4db64a9bb943520259ea95331a303ba788f21#8fa4db64a9bb943520259ea95331a303ba788f21"
+source = "git+https://github.com/storytold/craft-libs?rev=85856141f16244b6487273426b6b72973bc1225c#85856141f16244b6487273426b6b72973bc1225c"
 dependencies = [
  "bitflags 2.13.2",
  "hayro-cmap",
@@ -3727,7 +3877,7 @@ dependencies = [
 [[package]]
 name = "hayro-jbig2"
 version = "0.3.0"
-source = "git+https://github.com/storytold/craft-libs?rev=8fa4db64a9bb943520259ea95331a303ba788f21#8fa4db64a9bb943520259ea95331a303ba788f21"
+source = "git+https://github.com/storytold/craft-libs?rev=85856141f16244b6487273426b6b72973bc1225c#85856141f16244b6487273426b6b72973bc1225c"
 dependencies = [
  "fearless_simd",
  "hayro-ccitt",
@@ -3779,7 +3929,7 @@ dependencies = [
 [[package]]
 name = "hayro-syntax"
 version = "0.7.2"
-source = "git+https://github.com/storytold/craft-libs?rev=8fa4db64a9bb943520259ea95331a303ba788f21#8fa4db64a9bb943520259ea95331a303ba788f21"
+source = "git+https://github.com/storytold/craft-libs?rev=85856141f16244b6487273426b6b72973bc1225c#85856141f16244b6487273426b6b72973bc1225c"
 dependencies = [
  "flate2",
  "hayro-ccitt",
@@ -3809,6 +3959,16 @@ name = "heapless"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0bfb9eb618601c89945a70e254898da93b13be0388091d42117462b265bb3fad"
+dependencies = [
+ "hash32",
+ "stable_deref_trait",
+]
+
+[[package]]
+name = "heapless"
+version = "0.9.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "411fdef4df93751117bd9ef8caa0e7f99c65dafec5bd84313eb8e2fdd75e32f2"
 dependencies = [
  "hash32",
  "stable_deref_trait",
@@ -3952,6 +4112,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "icu_calendar"
+version = "2.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "58655df2f728e46e4eee80bddebefacf52ec3e77cdb925014b47c5a5905eb55c"
+dependencies = [
+ "calendrical_calculations",
+ "displaydoc",
+ "icu_locale_core",
+ "icu_provider 2.3.1",
+ "serde",
+ "tinystr 0.8.5",
+ "zerovec 0.11.9",
+]
+
+[[package]]
 name = "icu_collections"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3979,10 +4154,51 @@ dependencies = [
 ]
 
 [[package]]
-name = "icu_locale_core"
-version = "2.4.0"
+name = "icu_datetime"
+version = "2.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "25d29b57c17c6528d0dc4c2141cfa2d08200465acb537a3909c8b9b8a4a984c0"
+checksum = "c44df99c4c5297b05653d1a1629f13bdc9fd4044acfbbaf30b15194a1eed4cd6"
+dependencies = [
+ "displaydoc",
+ "fixed_decimal",
+ "icu_calendar",
+ "icu_decimal",
+ "icu_locale_core",
+ "icu_pattern",
+ "icu_plurals",
+ "icu_provider 2.3.1",
+ "icu_time",
+ "potential_utf",
+ "serde",
+ "smallvec",
+ "tinystr 0.8.5",
+ "writeable 0.6.4",
+ "zerotrie 0.2.5",
+ "zerovec 0.11.9",
+]
+
+[[package]]
+name = "icu_decimal"
+version = "2.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9eb8f655bba2d0c0459e43a5b0e6cd3cd388109898fb3d85d048165e8b0abd08"
+dependencies = [
+ "displaydoc",
+ "fixed_decimal",
+ "icu_locale_core",
+ "icu_pattern",
+ "icu_plurals",
+ "icu_provider 2.3.1",
+ "serde",
+ "writeable 0.6.4",
+ "zerovec 0.11.9",
+]
+
+[[package]]
+name = "icu_locale_core"
+version = "2.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d56e28588da92eee5c3201a6eff33fabdd49b62269c8938d4ff050ce4d900deb"
 dependencies = [
  "displaydoc",
  "litemap 0.8.3",
@@ -4000,7 +4216,7 @@ checksum = "251af8e57c9400e3eb58242fe5b8b1152b2a64fdf4cf632f923c38ccee6f2fa9"
 dependencies = [
  "icu_locale_core",
  "icu_locale_fallback_data",
- "icu_provider 2.4.0",
+ "icu_provider 2.3.1",
  "potential_utf",
  "tinystr 0.8.5",
  "zerovec 0.11.9",
@@ -4054,8 +4270,11 @@ dependencies = [
  "icu_collections 2.3.0",
  "icu_normalizer_data",
  "icu_properties 2.3.0",
- "icu_provider 2.4.0",
+ "icu_provider 2.3.1",
  "smallvec",
+ "utf16_iter",
+ "utf8_iter",
+ "write16",
  "zerovec 0.11.9",
 ]
 
@@ -4064,6 +4283,32 @@ name = "icu_normalizer_data"
 version = "2.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1563da1ed3e0b3bf3d74c9b85917ac9c56464d2f57242270c09c9e752f8021a0"
+
+[[package]]
+name = "icu_pattern"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bc43ce0e76ee8cb0482dc6e2dbb9b76278e8038f45daabf2a2877577e2ceb18f"
+dependencies = [
+ "displaydoc",
+ "either",
+ "serde",
+ "writeable 0.6.4",
+ "zerovec 0.11.9",
+]
+
+[[package]]
+name = "icu_plurals"
+version = "2.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e475e6766ef87b1d3c1f97be6363995b0bfaeddbc789671615df598a97ff0593"
+dependencies = [
+ "displaydoc",
+ "fixed_decimal",
+ "icu_provider 2.3.1",
+ "serde",
+ "zerovec 0.11.9",
+]
 
 [[package]]
 name = "icu_properties"
@@ -4091,7 +4336,7 @@ dependencies = [
  "icu_collections 2.3.0",
  "icu_locale_core",
  "icu_properties_data 2.3.0",
- "icu_provider 2.4.0",
+ "icu_provider 2.3.1",
  "zerotrie 0.2.5",
  "zerovec 0.11.9",
 ]
@@ -4129,12 +4374,13 @@ dependencies = [
 
 [[package]]
 name = "icu_provider"
-version = "2.4.0"
+version = "2.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "413099315636c588ee8f011190b329b971a09a8fae9d157e01dcae8379468514"
+checksum = "d27bbb9d3abbefac45d55f647c9de1d44aafcd1186eb91879afef17c396c3e73"
 dependencies = [
  "displaydoc",
  "icu_locale_core",
+ "postcard",
  "serde",
  "stable_deref_trait",
  "writeable 0.6.4",
@@ -4158,6 +4404,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "icu_provider_adapters"
+version = "2.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "df887bc4f55dbc773c7c45a0c7dfa75be886f7b7812830a71ab7271cc1801820"
+dependencies = [
+ "icu_locale_fallback",
+ "icu_provider 2.3.1",
+]
+
+[[package]]
 name = "icu_provider_blob"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4169,6 +4425,20 @@ dependencies = [
  "writeable 0.5.5",
  "zerotrie 0.1.3",
  "zerovec 0.10.4",
+]
+
+[[package]]
+name = "icu_provider_blob"
+version = "2.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5916b44fac319d3f58e4d8d805a627df19e27937b582cd99fcde3bb6b7ce1b0e"
+dependencies = [
+ "icu_provider 2.3.1",
+ "postcard",
+ "serde",
+ "writeable 0.6.4",
+ "zerotrie 0.2.5",
+ "zerovec 0.11.9",
 ]
 
 [[package]]
@@ -4208,7 +4478,7 @@ dependencies = [
  "core_maths",
  "icu_collections 2.3.0",
  "icu_locale_fallback",
- "icu_provider 2.4.0",
+ "icu_provider 2.3.1",
  "icu_segmenter_data 2.3.0",
  "potential_utf",
  "smallvec",
@@ -4227,6 +4497,22 @@ name = "icu_segmenter_data"
 version = "2.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ae293c039020f9ec10710af98d29ce6aa2051486638b49c9a6409f3b4a9e98ad"
+
+[[package]]
+name = "icu_time"
+version = "2.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "af37e1c3b9f3ab564b619fdf4b22de169f6381eb0f7048e3ca454290c438126b"
+dependencies = [
+ "calendrical_calculations",
+ "displaydoc",
+ "icu_calendar",
+ "icu_locale_core",
+ "icu_provider 2.3.1",
+ "serde",
+ "zerotrie 0.2.5",
+ "zerovec 0.11.9",
+]
 
 [[package]]
 name = "idea"
@@ -4331,6 +4617,26 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a257582fdcde896fd96463bf2d40eefea0580021c0712a0e2b028b60b47a837a"
 
 [[package]]
+name = "inotify"
+version = "0.11.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4cc00ea907cab49550b7da656f80ebb97be1b997d931fbcd28d39734e17ce592"
+dependencies = [
+ "bitflags 2.13.2",
+ "inotify-sys",
+ "libc",
+]
+
+[[package]]
+name = "inotify-sys"
+version = "0.1.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c033f80b2c113cdf91ab7a33faa9cbc014726dcad99880c8609af2a370edf37d"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "inout"
 version = "0.1.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4385,7 +4691,7 @@ dependencies = [
  "itertools",
  "log",
  "ndarray",
- "ordered-float 5.5.1",
+ "ordered-float",
  "rand_distr",
  "rayon",
  "serde",
@@ -4408,7 +4714,7 @@ dependencies = [
  "portable-atomic",
  "portable-atomic-util",
  "serde_core",
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -4423,7 +4729,7 @@ dependencies = [
  "portable-atomic",
  "portable-atomic-util",
  "serde_core",
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -4497,7 +4803,7 @@ dependencies = [
  "simd_cesu8",
  "thiserror 2.0.21",
  "walkdir",
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -4553,9 +4859,9 @@ dependencies = [
 
 [[package]]
 name = "jpeg-encoder"
-version = "0.6.1"
+version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b454d911ac55068f53495488d8ccd0646eaa540c033a28ee15b07838afafb01f"
+checksum = "a0370574b86f7eca156b9f298392b5e69a23f8c86f3f865add60bbc2e79467a6"
 
 [[package]]
 name = "js-sys"
@@ -4630,6 +4936,26 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
+name = "kqueue"
+version = "1.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8d763e5b24120b4ddf50de6c92308156765aabfbbccebf401da7cff2d70a41ea"
+dependencies = [
+ "kqueue-sys",
+ "libc",
+]
+
+[[package]]
+name = "kqueue-sys"
+version = "1.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "07293a4e297ac234359b510362495713f75ea345d5307140414f20c69ffeb087"
+dependencies = [
+ "bitflags 2.13.2",
+ "libc",
+]
+
+[[package]]
 name = "krilla"
 version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4664,7 +4990,7 @@ dependencies = [
 [[package]]
 name = "krilla"
 version = "0.8.2"
-source = "git+https://github.com/storytold/craft-libs?rev=8fa4db64a9bb943520259ea95331a303ba788f21#8fa4db64a9bb943520259ea95331a303ba788f21"
+source = "git+https://github.com/storytold/craft-libs?rev=85856141f16244b6487273426b6b72973bc1225c#85856141f16244b6487273426b6b72973bc1225c"
 dependencies = [
  "base64 0.22.1",
  "bumpalo",
@@ -4788,7 +5114,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d7c4b02199fee7c5d21a5ae7d8cfa79a6ef5bb2fc834d6e9058e89c825efdc55"
 dependencies = [
  "cfg-if",
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -4901,6 +5227,9 @@ name = "litemap"
 version = "0.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "47d9d19d1d6efa0109d2f65ff4c85cddd50bd572e5a00127ab10987290bcefae"
+dependencies = [
+ "serde_core",
+]
 
 [[package]]
 name = "litrs"
@@ -4966,7 +5295,7 @@ dependencies = [
 
 [[package]]
 name = "makercraft"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "eframe",
  "image",
@@ -4993,7 +5322,7 @@ dependencies = [
 
 [[package]]
 name = "makercraft-assistant-outils"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "eframe",
  "image",
@@ -5004,7 +5333,7 @@ dependencies = [
 
 [[package]]
 name = "makercraft-assistant-parcours"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "eframe",
  "makercraft-assistant-ui",
@@ -5013,7 +5342,7 @@ dependencies = [
 
 [[package]]
 name = "makercraft-assistant-reception"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "eframe",
  "image",
@@ -5030,7 +5359,7 @@ dependencies = [
 
 [[package]]
 name = "makercraft-assistant-ui"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "eframe",
  "serde",
@@ -5038,7 +5367,7 @@ dependencies = [
 
 [[package]]
 name = "makercraft-c2d"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "flate2",
  "makercraft-ext-api",
@@ -5050,7 +5379,7 @@ dependencies = [
 
 [[package]]
 name = "makercraft-c2d-tool"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "makercraft-cam",
  "winresource",
@@ -5058,7 +5387,7 @@ dependencies = [
 
 [[package]]
 name = "makercraft-cam"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "boostvoronoi",
  "geo",
@@ -5069,7 +5398,7 @@ dependencies = [
 
 [[package]]
 name = "makercraft-cao"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "makercraft-ext-api",
  "solidcore-record",
@@ -5081,7 +5410,7 @@ dependencies = [
 
 [[package]]
 name = "makercraft-cli"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "makercraft-cam",
  "makercraft-ext-api",
@@ -5092,7 +5421,7 @@ dependencies = [
 
 [[package]]
 name = "makercraft-dao"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "cadcraft-color",
  "cadcraft-doc",
@@ -5112,7 +5441,7 @@ dependencies = [
 
 [[package]]
 name = "makercraft-ext-api"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "serde_json",
  "thiserror 2.0.21",
@@ -5120,7 +5449,7 @@ dependencies = [
 
 [[package]]
 name = "makercraft-ext-machine"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "makercraft-ext-api",
  "makercraft-geom",
@@ -5130,7 +5459,7 @@ dependencies = [
 
 [[package]]
 name = "makercraft-fiches"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "qrcode",
  "serde",
@@ -5144,11 +5473,11 @@ dependencies = [
 
 [[package]]
 name = "makercraft-geom"
-version = "0.2.0"
+version = "0.2.1"
 
 [[package]]
 name = "makercraft-mkc"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "makercraft-ext-api",
  "serde",
@@ -5159,7 +5488,7 @@ dependencies = [
 
 [[package]]
 name = "makercraft-nest"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "geo",
  "jagua-rs",
@@ -5170,7 +5499,7 @@ dependencies = [
 
 [[package]]
 name = "makercraft-send"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "ctrlc",
  "makercraft-ext-machine",
@@ -5179,7 +5508,7 @@ dependencies = [
 
 [[package]]
 name = "makercraft-tooldb"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "rusqlite",
  "serde",
@@ -5256,6 +5585,18 @@ checksum = "b63fbc4a50860e98e7b2aa7804ded1db5cbc3aff9193adaff57a6931bf7c4b4c"
 dependencies = [
  "adler2",
  "simd-adler32",
+]
+
+[[package]]
+name = "mio"
+version = "1.2.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2cdc282e00476816b4c0672d24e3cbf09caf9fef4916d8910fd9ffcefaebdc0b"
+dependencies = [
+ "libc",
+ "log",
+ "wasi",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5441,6 +5782,35 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "df9761775871bdef83bee530e60050f7e54b1105350d6884eb0fb4f46c2f9405"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "notify"
+version = "9.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e881f5cf1b314c98756a76a7e169f7108228ab74654c749b1c7bcf9127ce257f"
+dependencies = [
+ "bitflags 2.13.2",
+ "inotify",
+ "kqueue",
+ "libc",
+ "log",
+ "mio",
+ "notify-types",
+ "objc2-core-foundation",
+ "objc2-core-services",
+ "walkdir",
+ "windows-sys 0.101.0",
+ "xxhash-rust",
+]
+
+[[package]]
+name = "notify-types"
+version = "2.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cbd044e85df3d939d8e32a1c35a3b737c7d0a4eeb7acd737bd207644e00f4e5f"
+dependencies = [
+ "bitflags 2.13.2",
 ]
 
 [[package]]
@@ -5716,6 +6086,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "objc2-core-services"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "583300ad934cba24ff5292aee751ecc070f7ca6b39a574cc21b7b5e588e06a0b"
+dependencies = [
+ "libc",
+ "objc2-core-foundation",
+]
+
+[[package]]
 name = "objc2-core-text"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5973,15 +6353,6 @@ dependencies = [
 
 [[package]]
 name = "ordered-float"
-version = "2.10.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "68f19d67e5a2795c94e73e0bb1cc1a7edeb2e28efd39e2e1c9b7a40c1108b11c"
-dependencies = [
- "num-traits",
-]
-
-[[package]]
-name = "ordered-float"
 version = "5.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7f59006ce1e204c30956638535b74d317bca99477b9356dfaec54c37f6f600ab"
@@ -6011,7 +6382,7 @@ dependencies = [
 
 [[package]]
 name = "outils-dev"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "eframe",
  "makercraft-assistant-outils",
@@ -6127,7 +6498,7 @@ dependencies = [
  "libc",
  "redox_syscall 0.5.18",
  "smallvec",
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -6968,14 +7339,15 @@ dependencies = [
 
 [[package]]
 name = "read-fonts"
-version = "0.45.1"
+version = "0.47.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4edc8db0d972de88e53a085b1f01fb3fbdae7bb0cb7a0ce2b2f8285a412fe3ef"
+checksum = "a39d2f8f681030a7bcbbcf3e8568775ac2393afd51401a2e2133ee89e3953897"
 dependencies = [
  "bytemuck",
  "foldhash 0.2.0",
  "font-types 0.12.7",
  "once_cell",
+ "smallvec",
  "yoke 0.8.4",
 ]
 
@@ -7014,26 +7386,6 @@ checksum = "60dc65c0ff1a7ae1294b0c67b9f14baf70b644404010370171787bfac1038fc0"
 dependencies = [
  "libredox",
  "thiserror 2.0.21",
-]
-
-[[package]]
-name = "ref-cast"
-version = "1.0.27"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7e440fb4e4b4147295338efb76001ab9e4efc0e5839df2c47fc5ac2381d365c3"
-dependencies = [
- "ref-cast-impl",
-]
-
-[[package]]
-name = "ref-cast-impl"
-version = "1.0.27"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "92ecd8964f8453721699a1ed72037b0db49ce2f5a5138486ee89bed6f67cdf3a"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 3.0.9",
 ]
 
 [[package]]
@@ -7216,19 +7568,20 @@ version = "0.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "421400d13ccfd26dfa5858199c30a5d76f9c54e0dba7575273025b43c5175dbb"
 dependencies = [
- "heapless",
+ "heapless 0.8.0",
  "num-traits",
  "smallvec",
 ]
 
 [[package]]
 name = "rstar"
-version = "0.13.1"
+version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "90e7279515baf3838062fa9c495a408bc2f3abbf9cd2ac8c2d4108b90fa29b89"
+checksum = "d95c33d01e9acee7be3363f99e9ef88b1a587186e81e03843fbe39d77d9a0c1f"
 dependencies = [
- "heapless",
+ "heapless 0.9.4",
  "num-traits",
+ "ordered-float",
  "smallvec",
 ]
 
@@ -7388,31 +7741,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "schemars"
-version = "1.2.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ab508826f74a77ca9d5aba6ff19b522583ee3eaf28a19384ff3d0e5835fadf6e"
-dependencies = [
- "dyn-clone",
- "ref-cast",
- "schemars_derive",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "schemars_derive"
-version = "1.2.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e1c3a92094fa7d61aa124645844facb6b554dfc797136d0f5fd1f890e2bffc69"
-dependencies = [
- "proc-macro2",
- "quote",
- "serde_derive_internals",
- "syn 3.0.9",
-]
-
-[[package]]
 name = "scoped-tls"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7481,16 +7809,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "serde-value"
-version = "0.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f3a1a3341211875ef120e117ea7fd5228530ae7e7036a779fdc9117be6b3282c"
-dependencies = [
- "ordered-float 2.10.1",
- "serde",
-]
-
-[[package]]
 name = "serde_bytes"
 version = "0.11.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7514,17 +7832,6 @@ name = "serde_derive"
 version = "1.0.229"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e7a5d71263a5a7d47b41f6b3f06ba276f10cc18b0931f1799f710578e2309348"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 3.0.9",
-]
-
-[[package]]
-name = "serde_derive_internals"
-version = "0.30.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f852137cce035d6a4df67ccce505ff6b3e9fd3a10e3e52b24dc71e650bb1a9bd"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -7801,12 +8108,15 @@ dependencies = [
 
 [[package]]
 name = "skrifa"
-version = "0.48.0"
+version = "0.50.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a5213b4825bac3587046330052d61bfac7bd3bd0d203c758d7c2ef726fcea034"
+checksum = "e85ba678a6023a063d0a78c8770f1c166674ef46af13523d05eff67430f79dfe"
 dependencies = [
  "bytemuck",
- "read-fonts 0.45.1",
+ "once_cell",
+ "read-fonts 0.47.0",
+ "smallvec",
+ "yoke 0.8.4",
 ]
 
 [[package]]
@@ -7929,11 +8239,12 @@ dependencies = [
 [[package]]
 name = "solidcore"
 version = "1.0.1"
-source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.61.0#4779e45a4dc7e81bded1b43a708281fc55cd3988"
+source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.68.0#97d97b0cb535c328de0f4f559961b2e1be29ff61"
 dependencies = [
  "solidcore-blend",
  "solidcore-deform",
  "solidcore-develop",
+ "solidcore-faceted",
  "solidcore-forms",
  "solidcore-hlr",
  "solidcore-kernel",
@@ -7948,16 +8259,29 @@ dependencies = [
 [[package]]
 name = "solidcore-blend"
 version = "1.0.1"
-source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.61.0#4779e45a4dc7e81bded1b43a708281fc55cd3988"
+source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.68.0#97d97b0cb535c328de0f4f559961b2e1be29ff61"
 dependencies = [
  "solidcore-kernel",
  "solidcore-sweep",
+ "solidcore-weld-values",
+]
+
+[[package]]
+name = "solidcore-cadir"
+version = "0.1.0"
+source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.68.0#97d97b0cb535c328de0f4f559961b2e1be29ff61"
+dependencies = [
+ "cadmpeg-ir",
+ "solidcore",
+ "solidcore-ops",
+ "solidcore-record",
+ "solidcore-step",
 ]
 
 [[package]]
 name = "solidcore-convert"
 version = "0.1.0"
-source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.61.0#4779e45a4dc7e81bded1b43a708281fc55cd3988"
+source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.68.0#97d97b0cb535c328de0f4f559961b2e1be29ff61"
 dependencies = [
  "solidcore",
  "solidcore-record",
@@ -7966,7 +8290,7 @@ dependencies = [
 [[package]]
 name = "solidcore-deform"
 version = "1.0.1"
-source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.61.0#4779e45a4dc7e81bded1b43a708281fc55cd3988"
+source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.68.0#97d97b0cb535c328de0f4f559961b2e1be29ff61"
 dependencies = [
  "solidcore-kernel",
 ]
@@ -7974,20 +8298,30 @@ dependencies = [
 [[package]]
 name = "solidcore-develop"
 version = "1.0.1"
-source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.61.0#4779e45a4dc7e81bded1b43a708281fc55cd3988"
+source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.68.0#97d97b0cb535c328de0f4f559961b2e1be29ff61"
 dependencies = [
  "solidcore-kernel",
 ]
 
 [[package]]
+name = "solidcore-faceted"
+version = "1.0.1"
+source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.68.0#97d97b0cb535c328de0f4f559961b2e1be29ff61"
+dependencies = [
+ "cad-geom",
+ "solidcore-kernel",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "solidcore-failure"
 version = "0.1.0"
-source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.61.0#4779e45a4dc7e81bded1b43a708281fc55cd3988"
+source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.68.0#97d97b0cb535c328de0f4f559961b2e1be29ff61"
 
 [[package]]
 name = "solidcore-forms"
 version = "1.0.1"
-source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.61.0#4779e45a4dc7e81bded1b43a708281fc55cd3988"
+source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.68.0#97d97b0cb535c328de0f4f559961b2e1be29ff61"
 dependencies = [
  "cad-geom",
  "cad-values",
@@ -7997,7 +8331,7 @@ dependencies = [
 [[package]]
 name = "solidcore-hlr"
 version = "1.0.1"
-source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.61.0#4779e45a4dc7e81bded1b43a708281fc55cd3988"
+source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.68.0#97d97b0cb535c328de0f4f559961b2e1be29ff61"
 dependencies = [
  "serde",
  "solidcore-kernel",
@@ -8007,14 +8341,17 @@ dependencies = [
 [[package]]
 name = "solidcore-kernel"
 version = "1.0.1"
-source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.61.0#4779e45a4dc7e81bded1b43a708281fc55cd3988"
+source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.68.0#97d97b0cb535c328de0f4f559961b2e1be29ff61"
 dependencies = [
  "cad-geom",
  "cad-refusals",
+ "cad-values",
  "rayon",
  "serde",
  "solidcore-failure",
  "solidcore-nurbs",
+ "solidcore-par",
+ "solidcore-weld-values",
  "spade",
  "thiserror 2.0.21",
 ]
@@ -8022,7 +8359,7 @@ dependencies = [
 [[package]]
 name = "solidcore-local"
 version = "1.0.1"
-source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.61.0#4779e45a4dc7e81bded1b43a708281fc55cd3988"
+source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.68.0#97d97b0cb535c328de0f4f559961b2e1be29ff61"
 dependencies = [
  "solidcore-kernel",
 ]
@@ -8030,8 +8367,9 @@ dependencies = [
 [[package]]
 name = "solidcore-meshfit"
 version = "1.0.1"
-source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.61.0#4779e45a4dc7e81bded1b43a708281fc55cd3988"
+source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.68.0#97d97b0cb535c328de0f4f559961b2e1be29ff61"
 dependencies = [
+ "solidcore-faceted",
  "solidcore-kernel",
  "spade",
 ]
@@ -8039,20 +8377,23 @@ dependencies = [
 [[package]]
 name = "solidcore-numerics"
 version = "0.1.0"
-source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.61.0#4779e45a4dc7e81bded1b43a708281fc55cd3988"
+source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.68.0#97d97b0cb535c328de0f4f559961b2e1be29ff61"
 
 [[package]]
 name = "solidcore-nurbs"
 version = "0.1.0"
-source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.61.0#4779e45a4dc7e81bded1b43a708281fc55cd3988"
+source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.68.0#97d97b0cb535c328de0f4f559961b2e1be29ff61"
 dependencies = [
+ "cad-geom",
+ "cad-values",
  "solidcore-numerics",
+ "solidcore-par",
 ]
 
 [[package]]
 name = "solidcore-offset"
 version = "1.0.1"
-source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.61.0#4779e45a4dc7e81bded1b43a708281fc55cd3988"
+source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.68.0#97d97b0cb535c328de0f4f559961b2e1be29ff61"
 dependencies = [
  "solidcore-blend",
  "solidcore-kernel",
@@ -8062,7 +8403,7 @@ dependencies = [
 [[package]]
 name = "solidcore-ops"
 version = "0.1.0"
-source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.61.0#4779e45a4dc7e81bded1b43a708281fc55cd3988"
+source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.68.0#97d97b0cb535c328de0f4f559961b2e1be29ff61"
 dependencies = [
  "cad-geom",
  "cad-refusals",
@@ -8072,12 +8413,18 @@ dependencies = [
  "solidcore-failure",
  "solidcore-nurbs",
  "solidcore-record",
+ "solidcore-weld-values",
 ]
+
+[[package]]
+name = "solidcore-par"
+version = "0.1.0"
+source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.68.0#97d97b0cb535c328de0f4f559961b2e1be29ff61"
 
 [[package]]
 name = "solidcore-record"
 version = "0.1.0"
-source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.61.0#4779e45a4dc7e81bded1b43a708281fc55cd3988"
+source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.68.0#97d97b0cb535c328de0f4f559961b2e1be29ff61"
 dependencies = [
  "cad-values",
  "serde",
@@ -8088,7 +8435,7 @@ dependencies = [
 [[package]]
 name = "solidcore-step"
 version = "0.1.0"
-source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.61.0#4779e45a4dc7e81bded1b43a708281fc55cd3988"
+source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.68.0#97d97b0cb535c328de0f4f559961b2e1be29ff61"
 dependencies = [
  "solidcore",
  "solidcore-convert",
@@ -8099,15 +8446,16 @@ dependencies = [
 [[package]]
 name = "solidcore-sweep"
 version = "1.0.1"
-source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.61.0#4779e45a4dc7e81bded1b43a708281fc55cd3988"
+source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.68.0#97d97b0cb535c328de0f4f559961b2e1be29ff61"
 dependencies = [
+ "cad-geom",
  "solidcore-kernel",
 ]
 
 [[package]]
 name = "solidcore-tess"
 version = "0.1.0"
-source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.61.0#4779e45a4dc7e81bded1b43a708281fc55cd3988"
+source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.68.0#97d97b0cb535c328de0f4f559961b2e1be29ff61"
 dependencies = [
  "cad-geom",
  "cad-mesh",
@@ -8115,6 +8463,7 @@ dependencies = [
  "serde",
  "solidcore",
  "solidcore-convert",
+ "solidcore-par",
  "solidcore-record",
  "spade",
  "thiserror 2.0.21",
@@ -8123,15 +8472,20 @@ dependencies = [
 [[package]]
 name = "solidcore-threads"
 version = "1.0.1"
-source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.61.0#4779e45a4dc7e81bded1b43a708281fc55cd3988"
+source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.68.0#97d97b0cb535c328de0f4f559961b2e1be29ff61"
 dependencies = [
  "solidcore-kernel",
 ]
 
 [[package]]
+name = "solidcore-weld-values"
+version = "0.1.0"
+source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.68.0#97d97b0cb535c328de0f4f559961b2e1be29ff61"
+
+[[package]]
 name = "solidcraft-cadmpeg"
-version = "0.61.0"
-source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.61.0#4779e45a4dc7e81bded1b43a708281fc55cd3988"
+version = "0.68.0"
+source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.68.0#97d97b0cb535c328de0f4f559961b2e1be29ff61"
 dependencies = [
  "cad-geom",
  "cad-values",
@@ -8139,6 +8493,7 @@ dependencies = [
  "cadmpeg-ir",
  "cadmpeg-registry",
  "serde_json",
+ "solidcore-cadir",
  "solidcraft-color",
  "solidcraft-doc",
  "solidcraft-geom",
@@ -8149,13 +8504,13 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-color"
-version = "0.61.0"
-source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.61.0#4779e45a4dc7e81bded1b43a708281fc55cd3988"
+version = "0.68.0"
+source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.68.0#97d97b0cb535c328de0f4f559961b2e1be29ff61"
 
 [[package]]
 name = "solidcraft-derive"
-version = "0.61.0"
-source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.61.0#4779e45a4dc7e81bded1b43a708281fc55cd3988"
+version = "0.68.0"
+source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.68.0#97d97b0cb535c328de0f4f559961b2e1be29ff61"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -8164,8 +8519,8 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-doc"
-version = "0.61.0"
-source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.61.0#4779e45a4dc7e81bded1b43a708281fc55cd3988"
+version = "0.68.0"
+source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.68.0#97d97b0cb535c328de0f4f559961b2e1be29ff61"
 dependencies = [
  "cad-geom",
  "cad-values",
@@ -8203,8 +8558,8 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-feature-cam"
-version = "0.61.0"
-source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.61.0#4779e45a4dc7e81bded1b43a708281fc55cd3988"
+version = "0.68.0"
+source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.68.0#97d97b0cb535c328de0f4f559961b2e1be29ff61"
 dependencies = [
  "cad-geom",
  "thiserror 2.0.21",
@@ -8212,8 +8567,8 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-feature-cell-grid"
-version = "0.61.0"
-source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.61.0#4779e45a4dc7e81bded1b43a708281fc55cd3988"
+version = "0.68.0"
+source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.68.0#97d97b0cb535c328de0f4f559961b2e1be29ff61"
 dependencies = [
  "cad-geom",
  "cad-values",
@@ -8227,8 +8582,8 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-feature-drawing"
-version = "0.61.0"
-source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.61.0#4779e45a4dc7e81bded1b43a708281fc55cd3988"
+version = "0.68.0"
+source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.68.0#97d97b0cb535c328de0f4f559961b2e1be29ff61"
 dependencies = [
  "cad-geom",
  "cad-values",
@@ -8240,8 +8595,8 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-feature-fabrication"
-version = "0.61.0"
-source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.61.0#4779e45a4dc7e81bded1b43a708281fc55cd3988"
+version = "0.68.0"
+source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.68.0#97d97b0cb535c328de0f4f559961b2e1be29ff61"
 dependencies = [
  "cad-geom",
  "cad-values",
@@ -8255,21 +8610,22 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-feature-forms"
-version = "0.61.0"
-source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.61.0#4779e45a4dc7e81bded1b43a708281fc55cd3988"
+version = "0.68.0"
+source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.68.0#97d97b0cb535c328de0f4f559961b2e1be29ff61"
 dependencies = [
  "cad-geom",
  "cad-values",
  "serde",
  "solidcraft-geom",
+ "solidcraft-kernel",
  "solidcraft-kernel-api",
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "solidcraft-feature-frames"
-version = "0.61.0"
-source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.61.0#4779e45a4dc7e81bded1b43a708281fc55cd3988"
+version = "0.68.0"
+source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.68.0#97d97b0cb535c328de0f4f559961b2e1be29ff61"
 dependencies = [
  "cad-geom",
  "cad-values",
@@ -8282,8 +8638,8 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-feature-holes"
-version = "0.61.0"
-source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.61.0#4779e45a4dc7e81bded1b43a708281fc55cd3988"
+version = "0.68.0"
+source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.68.0#97d97b0cb535c328de0f4f559961b2e1be29ff61"
 dependencies = [
  "cad-geom",
  "cad-values",
@@ -8296,8 +8652,8 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-feature-mesh-fit"
-version = "0.61.0"
-source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.61.0#4779e45a4dc7e81bded1b43a708281fc55cd3988"
+version = "0.68.0"
+source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.68.0#97d97b0cb535c328de0f4f559961b2e1be29ff61"
 dependencies = [
  "cad-geom",
  "cad-values",
@@ -8311,8 +8667,8 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-feature-plastic"
-version = "0.61.0"
-source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.61.0#4779e45a4dc7e81bded1b43a708281fc55cd3988"
+version = "0.68.0"
+source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.68.0#97d97b0cb535c328de0f4f559961b2e1be29ff61"
 dependencies = [
  "cad-geom",
  "cad-values",
@@ -8325,8 +8681,8 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-feature-route"
-version = "0.61.0"
-source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.61.0#4779e45a4dc7e81bded1b43a708281fc55cd3988"
+version = "0.68.0"
+source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.68.0#97d97b0cb535c328de0f4f559961b2e1be29ff61"
 dependencies = [
  "cad-geom",
  "cad-values",
@@ -8335,8 +8691,8 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-feature-shaft-spline"
-version = "0.61.0"
-source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.61.0#4779e45a4dc7e81bded1b43a708281fc55cd3988"
+version = "0.68.0"
+source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.68.0#97d97b0cb535c328de0f4f559961b2e1be29ff61"
 dependencies = [
  "cad-geom",
  "cad-values",
@@ -8349,8 +8705,8 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-feature-sheet-metal"
-version = "0.61.0"
-source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.61.0#4779e45a4dc7e81bded1b43a708281fc55cd3988"
+version = "0.68.0"
+source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.68.0#97d97b0cb535c328de0f4f559961b2e1be29ff61"
 dependencies = [
  "cad-geom",
  "cad-values",
@@ -8362,12 +8718,14 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-feature-weld"
-version = "0.61.0"
-source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.61.0#4779e45a4dc7e81bded1b43a708281fc55cd3988"
+version = "0.68.0"
+source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.68.0#97d97b0cb535c328de0f4f559961b2e1be29ff61"
 dependencies = [
  "cad-geom",
  "cad-values",
  "serde",
+ "serde_json",
+ "solidcraft-feature-sheet-metal",
  "solidcraft-geom",
  "solidcraft-kernel",
  "solidcraft-math",
@@ -8376,8 +8734,8 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-format"
-version = "0.61.0"
-source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.61.0#4779e45a4dc7e81bded1b43a708281fc55cd3988"
+version = "0.68.0"
+source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.68.0#97d97b0cb535c328de0f4f559961b2e1be29ff61"
 dependencies = [
  "crc32fast",
  "serde_json",
@@ -8387,17 +8745,15 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-geom"
-version = "0.61.0"
-source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.61.0#4779e45a4dc7e81bded1b43a708281fc55cd3988"
+version = "0.68.0"
+source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.68.0#97d97b0cb535c328de0f4f559961b2e1be29ff61"
 dependencies = [
  "cad-geom",
  "cad-mesh",
  "cad-values",
  "serde",
  "solidcore-nurbs",
- "solidcore-record",
  "solidcraft-kernel-api",
- "solidcraft-kernel-services",
  "solidcraft-math",
  "thiserror 2.0.21",
  "unicode-general-category",
@@ -8405,8 +8761,8 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-image-orientation"
-version = "0.61.0"
-source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.61.0#4779e45a4dc7e81bded1b43a708281fc55cd3988"
+version = "0.68.0"
+source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.68.0#97d97b0cb535c328de0f4f559961b2e1be29ff61"
 dependencies = [
  "image",
  "png 0.18.1",
@@ -8414,8 +8770,8 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-io"
-version = "0.61.0"
-source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.61.0#4779e45a4dc7e81bded1b43a708281fc55cd3988"
+version = "0.68.0"
+source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.68.0#97d97b0cb535c328de0f4f559961b2e1be29ff61"
 dependencies = [
  "cad-geom",
  "cad-values",
@@ -8458,39 +8814,45 @@ dependencies = [
  "tiny-skia 0.12.0",
  "trash",
  "unicode-normalization",
+ "unicode-properties",
  "zip",
 ]
 
 [[package]]
 name = "solidcraft-kernel"
-version = "0.61.0"
-source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.61.0#4779e45a4dc7e81bded1b43a708281fc55cd3988"
+version = "0.68.0"
+source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.68.0#97d97b0cb535c328de0f4f559961b2e1be29ff61"
 dependencies = [
  "cad-geom",
+ "cad-values",
  "log",
  "serde",
+ "solidcore-nurbs",
  "solidcraft-kernel-api",
  "solidcraft-kernel-solidcore",
 ]
 
 [[package]]
 name = "solidcraft-kernel-api"
-version = "0.61.0"
-source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.61.0#4779e45a4dc7e81bded1b43a708281fc55cd3988"
+version = "0.68.0"
+source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.68.0#97d97b0cb535c328de0f4f559961b2e1be29ff61"
 dependencies = [
  "cad-geom",
  "cad-mesh",
  "cad-refusals",
  "cad-values",
  "serde",
+ "solidcore-failure",
+ "solidcore-nurbs",
  "solidcore-record",
+ "solidcore-weld-values",
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "solidcraft-kernel-services"
-version = "0.61.0"
-source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.61.0#4779e45a4dc7e81bded1b43a708281fc55cd3988"
+version = "0.68.0"
+source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.68.0#97d97b0cb535c328de0f4f559961b2e1be29ff61"
 dependencies = [
  "cad-geom",
  "cad-mesh",
@@ -8505,16 +8867,19 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-kernel-solidcore"
-version = "0.61.0"
-source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.61.0#4779e45a4dc7e81bded1b43a708281fc55cd3988"
+version = "0.68.0"
+source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.68.0#97d97b0cb535c328de0f4f559961b2e1be29ff61"
 dependencies = [
  "cad-geom",
+ "flate2",
  "log",
  "rayon",
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "solidcore-nurbs",
  "solidcore-ops",
+ "solidcore-par",
  "solidcore-record",
  "solidcore-step",
  "solidcore-tess",
@@ -8532,8 +8897,8 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-math"
-version = "0.61.0"
-source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.61.0#4779e45a4dc7e81bded1b43a708281fc55cd3988"
+version = "0.68.0"
+source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.68.0#97d97b0cb535c328de0f4f559961b2e1be29ff61"
 dependencies = [
  "cad-geom",
  "cad-values",
@@ -8548,8 +8913,8 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-profile"
-version = "0.61.0"
-source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.61.0#4779e45a4dc7e81bded1b43a708281fc55cd3988"
+version = "0.68.0"
+source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.68.0#97d97b0cb535c328de0f4f559961b2e1be29ff61"
 dependencies = [
  "serde_json",
  "web-time",
@@ -8557,8 +8922,8 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-render"
-version = "0.61.0"
-source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.61.0#4779e45a4dc7e81bded1b43a708281fc55cd3988"
+version = "0.68.0"
+source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.68.0#97d97b0cb535c328de0f4f559961b2e1be29ff61"
 dependencies = [
  "cad-values",
  "image",
@@ -8580,8 +8945,8 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-sketch"
-version = "0.61.0"
-source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.61.0#4779e45a4dc7e81bded1b43a708281fc55cd3988"
+version = "0.68.0"
+source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.68.0#97d97b0cb535c328de0f4f559961b2e1be29ff61"
 dependencies = [
  "cad-geom",
  "cad-values",
@@ -8598,8 +8963,8 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-smlib"
-version = "0.61.0"
-source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.61.0#4779e45a4dc7e81bded1b43a708281fc55cd3988"
+version = "0.68.0"
+source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.68.0#97d97b0cb535c328de0f4f559961b2e1be29ff61"
 dependencies = [
  "cad-geom",
  "log",
@@ -8614,8 +8979,8 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-viewport"
-version = "0.61.0"
-source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.61.0#4779e45a4dc7e81bded1b43a708281fc55cd3988"
+version = "0.68.0"
+source = "git+https://github.com/tangency-labs/solidcraft?tag=v0.68.0#97d97b0cb535c328de0f4f559961b2e1be29ff61"
 dependencies = [
  "cad-geom",
  "cad-mesh",
@@ -8655,7 +9020,7 @@ dependencies = [
  "log",
  "num_cpus",
  "numfmt",
- "ordered-float 5.5.1",
+ "ordered-float",
  "rand 0.10.3",
  "rand_distr",
  "rayon",
@@ -8878,7 +9243,10 @@ version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8eab9a99a024a169fe8a903cf9d4a3b3601109bcc13bd9e3c6fff259138626c4"
 dependencies = [
+ "js-sys",
  "libc",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]
@@ -9472,8 +9840,8 @@ dependencies = [
  "hypher",
  "icu_properties 1.5.1",
  "icu_provider 1.5.0",
- "icu_provider_adapters",
- "icu_provider_blob",
+ "icu_provider_adapters 1.5.0",
+ "icu_provider_blob 1.5.0",
  "icu_segmenter 1.5.0",
  "kurbo 0.12.0",
  "memchr",
@@ -9515,7 +9883,7 @@ dependencies = [
  "hayro-syntax 0.4.0",
  "icu_properties 1.5.1",
  "icu_provider 1.5.0",
- "icu_provider_blob",
+ "icu_provider_blob 1.5.0",
  "image",
  "indexmap",
  "kamadak-exif",
@@ -9956,6 +10324,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "utf16_iter"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1c7de35d9d8757dbc1f5125dc8b51438c68b4430546a735c3a9b91aaaaf9a18a"
+dependencies = [
+ "utf_types",
+]
+
+[[package]]
 name = "utf8-zero"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9998,27 +10375,6 @@ name = "vcpkg"
 version = "0.2.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "accd4ea62f7bb7a82fe23066fb0957d48ef677f6eeb8215f372f52e48bb32426"
-
-[[package]]
-name = "vectorcraft-geom"
-version = "0.18.0"
-source = "git+https://github.com/storytold/vectorcraft.git?rev=6b3a6b8788ebcb420d69449199cbdf323888d27e#6b3a6b8788ebcb420d69449199cbdf323888d27e"
-dependencies = [
- "kurbo 0.13.1",
- "serde",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "vectorcraft-pathops"
-version = "0.18.0"
-source = "git+https://github.com/storytold/vectorcraft.git?rev=6b3a6b8788ebcb420d69449199cbdf323888d27e#6b3a6b8788ebcb420d69449199cbdf323888d27e"
-dependencies = [
- "kurbo 0.13.1",
- "linesweeper",
- "thiserror 2.0.21",
- "vectorcraft-geom",
-]
 
 [[package]]
 name = "vello_common"
@@ -10511,7 +10867,7 @@ dependencies = [
  "objc2-metal 0.3.2",
  "objc2-quartz-core 0.3.2",
  "once_cell",
- "ordered-float 5.5.1",
+ "ordered-float",
  "parking_lot",
  "portable-atomic",
  "portable-atomic-util",
@@ -10557,6 +10913,26 @@ dependencies = [
  "raw-window-handle",
  "static_assertions",
  "web-sys",
+]
+
+[[package]]
+name = "whichever"
+version = "0.7.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "68887c9512981e597d730f1d95b2eb6abdd53385e4e76c35a95e7121e16232b0"
+dependencies = [
+ "whichever-macros",
+]
+
+[[package]]
+name = "whichever-macros"
+version = "0.7.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cb15ad553239d9fdefac12e31e16c7682dc62a2106ba035aec69c5dd15835a7b"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.9",
 ]
 
 [[package]]
@@ -10619,7 +10995,7 @@ checksum = "b8e83a14d34d0623b51dce9581199302a221863196a1dde71a7663a4c2be9deb"
 dependencies = [
  "windows-implement",
  "windows-interface",
- "windows-link",
+ "windows-link 0.2.1",
  "windows-result",
  "windows-strings",
 ]
@@ -10631,7 +11007,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e1d6f90251fe18a279739e78025bd6ddc52a7e22f921070ccdc67dde84c605cb"
 dependencies = [
  "windows-core",
- "windows-link",
+ "windows-link 0.2.1",
  "windows-threading",
 ]
 
@@ -10664,13 +11040,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5"
 
 [[package]]
+name = "windows-link"
+version = "0.101.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f4e57b2aae53a240c62b65069a63eaf8d5fa747f5d0d8e670c5210a98847bce4"
+
+[[package]]
 name = "windows-numerics"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6e2e40844ac143cdb44aead537bbf727de9b044e107a0f1220392177d15b0f26"
 dependencies = [
  "windows-core",
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -10679,7 +11061,7 @@ version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "02752bf7fbdcce7f2a27a742f798510f3e5ad88dbe84871e5168e2120c3d5720"
 dependencies = [
- "windows-link",
+ "windows-link 0.2.1",
  "windows-result",
  "windows-strings",
 ]
@@ -10690,7 +11072,7 @@ version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7781fa89eaf60850ac3d2da7af8e5242a5ea78d1a11c49bf2910bb5a73853eb5"
 dependencies = [
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -10699,7 +11081,7 @@ version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7837d08f69c77cf6b07689544538e017c1bfcf57e34b4c0ff58e6c2cd3b37091"
 dependencies = [
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -10726,7 +11108,16 @@ version = "0.61.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc"
 dependencies = [
- "windows-link",
+ "windows-link 0.2.1",
+]
+
+[[package]]
+name = "windows-sys"
+version = "0.101.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "eed2df9f5f458664c87437f6758f0d93085b06433bf66b2b84c23c19f3d2012c"
+dependencies = [
+ "windows-link 0.101.0",
 ]
 
 [[package]]
@@ -10751,7 +11142,7 @@ version = "0.53.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4945f9f551b88e0d65f3db0bc25c33b8acea4d9e41163edf90dcd0b19f9069f3"
 dependencies = [
- "windows-link",
+ "windows-link 0.2.1",
  "windows_aarch64_gnullvm 0.53.1",
  "windows_aarch64_msvc 0.53.1",
  "windows_i686_gnu 0.53.1",
@@ -10768,7 +11159,7 @@ version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3949bd5b99cafdf1c7ca86b43ca564028dfe27d66958f2470940f73d86d75b37"
 dependencies = [
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -10995,6 +11386,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "write16"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d1890f4022759daae28ed4fe62859b1236caebfc61ede2f63ed4e695f3f6d936"
+
+[[package]]
 name = "writeable"
 version = "0.5.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -11005,6 +11402,9 @@ name = "writeable"
 version = "0.6.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
+dependencies = [
+ "either",
+]
 
 [[package]]
 name = "wyz"
@@ -11110,12 +11510,18 @@ checksum = "9440ea3e5aeabb0ac63af70daf835274065238cdd0cec83418f417eae38bacee"
 
 [[package]]
 name = "xtask"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "serde",
  "toml 1.1.8+spec-1.1.0",
  "zip",
 ]
+
+[[package]]
+name = "xxhash-rust"
+version = "0.8.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "40de123dbb523ebcc00d61ec01840ad192578afc378d859f3429caa38308fad5"
 
 [[package]]
 name = "yaml-rust"
@@ -11370,6 +11776,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4ea269c3bd32f0a32c321907a2ae912ba6f4649bb0fc764a15627e99a7095a3f"
 dependencies = [
  "displaydoc",
+ "litemap 0.8.3",
+ "serde_core",
  "yoke 0.8.4",
  "zerofrom",
  "zerovec 0.11.9",
@@ -11553,3 +11961,13 @@ dependencies = [
  "syn 3.0.9",
  "winnow 1.0.4",
 ]
+
+[[patch.unused]]
+name = "hayro-cmap"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=85856141f16244b6487273426b6b72973bc1225c#85856141f16244b6487273426b6b72973bc1225c"
+
+[[patch.unused]]
+name = "hayro-postscript"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=85856141f16244b6487273426b6b72973bc1225c#85856141f16244b6487273426b6b72973bc1225c"

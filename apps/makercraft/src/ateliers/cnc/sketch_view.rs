@@ -98,6 +98,18 @@ impl Aids {
     }
 }
 
+/// Point de départ des aides ortho et polaire : la base de l'invite, sauf pour un coin opposé
+/// (rectangle, fenêtre de sélection) où F8 rendrait le rectangle plat.
+/// Clé d'un état du dessin : le pointeur seul ne suffit pas, une commande en cours (polyligne)
+/// modifie le dessin sur place, seule la révision change.
+fn doc_key(s: &Session) -> (u64, usize) {
+    s.state().map_or((0, 0), |st| (st.revision, Arc::as_ptr(&st.doc) as usize))
+}
+
+fn aid_base(s: &Session) -> Option<WVec> {
+    s.current_prompt().filter(|p| !p.corner).and_then(|p| p.base)
+}
+
 /// Ce que la vue rapporte à l'atelier.
 #[derive(Default)]
 pub struct Outcome {
@@ -131,7 +143,7 @@ const MARK_HIT_PX: f32 = 10.0;
 pub struct SketchView {
     pub cmdline: String,
     /// Liste d'affichage en cache : dessin (pointeur) et finesse.
-    cache: Option<(usize, f64, Arc<render::DisplayList>)>,
+    cache: Option<((u64, usize), f64, Arc<render::DisplayList>)>,
     snap: Option<snap::SnapHit>,
     cursor: Option<WVec>,
     /// Une vue a été choisie (sinon : cadrer au premier affichage).
@@ -198,7 +210,7 @@ impl SketchView {
     }
 
     fn list(&mut self, sketch: &Sketch, tol: f64) -> Arc<render::DisplayList> {
-        let key = sketch.session.state().map_or(0, |s| Arc::as_ptr(&s.doc) as usize);
+        let key = doc_key(&sketch.session);
         if let Some((k, t, l)) = &self.cache
             && *k == key
             && (*t / tol - 1.0).abs() < 0.5
@@ -294,7 +306,7 @@ impl SketchView {
         let view = sketch.session.state().map(|st| st.view()).unwrap_or_default();
         let xf = Xf { rect: canvas, center: view.center, scale: f64::from(canvas.height()) / view.height.max(1e-9) };
         self.xf = Some(xf);
-        let before = sketch.session.state().map_or(0, |st| Arc::as_ptr(&st.doc) as usize);
+        let before = doc_key(&sketch.session);
         let tol = 0.5 / xf.scale;
         self.tol = tol;
         let list = self.list(sketch, tol);
@@ -409,8 +421,7 @@ impl SketchView {
                 } else if let Some((q, _)) = self.stock_snap {
                     s.input(Input::Point(q))
                 } else {
-                    let base = s.current_prompt().and_then(|p| p.base);
-                    s.input(Input::Point(self.aids.constrain(w, base)))
+                    s.input(Input::Point(self.aids.constrain(w, aid_base(s))))
                 }
             } else {
                 // hors commande : un clic choisit l'objet sous le curseur (et lui seul), dans le
@@ -525,8 +536,7 @@ impl SketchView {
             && let Some(c) = self.cursor
             && let Ok(d) = s.doc()
         {
-            let base = s.current_prompt().and_then(|p| p.base);
-            let preview = s.preview(self.snap.as_ref().map(|h| h.point).or(self.stock_snap.map(|(q, _)| q)).unwrap_or_else(|| self.aids.constrain(c, base)));
+            let preview = s.preview(self.snap.as_ref().map(|h| h.point).or(self.stock_snap.map(|(q, _)| q)).unwrap_or_else(|| self.aids.constrain(c, aid_base(s))));
             if !preview.is_empty() {
                 let opts = render::Options { tolerance: tol, ..render::Options::default() };
                 let pl = render::build_entities(d, preview.iter(), &opts);
@@ -546,8 +556,7 @@ impl SketchView {
             && let Some(c) = self.cursor
             && sketch.session.running.is_some()
         {
-            let base = sketch.session.current_prompt().and_then(|p| p.base);
-            let q = xf.to_screen(self.aids.constrain(c, base));
+            let q = xf.to_screen(self.aids.constrain(c, aid_base(&sketch.session)));
             p.line_segment([q - vec2(6.0, 0.0), q + vec2(6.0, 0.0)], Stroke::new(1.4, pal.blue));
             p.line_segment([q - vec2(0.0, 6.0), q + vec2(0.0, 6.0)], Stroke::new(1.4, pal.blue));
         }
@@ -603,7 +612,7 @@ impl SketchView {
             && let Some(base) = sketch.session.current_prompt().and_then(|p| p.base)
             && let Some(m) = pointer
         {
-            let to = self.snap.as_ref().map(|h| h.point).or(self.stock_snap.map(|(q, _)| q)).unwrap_or_else(|| self.aids.constrain(c, Some(base)));
+            let to = self.snap.as_ref().map(|h| h.point).or(self.stock_snap.map(|(q, _)| q)).unwrap_or_else(|| self.aids.constrain(c, aid_base(&sketch.session)));
             let d = to - base;
             let text = format!("L {}   {}°", fmt_num((d.x.hypot(d.y) * 100.0).round() / 100.0), fmt_num((d.y.atan2(d.x).to_degrees() * 10.0).round() / 10.0));
             let font = theme::mono(11.5);
@@ -613,7 +622,7 @@ impl SketchView {
             p.rect(r, CornerRadius::same(4), pal.card, Stroke::new(1.0, pal.blue), StrokeKind::Inside);
             p.galley(r.min + vec2(5.0, 3.0), g, pal.text);
         }
-        let after = sketch.session.state().map_or(0, |st| Arc::as_ptr(&st.doc) as usize);
+        let after = doc_key(&sketch.session);
         out.changed = before != after;
         out
     }

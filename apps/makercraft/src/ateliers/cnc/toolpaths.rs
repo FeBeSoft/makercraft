@@ -38,6 +38,11 @@ impl Drawing {
         layers.iter().flat_map(|l| self.0.iter().filter(move |(n, _)| n == l)).flat_map(|(_, c)| c).cloned().collect()
     }
 
+    /// Contours de chaque calque.
+    pub fn calques(&self) -> &[(String, Vec<Contour>)] {
+        &self.0
+    }
+
     fn all(&self) -> Vec<Contour> {
         self.0.iter().flat_map(|(_, c)| c).cloned().collect()
     }
@@ -432,7 +437,7 @@ fn interpolate(h: Heights, cs: Vec<&Contour>, tp: &Toolpath, cut: &Cut, levels: 
         feed: tp.feed,
         plunge: tp.plunge,
         finish_stock: tp.drill.finish_stock,
-        cone_pitch: tp.drill.cone_pitch,
+        cone_pass: tp.drill.cone_pass_pct / 100.0,
     };
     let mut steps = bore::bore(h, &holes, &b, warnings);
     if !plunged.is_empty() {

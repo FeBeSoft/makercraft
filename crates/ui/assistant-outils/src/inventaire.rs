@@ -61,7 +61,7 @@ impl Assistant for Inventaire {
                 let t = RichText::new(format!("T{n} {nom}"));
                 ui.label(if comptes != depart { t.color(st.accent) } else { t });
                 for c in comptes.iter_mut() {
-                    ui.add_sized(vec2(70.0, 22.0), DragValue::new(c).range(0..=500));
+                    ui.add_sized(vec2(70.0, 22.0), DragValue::new(c).custom_parser(makercraft_assistant_ui::champs::lire_nombre).range(0..=500));
                 }
                 ui.end_row();
             }

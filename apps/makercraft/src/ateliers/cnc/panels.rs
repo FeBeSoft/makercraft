@@ -4,7 +4,7 @@ use eframe::egui::{self, DragValue, RichText, Sense, Ui, vec2};
 use makercraft_dao::LayerInfo;
 use makercraft_mkc::{XyOrigin, ZOrigin};
 
-use super::{Cnc, Request, Step, arbre, gamme, outillage, toolpaths};
+use super::{Cnc, Request, Step, arbre, cout, gamme, outillage, toolpaths, verif};
 use crate::icons::Icon;
 use crate::prefs::Units;
 use crate::theme::{self, Palette};
@@ -13,9 +13,12 @@ use crate::widgets::{self, Kind};
 pub fn show(c: &mut Cnc, ui: &mut Ui, pal: &Palette, units: Units, req: &mut Vec<Request>) {
     // où l'on en est dans la chronologie, avec l'étape précédente et la suivante
     let i = c.step.index();
+    // rubrique d'aide de l'étape (comme App::help_topic) : ampoule après le titre, zone dessous
+    let topic = format!("cnc.{}", c.step.label().to_lowercase());
     ui.horizontal(|ui| {
         ui.label(RichText::new(format!("ÉTAPE {} / {}", i + 1, Step::ALL.len())).font(theme::bold(11.0)).color(pal.dim));
         ui.label(RichText::new(c.step.label()).font(theme::bold(15.0)).color(pal.blue));
+        crate::aide_contexte::icone(ui, &topic);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui.add_enabled(i + 1 < Step::ALL.len(), egui::Button::new(">").small()).on_hover_text("Étape suivante").clicked() {
                 c.step = Step::from_index(i + 1);
@@ -25,6 +28,7 @@ pub fn show(c: &mut Cnc, ui: &mut Ui, pal: &Palette, units: Units, req: &mut Vec
             }
         });
     });
+    crate::aide_contexte::zone(ui, &topic);
     let _ = units;
     match c.step {
         Step::Machine => machine(c, ui, pal, req),
@@ -33,6 +37,7 @@ pub fn show(c: &mut Cnc, ui: &mut Ui, pal: &Palette, units: Units, req: &mut Vec
         Step::Outils => arbre::outils(c, ui, pal, req),
         Step::Parcours => arbre::parcours(c, ui, pal, req),
         Step::Imbrication => c.panneau_imbrication(ui, pal, req),
+        Step::Cout => cout_etape(c, ui, pal),
         Step::Simulation => simulation(c, ui, pal),
         Step::Usinage => machining(c, ui, pal, req),
     }
@@ -42,7 +47,7 @@ fn num(ui: &mut Ui, label: &str, v: &mut f64, range: std::ops::RangeInclusive<f6
     ui.horizontal(|ui| {
         let (r, _) = ui.allocate_exact_size(vec2(110.0, 20.0), Sense::hover());
         ui.painter().text(r.left_center(), egui::Align2::LEFT_CENTER, label, theme::regular(13.0), ui.visuals().weak_text_color());
-        ui.add(DragValue::new(v).range(range).speed(0.5).max_decimals(3).suffix(suffix));
+        ui.add(DragValue::new(v).custom_parser(makercraft_assistant_ui::champs::lire_nombre).range(range).speed(0.5).max_decimals(3).suffix(suffix));
     });
 }
 
@@ -374,7 +379,32 @@ fn drawing(c: &mut Cnc, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>) {
         ui.label(RichText::new("Les commandes du ruban (ou tapées : ligne, cercle, rect...) demandent leurs points : clic dans la vue, ou valeurs dans la ligne de commande (x,y ; @dx,dy ; longueur). Clic droit : menu de la commande ou de la sélection ; clic molette : menu des vues.").size(12.5).color(pal.weak));
         ui.label(RichText::new("Sélection : clic, ou rectangle glissé. Le cadre orange déplace, met à l'échelle et tourne (Maj : depuis le centre, pas de 15°) ; Entrée ouvre les cotes.").size(12.5).color(pal.weak));
     });
+    verif_traces(c, ui, pal);
     image_fond(c, ui, pal, req);
+}
+
+/// Carte « Vérifier les tracés » (t278) : défauts qui gêneraient un parcours.
+fn verif_traces(c: &mut Cnc, ui: &mut Ui, pal: &Palette) {
+    widgets::card(ui, pal, Some("Vérifier les tracés"), |ui| {
+        if ui.button("Vérifier").on_hover_text("Segments nuls, tracés en double, contours qui se recoupent, contours ouverts là où un parcours veut une forme fermée").clicked() {
+            let d = toolpaths::Drawing::read(&c.sketch);
+            c.verif = Some(verif::verifier(d.calques(), &c.project.toolpaths));
+        }
+        match &c.verif {
+            None => {
+                ui.label(RichText::new("À faire après un import, ou si un parcours refuse un contour.").size(12.0).color(pal.weak));
+            }
+            Some(v) if v.is_empty() => widgets::status_line(ui, pal, Icon::Ok, pal.ok, "Aucun défaut trouvé"),
+            Some(v) => {
+                for d in v.iter().take(30) {
+                    widgets::status_line(ui, pal, Icon::Warn, pal.warn, &format!("{} : {} (près de {:.1} ; {:.1})", d.calque, d.genre.texte(), d.ou.x, d.ou.y));
+                }
+                if v.len() > 30 {
+                    ui.label(RichText::new(format!("... et {} autres", v.len() - 30)).size(12.0).color(pal.weak));
+                }
+            }
+        }
+    });
 }
 
 /// Carte « Image de fond » (t282, t108) : image à décalquer, posée sous le dessin, et sa
@@ -626,6 +656,19 @@ fn simulation(c: &mut Cnc, ui: &mut Ui, pal: &Palette) {
             widgets::status_line(ui, pal, Icon::Ok, pal.ok, "Aucun passage dans les brides");
         }
     });
+    super::simulation::cartes(c, ui, pal);
+}
+
+// ---------------------------------------------------------------------- 6 bis Coût
+
+/// Étape « Coût » (avant la simulation) : durée estimée par outil et par parcours, puis coût de
+/// revient (matière, machine, usure des outils).
+fn cout_etape(c: &mut Cnc, ui: &mut Ui, pal: &Palette) {
+    let project = c.project.clone();
+    let job = c.apercu().job.clone();
+    if !c.parcours_a_jour() {
+        widgets::status_line(ui, pal, Icon::Info, pal.blue, "Calcul des parcours en cours : chiffres de la version d'avant");
+    }
     widgets::card(ui, pal, Some("Durée estimée"), |ui| {
         let mut total = 0.0;
         for g in &job.groups {
@@ -644,12 +687,31 @@ fn simulation(c: &mut Cnc, ui: &mut Ui, pal: &Palette) {
         }
         ui.label(RichText::new(format!("Total : {}", duration(total))).font(theme::bold(14.0)));
     });
-    super::simulation::cartes(c, ui, pal);
+    // coût de revient (t262) : prix et durée de vie des outils lus dans le magasin
+    let mut secondes = 0.0;
+    let mut usures = Vec::new();
+    for g in &job.groups {
+        let s = g.stats(job.heights).seconds;
+        secondes += s;
+        let item = u32::try_from(g.tool.number).ok().and_then(|n| c.tooldb().ok().and_then(|db| db.stock_item(n).ok()));
+        let (prix, vie_min) = item.map_or((0.0, 0.0), |i| (i.price_eur, i.life_min));
+        usures.push(cout::Usure { nom: format!("T{}", g.tool.number), prix, vie_min, minutes: s / 60.0 });
+    }
+    cout::carte(ui, pal, &mut c.cout, &project.stock.material, project.stock.size, secondes, usures);
 }
 
+/// Durée lisible : secondes sous la minute (un perçage de quelques trous ne fait pas « 0 min »),
+/// minutes et secondes sous 10 min, puis minutes, puis heures.
 pub(super) fn duration(s: f64) -> String {
-    let m = (s / 60.0).round() as i64;
-    if m >= 60 { format!("{} h {:02} min", m / 60, m % 60) } else { format!("{m} min") }
+    let s = s.max(0.0).round() as i64;
+    if s < 60 {
+        format!("{s} s")
+    } else if s < 600 {
+        format!("{} min {:02} s", s / 60, s % 60)
+    } else {
+        let m = (s as f64 / 60.0).round() as i64;
+        if m >= 60 { format!("{} h {:02} min", m / 60, m % 60) } else { format!("{m} min") }
+    }
 }
 
 // ---------------------------------------------------------------------- 7 Usinage

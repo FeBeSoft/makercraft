@@ -98,6 +98,10 @@ pub struct Prefs {
     pub memoire_reception: makercraft_assistant_reception::Memoire,
     /// Atelier Outils : fiche outil compacte (variante B) au lieu de la fiche complète.
     pub fiche_compacte: bool,
+    /// Aide contextuelle à gauche de l'atelier (t166), activée d'origine.
+    pub aide_contextuelle: bool,
+    /// Rubriques dont l'aide contextuelle est masquée (« Je maîtrise »), par utilisateur Windows.
+    pub aide_maitrisee: std::collections::BTreeSet<String>,
 }
 
 impl Default for Prefs {
@@ -126,6 +130,8 @@ impl Default for Prefs {
             fiches: Default::default(),
             memoire_reception: Default::default(),
             fiche_compacte: false,
+            aide_contextuelle: true,
+            aide_maitrisee: Default::default(),
         }
     }
 }

@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/core/*", "crates/ext/*", "crates/ui/*", "apps/*", "xtask"]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 license = "GPL-3.0-or-later"
 rust-version = "1.95"
@@ -62,19 +62,19 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg"]
 # Seuls des crates SANS interface graphique sont liés : les crates egui de CadCraft et de
 # SolidCraft remplacent egui-wgpu et winit par des copies différentes, incompatibles entre elles.
 # Ni patch ni modification de leurs sources : ils sont compilés tels quels.
-craft-dxf         = { git = "https://github.com/storytold/craft-libs", rev = "8fa4db64a9bb943520259ea95331a303ba788f21" }
-cadcraft-color    = { git = "https://github.com/storytold/cadcraft", tag = "v0.21.0" }
-cadcraft-doc      = { git = "https://github.com/storytold/cadcraft", tag = "v0.21.0" }
-cadcraft-fonts    = { git = "https://github.com/storytold/cadcraft", tag = "v0.21.0" }
-cadcraft-geom     = { git = "https://github.com/storytold/cadcraft", tag = "v0.21.0" }
-cadcraft-engine   = { git = "https://github.com/storytold/cadcraft", tag = "v0.21.0" }
-cadcraft-io       = { git = "https://github.com/storytold/cadcraft", tag = "v0.21.0" }
-cadcraft-render   = { git = "https://github.com/storytold/cadcraft", tag = "v0.21.0" }
-solidcraft-kernel = { git = "https://github.com/tangency-labs/solidcraft", tag = "v0.61.0" }
-solidcore-record  = { git = "https://github.com/tangency-labs/solidcraft", tag = "v0.61.0" }
-solidcore-tess    = { git = "https://github.com/tangency-labs/solidcraft", tag = "v0.61.0" }
-solidcraft-io     = { git = "https://github.com/tangency-labs/solidcraft", tag = "v0.61.0" }
-solidcraft-viewport = { git = "https://github.com/tangency-labs/solidcraft", tag = "v0.61.0" }
+craft-dxf         = { git = "https://github.com/storytold/craft-libs", rev = "85856141f16244b6487273426b6b72973bc1225c" }
+cadcraft-color    = { git = "https://github.com/storytold/cadcraft", tag = "v0.22.1" }
+cadcraft-doc      = { git = "https://github.com/storytold/cadcraft", tag = "v0.22.1" }
+cadcraft-fonts    = { git = "https://github.com/storytold/cadcraft", tag = "v0.22.1" }
+cadcraft-geom     = { git = "https://github.com/storytold/cadcraft", tag = "v0.22.1" }
+cadcraft-engine   = { git = "https://github.com/storytold/cadcraft", tag = "v0.22.1" }
+cadcraft-io       = { git = "https://github.com/storytold/cadcraft", tag = "v0.22.1" }
+cadcraft-render   = { git = "https://github.com/storytold/cadcraft", tag = "v0.22.1" }
+solidcraft-kernel = { git = "https://github.com/tangency-labs/solidcraft", tag = "v0.68.0" }
+solidcore-record  = { git = "https://github.com/tangency-labs/solidcraft", tag = "v0.68.0" }
+solidcore-tess    = { git = "https://github.com/tangency-labs/solidcraft", tag = "v0.68.0" }
+solidcraft-io     = { git = "https://github.com/tangency-labs/solidcraft", tag = "v0.68.0" }
+solidcraft-viewport = { git = "https://github.com/tangency-labs/solidcraft", tag = "v0.68.0" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -100,10 +100,12 @@ codegen-units = 16
 # dépendent pas. Si un crate graphique de CadCraft ou de SolidCraft devait être lié un jour,
 # ses [patch.crates-io] seraient à recopier ici (un patch ne s'applique qu'au workspace racine).
 
-# Moteur de PDF de craft-pdf (export PDF de cadcraft-io) : mêmes révisions que CadCraft 0.21.0,
+# Moteur de PDF de craft-pdf (export PDF de cadcraft-io) : mêmes révisions que CadCraft 0.22.1,
 # car Cargo ignore les [patch] d'une dépendance (krilla et hayro-*, comme CadCraft). Pas de patch de la famille egui.
 [patch.crates-io]
-krilla = { version = "=0.8.2", git = "https://github.com/storytold/craft-libs", rev = "8fa4db64a9bb943520259ea95331a303ba788f21" }
-hayro-syntax = { git = "https://github.com/storytold/craft-libs", rev = "8fa4db64a9bb943520259ea95331a303ba788f21" }
-hayro-jbig2 = { git = "https://github.com/storytold/craft-libs", rev = "8fa4db64a9bb943520259ea95331a303ba788f21" }
-hayro-interpret = { git = "https://github.com/storytold/craft-libs", rev = "8fa4db64a9bb943520259ea95331a303ba788f21" }
+krilla = { version = "=0.8.2", git = "https://github.com/storytold/craft-libs", rev = "85856141f16244b6487273426b6b72973bc1225c" }
+hayro-syntax = { git = "https://github.com/storytold/craft-libs", rev = "85856141f16244b6487273426b6b72973bc1225c" }
+hayro-jbig2 = { git = "https://github.com/storytold/craft-libs", rev = "85856141f16244b6487273426b6b72973bc1225c" }
+hayro-interpret = { git = "https://github.com/storytold/craft-libs", rev = "85856141f16244b6487273426b6b72973bc1225c" }
+hayro-cmap = { git = "https://github.com/storytold/craft-libs", rev = "85856141f16244b6487273426b6b72973bc1225c" }
+hayro-postscript = { git = "https://github.com/storytold/craft-libs", rev = "85856141f16244b6487273426b6b72973bc1225c" }

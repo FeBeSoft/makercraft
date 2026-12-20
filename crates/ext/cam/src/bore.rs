@@ -63,8 +63,9 @@ pub struct Bore {
     pub plunge: f64,
     /// Matière laissée sur le rayon par l'ébauche ; 0 : pas de finition.
     pub finish_stock: f64,
-    /// Pas de l'hélice de finition dans la fraisure (mm par tour).
-    pub cone_pitch: f64,
+    /// Descente de l'hélice de finition par tour dans la fraisure, en part de la profondeur du
+    /// cône (0,1 : 10 %).
+    pub cone_pass: f64,
 }
 
 /// Trous à la fraise droite : ébauche puis finition, trou par trou.
@@ -169,8 +170,9 @@ fn finish(pen: &mut Pen, hole: &Hole, b: &Bore, r: f64) {
     let c = hole.center;
     let wall = |d: f64| (hole.radius_at(d - s) - r).max(0.0);
     let cone = s + hole.cone_end();
-    let fine = b.cone_pitch.clamp(0.01, b.stepdown.max(0.05));
     let coarse = b.stepdown.max(0.05);
+    // chaque tour d'hélice dans la fraisure descend d'une part de sa profondeur (10 % par défaut)
+    let fine = (hole.cone_end() * b.cone_pass.clamp(0.01, 1.0)).clamp(0.01, coarse);
     // retour au centre au fond de l'ébauche, remontée, puis départ de l'hélice
     if let Some(p) = pen.position() {
         pen.feed(Vec3::new(c.x, c.y, p.z), b.feed);
@@ -348,7 +350,7 @@ mod tests {
     }
 
     fn bore_of(stock: f64) -> Bore {
-        Bore { tool_radius: 1.0, start_depth: 0.0, end_depth: 3.0, stepdown: 1.0, stepover: 0.8, feed: 600.0, plunge: 200.0, finish_stock: stock, cone_pitch: 0.1 }
+        Bore { tool_radius: 1.0, start_depth: 0.0, end_depth: 3.0, stepdown: 1.0, stepover: 0.8, feed: 600.0, plunge: 200.0, finish_stock: stock, cone_pass: 0.05 }
     }
 
     /// Ébauche et finition, séparées par leur commentaire.

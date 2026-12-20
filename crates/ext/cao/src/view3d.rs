@@ -166,24 +166,60 @@ pub fn surface_mesh(origine: [f64; 2], pas: f64, nx: usize, ny: usize, z: &[f32]
     }
     let h = |i: usize, j: usize| z.get(j * nx + i).map_or(0.0, |v| f64::from(*v));
     let xy = |i: usize, j: usize| (origine[0] + (i as f64 + 0.5) * pas, origine[1] + (j as f64 + 0.5) * pas);
+    // pente vue d'un sommet : du côté le moins pentu, pour qu'un fond ou un dessus plat le
+    // reste jusqu'au pied d'une paroi (sinon un halo sombre borde chaque poche)
+    let pente = |avant: f64, ici: f64, apres: f64| {
+        let (a, b) = ((ici - avant) / pas, (apres - ici) / pas);
+        if a.abs() <= b.abs() { a } else { b }
+    };
     for j in 0..ny {
         for i in 0..nx {
             let (x, y) = xy(i, j);
             m.positions.push(v([x, y, h(i, j)]));
-            let gx = (h((i + 1).min(nx - 1), j) - h(i.saturating_sub(1), j)) / (2.0 * pas);
-            let gy = (h(i, (j + 1).min(ny - 1)) - h(i, j.saturating_sub(1))) / (2.0 * pas);
+            let gx = pente(h(i.saturating_sub(1), j), h(i, j), h((i + 1).min(nx - 1), j));
+            let gy = pente(h(i, j.saturating_sub(1)), h(i, j), h(i, (j + 1).min(ny - 1)));
             let l = (gx * gx + gy * gy + 1.0).sqrt();
             m.normals.push(v([-gx / l, -gy / l, 1.0 / l]));
         }
     }
     let w = nx as u32;
+    let pos = |k: u32| {
+        let (i, j) = (k as usize % nx, k as usize / nx);
+        let (x, y) = xy(i, j);
+        [x, y, h(i, j)]
+    };
+    // une marche plus haute qu'une case est une paroi : ses triangles ont leurs propres
+    // sommets et la normale de leur face, pour que la paroi se voie nette
+    let tri = |m: &mut Mesh, t: [u32; 3]| {
+        let p = t.map(pos);
+        let (lo, hi) = p.iter().fold((f64::MAX, f64::MIN), |(lo, hi), q| (lo.min(q[2]), hi.max(q[2])));
+        if hi - lo > 1.5 * pas {
+            let (u, w) = ([p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2]], [p[2][0] - p[0][0], p[2][1] - p[0][1], p[2][2] - p[0][2]]);
+            let n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
+            let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-12);
+            let base = m.positions.len() as u32;
+            for q in p {
+                m.positions.push(v(q));
+                m.normals.push(v([n[0] / l, n[1] / l, n[2] / l]));
+            }
+            m.triangles.push([base, base + 1, base + 2]);
+        } else {
+            m.triangles.push(t);
+        }
+        m.tri_face.push(0);
+    };
     for j in 0..ny - 1 {
         for i in 0..nx - 1 {
             let a = (j * nx + i) as u32;
-            m.triangles.push([a, a + 1, a + w + 1]);
-            m.triangles.push([a, a + w + 1, a + w]);
-            m.tri_face.push(0);
-            m.tri_face.push(0);
+            // la diagonale qui relie les deux hauteurs les plus proches : les bords de poche
+            // en biais ne font pas de dents de scie
+            if (h(i, j) - h(i + 1, j + 1)).abs() <= (h(i + 1, j) - h(i, j + 1)).abs() {
+                tri(&mut m, [a, a + 1, a + w + 1]);
+                tri(&mut m, [a, a + w + 1, a + w]);
+            } else {
+                tri(&mut m, [a, a + 1, a + w]);
+                tri(&mut m, [a + 1, a + w + 1, a + w]);
+            }
         }
     }
     // bords : chaque côté parcouru dans le sens trigonométrique vu de l'extérieur

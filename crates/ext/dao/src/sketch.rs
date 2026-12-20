@@ -420,7 +420,8 @@ impl Sketch {
         let opts = render::Options { tolerance, text: false, linetypes: false, ..render::Options::default() };
         let ents = d.model.iter().filter(|e| e.common.layer == layer).map(|e| e.as_ref());
         let list = render::build_entities(d, ents, &opts);
-        list.prims
+        let paths: Vec<Path2> = list
+            .prims
             .iter()
             .filter(|p| p.kind == render::Kind::Polyline)
             .filter_map(|p| {
@@ -430,7 +431,8 @@ impl Sketch {
                 }
                 Some(close_path(layer, pts))
             })
-            .collect()
+            .collect();
+        chain_open(paths, JOIN_TOL)
     }
 
     /// Tracé d'un objet, s'il n'en donne qu'un (ligne, arc, cercle, polyligne, courbe).
@@ -461,6 +463,57 @@ impl Sketch {
     pub fn bounds(&self) -> Bounds2 {
         self.all_contours(0.05).iter().flat_map(|p| p.points.iter().copied()).collect()
     }
+}
+
+/// Écart toléré entre deux extrémités qui se touchent (mm).
+const JOIN_TOL: f64 = 0.01;
+
+/// Met bout à bout les tracés ouverts dont les extrémités se touchent (à `tol` près) : six
+/// lignes et arcs dessinés l'un après l'autre font un seul contour, fermé s'il revient à son
+/// départ. Les tracés déjà fermés restent tels quels.
+pub(crate) fn chain_open(paths: Vec<Path2>, tol: f64) -> Vec<Path2> {
+    // l'ordre du dessin est gardé : un contour prend la place de son premier morceau
+    let mut rest: Vec<Option<Path2>> = paths.into_iter().map(Some).collect();
+    let mut out = Vec::new();
+    let near = |a: Vec2, b: Vec2| (a - b).length() <= tol;
+    let ends = |p: &Path2| p.points.first().copied().zip(p.points.last().copied());
+    for i in 0..rest.len() {
+        let Some(mut cur) = rest[i].take() else { continue };
+        if cur.closed {
+            out.push(cur);
+            continue;
+        }
+        while let Some((first, last)) = ends(&cur) {
+            if cur.points.len() > 2 && near(first, last) {
+                break;
+            }
+            let found = rest.iter().position(|o| {
+                o.as_ref().filter(|o| !o.closed).and_then(ends).is_some_and(|(a, b)| near(last, a) || near(last, b) || near(first, a) || near(first, b))
+            });
+            let Some(mut o) = found.and_then(|j| rest[j].take()).map(|o| o.points) else { break };
+            let (Some(&a), Some(&b)) = (o.first(), o.last()) else { break };
+            if near(last, a) {
+                cur.points.extend(o.drain(1..));
+            } else if near(last, b) {
+                o.reverse();
+                cur.points.extend(o.drain(1..));
+            } else {
+                if near(first, a) {
+                    o.reverse();
+                }
+                o.pop();
+                o.append(&mut cur.points);
+                cur.points = o;
+            }
+        }
+        let closed = cur.points.len() > 3 && cur.points.first().zip(cur.points.last()).is_some_and(|(a, b)| near(*a, *b));
+        if closed {
+            cur.points.pop();
+            cur.closed = true;
+        }
+        out.push(cur);
+    }
+    out
 }
 
 /// Un tracé dont les extrémités se rejoignent est fermé (le dernier point est retiré).
@@ -814,6 +867,25 @@ mod tests {
         let c = s.contours("Contour 1", 0.05);
         let l = c.iter().find(|p| !p.closed).unwrap_or_else(|| panic!("{c:?}"));
         assert!(l.points.iter().all(|p| p.x == 10.0) && (l.points[0].y - l.points[1].y).abs() == 40.0, "{l:?}");
+    }
+
+    #[test]
+    fn six_separate_pieces_make_one_closed_contour() {
+        let mut s = Sketch::new();
+        // six lignes tracées une à une, deux à l'envers, plus une ligne seule à côté
+        let segs = [("0,0", "10,0"), ("15,5", "10,0"), ("15,5", "15,15"), ("15,15", "5,20"), ("0,10", "5,20"), ("0,10", "0,0"), ("30,0", "40,0")];
+        for (a, b) in segs {
+            for t in ["line", a, b, ""] {
+                if let Err(e) = s.session.cmdline(t) {
+                    panic!("{t} : {e}");
+                }
+            }
+        }
+        let c = s.contours("Contour 1", 0.05);
+        assert_eq!(c.len(), 2, "{c:?}");
+        let ferme = c.iter().find(|p| p.closed).unwrap_or_else(|| panic!("{c:?}"));
+        assert_eq!(ferme.points.len(), 6, "{ferme:?}");
+        assert!(c.iter().any(|p| !p.closed && p.points.len() == 2));
     }
 
     #[test]

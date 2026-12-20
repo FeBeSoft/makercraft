@@ -167,7 +167,7 @@ impl Machines {
                             ui.add_enabled_ui(edit, |ui| {
                                 ui.horizontal(|ui| {
                                     ui.label(RichText::new("Planche martyr").size(13.5));
-                                    ui.add(DragValue::new(&mut self.equipment.spoilboard_mm).range(0.0..=40.0).speed(0.1).suffix(" mm"));
+                                    ui.add(DragValue::new(&mut self.equipment.spoilboard_mm).custom_parser(makercraft_assistant_ui::champs::lire_nombre).range(0.0..=40.0).speed(0.1).suffix(" mm"));
                                 });
                             });
                         });
@@ -259,17 +259,17 @@ impl Machines {
         if e.probe {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Sonde : hauteur").size(13.0));
-                ui.add(DragValue::new(&mut e.probe_height_mm).range(0.0..=60.0).speed(0.05).suffix(" mm"));
+                ui.add(DragValue::new(&mut e.probe_height_mm).custom_parser(makercraft_assistant_ui::champs::lire_nombre).range(0.0..=60.0).speed(0.05).suffix(" mm"));
                 ui.label(RichText::new("diamètre").size(13.0));
-                ui.add(DragValue::new(&mut e.probe_diameter_mm).range(0.0..=100.0).speed(0.1).suffix(" mm"));
+                ui.add(DragValue::new(&mut e.probe_diameter_mm).custom_parser(makercraft_assistant_ui::champs::lire_nombre).range(0.0..=100.0).speed(0.1).suffix(" mm"));
             });
         }
         if e.laser_cross {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Laser croix : décalage X").size(13.0));
-                ui.add(DragValue::new(&mut e.laser_offset_mm[0]).range(-100.0..=100.0).speed(0.05).suffix(" mm"));
+                ui.add(DragValue::new(&mut e.laser_offset_mm[0]).custom_parser(makercraft_assistant_ui::champs::lire_nombre).range(-100.0..=100.0).speed(0.05).suffix(" mm"));
                 ui.label(RichText::new("Y").size(13.0));
-                ui.add(DragValue::new(&mut e.laser_offset_mm[1]).range(-100.0..=100.0).speed(0.05).suffix(" mm"));
+                ui.add(DragValue::new(&mut e.laser_offset_mm[1]).custom_parser(makercraft_assistant_ui::champs::lire_nombre).range(-100.0..=100.0).speed(0.05).suffix(" mm"));
             });
         }
     }

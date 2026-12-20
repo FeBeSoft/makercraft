@@ -274,7 +274,7 @@ fn field(ui: &mut Ui, st: &mut PropsState, f: Field, label: &str, value: f64, mi
             return;
         }
         // pas de rabot silencieux d'une valeur hors limites : seule une saisie modifie le dessin
-        let dv = DragValue::new(&mut v).range(min..=1e6).clamp_existing_to_range(false).speed(0.1).max_decimals(3).suffix(suffix).update_while_editing(false);
+        let dv = DragValue::new(&mut v).custom_parser(makercraft_assistant_ui::champs::lire_nombre).range(min..=1e6).clamp_existing_to_range(false).speed(0.1).max_decimals(3).suffix(suffix).update_while_editing(false);
         let resp = ui.add(dv);
         if resp.changed() {
             st.edit = Some((f, v));

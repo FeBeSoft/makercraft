@@ -7,6 +7,13 @@
 - [Texte et boîte à tenons](cnc-texte.md)
 - [Imbrication (en test)](cnc-imbrication.md)
 - [Parcours](cnc-parcours.md)
+- [Simulation](cnc-simulation.md)
+- [Correction de rayon](cnc-correction-rayon.md)
+- [Résultat raté : que changer ?](cnc-resultat-rate.md)
+
+# Atelier Machines
+
+- [Réglages Grbl, entretien et journal](machines-reglages.md)
 
 # Atelier Outils
 

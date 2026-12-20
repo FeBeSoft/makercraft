@@ -114,6 +114,39 @@ impl Cnc {
         self.fenetre = Some((o, Fenetre::new(id)));
     }
 
+    /// Modèles de parcours (t276) : le parcours choisi, sans ses contours, dans un fichier
+    /// `.parcours.json` (dossier `modeles-parcours` des préférences par défaut).
+    pub(super) fn enregistrer_modele(&mut self, req: &mut Vec<Request>) {
+        let Some(tp) = self.selected_path.and_then(|i| self.project.toolpaths.get(i)).cloned() else { return };
+        let dir = crate::prefs::Prefs::dir().join("modeles-parcours");
+        let _ = std::fs::create_dir_all(&dir);
+        let Some(p) = rfd::FileDialog::new().set_title("Enregistrer comme modèle de parcours").set_directory(&dir).set_file_name(format!("{}.parcours.json", tp.name)).add_filter("Modèle de parcours", &["json"]).save_file() else { return };
+        let msg = match modele_texte(&tp).and_then(|t| std::fs::write(&p, t).map_err(|e| e.to_string())) {
+            Ok(()) => format!("Modèle « {} » enregistré, sans ses contours", tp.name),
+            Err(e) => format!("Modèle non enregistré : {e}"),
+        };
+        req.push(Request::Status(msg));
+    }
+
+    /// Recharge un modèle : l'assistant de parcours s'ouvre avec ses réglages, il reste à choisir les contours.
+    pub(super) fn ouvrir_modele(&mut self, req: &mut Vec<Request>) {
+        let dir = crate::prefs::Prefs::dir().join("modeles-parcours");
+        let Some(p) = rfd::FileDialog::new().set_title("Parcours depuis un modèle").set_directory(&dir).add_filter("Modèle de parcours", &["json"]).pick_file() else { return };
+        match std::fs::read_to_string(&p).map_err(|e| e.to_string()).and_then(|t| modele_lire(&t)) {
+            Ok(mut tp) => {
+                let n = self.project.toolpaths.iter().filter(|t| t.name.starts_with(&tp.name)).count();
+                if n > 0 {
+                    tp.name = format!("{} {}", tp.name, n + 1);
+                }
+                let ctx = self.contexte();
+                self.step = Step::Parcours;
+                self.ouvrir(Ouverte::Parcours(Box::new(Parcours::nouveau(tp, ctx))), "cnc-parcours");
+                req.push(Request::Status("Modèle chargé : choisissez les contours dans l'assistant".to_owned()));
+            }
+            Err(e) => req.push(Request::Status(format!("Modèle illisible : {e}"))),
+        }
+    }
+
     /// Assistant de création, au clic sur un type de parcours.
     pub(super) fn creer_parcours(&mut self, kind: PathKind) {
         let tp = self.modele_parcours(kind);
@@ -451,5 +484,40 @@ impl Cnc {
                 }
             },
         }
+    }
+}
+
+/// Format d'un modèle de parcours : version et réglages, sans contours ni lien.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct ModeleParcours {
+    modele_parcours: u32,
+    parcours: Toolpath,
+}
+
+fn modele_texte(tp: &Toolpath) -> Result<String, String> {
+    let parcours = Toolpath { layers: Vec::new(), link: None, ..tp.clone() };
+    serde_json::to_string_pretty(&ModeleParcours { modele_parcours: 1, parcours }).map_err(|e| e.to_string())
+}
+
+fn modele_lire(texte: &str) -> Result<Toolpath, String> {
+    let m: ModeleParcours = serde_json::from_str(texte).map_err(|e| e.to_string())?;
+    Ok(Toolpath { layers: Vec::new(), link: None, ..m.parcours })
+}
+
+#[cfg(test)]
+mod tests_modeles {
+    use super::*;
+
+    #[test]
+    fn modele_sans_contours_aller_retour() {
+        let tp = Toolpath { name: "Poche 6 mm".into(), layers: vec!["Calque 1".into()], depth: 4.5, stepdown: 1.5, link: Some(3), ..Toolpath::default() };
+        let t = modele_texte(&tp).unwrap_or_default();
+        assert!(!t.contains("Calque 1"));
+        let Ok(back) = modele_lire(&t) else { panic!("modèle illisible") };
+        assert_eq!(back.name, "Poche 6 mm");
+        assert!(back.layers.is_empty());
+        assert_eq!(back.link, None);
+        assert!((back.depth - 4.5).abs() < 1e-9);
+        assert!(modele_lire("{}").is_err());
     }
 }

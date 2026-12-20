@@ -94,10 +94,12 @@ pub enum Procedure {
     SpindleSquare,
     /// Vérification de l'épaisseur de la sonde.
     ProbeHeight,
+    /// Jeu à l'inversion de chaque axe, au comparateur (mesure notée, Grbl ne compense pas).
+    Backlash,
 }
 
 impl Procedure {
-    pub const ALL: [Self; 8] = [Self::Inputs, Self::LaserOffset, Self::TableZero, Self::StepsPerMm, Self::Squareness, Self::Flatness, Self::SpindleSquare, Self::ProbeHeight];
+    pub const ALL: [Self; 9] = [Self::Inputs, Self::LaserOffset, Self::TableZero, Self::StepsPerMm, Self::Squareness, Self::Flatness, Self::SpindleSquare, Self::ProbeHeight, Self::Backlash];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -109,6 +111,7 @@ impl Procedure {
             Self::Flatness => "Planéité du martyr",
             Self::SpindleSquare => "Perpendicularité de la broche",
             Self::ProbeHeight => "Épaisseur de la sonde",
+            Self::Backlash => "Jeu à l'inversion",
         }
     }
 }

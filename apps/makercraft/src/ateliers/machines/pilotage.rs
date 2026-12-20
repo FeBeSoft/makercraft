@@ -21,16 +21,38 @@ fn big(ui: &mut Ui, pal: &Palette, size: egui::Vec2, icon: Option<Icon>, text: &
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, text));
     let (bg, fg, line) = match kind {
         Kind::Primary => (pal.blue, pal.on_blue, pal.blue),
-        Kind::Component => (pal.orange, pal.on_orange, pal.orange),
         Kind::Danger => (pal.bad, Color32::WHITE, pal.bad),
-        Kind::Plain => (pal.panel, pal.text, pal.card_line),
+        // t239 : aspect standard, icône et texte orange pour un bouton « composant »
+        Kind::Plain | Kind::Component => (pal.panel, pal.text, pal.card_line),
     };
+    let neutre = matches!(kind, Kind::Plain | Kind::Component);
     let hovered = enabled && resp.hovered();
-    let bg = if !enabled { theme::alpha(bg, 0.35) } else if hovered && kind == Kind::Plain { pal.blue_soft } else if hovered { bg.gamma_multiply(0.9) } else { bg };
-    let fg = if enabled { fg } else { theme::alpha(if kind == Kind::Plain { pal.weak } else { fg }, 0.6) };
+    let bg = if !enabled {
+        theme::alpha(bg, 0.35)
+    } else if hovered && kind == Kind::Plain {
+        pal.blue_soft
+    } else if hovered && kind == Kind::Component {
+        theme::alpha(pal.orange, 0.12)
+    } else if hovered {
+        bg.gamma_multiply(0.9)
+    } else {
+        bg
+    };
+    let fg = if !enabled {
+        theme::alpha(if neutre { pal.weak } else { fg }, 0.6)
+    } else if kind == Kind::Component {
+        pal.orange
+    } else {
+        fg
+    };
+    let line = match kind {
+        Kind::Plain if hovered => pal.blue,
+        Kind::Component if hovered => pal.orange,
+        _ => line,
+    };
     let p = ui.painter();
     p.rect_filled(rect, CornerRadius::same(10), bg);
-    p.rect_stroke(rect, CornerRadius::same(10), Stroke::new(1.0, if hovered && kind == Kind::Plain { pal.blue } else { line }), StrokeKind::Inside);
+    p.rect_stroke(rect, CornerRadius::same(10), Stroke::new(1.0, line), StrokeKind::Inside);
     let has_sub = !sub.is_empty();
     let mut cy = rect.center().y - if has_sub { 7.0 } else { 0.0 };
     if let Some(i) = icon {
@@ -580,7 +602,7 @@ impl Machines {
         let max = self.rights().max_step_mm.min(100.0);
         let mut done = None;
         egui::Window::new("Modifier le pas").collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0)).show(ctx, |ui| {
-            ui.add(egui::DragValue::new(&mut v).range(0.01..=max).speed(0.05).suffix(" mm"));
+            ui.add(egui::DragValue::new(&mut v).custom_parser(makercraft_assistant_ui::champs::lire_nombre).range(0.01..=max).speed(0.05).suffix(" mm"));
             ui.horizontal(|ui| {
                 if widgets::button(ui, pal, Some(Icon::Ok), "Valider", Kind::Primary, true).clicked() {
                     done = Some(true);
@@ -623,7 +645,7 @@ impl Machines {
                     ui.selectable_value(&mut cale, 0.10, "Papier 80-90 g/m² (0,10 mm)");
                     ui.selectable_value(&mut cale, 0.08, "Papier fin (0,08 mm)");
                 });
-                ui.add(egui::DragValue::new(&mut cale).range(0.0..=1.0).speed(0.01).suffix(" mm")).on_hover_text("Lame du jeu de cales : épaisseur");
+                ui.add(egui::DragValue::new(&mut cale).custom_parser(makercraft_assistant_ui::champs::lire_nombre).range(0.0..=1.0).speed(0.01).suffix(" mm")).on_hover_text("Lame du jeu de cales : épaisseur");
             });
             ui.horizontal(|ui| {
                 for s in [0.1, 0.01] {

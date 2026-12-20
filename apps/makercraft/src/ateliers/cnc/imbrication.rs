@@ -459,7 +459,7 @@ impl Cnc {
                 let ligne = |ui: &mut Ui, libelle: &str, v: &mut f64, suffixe: &str| {
                     ui.horizontal(|ui| {
                         ui.add_sized(vec2(110.0, 20.0), egui::Label::new(RichText::new(libelle).size(13.0).color(pal.weak)));
-                        ui.add(DragValue::new(v).speed(0.5).max_decimals(3).suffix(suffixe)).changed()
+                        ui.add(DragValue::new(v).custom_parser(makercraft_assistant_ui::champs::lire_nombre).speed(0.5).max_decimals(3).suffix(suffixe)).changed()
                     })
                     .inner
                 };

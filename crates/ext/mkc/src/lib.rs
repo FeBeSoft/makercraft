@@ -373,9 +373,9 @@ pub struct DrillSettings {
     /// Fraise droite plus petite que le trou : matière laissée sur le rayon par l'ébauche,
     /// enlevée ensuite par une passe de finition (mm ; 0 : pas de finition).
     pub finish_stock: f64,
-    /// Pas de l'hélice de finition dans la fraisure (mm par tour) : plus il est petit, moins
-    /// le cône garde de marches.
-    pub cone_pitch: f64,
+    /// Passes dans la fraisure, en % de sa profondeur (descente de l'hélice de finition par
+    /// tour) : plus elles sont fines, moins le cône garde de marches. 10 % par défaut.
+    pub cone_pass_pct: f64,
     /// Fraisure faite par la même fraise droite, par interpolation.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub countersink: Option<Countersink>,
@@ -428,7 +428,7 @@ impl Default for DrillSettings {
             tip_through: false,
             only: None,
             finish_stock: 0.1,
-            cone_pitch: 0.1,
+            cone_pass_pct: 10.0,
             countersink: None,
             hole: HoleKind::Simple,
             diameter: None,

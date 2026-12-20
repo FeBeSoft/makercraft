@@ -57,13 +57,17 @@ impl Machines {
             });
             let mut fait = None;
             widgets::card(ui, pal, Some("Entretien"), |ui| {
-                egui::Grid::new("mach-soins").num_columns(4).striped(true).spacing([14.0, 8.0]).show(ui, |ui| {
+                // la 1re colonne (nom + conseil) reçoit une largeur fixe : sans elle, la grille lui
+                // laisse quelques pixels et le conseil se coupe lettre par lettre
+                let large = (ui.available_width() - 480.0).clamp(220.0, 460.0);
+                egui::Grid::new("mach-soins").num_columns(4).striped(true).spacing([14.0, 8.0]).min_col_width(90.0).show(ui, |ui| {
                     for h in ["Entretien", "Dernière fois", "Prochaine fois", ""] {
                         ui.label(RichText::new(h).font(theme::bold(13.0)).color(pal.weak));
                     }
                     ui.end_row();
                     for (i, s) in SOINS.iter().enumerate() {
                         ui.vertical(|ui| {
+                            ui.set_width(large);
                             ui.label(RichText::new(s.nom).strong());
                             ui.add(egui::Label::new(RichText::new(s.conseil).size(12.0).color(pal.weak)).wrap());
                         });

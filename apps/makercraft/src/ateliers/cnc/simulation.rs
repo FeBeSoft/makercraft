@@ -13,7 +13,7 @@ use crate::widgets;
 /// Blocs joués par image au plus : le reste vient aux images suivantes.
 const BUDGET: usize = 1500;
 /// Plus grand côté de la surface 3D (cases).
-const SURFACE_MAX: usize = 160;
+const SURFACE_MAX: usize = 280;
 /// Couleur du bois neuf et du fond d'une passe profonde.
 const BOIS: [f32; 3] = [214.0, 182.0, 132.0];
 const BOIS_FONCE: [f32; 3] = [128.0, 90.0, 52.0];

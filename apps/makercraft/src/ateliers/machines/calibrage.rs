@@ -91,7 +91,9 @@ impl Machines {
         });
         if p == Procedure::TableZero {
             let (text, bg, fg) = match self.reference {
-                Reference::None => ("non valable", pal.bad, Color32::WHITE),
+                // jamais pris sur cette machine, ou perdu depuis (alarme, arrêt, liaison coupée)
+                Reference::None if last.is_none() => ("jamais fait", pal.bad, Color32::WHITE),
+                Reference::None => ("à refaire", pal.bad, Color32::WHITE),
                 Reference::TableZero => ("valable", pal.ok, Color32::BLACK),
                 Reference::Homed => ("référencé", pal.ok, Color32::BLACK),
             };
@@ -115,6 +117,8 @@ impl Machines {
             ui.set_max_width(820.0);
             widgets::card(ui, pal, Some("Zéro table guidé (en attendant les fins de course)"), |ui| self.zero_wizard_ui(ui, pal, req));
             ui.add_space(12.0);
+            widgets::card(ui, pal, Some("Jeu à l'inversion (comparateur)"), |ui| self.backlash_ui(ui, pal, req));
+            ui.add_space(12.0);
             widgets::card(ui, pal, Some("Résultats enregistrés"), |ui| self.results_ui(ui, pal));
             ui.add_space(12.0);
             super::soon(ui, pal, "Procédures avec assistant (à venir)", &[
@@ -127,6 +131,28 @@ impl Machines {
                 "Vérification de l'épaisseur de la sonde",
             ]);
         });
+    }
+
+    /// Jeu à l'inversion (t257) : mesure au comparateur, saisie à la main et notée dans la fiche.
+    /// MakerCraft ne bouge pas la machine ici : les déplacements se font depuis le pilotage.
+    fn backlash_ui(&mut self, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>) {
+        ui.add(egui::Label::new(RichText::new("Comparateur sur la table, touche contre le porte-outil. Avancer de 5 mm sur l'axe, remettre le comparateur à zéro, avancer encore de 1 mm puis revenir de 1 mm : l'écart lu au retour est le jeu. Grbl ne le compense pas ; pour une cote précise, abordez-la toujours du même côté.").size(13.0).color(pal.text)).wrap());
+        let id = ui.make_persistent_id("mach-jeu-inversion");
+        let mut jeu: [f64; 3] = ui.data(|d| d.get_temp(id)).unwrap_or([0.0; 3]);
+        ui.horizontal(|ui| {
+            for (axe, v) in ["X", "Y", "Z"].iter().zip(jeu.iter_mut()) {
+                ui.label(format!("{axe} :"));
+                ui.add(egui::DragValue::new(v).custom_parser(makercraft_assistant_ui::champs::lire_nombre).range(0.0..=2.0).speed(0.005).suffix(" mm").custom_formatter(|v, _| step_label(v)));
+            }
+        });
+        ui.data_mut(|d| d.insert_temp(id, jeu));
+        let can = self.rights().edit_fiche;
+        if widgets::button(ui, pal, None, "Enregistrer la mesure", Kind::Plain, can).clicked() {
+            let measure = backlash_measure(jeu);
+            self.noter(super::journal::Genre::Calibrage, format!("Jeu à l'inversion : {measure}"));
+            self.equipment.record(Procedure::Backlash, equip::CalResult::today(measure));
+            self.save_equipment(req);
+        }
     }
 
     fn zero_wizard_ui(&mut self, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>) {
@@ -216,7 +242,7 @@ impl Machines {
                 ui.selectable_value(&mut self.shim_mm, 0.10, "Papier 80-90 g/m² (0,10 mm)");
                 ui.selectable_value(&mut self.shim_mm, 0.08, "Papier fin (0,08 mm)");
             });
-            ui.add(egui::DragValue::new(&mut self.shim_mm).range(0.04..=0.88).speed(0.01).suffix(" mm")).on_hover_text("Feuille de 0,08 à 0,11 mm, ou lame du jeu de cales (0,04 à 0,88 mm)");
+            ui.add(egui::DragValue::new(&mut self.shim_mm).custom_parser(makercraft_assistant_ui::champs::lire_nombre).range(0.04..=0.88).speed(0.01).suffix(" mm").custom_formatter(|v, _| step_label(v))).on_hover_text("Feuille de 0,08 à 0,11 mm, ou lame du jeu de cales (0,04 à 0,88 mm)");
         });
     }
 
@@ -270,5 +296,21 @@ impl Machines {
             ui.label(RichText::new(line).size(12.0).color(pal.weak));
             ui.add_space(4.0);
         }
+    }
+}
+
+/// Mesure du jeu à l'inversion en clair, pour la fiche et le journal.
+fn backlash_measure(jeu: [f64; 3]) -> String {
+    format!("X {} mm, Y {} mm, Z {} mm au comparateur", step_label(jeu[0]), step_label(jeu[1]), step_label(jeu[2]))
+}
+
+#[cfg(test)]
+mod tests_jeu {
+    use super::*;
+
+    #[test]
+    fn jeu_en_clair() {
+        assert_eq!(backlash_measure([0.05, 0.1, 0.0]), "X 0,05 mm, Y 0,1 mm, Z 0 mm au comparateur");
+        assert_eq!(Procedure::ALL.last(), Some(&Procedure::Backlash));
     }
 }

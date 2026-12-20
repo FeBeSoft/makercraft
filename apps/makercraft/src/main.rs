@@ -8,6 +8,7 @@
 
 mod about;
 mod aide;
+mod aide_contexte;
 mod app;
 mod ateliers;
 mod hote;

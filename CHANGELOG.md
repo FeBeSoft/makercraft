@@ -11,10 +11,26 @@ Rubriques : **Ajouté**, **Modifié**, **Corrigé**, **Retiré**, **Amont** (pro
 
 ## Non publié
 
-## v0.2.0 bêta 20261220
+## v0.2.1 bêta 20261220
+
+La 0.2.0 bêta 20261220 n'a pas été publiée : elle a été essayée, corrigée et devient la 0.2.1.
 
 ### Ajouté
 
+- Aide contextuelle sous le titre de chaque étape : le début de la page dans une zone bordée de
+  règles ; un clic ou Maj+F1 ouvre la page entière dans une fenêtre. L'ampoule après le titre la
+  masque (« Je maîtrise ») ou la fait revenir ; Options, Général, liste les aides masquées, à
+  remettre une par une ou toutes d'un coup. Nouvelles pages : correction de rayon, résultat raté,
+  simulation, réglages Grbl et entretien.
+- Étape Coût, entre Imbrication et Simulation : durée estimée par outil et par parcours, coût de
+  revient (matière au m², heure machine, usure des outils).
+- Modèles de parcours : enregistrer les parcours d'un projet et les recharger dans un autre.
+- Jeu à l'inversion mesuré au comparateur (Calibrage), noté dans la fiche et le journal de la
+  machine.
+- Vérification des tracés à l'étape Dessin : segments nuls, doublons, contours qui se recoupent,
+  contours ouverts.
+- Rectangle à coins chanfreinés et rectangle à coins arrondis (variantes du bouton Rectangle).
+- Passes dans la fraisure réglables, en % de sa profondeur (10 % par défaut).
 - Perçages complets : lamage, filetage à la fraise (tableau des filetages métriques), trou de
   serrure pour accrocher une pièce au mur. Z0 possible sous le brut, sur le martyr.
 - Import SVG (calques compris) et import des projets Carbide Create `.c2d` dans l'atelier CNC.
@@ -41,6 +57,10 @@ Rubriques : **Ajouté**, **Modifié**, **Corrigé**, **Retiré**, **Amont** (pro
 
 ### Modifié
 
+- Boutons : plus de bouton plein orange. Une commande de composant (ruban, Machines) reprend le
+  bouton standard, fond sombre en relief, avec l'icône et le libellé en orange au lieu du blanc.
+- Saisie des nombres : virgule ou point décimal acceptés partout, espaces ignorés.
+- Durées sous la minute affichées en secondes (un perçage de quelques trous n'affiche plus « 0 min »).
 - Assistant Perçage refait en étapes : trou à percer (contour dans une liste, type de trou en
   vignettes : simple, fraisé, pointage), outil, perçage, fraisure à la fraise conique si elle est
   nécessaire, valeurs de coupe en ébauche et finition. La vue en coupe du trou obtenu, fraisure
@@ -65,6 +85,26 @@ Rubriques : **Ajouté**, **Modifié**, **Corrigé**, **Retiré**, **Amont** (pro
   ses courses.
 - La « boîte à entures » s'appelle maintenant « boîte à tenons ».
 - Aide : la page d'accueil annonce la bonne version.
+- Calibrage : la cale s'affiche avec une virgule (« 0,1 mm »), un zéro table jamais pris est
+  marqué « jamais fait ».
+- Simulation 3D plus fine et plus lisible : surface deux fois plus détaillée, parois nettes, fonds
+  de poche sans halo, bords en biais sans dents de scie.
+
+### Corrigé
+
+- Dessin : une polyligne n'affichait que son premier segment jusqu'à la fin de la commande.
+- Dessin : avec l'ortho (F8), le rectangle était aplati ; l'ortho ne s'applique plus au coin
+  opposé.
+- Dessin : un contour fermé fait de plusieurs morceaux (lignes, arcs tracés l'un après l'autre)
+  n'était pas reconnu comme fermé et ne pouvait pas être détouré.
+- Aide contextuelle : le texte des listes débordait à droite du panneau.
+- Machines, Entretien : la première colonne du tableau était si étroite que le conseil se coupait
+  lettre par lettre.
+
+### Amont
+
+- CadCraft v0.21.0 vers v0.22.1, SolidCraft v0.61.0 vers v0.68.0, craft-libs (DXF, export PDF)
+  sur la révision de CadCraft 0.22.1. Aucun changement d'API côté MakerCraft.
 
 ## v0.2.0 bêta 20261213 - 13/12/2026
 

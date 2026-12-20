@@ -84,10 +84,21 @@ pub fn alerte(ui: &mut Ui, st: &Style, texte: &str) {
     });
 }
 
+/// Lit un nombre tapé au clavier : virgule ou point décimal, espaces (milliers) ignorés, signe
+/// moins typographique accepté. À passer à `DragValue::custom_parser` sur toutes les saisies.
+pub fn lire_nombre(t: &str) -> Option<f64> {
+    let net: String = t.chars().filter(|c| !c.is_whitespace() && *c != '\u{202f}').map(|c| match c {
+        ',' => '.',
+        '\u{2212}' => '-',
+        c => c,
+    }).collect();
+    net.parse::<f64>().ok().filter(|v| v.is_finite())
+}
+
 /// Champ numérique avec unité.
 pub fn nombre(ui: &mut Ui, v: &mut f64, min: f64, max: f64, unite: &str) -> Response {
     let pas = if max <= 50.0 { 0.01 } else { 0.1 };
-    let mut d = DragValue::new(v).range(min..=max).speed(pas).max_decimals(3);
+    let mut d = DragValue::new(v).custom_parser(lire_nombre).range(min..=max).speed(pas).max_decimals(3);
     if !unite.is_empty() {
         d = d.suffix(format!(" {unite}"));
     }
@@ -96,7 +107,7 @@ pub fn nombre(ui: &mut Ui, v: &mut f64, min: f64, max: f64, unite: &str) -> Resp
 
 /// Champ entier.
 pub fn entier(ui: &mut Ui, v: &mut u32, min: u32, max: u32, unite: &str) -> Response {
-    let mut d = DragValue::new(v).range(min..=max);
+    let mut d = DragValue::new(v).custom_parser(lire_nombre).range(min..=max);
     if !unite.is_empty() {
         d = d.suffix(format!(" {unite}"));
     }

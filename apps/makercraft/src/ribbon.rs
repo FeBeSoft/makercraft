@@ -665,12 +665,13 @@ fn button(ui: &Ui, p: &egui::Painter, pal: &Palette, r: Rect, it: &Item, large: 
     });
     let accent = tone_color(pal, it.tone);
     let on = it.checked == Some(true);
-    // relief : ombre portée, fond, filet ; plein orange pour une commande de composant
+    // relief : ombre portée, fond, filet. Commande de composant (t239) : bouton standard dont le
+    // icône et libellé en orange au lieu du blanc, fond sombre en relief, plus de fond orange plein
     let plein = it.raised && it.enabled && it.tone == Tone::Component;
     if it.raised && it.enabled {
         let survol = resp.hovered();
         let (fond, filet) = if plein {
-            (if survol { theme::mix(pal.orange, Color32::WHITE, 0.12) } else { pal.orange }, theme::mix(pal.orange, Color32::BLACK, 0.25))
+            (if survol { theme::mix(pal.bar, pal.orange, 0.14) } else { theme::mix(pal.bar, pal.text, 0.07) }, if survol { theme::mix(pal.bar_line, pal.orange, 0.6) } else { pal.bar_line })
         } else if on {
             (theme::mix(pal.bar, pal.blue, if survol { 0.32 } else { 0.24 }), theme::mix(pal.bar, pal.blue, 0.6))
         } else {
@@ -680,7 +681,7 @@ fn button(ui: &Ui, p: &egui::Painter, pal: &Palette, r: Rect, it: &Item, large: 
         p.rect_filled(ombre, CornerRadius::same(7), Color32::from_black_alpha(if pal.dark { 120 } else { 45 }));
         p.rect_filled(r, CornerRadius::same(7), fond);
         p.rect_stroke(r, CornerRadius::same(7), Stroke::new(1.0, filet), egui::StrokeKind::Inside);
-        p.hline((r.left() + 6.0)..=(r.right() - 6.0), r.top() + 1.5, Stroke::new(1.0, theme::alpha(Color32::WHITE, if plein { 0.35 } else { 0.08 })));
+        p.hline((r.left() + 6.0)..=(r.right() - 6.0), r.top() + 1.5, Stroke::new(1.0, theme::alpha(Color32::WHITE, 0.08)));
     } else if on {
         p.rect_filled(r, CornerRadius::same(7), theme::mix(pal.bar, pal.blue, 0.2));
         p.rect_stroke(r, CornerRadius::same(7), Stroke::new(1.0, theme::mix(pal.bar, pal.blue, 0.5)), egui::StrokeKind::Inside);
@@ -690,7 +691,7 @@ fn button(ui: &Ui, p: &egui::Painter, pal: &Palette, r: Rect, it: &Item, large: 
     let (icon_c, text_c) = if !it.enabled {
         (theme::alpha(pal.dim, 0.7), pal.dim)
     } else if plein {
-        (pal.on_orange, pal.on_orange)
+        (pal.orange, pal.orange)
     } else if on {
         (pal.blue, pal.text)
     } else {

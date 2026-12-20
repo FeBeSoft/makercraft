@@ -762,8 +762,8 @@ impl Parcours {
                     champs::note(ui, st, "L'ébauche laisse cette épaisseur sur la paroi ; une hélice la reprend ensuite jusqu'au fond, à la même avance.");
                 }
                 if fraisure {
-                    champs::ligne(ui, st, "Pas dans le cône", |ui| champs::nombre(ui, &mut d.cone_pitch, 0.02, 1.0, "mm par tour"));
-                    champs::note(ui, st, "La fraise droite laisse de petites marches dans le cône : leur hauteur est ce pas.");
+                    champs::ligne(ui, st, "Passes dans la fraisure", |ui| champs::nombre(ui, &mut d.cone_pass_pct, 1.0, 50.0, "% de sa profondeur"));
+                    champs::note(ui, st, "La fraise droite descend dans le cône par passes et y laisse de petites marches. Chaque passe vaut ce pourcentage de la profondeur de la fraisure : 10 % par défaut, à affiner par des essais.");
                 }
             });
         }

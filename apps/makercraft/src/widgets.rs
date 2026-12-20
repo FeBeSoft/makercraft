@@ -123,32 +123,40 @@ pub fn button(ui: &mut Ui, pal: &Palette, icon: Option<Icon>, text: &str, kind: 
     let (rect, resp) = ui.allocate_exact_size(vec2(w, 36.0), if enabled { Sense::click() } else { Sense::hover() });
     let label = if text.is_empty() { None } else { Some(text) };
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label.unwrap_or("")));
+    // t239 : plus de bouton plein orange ; un bouton « composant » a l'aspect standard et son
+    // icône et texte sont orange au lieu du blanc, bord orange au survol
+    let neutre = matches!(kind, Kind::Plain | Kind::Component);
     let (bg, fg, line) = match kind {
         Kind::Primary => (pal.blue, pal.on_blue, pal.blue),
-        Kind::Component => (pal.orange, pal.on_orange, pal.orange),
         Kind::Danger => (pal.bad, Color32::WHITE, pal.bad),
-        Kind::Plain => (pal.card, pal.text, pal.card_line),
+        Kind::Plain | Kind::Component => (pal.card, pal.text, pal.card_line),
     };
     let hovered = enabled && resp.hovered();
     let bg = if !enabled {
         theme::alpha(bg, 0.35)
     } else if hovered && kind == Kind::Plain {
         pal.blue_soft
+    } else if hovered && kind == Kind::Component {
+        theme::alpha(pal.orange, 0.12)
     } else if hovered {
         bg.gamma_multiply(0.9)
     } else {
         bg
     };
-    let fg = if enabled {
-        fg
-    } else if kind == Kind::Plain {
-        theme::alpha(pal.weak, 0.55)
+    let fg = if !enabled {
+        if neutre { theme::alpha(pal.weak, 0.55) } else { theme::alpha(fg, 0.75) }
+    } else if kind == Kind::Component {
+        pal.orange
     } else {
-        theme::alpha(fg, 0.75)
+        fg
     };
     let p = ui.painter();
     p.rect_filled(rect, CornerRadius::same(8), bg);
-    let line = if hovered && kind == Kind::Plain { pal.blue } else { line };
+    let line = match kind {
+        Kind::Plain if hovered => pal.blue,
+        Kind::Component if hovered => pal.orange,
+        _ => line,
+    };
     p.rect_stroke(rect, CornerRadius::same(8), Stroke::new(1.0, if enabled { line } else { theme::alpha(line, 0.35) }), StrokeKind::Inside);
     let mut x = if text.is_empty() { rect.center().x - iw / 2.0 } else { rect.left() + 14.0 };
     if let Some(i) = icon {

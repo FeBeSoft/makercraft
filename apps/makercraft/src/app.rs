@@ -391,6 +391,11 @@ impl eframe::App for App {
         if ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::O))) {
             actions.push(Action::OpenDialog);
         }
+        // aide contextuelle : état posé pour l'image ; Maj+F1 ouvre la page de l'écran en cours
+        crate::aide_contexte::poser(&ctx, self.prefs.aide_contextuelle, &self.prefs.aide_maitrisee, pal.blue);
+        if ctx.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::F1)) {
+            crate::aide_contexte::ouvrir(&ctx, &self.help_topic());
+        }
         if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F1)) {
             actions.push(Action::Help);
         }
@@ -419,9 +424,36 @@ impl eframe::App for App {
             if self.status_bar(ui, status, pal) {
                 actions.push(Action::Atelier(Atelier::Machines));
             }
+            // aide contextuelle (t166) : l'atelier CNC la place sous le titre de son étape ; les
+            // autres écrans qui ont leur page la reçoivent en bandeau au-dessus du corps
+            let topic = self.help_topic();
+            let body = if self.atelier != Atelier::Cnc && self.prefs.aide_contextuelle && crate::aide_contexte::markdown(&topic).is_some() {
+                let masquee = self.prefs.aide_maitrisee.contains(&topic);
+                let h = if masquee { 22.0 } else { crate::aide_contexte::ZONE_H + 4.0 };
+                let band = Rect::from_min_size(body.min, vec2(body.width(), h));
+                let mut c = ui.new_child(UiBuilder::new().max_rect(band));
+                c.horizontal_top(|ui| {
+                    crate::aide_contexte::icone(ui, &topic);
+                    ui.add_space(6.0);
+                    crate::aide_contexte::zone(ui, &topic);
+                });
+                Rect::from_min_max(pos2(body.left(), band.bottom() + 8.0), body.max)
+            } else {
+                body
+            };
             let mut b = ui.new_child(UiBuilder::new().max_rect(body));
             self.body(&mut b, pal);
         });
+        // fenêtre surgissante de l'aide, puis retour des gestes dans les préférences
+        crate::aide_contexte::fenetre(&ctx);
+        let aide = crate::aide_contexte::reprendre(&ctx);
+        if aide.livre {
+            actions.push(Action::Help);
+        }
+        if aide.maitrisees != self.prefs.aide_maitrisee {
+            self.prefs.aide_maitrisee = aide.maitrisees;
+            self.save_prefs();
+        }
 
         // fermeture de la fenêtre (croix, Alt+F4) avec un projet modifié : demander d'abord
         if ctx.input(|i| i.viewport().close_requested()) && !self.closing_ok {

@@ -170,6 +170,7 @@ impl Options {
                         self.draft.units = d.units;
                         self.draft.extensions_menu = d.extensions_menu;
                         self.draft.remember_atelier = d.remember_atelier;
+                        self.draft.aide_contextuelle = d.aide_contextuelle;
                         self.draft.check_updates = d.check_updates;
                         self.draft.cadcraft_commands = d.cadcraft_commands;
                         self.draft.origin_2d = d.origin_2d;
@@ -302,6 +303,29 @@ impl Options {
                     widgets::option_row(ui, pal, "Rouvrir le dernier atelier", "Sinon MakerCraft démarre dans l'atelier CNC - DAO / CAO.", |ui| {
                         widgets::switch(ui, pal, &mut d.remember_atelier, "Rouvrir le dernier atelier");
                     });
+                    widgets::option_row(ui, pal, "Aide contextuelle", "Le début de l'aide de l'écran s'affiche sous son titre ; un clic ou Maj+F1 ouvre la page entière. L'ampoule après le titre la masque écran par écran (« Je maîtrise ») ou la fait revenir.", |ui| {
+                        widgets::switch(ui, pal, &mut d.aide_contextuelle, "Aide contextuelle");
+                    });
+                    let n = d.aide_maitrisee.len();
+                    let resume = if n == 0 { "Aucune aide masquée.".to_owned() } else { format!("{n} écran(s) où l'aide est masquée. « Retirer » la fait revenir sur cet écran.") };
+                    widgets::option_row(ui, pal, "Aides masquées (Je maîtrise)", &resume, |ui| {
+                        if ui.add_enabled(n > 0, egui::Button::new("Tout réafficher")).on_hover_text("Remise à zéro : l'aide revient sur tous les écrans").clicked() {
+                            d.aide_maitrisee.clear();
+                        }
+                    });
+                    let mut retirer = None;
+                    for topic in &d.aide_maitrisee {
+                        ui.horizontal(|ui| {
+                            ui.add_space(24.0);
+                            ui.label(crate::aide_contexte::titre(topic));
+                            if ui.small_button("Retirer").clicked() {
+                                retirer = Some(topic.clone());
+                            }
+                        });
+                    }
+                    if let Some(t) = retirer {
+                        d.aide_maitrisee.remove(&t);
+                    }
                     widgets::option_row(ui, pal, "Vérifier les mises à jour au démarrage", "Demande à GitHub la dernière version publiée ; le bouton « Mettre à jour » passe en orange s'il y en a une. Seule l'adresse IP de l'ordinateur est transmise à GitHub. Non coché : aucune connexion, sauf clic sur « Mettre à jour ».", |ui| {
                         widgets::switch(ui, pal, &mut d.check_updates, "Vérifier les mises à jour au démarrage");
                     });
@@ -415,13 +439,13 @@ impl Options {
             widgets::switch(ui, pal, &mut a.prix_ht, "Prix hors taxes");
         });
         widgets::option_row(ui, pal, "Taux de TVA", "Sert à passer du HT au TTC.", |ui| {
-            ui.add(egui::DragValue::new(&mut a.tva_pct).range(0.0..=50.0).speed(0.1).suffix(" %"));
+            ui.add(egui::DragValue::new(&mut a.tva_pct).custom_parser(makercraft_assistant_ui::champs::lire_nombre).range(0.0..=50.0).speed(0.1).suffix(" %"));
         });
         widgets::option_row(ui, pal, "Accessoire absent", "Proposer d'ajouter à la liste d'achat la pince préconisée quand elle manque au magasin.", |ui| {
             widgets::switch(ui, pal, &mut a.accessoire_absent, "Accessoire absent");
         });
         widgets::option_row(ui, pal, "Seuil de réapprovisionnement", "Valeur proposée pour un nouvel outil.", |ui| {
-            ui.add(egui::DragValue::new(&mut a.seuil).range(0..=99));
+            ui.add(egui::DragValue::new(&mut a.seuil).custom_parser(makercraft_assistant_ui::champs::lire_nombre).range(0..=99));
         });
     }
 

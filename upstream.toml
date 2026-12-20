@@ -11,7 +11,7 @@
 name = "cadcraft"
 url = "https://github.com/storytold/cadcraft"
 path = "../upstream/cadcraft"
-pinned = "v0.21.0"   # crates liés : cadcraft-* (extension dao) ; DXF par craft-dxf (storytold/craft-libs) (extension dao)
+pinned = "v0.22.1"   # crates liés : cadcraft-* (extension dao) ; DXF par craft-dxf (storytold/craft-libs) (extension dao)
 kind = "dependency"
 license = "MIT OR Apache-2.0"
 
@@ -19,7 +19,7 @@ license = "MIT OR Apache-2.0"
 name = "solidcraft"
 url = "https://github.com/tangency-labs/solidcraft"   # ex bherbruck/solidcraft
 path = "../upstream/solidcraft"
-pinned = "v0.61.0"   # crate lié : solidcraft-kernel (extension cao)
+pinned = "v0.68.0"   # crate lié : solidcraft-kernel (extension cao)
 kind = "dependency"
 license = "MIT OR Apache-2.0"
 
