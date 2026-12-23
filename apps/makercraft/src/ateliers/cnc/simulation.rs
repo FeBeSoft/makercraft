@@ -13,7 +13,9 @@ use crate::widgets;
 /// Blocs joués par image au plus : le reste vient aux images suivantes.
 const BUDGET: usize = 1500;
 /// Plus grand côté de la surface 3D (cases).
-const SURFACE_MAX: usize = 280;
+const SURFACE_MAX: usize = 1200;
+/// Pendant la lecture, une grille plus grossière reste fluide.
+const SURFACE_LECTURE: usize = 280;
 /// Couleur du bois neuf et du fond d'une passe profonde.
 const BOIS: [f32; 3] = [214.0, 182.0, 132.0];
 const BOIS_FONCE: [f32; 3] = [128.0, 90.0, 52.0];
@@ -26,15 +28,18 @@ pub(super) struct Coupe {
     pub en_x: bool,
     /// Position de la ligne (mm, repère du zéro pièce) ; NaN : au milieu du brut.
     pub position: f64,
-    /// Exagération des hauteurs, pour les plaques minces.
-    pub echelle: f64,
+    /// Montrer la matière du côté opposé.
+    pub inverse: bool,
 }
 
 impl Default for Coupe {
     fn default() -> Self {
-        Self { montrer: false, en_x: true, position: f64::NAN, echelle: 1.0 }
+        Self { montrer: false, en_x: true, position: f64::NAN, inverse: false }
     }
 }
+
+/// Blocs joués, réduction de la grille, rangées gardées par la coupe.
+type CleSurface = (usize, usize, [usize; 4]);
 
 #[derive(Default)]
 pub(super) struct Rejeu {
@@ -47,8 +52,11 @@ pub(super) struct Rejeu {
     pub vitesse: f64,
     tex: Option<TextureHandle>,
     tex_fait: Option<usize>,
-    surface: Option<(usize, Mesh3)>,
+    /// Surface en cache : blocs joués et rangées gardées par la coupe.
+    surface: Option<(CleSurface, Mesh3)>,
     pub coupe: Coupe,
+    /// Zone de code sous la vue 2D cachée.
+    pub sans_code: bool,
 }
 
 impl Rejeu {
@@ -82,6 +90,13 @@ impl Rejeu {
         self.sim.as_ref().map_or(0, |s| s.blocs.len())
     }
 
+    /// Blocs d'une opération : du premier au dernier, exclu.
+    pub fn plage(&self, groupe: usize, op: usize) -> Option<(usize, usize)> {
+        let b = &self.sim.as_ref()?.blocs;
+        let a = b.iter().position(|x| (x.groupe, x.op) == (groupe, op))?;
+        Some((a, b.iter().rposition(|x| (x.groupe, x.op) == (groupe, op)).map_or(a, |k| k + 1)))
+    }
+
     pub fn fait(&self) -> usize {
         self.sim.as_ref().map_or(0, |s| s.fait)
     }
@@ -106,13 +121,28 @@ impl Rejeu {
         self.tex.as_ref().map(TextureHandle::id)
     }
 
-    /// Surface 3D de la matière (refaite quand la simulation a bougé).
-    pub fn surface(&mut self) -> Option<Mesh3> {
+    /// Surface 3D de la matière (refaite quand la simulation ou la coupe a bougé). La coupe montrée
+    /// retire la matière d'un côté de la ligne : on voit dedans.
+    pub fn surface(&mut self, geste: bool) -> Option<Mesh3> {
+        let position = self.position_coupe();
         let s = self.sim.as_ref()?;
-        if self.surface.as_ref().map(|x| x.0) != Some(s.fait) {
-            let m = &s.matiere;
-            let k = m.nx.max(m.ny).div_ceil(SURFACE_MAX).max(1);
-            let (nx, ny) = (m.nx.div_ceil(k), m.ny.div_ceil(k));
+        let m = &s.matiere;
+        let bouge = geste || self.lecture || s.fait != (self.cible as usize).min(s.blocs.len());
+        let k = m.nx.max(m.ny).div_ceil(if bouge { SURFACE_LECTURE } else { SURFACE_MAX }).max(1);
+        let (nx, ny) = (m.nx.div_ceil(k), m.ny.div_ceil(k));
+        // rangées gardées : i0, i1, j0, j1 (exclus), au moins deux pour garder une surface
+        let mut garde = [0, nx, 0, ny];
+        if let Some(p) = position.filter(|_| self.coupe.montrer && nx > 3 && ny > 3) {
+            let (o, n, r) = if self.coupe.en_x { (m.origine.y, ny, 2) } else { (m.origine.x, nx, 0) };
+            let c = (((p - o) / (m.pas * k as f64)).round().max(0.0) as usize).min(n);
+            // par défaut on retire le côté tourné vers la caméra : devant, ou à droite
+            if self.coupe.en_x != self.coupe.inverse {
+                garde[r] = c.min(n - 2);
+            } else {
+                garde[r + 1] = c.max(2);
+            }
+        }
+        if self.surface.as_ref().map(|x| x.0) != Some((s.fait, k, garde)) {
             let mut z = vec![0.0f32; nx * ny];
             for j in 0..m.ny {
                 for i in 0..m.nx {
@@ -121,9 +151,13 @@ impl Rejeu {
                     }
                 }
             }
-            let mesh = makercraft_cao::view3d::surface_mesh([m.origine.x, m.origine.y], m.pas * k as f64, nx, ny, &z, -m.epaisseur);
+            let [i0, i1, j0, j1] = garde;
+            let z: Vec<f32> = (j0..j1).flat_map(|j| z.get(j * nx + i0..j * nx + i1).unwrap_or_default()).copied().collect();
+            let pas = m.pas * k as f64;
+            let coin = [m.origine.x + i0 as f64 * pas, m.origine.y + j0 as f64 * pas];
+            let mesh = makercraft_cao::view3d::surface_mesh(coin, pas, i1 - i0, j1 - j0, &z, -m.epaisseur);
             let m3 = Mesh3 { mesh: std::sync::Arc::new(mesh), at: [0.0, 0.0, 0.0], rgb: [196, 160, 112], opacity: 1.0 };
-            self.surface = Some((s.fait, m3));
+            self.surface = Some(((s.fait, k, garde), m3));
         }
         self.surface.as_ref().map(|x| x.1.clone())
     }
@@ -136,7 +170,7 @@ impl Rejeu {
         Some((b.mouvement.target(), r))
     }
 
-    /// Ligne de coupe dans le repère du dessin, quand elle est montrée.
+    /// Ligne de coupe dans le repère du zéro pièce, quand elle est montrée.
     pub fn ligne_coupe(&self) -> Option<[f64; 4]> {
         if !self.coupe.montrer {
             return None;
@@ -149,7 +183,13 @@ impl Rejeu {
     fn position_coupe(&self) -> Option<f64> {
         let e = self.etendue()?;
         let p = self.coupe.position;
-        Some(if p.is_finite() { p } else if self.coupe.en_x { (e[1] + e[3]) / 2.0 } else { (e[0] + e[2]) / 2.0 })
+        Some(if p.is_finite() {
+            p
+        } else if self.coupe.en_x {
+            (e[1] + e[3]) / 2.0
+        } else {
+            (e[0] + e[2]) / 2.0
+        })
     }
 }
 
@@ -180,10 +220,117 @@ fn image_dessus(m: &sim::Matiere) -> ColorImage {
     ColorImage::new([nx, ny], px)
 }
 
+/// Arbre des parcours (t140) : durée et part du temps total de chaque outil et de chaque parcours.
+/// Un clic amène la simulation à la fin du parcours ; la case le retire du programme.
+pub(super) fn arbre(c: &mut Cnc, ui: &mut Ui, pal: &Palette) {
+    let job = c.apercu().job.clone();
+    let mut activer = None;
+    let mut aller = None;
+    super::onglets::carte(ui, pal, "Durée", "Durée des parcours", |ui| {
+        let mut pos = makercraft_geom::Vec3::new(0.0, 0.0, job.heights.safe_z);
+        let mut durees: Vec<Vec<f64>> = Vec::new();
+        for g in &job.groups {
+            let mut v = Vec::new();
+            for o in &g.ops {
+                v.push(makercraft_cam::stats(o.moves(), pos).seconds);
+                pos = o.moves().last().map_or(pos, makercraft_cam::Move::target);
+            }
+            durees.push(v);
+        }
+        let total = durees.iter().flatten().sum::<f64>().max(1e-9);
+        ui.label(RichText::new(format!("En tout : {}", super::panels::duration(total))).strong());
+        let temps = |s: f64| format!("{}   {:.0} %", super::panels::duration(s), s / total * 100.0);
+        for (gi, (g, d)) in job.groups.iter().zip(&durees).enumerate() {
+            ui.horizontal(|ui| {
+                widgets::pill(ui, &format!("T{}", g.tool.number), pal.orange_soft, pal.orange);
+                ui.label(RichText::new(temps(d.iter().sum())).strong());
+            });
+            for (oi, (o, s)) in g.ops.iter().zip(d).enumerate() {
+                ui.horizontal(|ui| {
+                    let mut on = true;
+                    if ui.checkbox(&mut on, "").on_hover_text("Usiner ce parcours").changed() {
+                        activer = Some(o.path);
+                    }
+                    let choisi = c.selected_path == Some(o.path);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(RichText::new(temps(*s)).size(12.5).color(pal.weak));
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            if ui
+                                .add(egui::Button::selectable(choisi, o.name.as_str()).truncate())
+                                .on_hover_text("Montrer la pièce à la fin de ce parcours")
+                                .clicked()
+                            {
+                                aller = Some((o.path, gi, oi));
+                            }
+                        });
+                    });
+                });
+            }
+        }
+        for (i, t) in c.project.toolpaths.iter().enumerate().filter(|(_, t)| !t.enabled) {
+            let mut on = false;
+            if ui.checkbox(&mut on, RichText::new(&t.name).color(pal.weak)).on_hover_text("Parcours décoché : il n'est pas usiné").changed() {
+                activer = Some(i);
+            }
+        }
+    });
+    if let Some((path, g, o)) = aller {
+        c.selected_path = Some(path);
+        if let Some((_, fin)) = c.rejeu.plage(g, o) {
+            c.rejeu.cible = fin as f64;
+            c.rejeu.lecture = false;
+        }
+    }
+    if let Some(nom) = activer.and_then(|i| c.project.toolpaths.get(i)).map(|t| t.name.clone()) {
+        c.retenir(&format!("« {nom} » activé ou non"));
+        if let Some(t) = activer.and_then(|i| c.project.toolpaths.get_mut(i)) {
+            t.enabled = !t.enabled;
+        }
+    }
+}
+
+/// Zone de code sous la vue 2D (t070) : tous les blocs, celui en cours surligné ; un clic y amène
+/// la simulation.
+pub(super) fn zone_code(r: &mut Rejeu, ui: &mut Ui, pal: &Palette) {
+    let Some(s) = &r.sim else { return };
+    let fait = s.fait;
+    let courant = fait.checked_sub(1);
+    let h = 17.0;
+    let mut aller = None;
+    let mut zone = egui::ScrollArea::vertical().id_salt("cnc-code").auto_shrink([false, false]);
+    // la ligne en cours reste au milieu quand la simulation avance
+    let suivi = ui.scope_id().with("code-suivi");
+    if ui.data(|d| d.get_temp::<usize>(suivi)) != Some(fait) {
+        zone = zone.vertical_scroll_offset((fait as f32 * (h + ui.spacing().item_spacing.y) - ui.available_height() / 2.0).max(0.0));
+        ui.data_mut(|d| d.insert_temp(suivi, fait));
+    }
+    zone.show_rows(ui, h, s.blocs.len(), |ui, lignes| {
+        for k in lignes {
+            let Some(b) = s.blocs.get(k) else { continue };
+            let ici = Some(k) == courant;
+            let coul = if ici {
+                pal.orange
+            } else if matches!(b.mouvement, makercraft_cam::Move::Rapid(_)) {
+                pal.bad
+            } else {
+                pal.text
+            };
+            let t = RichText::new(format!("N{:<6} {}", k + 1, sim::texte(b))).font(theme::mono(12.5)).color(coul);
+            if ui.add(egui::Label::new(if ici { t.strong() } else { t }).sense(Sense::click())).clicked() {
+                aller = Some(k + 1);
+            }
+        }
+    });
+    if let Some(k) = aller {
+        r.cible = k as f64;
+        r.lecture = false;
+    }
+}
+
 /// Carte « Matière » de l'étape Simulation.
 pub(super) fn cartes(c: &mut Cnc, ui: &mut Ui, pal: &Palette) {
     let n = c.rejeu.total();
-    widgets::card(ui, pal, Some("Matière enlevée"), |ui| {
+    super::onglets::carte(ui, pal, "Matière", "Matière enlevée", |ui| {
         if n == 0 {
             ui.label(RichText::new("Aucun parcours à simuler.").color(pal.weak));
             return;
@@ -225,15 +372,20 @@ pub(super) fn cartes(c: &mut Cnc, ui: &mut Ui, pal: &Palette) {
             ui.label(RichText::new(format!("Calcul : {fait} / {k} blocs...")).size(12.0).color(pal.weak));
         }
         code_autour(r, ui, pal, fait);
+        ui.checkbox(&mut r.sans_code, "Cacher le code sous la vue 2D");
         if fait >= n {
             bilan(r, ui, pal);
         }
     });
-    widgets::card(ui, pal, Some("Vue en coupe"), |ui| {
+    super::onglets::carte(ui, pal, "Coupe", "Vue en coupe", |ui| {
         let r = &mut c.rejeu;
         ui.checkbox(&mut r.coupe.montrer, "Montrer la coupe");
         if !r.coupe.montrer {
-            ui.label(RichText::new("Une ligne déplaçable sur le dessin, et la matière restante le long de cette ligne : brut, Z0, fond de chaque passe.").size(12.5).color(pal.weak));
+            ui.label(
+                RichText::new("Une ligne déplaçable sur le dessin, et la matière restante le long de cette ligne : brut, Z0, fond de chaque passe.")
+                    .size(12.5)
+                    .color(pal.weak),
+            );
             return;
         }
         ui.horizontal(|ui| {
@@ -246,15 +398,16 @@ pub(super) fn cartes(c: &mut Cnc, ui: &mut Ui, pal: &Palette) {
                 r.coupe.position = f64::NAN;
             }
         });
+        dessin_coupe(r, ui, pal);
         if let (Some(e), Some(mut p)) = (r.etendue(), r.position_coupe()) {
             let (a, b) = if r.coupe.en_x { (e[1], e[3]) } else { (e[0], e[2]) };
             let nom = if r.coupe.en_x { "Y de la ligne" } else { "X de la ligne" };
-            if ui.add(egui::Slider::new(&mut p, a..=b).text(nom).suffix(" mm")).changed() {
+            ui.label(RichText::new(nom).color(pal.weak));
+            if ui.add(egui::Slider::new(&mut p, a..=b).suffix(" mm")).changed() {
                 r.coupe.position = p;
             }
         }
-        ui.add(egui::Slider::new(&mut r.coupe.echelle, 1.0..=10.0).text("hauteurs x"));
-        dessin_coupe(r, ui, pal);
+        ui.checkbox(&mut r.coupe.inverse, "Garder l'autre côté en 3D");
     });
 }
 
@@ -273,7 +426,13 @@ fn code_autour(r: &Rejeu, ui: &mut Ui, pal: &Palette, fait: usize) {
         let Some(b) = s.blocs.get(k) else { continue };
         let ici = Some(k) == courant;
         let rapide = matches!(b.mouvement, makercraft_cam::Move::Rapid(_));
-        let couleur = if ici { pal.orange } else if rapide { pal.bad } else { pal.weak };
+        let couleur = if ici {
+            pal.orange
+        } else if rapide {
+            pal.bad
+        } else {
+            pal.weak
+        };
         let t = RichText::new(format!("N{:<5} {}", k + 1, sim::texte(b))).monospace().size(12.0).color(couleur);
         ui.label(if ici { t.strong() } else { t });
     }
@@ -291,7 +450,13 @@ fn bilan(r: &Rejeu, ui: &mut Ui, pal: &Palette) {
     for ((g, o), total, vide) in s.passes_a_vide() {
         if vide > 5.0 && vide > 0.05 * total {
             let op = job.groups.get(g).and_then(|x| x.ops.get(o)).map_or("", |o| o.name.as_str());
-            widgets::status_line(ui, pal, crate::icons::Icon::Info, pal.blue, &format!("{op} : {:.0} mm sur {:.0} usinés dans le vide (matière déjà enlevée)", vide, total));
+            widgets::status_line(
+                ui,
+                pal,
+                crate::icons::Icon::Info,
+                pal.blue,
+                &format!("{op} : {:.0} mm sur {:.0} usinés dans le vide (matière déjà enlevée)", vide, total),
+            );
         }
     }
     if s.bilan.rapides_dans_la_matiere.is_empty() {
@@ -310,7 +475,8 @@ fn dessin_coupe(r: &Rejeu, ui: &mut Ui, pal: &Palette) {
     pt.rect_filled(rect, egui::CornerRadius::same(4), pal.canvas);
     let e = m.epaisseur.max(0.1);
     let sx = f64::from(rect.width() - 16.0) / (b - a + m.pas).max(1.0);
-    let sz = (f64::from(rect.height() - 34.0) / (e * 1.2)).min(sx) * r.coupe.echelle;
+    // le brut remplit la hauteur : une plaque mince serait un simple trait à l'échelle
+    let sz = f64::from(rect.height() - 40.0) / e;
     let x = |v: f64| rect.left() + 8.0 + ((v - a + m.pas / 2.0) * sx) as f32;
     let y = |z: f64| rect.top() + 18.0 + ((-z) * sz) as f32;
     let bois = Color32::from_rgb(196, 160, 112);
@@ -325,15 +491,31 @@ fn dessin_coupe(r: &Rejeu, ui: &mut Ui, pal: &Palette) {
     let ligne: Vec<egui::Pos2> = profil.iter().map(|(v, z)| egui::pos2(x(*v), y(*z))).collect();
     pt.add(egui::Shape::line(ligne, egui::Stroke::new(1.4, pal.orange)));
     // Z0 et fond du brut
-    pt.add(egui::Shape::dashed_line(&[egui::pos2(rect.left(), y(0.0)), egui::pos2(rect.right(), y(0.0))], egui::Stroke::new(1.0, pal.blue), 5.0, 3.0));
+    pt.add(egui::Shape::dashed_line(
+        &[egui::pos2(rect.left(), y(0.0)), egui::pos2(rect.right(), y(0.0))],
+        egui::Stroke::new(1.0, pal.blue),
+        5.0,
+        3.0,
+    ));
     pt.text(egui::pos2(rect.left() + 4.0, y(0.0) - 2.0), egui::Align2::LEFT_BOTTOM, "Z0", theme::regular(11.0), pal.blue);
     pt.line_segment([egui::pos2(rect.left(), y(-e)), egui::pos2(rect.right(), y(-e))], egui::Stroke::new(1.0, pal.weak));
-    pt.text(egui::pos2(rect.right() - 4.0, y(-e) + 2.0), egui::Align2::RIGHT_TOP, format!("fond du brut, -{} mm", makercraft_cam::gcode::num(e)), theme::regular(11.0), pal.weak);
+    pt.text(
+        egui::pos2(rect.right() - 4.0, y(-e) + 2.0),
+        egui::Align2::RIGHT_TOP,
+        format!("fond du brut, -{} mm", makercraft_cam::gcode::num(e)),
+        theme::regular(11.0),
+        pal.weak,
+    );
+    if sz > sx * 1.5 {
+        let t = format!("hauteurs grossies {:.0} fois", sz / sx);
+        pt.text(rect.right_top() + vec2(-4.0, 3.0), egui::Align2::RIGHT_TOP, t, theme::regular(11.0), pal.weak);
+    }
     // l'outil, s'il est sur la ligne
     if let Some((o, rayon)) = r.outil() {
         let (le_long, travers) = if r.coupe.en_x { (o.x, o.y) } else { (o.y, o.x) };
         if (travers - p).abs() <= rayon {
-            let c = egui::Rect::from_min_max(egui::pos2(x(le_long - rayon) - demi, y(o.z + e.max(5.0))), egui::pos2(x(le_long + rayon) - demi, y(o.z)));
+            let c =
+                egui::Rect::from_min_max(egui::pos2(x(le_long - rayon) - demi, y(o.z + e.max(5.0))), egui::pos2(x(le_long + rayon) - demi, y(o.z)));
             pt.rect_filled(c, egui::CornerRadius::same(2), pal.bad.gamma_multiply(0.6));
         }
     }
@@ -383,16 +565,23 @@ pub(super) fn donnees_gamme(c: &mut Cnc, date: &str) -> makercraft_fiches::Fiche
             vigilance.push(format!("Bloc N{} : déplacement rapide dans la matière", k + 1));
         }
     }
+    let cout = c.chiffrer(&job).resume();
+    let p = &c.project;
     makercraft_fiches::FicheGamme {
         projet,
         machine: if p.machine.name.is_empty() { "machine non choisie".into() } else { p.machine.name.clone() },
         brut: format!("{} x {} x {} mm", n(s[0]), n(s[1]), n(s[2])),
         matiere: if p.stock.material.is_empty() { "non précisée".into() } else { p.stock.material.clone() },
         zero: format!("X0 Y0 au {zero_xy}, Z0 au {zero_z}"),
-        brides: p.clamps.iter().map(|b| format!("{} : X {}, Y {}, {} x {} mm, haute de {} mm", b.name, n(b.x), n(b.y), n(b.w), n(b.h), n(b.height))).collect(),
+        brides: p
+            .clamps
+            .iter()
+            .map(|b| format!("{} : X {}, Y {}, {} x {} mm, haute de {} mm", b.name, n(b.x), n(b.y), n(b.w), n(b.h), n(b.height)))
+            .collect(),
         outils: job.groups.iter().map(|g| makercraft_cam::job::tool_label(&g.tool)).collect(),
         parcours,
         duree: super::panels::duration(total),
+        cout,
         vigilance,
         date: date.to_owned(),
     }
@@ -447,13 +636,15 @@ impl Cnc {
             .map(|c| makercraft_fiches::ContourGabarit { points: c.points.iter().map(|p| [p.x - ox, p.y - oy]).collect(), ferme: c.closed })
             .collect();
         let projet = self.path.as_ref().and_then(|x| x.file_stem()).map_or_else(|| "Projet".to_owned(), |x| x.to_string_lossy().into_owned());
-        let g = makercraft_fiches::Gabarit { projet, brut: [s[0], s[1]], zero: [-ox, -oy], contours, date: crate::ateliers::machines::equip::today() };
+        let g =
+            makercraft_fiches::Gabarit { projet, brut: [s[0], s[1]], zero: [-ox, -oy], contours, date: crate::ateliers::machines::equip::today() };
         let r = self.fiches_reglages.clone();
         let logiciel = format!("MakerCraft {}", crate::about::version_label());
         match makercraft_fiches::gabarit(&g, &r, &logiciel) {
             Ok(doc) => {
                 let nom = format!("Gabarit - {}", makercraft_fiches::nom_propre(&g.projet));
-                self.apercu_doc = Some(makercraft_assistant_reception::apercu::Apercu::new(ctx, "Gabarit papier à l'échelle 1", &nom, doc, r.effacer_apercu));
+                self.apercu_doc =
+                    Some(makercraft_assistant_reception::apercu::Apercu::new(ctx, "Gabarit papier à l'échelle 1", &nom, doc, r.effacer_apercu));
             }
             Err(e) => req.push(super::Request::Status(format!("Gabarit non produit : {e}"))),
         }
@@ -462,9 +653,17 @@ impl Cnc {
     /// Programme de contrôle du brut (t060), écrit à côté du projet.
     pub(super) fn ecrire_controle_brut(&mut self, req: &mut Vec<super::Request>) {
         let job = self.job().clone();
-        let code = sim::controle_brut(&job);
+        let p = &self.project;
+        let (ox, oy) = super::toolpaths::stock_offset(p);
+        let t = p.machine.travel;
+        let [tx, ty] = p.stock.on_table(t);
+        let brides: Vec<[f64; 4]> = p.clamps.iter().map(|c| [c.x + ox, c.y + oy, c.x + ox + c.w, c.y + oy + c.h]).collect();
+        let code = sim::controle_brut(&job, &brides, [ox - tx, oy - ty, ox - tx + t[0], oy - ty + t[1]]);
         let stem = self.path.as_ref().and_then(|p| p.file_stem()).map_or_else(|| "projet".to_owned(), |s| s.to_string_lossy().into_owned());
-        let mut d = rfd::FileDialog::new().set_title("Programme de contrôle du brut").add_filter("G-code", &["nc"]).set_file_name(format!("{stem} - controle brut.nc"));
+        let mut d = rfd::FileDialog::new()
+            .set_title("Programme de contrôle du brut")
+            .add_filter("G-code", &["nc"])
+            .set_file_name(format!("{stem} - controle brut.nc"));
         if let Some(dir) = self.path.as_ref().and_then(|p| p.parent()) {
             d = d.set_directory(dir);
         }

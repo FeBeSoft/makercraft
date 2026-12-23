@@ -1,20 +1,23 @@
 //! Panneau de gauche de l'atelier CNC : les réglages de l'étape en cours.
 
 use eframe::egui::{self, DragValue, RichText, Sense, Ui, vec2};
+use makercraft_cam::gcode::Dialect;
 use makercraft_dao::LayerInfo;
 use makercraft_mkc::{XyOrigin, ZOrigin};
 
-use super::{Cnc, Request, Step, arbre, cout, gamme, outillage, toolpaths, verif};
+use super::securite::Niveau;
+use super::{Cnc, Request, Step, arbre, bridage, cout, outillage, sketch_view, verif};
 use crate::icons::Icon;
 use crate::prefs::Units;
 use crate::theme::{self, Palette};
 use crate::widgets::{self, Kind};
 
-pub fn show(c: &mut Cnc, ui: &mut Ui, pal: &Palette, units: Units, req: &mut Vec<Request>) {
+/// Ligne « Étape n / 9 », toujours visible en haut du panneau.
+pub fn entete(c: &mut Cnc, ui: &mut Ui, pal: &Palette) {
     // où l'on en est dans la chronologie, avec l'étape précédente et la suivante
     let i = c.step.index();
     // rubrique d'aide de l'étape (comme App::help_topic) : ampoule après le titre, zone dessous
-    let topic = format!("cnc.{}", c.step.label().to_lowercase());
+    let topic = c.help_topic();
     ui.horizontal(|ui| {
         ui.label(RichText::new(format!("ÉTAPE {} / {}", i + 1, Step::ALL.len())).font(theme::bold(11.0)).color(pal.dim));
         ui.label(RichText::new(c.step.label()).font(theme::bold(15.0)).color(pal.blue));
@@ -28,16 +31,35 @@ pub fn show(c: &mut Cnc, ui: &mut Ui, pal: &Palette, units: Units, req: &mut Vec
             }
         });
     });
+}
+
+/// Aide et cartes de réglages de l'étape : ce qui défile sous l'en-tête.
+pub fn show(c: &mut Cnc, ui: &mut Ui, pal: &Palette, units: Units, req: &mut Vec<Request>) {
+    let topic = c.help_topic();
+    let commande = topic.starts_with(crate::aide::COMMANDE);
+    if commande {
+        ui.label(RichText::new(crate::aide_contexte::titre(&topic)).font(theme::bold(13.0)));
+    }
     crate::aide_contexte::zone(ui, &topic);
+    // ce que la commande attend maintenant (t007) : suit chaque clic
+    if commande && let Some(p) = c.sketch.session.current_prompt() {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("Maintenant :").color(pal.dim));
+            ui.label(RichText::new(sketch_view::translate(&p.message)).font(theme::bold(13.0)).color(pal.orange));
+        });
+    }
     let _ = units;
     match c.step {
         Step::Machine => machine(c, ui, pal, req),
-        Step::Brut => stock(c, ui, pal),
+        Step::Brut => stock(c, ui, pal, req),
         Step::Dessin => drawing(c, ui, pal, req),
         Step::Outils => arbre::outils(c, ui, pal, req),
-        Step::Parcours => arbre::parcours(c, ui, pal, req),
+        Step::Parcours => {
+            arbre::parcours(c, ui, pal, req);
+            bridage::carte_arret(c, ui, pal);
+        }
         Step::Imbrication => c.panneau_imbrication(ui, pal, req),
-        Step::Cout => cout_etape(c, ui, pal),
+        Step::Cout => cout::panneau(c, ui, pal),
         Step::Simulation => simulation(c, ui, pal),
         Step::Usinage => machining(c, ui, pal, req),
     }
@@ -57,7 +79,7 @@ fn machine(c: &mut Cnc, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>) {
     let machines = c.tooldb().and_then(|db| db.machines().map_err(|e| e.to_string()));
     let profils = c.tooldb().and_then(|db| db.profiles().map_err(|e| e.to_string())).unwrap_or_default();
     let mut choisir = false;
-    widgets::card(ui, pal, Some("Machine"), |ui| {
+    super::onglets::carte(ui, pal, "Machine", "Machine", |ui| {
         match &machines {
             Ok(list) => {
                 if widgets::button(ui, pal, Some(Icon::Machines), "Choisir la machine...", widgets::Kind::Plain, true).clicked() {
@@ -82,12 +104,14 @@ fn machine(c: &mut Cnc, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>) {
         c.ouvrir_machines(req);
     }
     let materials = c.tooldb().and_then(|db| db.materials().map_err(|e| e.to_string())).unwrap_or_default();
-    widgets::card(ui, pal, Some("Matière"), |ui| {
+    super::onglets::carte(ui, pal, "Matière", "Matière", |ui| {
         let machine = c.project.machine.tooldb_id.clone();
         choix_matiere(ui, pal, &materials, &mut c.project.stock.material, &machine, "cnc-matiere-machine");
-        ui.label(RichText::new("La même que celle du brut. Le tableau des outils donne les vitesses proposées pour elle.").size(12.5).color(pal.weak));
+        ui.label(
+            RichText::new("La même que celle du brut. Le tableau des outils donne les vitesses proposées pour elle.").size(12.5).color(pal.weak),
+        );
     });
-    widgets::card(ui, pal, Some("Courses"), |ui| {
+    super::onglets::carte(ui, pal, "Courses", "Courses", |ui| {
         let t = &mut c.project.machine.travel;
         num(ui, "X", &mut t[0], 10.0..=5000.0, " mm");
         num(ui, "Y", &mut t[1], 10.0..=5000.0, " mm");
@@ -106,7 +130,8 @@ fn machine(c: &mut Cnc, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>) {
             c.view3d.show(ui, r, pal, &scene, "courses");
         }
     });
-    widgets::card(ui, pal, Some("Contrôleur"), |ui| {
+    bridage::carte_table(c, ui, pal, req);
+    super::onglets::carte(ui, pal, "Contrôleur", "Contrôleur", |ui| {
         ui.label(&c.project.machine.controller);
         ui.label(RichText::new("Le pilotage (connexion, envoi du programme) se fait dans l'atelier Machines.").size(12.5).color(pal.weak));
     });
@@ -130,7 +155,13 @@ fn grille9(ui: &mut Ui, pal: &Palette, choix: &mut XyOrigin, id: &str) {
         let resp = ui.interact(zone, ui.scope_id().with((id, i)), Sense::click()).on_hover_text(o.label());
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::RadioButton, true, o.label()));
         let on = *choix == o;
-        let couleur = if on { pal.orange } else if resp.hovered() { pal.text } else { pal.weak };
+        let couleur = if on {
+            pal.orange
+        } else if resp.hovered() {
+            pal.text
+        } else {
+            pal.weak
+        };
         ui.painter().circle_filled(c, if on { 7.0 } else { 4.5 }, couleur);
         if resp.clicked() {
             *choix = o;
@@ -140,14 +171,21 @@ fn grille9(ui: &mut Ui, pal: &Palette, choix: &mut XyOrigin, id: &str) {
 
 // ---------------------------------------------------------------------- 2 Brut
 
-fn stock(c: &mut Cnc, ui: &mut Ui, pal: &Palette) {
+fn stock(c: &mut Cnc, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>) {
     let materials = c.tooldb().and_then(|db| db.materials().map_err(|e| e.to_string())).unwrap_or_default();
     let machine = c.project.machine.tooldb_id.clone();
-    widgets::card(ui, pal, Some("Brut"), |ui| {
+    super::onglets::carte(ui, pal, "Brut", "Brut", |ui| {
         let s = &mut c.project.stock;
-        num(ui, "Largeur (X)", &mut s.size[0], 1.0..=5000.0, " mm");
-        num(ui, "Profondeur (Y)", &mut s.size[1], 1.0..=5000.0, " mm");
-        num(ui, "Épaisseur (Z)", &mut s.size[2], 0.1..=500.0, " mm");
+        let t = c.project.machine.travel;
+        for (nom, v, min, max, course) in
+            [("Largeur (X)", 0, 1.0, 5000.0, t[0]), ("Profondeur (Y)", 1, 1.0, 5000.0, t[1]), ("Épaisseur (Z)", 2, 0.1, 500.0, t[2])]
+        {
+            num(ui, nom, &mut s.size[v], min..=max, " mm");
+            // t030 : curseur jusqu'à la course de la machine ; la saisie reste libre au-delà
+            let haut = course.max(s.size[v]).max(min + 1.0);
+            ui.spacing_mut().slider_width = (ui.available_width() - 12.0).max(80.0);
+            ui.add(egui::Slider::new(&mut s.size[v], min..=haut).step_by(if v == 2 { 0.1 } else { 1.0 }).show_value(false));
+        }
         choix_matiere(ui, pal, &materials, &mut s.material, &machine, "cnc-matiere");
         // t266 : sens du fil, dessiné en flèche sur le brut
         egui::ComboBox::from_id_salt("cnc-fil").selected_text(s.grain.label()).show_ui(ui, |ui| {
@@ -156,37 +194,57 @@ fn stock(c: &mut Cnc, ui: &mut Ui, pal: &Palette) {
             }
         });
         if s.grain != makercraft_mkc::Grain::Aucun {
-            ui.label(RichText::new("Les détails fins (dents, languettes, lettres) tiennent mieux s'ils suivent le fil : tourner la pièce de 90° sinon.").size(12.5).color(pal.weak));
+            ui.label(
+                RichText::new("Les détails fins (dents, languettes, lettres) tiennent mieux s'ils suivent le fil : tourner la pièce de 90° sinon.")
+                    .size(12.5)
+                    .color(pal.weak),
+            );
         }
     });
     let travel = c.project.machine.travel;
-    widgets::card(ui, pal, Some("Brut sur la table"), |ui| {
+    super::onglets::carte(ui, pal, "Position", "Brut sur la table", |ui| {
         let s = &mut c.project.stock;
         ui.horizontal(|ui| {
             grille9(ui, pal, &mut s.table_anchor, "cnc-table");
-            ui.vertical(|ui| {
-                ui.label(RichText::new(s.table_anchor.label()).strong());
-                num(ui, "Décalage X", &mut s.table_offset[0], -5000.0..=5000.0, " mm");
-                num(ui, "Décalage Y", &mut s.table_offset[1], -5000.0..=5000.0, " mm");
-            });
+            ui.label(RichText::new(s.table_anchor.label()).strong());
         });
+        num(ui, "Décalage X", &mut s.table_offset[0], -5000.0..=5000.0, " mm");
+        num(ui, "Décalage Y", &mut s.table_offset[1], -5000.0..=5000.0, " mm");
         let [x, y] = s.on_table(travel);
-        ui.label(RichText::new(format!("Coin avant gauche du brut à X {} Y {} mm du coin avant gauche de la table (vue 3D de l'étape Machine).", makercraft_cam::gcode::num(x), makercraft_cam::gcode::num(y))).size(12.5).color(pal.weak));
+        ui.label(
+            RichText::new(format!(
+                "Coin avant gauche du brut à X {} Y {} mm du coin avant gauche de la table (vue 3D de l'étape Machine).",
+                makercraft_cam::gcode::num(x),
+                makercraft_cam::gcode::num(y)
+            ))
+            .size(12.5)
+            .color(pal.weak),
+        );
         if x < -0.01 || y < -0.01 || x + s.size[0] > travel[0] + 0.01 || y + s.size[1] > travel[1] + 0.01 {
             widgets::status_line(ui, pal, Icon::Warn, pal.warn, "Le brut sort de la course de la machine à cette position");
         }
     });
-    widgets::card(ui, pal, Some("Zéro pièce"), |ui| {
+    super::onglets::carte(ui, pal, "Zéro", "Zéro pièce", |ui| {
         let s = &mut c.project.stock;
         ui.horizontal(|ui| {
             grille9(ui, pal, &mut s.xy_origin, "cnc-zero9");
-            ui.label(RichText::new(format!("X0 Y0 : {}", s.xy_origin.label())).strong());
+            ui.vertical(|ui| {
+                ui.label(RichText::new("X0 Y0").strong());
+                ui.label(RichText::new(s.xy_origin.label()).strong());
+            });
         });
         ui.radio_value(&mut s.z_origin, ZOrigin::Dessus, format!("Z0 : {}", ZOrigin::Dessus.label()));
         ui.radio_value(&mut s.z_origin, ZOrigin::Dessous, format!("Z0 : {}", ZOrigin::Dessous.label()));
         if s.z_origin == ZOrigin::Dessous {
             // t036 : le zéro se prend sur le martyr, le fichier remonte de l'épaisseur du brut
-            ui.label(RichText::new(format!("Zéro Z pris sur le martyr : chaque Z du G-code est relevé de {} mm. L'épaisseur saisie doit être la vraie.", makercraft_cam::gcode::num(s.size[2]))).size(12.5).color(pal.weak));
+            ui.label(
+                RichText::new(format!(
+                    "Zéro Z pris sur le martyr : chaque Z du G-code est relevé de {} mm. L'épaisseur saisie doit être la vraie.",
+                    makercraft_cam::gcode::num(s.size[2])
+                ))
+                .size(12.5)
+                .color(pal.weak),
+            );
         }
         num(ui, "Hauteur de sécurité", &mut c.project.safe_z, 1.0..=100.0, " mm");
         let cl = c.project.clearance();
@@ -194,35 +252,10 @@ fn stock(c: &mut Cnc, ui: &mut Ui, pal: &Palette) {
             ui.label(RichText::new(format!("Relevée à {cl:.1} mm pour passer au-dessus des brides.")).size(12.5).color(pal.weak));
         }
     });
-    let mut remove = None;
-    widgets::card(ui, pal, Some("Zones de bridage"), |ui| {
-        if c.project.clamps.is_empty() {
-            ui.label(RichText::new("Aucune bride. Ruban > Ajouter une bride : l'outil ne descendra pas dans ces zones.").size(13.0).color(pal.weak));
-        }
-        for (i, cl) in c.project.clamps.iter_mut().enumerate() {
-            let sel = c.selected_clamp == Some(i);
-            ui.horizontal(|ui| {
-                if ui.selectable_label(sel, RichText::new(&cl.name).strong()).clicked() {
-                    c.selected_clamp = if sel { None } else { Some(i) };
-                }
-                if ui.small_button("x").on_hover_text("Supprimer cette bride").clicked() {
-                    remove = Some(i);
-                }
-            });
-            if sel {
-                ui.text_edit_singleline(&mut cl.name);
-                num(ui, "X", &mut cl.x, -2000.0..=5000.0, " mm");
-                num(ui, "Y", &mut cl.y, -2000.0..=5000.0, " mm");
-                num(ui, "Largeur", &mut cl.w, 1.0..=1000.0, " mm");
-                num(ui, "Profondeur", &mut cl.h, 1.0..=1000.0, " mm");
-                num(ui, "Hauteur", &mut cl.height, 0.0..=200.0, " mm");
-            }
-        }
-    });
-    if let Some(i) = remove {
-        c.project.clamps.remove(i);
-        c.selected_clamp = None;
-    }
+    bridage::carte_brides(c, ui, pal);
+    bridage::carte_montages(c, ui, pal);
+    bridage::carte_planeite(c, ui, pal);
+    bridage::carte_nid(c, ui, pal, req);
 }
 
 // ---------------------------------------------------------------------- 3 Dessin
@@ -282,7 +315,7 @@ fn drawing(c: &mut Cnc, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>) {
     });
 
     // arbre des contours : un calque = un contour
-    widgets::card(ui, pal, Some("Contours"), |ui| {
+    super::onglets::carte(ui, pal, "Contours", "Contours", |ui| {
         if layers.is_empty() {
             ui.label(RichText::new("Aucun contour.").color(pal.weak));
         }
@@ -315,7 +348,9 @@ fn drawing(c: &mut Cnc, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>) {
                     }
                 } else {
                     let name = RichText::new(&l.name).strong().color(if l.visible { ui.visuals().text_color() } else { pal.dim });
-                    let r = ui.radio(cur, name).on_hover_text("Contour courant : ce qu'on dessine va dessus ; double-clic ou F2 : renommer ; clic droit : menu");
+                    let r = ui
+                        .radio(cur, name)
+                        .on_hover_text("Contour courant : ce qu'on dessine va dessus ; double-clic ou F2 : renommer ; clic droit : menu");
                     if r.clicked() {
                         c.sketch.set_current_layer(&l.name);
                     }
@@ -337,10 +372,22 @@ fn drawing(c: &mut Cnc, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>) {
                     });
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if tool(ui, pal, if l.locked { Icon::Lock } else { Icon::Unlock }, if l.locked { "Verrouillé : cliquer pour déverrouiller" } else { "Verrouiller (plus de modification possible)" }, l.locked) {
+                    if tool(
+                        ui,
+                        pal,
+                        if l.locked { Icon::Lock } else { Icon::Unlock },
+                        if l.locked { "Verrouillé : cliquer pour déverrouiller" } else { "Verrouiller (plus de modification possible)" },
+                        l.locked,
+                    ) {
                         keep(&mut msg, set_layer(c, &l.name, "locked", !l.locked));
                     }
-                    if tool(ui, pal, if l.visible { Icon::Eye } else { Icon::EyeOff }, if l.visible { "Visible : cliquer pour masquer" } else { "Masqué : cliquer pour afficher" }, !l.visible) {
+                    if tool(
+                        ui,
+                        pal,
+                        if l.visible { Icon::Eye } else { Icon::EyeOff },
+                        if l.visible { "Visible : cliquer pour masquer" } else { "Masqué : cliquer pour afficher" },
+                        !l.visible,
+                    ) {
                         c.solo = None;
                         keep(&mut msg, set_layer(c, &l.name, "on", !l.visible));
                     }
@@ -364,7 +411,11 @@ fn drawing(c: &mut Cnc, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>) {
                     }
                     for (i, p) in paths.iter().enumerate() {
                         let kind = if p.closed { "fermé" } else { "ouvert" };
-                        ui.label(RichText::new(format!("Tracé {} : {kind}, {} points", i + 1, p.points.len())).size(12.0).color(if p.closed { pal.weak } else { pal.warn }));
+                        ui.label(RichText::new(format!("Tracé {} : {kind}, {} points", i + 1, p.points.len())).size(12.0).color(if p.closed {
+                            pal.weak
+                        } else {
+                            pal.warn
+                        }));
                     }
                     ui.label(RichText::new(format!("{} objet(s)", l.objects)).size(12.0).color(pal.dim));
                 });
@@ -375,21 +426,30 @@ fn drawing(c: &mut Cnc, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>) {
     if let Some(m) = msg {
         req.push(Request::Status(m));
     }
-    widgets::card(ui, pal, Some("Dessiner"), |ui| {
+    super::onglets::carte(ui, pal, "Dessiner", "Dessiner", |ui| {
         ui.label(RichText::new("Les commandes du ruban (ou tapées : ligne, cercle, rect...) demandent leurs points : clic dans la vue, ou valeurs dans la ligne de commande (x,y ; @dx,dy ; longueur). Clic droit : menu de la commande ou de la sélection ; clic molette : menu des vues.").size(12.5).color(pal.weak));
         ui.label(RichText::new("Sélection : clic, ou rectangle glissé. Le cadre orange déplace, met à l'échelle et tourne (Maj : depuis le centre, pas de 15°) ; Entrée ouvre les cotes.").size(12.5).color(pal.weak));
     });
-    verif_traces(c, ui, pal);
+    verif_traces(c, ui, pal, req);
     image_fond(c, ui, pal, req);
 }
 
 /// Carte « Vérifier les tracés » (t278) : défauts qui gêneraient un parcours.
-fn verif_traces(c: &mut Cnc, ui: &mut Ui, pal: &Palette) {
-    widgets::card(ui, pal, Some("Vérifier les tracés"), |ui| {
-        if ui.button("Vérifier").on_hover_text("Segments nuls, tracés en double, contours qui se recoupent, contours ouverts là où un parcours veut une forme fermée").clicked() {
-            let d = toolpaths::Drawing::read(&c.sketch);
-            c.verif = Some(verif::verifier(d.calques(), &c.project.toolpaths));
+fn verif_traces(c: &mut Cnc, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>) {
+    super::onglets::carte(ui, pal, "Vérifier", "Vérifier les tracés", |ui| {
+        if ui
+            .button("Vérifier")
+            .on_hover_text("Segments nuls, tracés en double, contours qui se recoupent, contours ouverts là où un parcours veut une forme fermée")
+            .clicked()
+        {
+            c.verifier_traces();
         }
+        // le dessin a changé depuis : les défauts affichés ne sont plus à leur place
+        if c.verif.is_some() && c.verif_revision != c.sketch.revision() {
+            c.verifier_traces();
+        }
+        let mut montrer = None;
+        let mut reparer = false;
         match &c.verif {
             None => {
                 ui.label(RichText::new("À faire après un import, ou si un parcours refuse un contour.").size(12.0).color(pal.weak));
@@ -397,12 +457,29 @@ fn verif_traces(c: &mut Cnc, ui: &mut Ui, pal: &Palette) {
             Some(v) if v.is_empty() => widgets::status_line(ui, pal, Icon::Ok, pal.ok, "Aucun défaut trouvé"),
             Some(v) => {
                 for d in v.iter().take(30) {
-                    widgets::status_line(ui, pal, Icon::Warn, pal.warn, &format!("{} : {} (près de {:.1} ; {:.1})", d.calque, d.genre.texte(), d.ou.x, d.ou.y));
+                    ui.horizontal(|ui| {
+                        if ui.small_button("Voir").on_hover_text("Sélectionner le tracé en cause").clicked() {
+                            montrer = Some((d.calque.clone(), d.ou));
+                        }
+                        widgets::status_line(ui, pal, Icon::Warn, pal.warn, &format!("{} : {} (près de {:.1} ; {:.1})", d.calque, d.genre.texte(), d.ou.x, d.ou.y));
+                    });
                 }
                 if v.len() > 30 {
                     ui.label(RichText::new(format!("... et {} autres", v.len() - 30)).size(12.0).color(pal.weak));
                 }
+                if v.iter().any(|d| d.genre.reparable()) {
+                    reparer = ui.button("Réparer").on_hover_text("Retire les doublons et les points en trop, referme les contours ouverts de moins de 0,2 mm (Ctrl+Z annule)").clicked();
+                }
             }
+        }
+        if let Some((calque, ou)) = montrer {
+            let h = c.sketch.objet_pres(&calque, ou, 0.5);
+            c.sketch.session.set_selection(h.into_iter().collect());
+        }
+        if reparer && let Some(v) = c.verif.take() {
+            let msg = verif::reparer(&mut c.sketch, &v).unwrap_or_else(|e| format!("Réparation incomplète : {e}"));
+            req.push(Request::Status(msg));
+            c.verifier_traces();
         }
     });
 }
@@ -410,9 +487,13 @@ fn verif_traces(c: &mut Cnc, ui: &mut Ui, pal: &Palette) {
 /// Carte « Image de fond » (t282, t108) : image à décalquer, posée sous le dessin, et sa
 /// vectorisation en contour.
 fn image_fond(c: &mut Cnc, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>) {
-    widgets::card(ui, pal, Some("Image de fond"), |ui| {
+    super::onglets::carte(ui, pal, "Image", "Image de fond", |ui| {
         let Some(mut f) = c.project.fond.clone().filter(|_| c.fond.presente()) else {
-            ui.label(RichText::new("Une photo, un scan ou un croquis d'élève à décalquer, ou à vectoriser. Elle n'est jamais usinée.").size(12.5).color(pal.weak));
+            ui.label(
+                RichText::new("Une photo, un scan ou un croquis d'élève à décalquer, ou à vectoriser. Elle n'est jamais usinée.")
+                    .size(12.5)
+                    .color(pal.weak),
+            );
             if ui.button("Charger une image (PNG, JPEG)...").clicked() {
                 c.charger_fond(req);
             }
@@ -619,85 +700,34 @@ pub fn suggest_speeds(c: &mut Cnc, i: usize) -> String {
 // ---------------------------------------------------------------------- 6 Simulation
 
 fn simulation(c: &mut Cnc, ui: &mut Ui, pal: &Palette) {
-    let project = c.project.clone();
     let job = c.apercu().job.clone();
     let a_jour = c.parcours_a_jour();
-    let hits = toolpaths::clamp_hits(&project, &job);
-    widgets::card(ui, pal, Some("Vérifications"), |ui| {
+    let controles = c.controles();
+    super::onglets::carte(ui, pal, "Vérifications", "Vérifications", |ui| {
         if !a_jour {
             widgets::status_line(ui, pal, Icon::Info, pal.blue, "Calcul des parcours en cours : ces vérifications portent sur la version d'avant");
         }
         if job.groups.is_empty() {
             widgets::status_line(ui, pal, Icon::Info, pal.blue, "Aucun parcours actif");
+            return;
         }
-        for (op, clamp) in &hits {
-            widgets::status_line(ui, pal, Icon::Error, pal.bad, &format!("{op} passe dans la zone de {clamp}"));
-        }
-        let s = project.stock.size;
-        let t = project.machine.travel;
-        if s[0] > t[0] || s[1] > t[1] {
-            widgets::status_line(ui, pal, Icon::Warn, pal.warn, "Le brut dépasse la course de la machine");
-        }
-        for w in gamme::alertes(&project).iter().chain(&job.warnings) {
-            widgets::status_line(ui, pal, Icon::Warn, pal.warn, w);
-        }
-        let deepest = job.groups.iter().flat_map(|g| g.ops.iter()).flat_map(|o| o.moves()).map(|m| m.target().z).fold(0.0, f64::min);
-        if -deepest > s[2] + 1e-6 {
-            widgets::status_line(ui, pal, Icon::Warn, pal.warn, &format!("Usinage à {:.2} mm sous le dessus : plus que l'épaisseur du brut", -deepest));
-        }
-        for g in &job.groups {
-            for o in &g.ops {
-                for w in &o.warnings {
-                    widgets::status_line(ui, pal, Icon::Warn, pal.warn, &format!("{} : {w}", o.name));
-                }
+        for k in &controles {
+            let (i, coul) = match k.niveau {
+                Niveau::Bloquant => (Icon::Stop, pal.bad),
+                Niveau::Corriger => (Icon::Error, pal.bad),
+                Niveau::Lire => (Icon::Warn, pal.warn),
+            };
+            widgets::status_line(ui, pal, i, coul, &k.texte);
+            if !k.remede.is_empty() {
+                ui.label(RichText::new(&k.remede).size(12.0).color(pal.weak));
             }
         }
-        if a_jour && hits.is_empty() && !job.groups.is_empty() {
-            widgets::status_line(ui, pal, Icon::Ok, pal.ok, "Aucun passage dans les brides");
+        if a_jour && !controles.iter().any(|k| k.niveau == Niveau::Bloquant) {
+            widgets::status_line(ui, pal, Icon::Ok, pal.ok, "Rien qui empêche d'écrire le programme");
         }
     });
+    super::simulation::arbre(c, ui, pal);
     super::simulation::cartes(c, ui, pal);
-}
-
-// ---------------------------------------------------------------------- 6 bis Coût
-
-/// Étape « Coût » (avant la simulation) : durée estimée par outil et par parcours, puis coût de
-/// revient (matière, machine, usure des outils).
-fn cout_etape(c: &mut Cnc, ui: &mut Ui, pal: &Palette) {
-    let project = c.project.clone();
-    let job = c.apercu().job.clone();
-    if !c.parcours_a_jour() {
-        widgets::status_line(ui, pal, Icon::Info, pal.blue, "Calcul des parcours en cours : chiffres de la version d'avant");
-    }
-    widgets::card(ui, pal, Some("Durée estimée"), |ui| {
-        let mut total = 0.0;
-        for g in &job.groups {
-            let st = g.stats(job.heights);
-            total += st.seconds;
-            ui.label(RichText::new(format!("{}  -  {:.0} mm usinés, {}", makercraft_cam::job::tool_label(&g.tool), st.cut_length, duration(st.seconds))).size(13.0));
-            // durée de chaque parcours du groupe (t140)
-            let mut pos = makercraft_geom::Vec3::new(0.0, 0.0, job.heights.safe_z);
-            for o in &g.ops {
-                let s = makercraft_cam::stats(o.moves(), pos);
-                if let Some(m) = o.moves().last() {
-                    pos = m.target();
-                }
-                ui.label(RichText::new(format!("      {}  :  {}", o.name, duration(s.seconds))).size(12.0).color(pal.weak));
-            }
-        }
-        ui.label(RichText::new(format!("Total : {}", duration(total))).font(theme::bold(14.0)));
-    });
-    // coût de revient (t262) : prix et durée de vie des outils lus dans le magasin
-    let mut secondes = 0.0;
-    let mut usures = Vec::new();
-    for g in &job.groups {
-        let s = g.stats(job.heights).seconds;
-        secondes += s;
-        let item = u32::try_from(g.tool.number).ok().and_then(|n| c.tooldb().ok().and_then(|db| db.stock_item(n).ok()));
-        let (prix, vie_min) = item.map_or((0.0, 0.0), |i| (i.price_eur, i.life_min));
-        usures.push(cout::Usure { nom: format!("T{}", g.tool.number), prix, vie_min, minutes: s / 60.0 });
-    }
-    cout::carte(ui, pal, &mut c.cout, &project.stock.material, project.stock.size, secondes, usures);
 }
 
 /// Durée lisible : secondes sous la minute (un perçage de quelques trous ne fait pas « 0 min »),
@@ -719,16 +749,23 @@ pub(super) fn duration(s: f64) -> String {
 fn machining(c: &mut Cnc, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>) {
     let job = c.apercu().job.clone();
     let a_jour = c.parcours_a_jour();
-    widgets::card(ui, pal, Some("Programme"), |ui| {
+    super::onglets::carte(ui, pal, "Programme", "Programme", |ui| {
         ui.label(format!("{} outil(s), {} parcours", job.groups.len(), job.groups.iter().map(|g| g.ops.len()).sum::<usize>()));
         for g in &job.groups {
             ui.horizontal(|ui| {
                 widgets::pill(ui, &format!("T{}", g.tool.number), pal.orange_soft, pal.orange);
-                ui.add(egui::Label::new(RichText::new(format!("{}  -  Ø{} mm", g.tool.name, makercraft_cam::gcode::num(g.tool.diameter))).size(13.0)).truncate());
+                ui.add(
+                    egui::Label::new(RichText::new(format!("{}  -  Ø{} mm", g.tool.name, makercraft_cam::gcode::num(g.tool.diameter))).size(13.0))
+                        .truncate(),
+                );
             });
         }
-        ui.label(RichText::new("Un seul fichier Grbl : pause M0 à chaque changement d'outil.").size(12.5).color(pal.weak));
-        ui.horizontal(|ui| {
+        ui.label(
+            RichText::new("La fenêtre d'écriture montre les contrôles, puis propose un fichier par outil ou un seul fichier.")
+                .size(12.5)
+                .color(pal.weak),
+        );
+        ui.horizontal_wrapped(|ui| {
             let on = a_jour && !job.groups.is_empty();
             if widgets::button(ui, pal, Some(Icon::Export), "Écrire le .nc...", Kind::Component, on).clicked() {
                 write_gcode(c, req, false);
@@ -737,46 +774,45 @@ fn machining(c: &mut Cnc, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>) {
                 write_gcode(c, req, true);
             }
         });
+        // t164 : ISO pour GPilote, mode expérimental
+        ui.add_space(4.0);
+        ui.label(
+            RichText::new(
+                "Charly Robot (expérimental, sans garantie) : fichier .iso à ouvrir dans GPilote, ou .pcb avec l'Interface Charly.",
+            )
+            .size(12.5)
+            .color(pal.weak),
+        );
+        ui.horizontal_wrapped(|ui| {
+            let on = a_jour && !job.groups.is_empty();
+            if widgets::button(ui, pal, Some(Icon::Export), "Pour GPilote...", Kind::Plain, on).clicked() {
+                write_charly(c, req);
+            }
+            ui.checkbox(&mut c.charly_z0_martyr, "Z0 sur le martyr").on_hover_text(
+                "Coché : tout le fichier remonte de l'épaisseur du brut, saisir 0 dans GPilote.\nDécoché : Z0 = dessus du brut, saisir l'épaisseur du brut dans GPilote.",
+            );
+        });
         match &c.written {
             Some(Ok(p)) => widgets::status_line(ui, pal, Icon::Ok, pal.ok, &format!("Écrit : {}", p.display())),
             Some(Err(e)) => widgets::status_line(ui, pal, Icon::Error, pal.bad, e),
             None => {}
         }
     });
-    widgets::card(ui, pal, Some("Sûreté"), |ui| {
+    super::onglets::carte(ui, pal, "Sûreté", "Sûreté", |ui| {
         ui.label(RichText::new("Avant d'usiner : brut bridé comme prévu, zéro pièce pris, passage à vide conseillé. L'envoi à une vraie machine demande une confirmation dans l'atelier Machines.").size(12.5).color(pal.weak));
     });
 }
 
-/// Écrit le G-code ; `send` : dans un fichier temporaire, puis l'ouvre dans l'atelier Machines.
+/// Fenêtre d'avant l'écriture du G-code (t299) ; `send` : l'ouvrir ensuite dans l'atelier Machines.
 pub fn write_gcode(c: &mut Cnc, req: &mut Vec<Request>, send: bool) {
-    let project = c.project.clone();
-    let job = c.job().clone();
-    let hits = toolpaths::clamp_hits(&project, &job);
-    if !hits.is_empty() {
-        req.push(Request::Status(format!("G-code non écrit : {} passe dans une zone de bridage (voir Simulation)", hits[0].0)));
-        c.step = Step::Simulation;
-        return;
-    }
-    let code = makercraft_cam::gcode::write_all(&job);
-    let stem = c.path.as_ref().and_then(|p| p.file_stem()).map_or_else(|| "projet".to_owned(), |s| s.to_string_lossy().into_owned());
-    let path = if send {
-        Some(std::env::temp_dir().join(format!("{}.nc", makercraft_cam::ext::file_stem_safe(&stem))))
-    } else {
-        let mut d = rfd::FileDialog::new().set_title("Écrire le G-code").add_filter("G-code", &["nc"]).set_file_name(format!("{stem}.nc"));
-        if let Some(dir) = c.path.as_ref().and_then(|p| p.parent()) {
-            d = d.set_directory(dir);
-        }
-        d.save_file()
-    };
-    let Some(path) = path else { return };
-    let r = std::fs::write(&path, code).map(|()| path.clone()).map_err(|e| format!("{} : {e}", path.display()));
-    match &r {
-        Ok(p) if send => req.push(Request::SendProgram(p.clone())),
-        Ok(p) => req.push(Request::Status(format!("G-code écrit : {}", p.display()))),
-        Err(e) => req.push(Request::Status(format!("Échec : {e}"))),
-    }
-    c.written = Some(r);
+    c.ouvrir_ecriture(send, Dialect::Grbl, req);
+}
+
+/// Même fenêtre pour l'ISO de GPilote (Charly Robot, t164), toujours vers un fichier choisi : rien
+/// ne part vers une machine.
+pub fn write_charly(c: &mut Cnc, req: &mut Vec<Request>) {
+    let d = Dialect::Charly { z0_martyr: c.charly_z0_martyr };
+    c.ouvrir_ecriture(false, d, req);
 }
 
 #[cfg(test)]
@@ -785,7 +821,10 @@ mod tests {
 
     /// Une image avec ces touches, et ce que le champ du nom en dit.
     fn frame(ctx: &egui::Context, buf: &mut String, keys: &[egui::Key]) -> Option<bool> {
-        let events = keys.iter().map(|k| egui::Event::Key { key: *k, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }).collect();
+        let events = keys
+            .iter()
+            .map(|k| egui::Event::Key { key: *k, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE })
+            .collect();
         let mut out = None;
         let mut full = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| out = name_field(ui, buf));
         // aucune carte graphique ici : les textures ne servent pas

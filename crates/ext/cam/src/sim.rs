@@ -161,6 +161,33 @@ impl Matiere {
         v
     }
 
+    /// L'outil, grossi de `marge` sur les côtés, passerait-il de `a` à `b` sans rien enlever ? Frotter
+    /// le fond laissé par une passe à la même profondeur n'enlève rien (0,01 mm d'arrondi).
+    fn libre(&self, outil: &Tool, marge: f64, a: Vec3, b: Vec3) -> bool {
+        // une case à cheval sur le bord compte comme touchée
+        let r = outil.diameter / 2.0 + marge + self.pas;
+        let d = Vec2::new(b.x - a.x, b.y - a.y);
+        let l2 = d.x * d.x + d.y * d.y;
+        let borne = |v: f64, o: f64, n: usize| (((v - o) / self.pas).floor().max(0.0) as usize).min(n);
+        let (i0, i1) = (borne(a.x.min(b.x) - r, self.origine.x, self.nx), borne(a.x.max(b.x) + r + self.pas, self.origine.x, self.nx));
+        let (j0, j1) = (borne(a.y.min(b.y) - r, self.origine.y, self.ny), borne(a.y.max(b.y) + r + self.pas, self.origine.y, self.ny));
+        for j in j0..j1 {
+            for i in i0..i1 {
+                let c = self.centre(i, j);
+                let t = if l2 < 1e-12 { 0.0 } else { (((c.x - a.x) * d.x + (c.y - a.y) * d.y) / l2).clamp(0.0, 1.0) };
+                let dist = (c - Vec2::new(a.x + d.x * t, a.y + d.y * t)).length();
+                let pointe = if l2 < 1e-12 { a.z.min(b.z) } else { a.z + (b.z - a.z) * t };
+                if dist <= r
+                    && let Some(z) = self.z.get(j * self.nx + i)
+                    && f64::from(*z) > pointe + profil(outil, r, (dist - marge).max(0.0)) + 0.01
+                {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
     /// Profil de la matière le long d'une ligne : en X (à `y` donné) ou en Y (à `x` donné).
     /// Renvoie (position le long de la ligne, hauteur).
     pub fn coupe(&self, en_x: bool, a: f64) -> Vec<(f64, f64)> {
@@ -187,10 +214,41 @@ impl Matiere {
     }
 }
 
+/// Passes dans le vide (t277) : là où une opération précédente du même travail a déjà tout enlevé,
+/// avec `marge` mm de jeu sur les côtés, le trajet ne change pas mais se fait à l'avance `vite`. Les descentes
+/// gardent la leur. Renvoie le travail et la longueur accélérée (mm).
+pub fn accelerer(job: &Job, marge: f64, vite: f64) -> (Job, f64) {
+    let mut m = Matiere::new(job);
+    let mut j = job.clone();
+    let mut pos = Vec3::new(0.0, 0.0, job.heights.safe_z);
+    let mut gagne = 0.0;
+    for g in &mut j.groups {
+        for s in g.ops.iter_mut().flat_map(|o| &mut o.steps) {
+            let Step::Move(mv) = s else { continue };
+            let but = mv.target();
+            if let Move::Feed(p, f) = mv
+                && *f < vite
+                && p.z >= pos.z - 1e-9
+                && m.libre(&g.tool, marge, pos, *p)
+            {
+                *f = vite;
+                gagne += (but - pos).length();
+            }
+            m.couper(&g.tool, pos, but);
+            pos = but;
+        }
+    }
+    (j, gagne)
+}
+
 /// Programme de contrôle du brut (t060) : broche arrêtée, l'outil fait le tour du brut à la
 /// hauteur de sécurité (au-dessus des brides) avec une pause `M0` à chaque coin, pour vérifier
 /// sur la machine que le brut est bien là où le projet l'attend. ASCII strict (Grbl).
-pub fn controle_brut(job: &Job) -> String {
+///
+/// `brides` : zones à contourner par l'extérieur `[x0, y0, x1, y1]`, dans le repère du programme ;
+/// `course` : ce que la machine atteint, au même format. Une bride trop près de la fin de course
+/// est survolée au lieu d'être contournée : la hauteur de sécurité passe au-dessus.
+pub fn controle_brut(job: &Job, brides: &[[f64; 4]], course: [f64; 4]) -> String {
     use std::fmt::Write as _;
     let n = crate::gcode::num;
     let (w, h, e) = job.stock_size;
@@ -204,24 +262,75 @@ pub fn controle_brut(job: &Job) -> String {
     let _ = writeln!(s, "M5");
     let _ = writeln!(s, "G0 Z{}", n(z));
     let coins = [("avant gauche", x0, y0), ("avant droit", x0 + w, y0), ("arriere droit", x0 + w, y0 + h), ("arriere gauche", x0, y0 + h)];
-    for (nom, x, y) in coins {
+    for (i, (nom, x, y)) in coins.into_iter().enumerate() {
+        if i > 0 {
+            let (_, px, py) = coins[i - 1];
+            for q in contournement(Vec2::new(px, py), Vec2::new(x, y), brides, course) {
+                let _ = writeln!(s, "G0 X{} Y{}", n(q.x), n(q.y));
+            }
+        }
         let _ = writeln!(s, "G0 X{} Y{}", n(x), n(y));
         let _ = writeln!(s, "(coin {nom} : verifier, puis reprendre)");
         let _ = writeln!(s, "M0");
+    }
+    for q in contournement(Vec2::new(x0, y0 + h), Vec2::new(x0, y0), brides, course) {
+        let _ = writeln!(s, "G0 X{} Y{}", n(q.x), n(q.y));
     }
     let _ = writeln!(s, "G0 X{} Y{}", n(x0), n(y0));
     let _ = writeln!(s, "M2");
     s
 }
 
+/// Points de passage pour longer le bord `a`-`b` du brut (parcouru dans le sens direct : le brut
+/// est à gauche) en contournant les brides par la droite, à 5 mm.
+fn contournement(a: Vec2, b: Vec2, brides: &[[f64; 4]], course: [f64; 4]) -> Vec<Vec2> {
+    const JEU: f64 = 5.0;
+    let l = (b - a).length();
+    if l < 1e-9 {
+        return Vec::new();
+    }
+    let u = (b - a) * (1.0 / l);
+    let dehors = Vec2::new(u.y, -u.x);
+    let mut zones: Vec<(f64, f64, f64)> = brides
+        .iter()
+        .filter_map(|r| {
+            let coins = [Vec2::new(r[0], r[1]), Vec2::new(r[2], r[1]), Vec2::new(r[2], r[3]), Vec2::new(r[0], r[3])];
+            let le_long = coins.map(|c| (c.x - a.x) * u.x + (c.y - a.y) * u.y);
+            let a_cote = coins.map(|c| (c.x - a.x) * dehors.x + (c.y - a.y) * dehors.y);
+            let min = |v: [f64; 4]| v.into_iter().fold(f64::INFINITY, f64::min);
+            let max = |v: [f64; 4]| v.into_iter().fold(f64::NEG_INFINITY, f64::max);
+            // une zone tout entière sur le brut ne gêne pas le tour
+            (min(a_cote) < JEU && max(a_cote) > -JEU && max(le_long) > 0.0 && min(le_long) < l)
+                .then(|| ((min(le_long) - JEU).max(0.0), (max(le_long) + JEU).min(l), max(a_cote) + JEU))
+        })
+        .collect();
+    zones.sort_by(|p, q| p.0.total_cmp(&q.0));
+    // brides voisines : un seul détour
+    let mut fondues: Vec<(f64, f64, f64)> = Vec::new();
+    for z in zones {
+        match fondues.last_mut() {
+            Some(d) if z.0 <= d.1 => (d.1, d.2) = (d.1.max(z.1), d.2.max(z.2)),
+            _ => fondues.push(z),
+        }
+    }
+    let dedans = |p: &Vec2| p.x >= course[0] - 1e-6 && p.y >= course[1] - 1e-6 && p.x <= course[2] + 1e-6 && p.y <= course[3] + 1e-6;
+    fondues
+        .into_iter()
+        .map(|(d, f, e)| [a + u * d, a + u * d + dehors * e, a + u * f + dehors * e, a + u * f])
+        .filter(|v| v.iter().all(dedans))
+        .flatten()
+        .collect()
+}
+
 /// Hauteur du bout de l'outil au-dessus de sa pointe, à la distance `d` de son axe.
-fn profil(outil: &Tool, r: f64, d: f64) -> f64 {
+pub(crate) fn profil(outil: &Tool, r: f64, d: f64) -> f64 {
     match outil.kind {
         ToolKind::Ball => r - (r * r - d * d).max(0.0).sqrt(),
         ToolKind::VBit => {
             let demi = (outil.angle.clamp(5.0, 175.0) / 2.0).to_radians();
             d / demi.tan()
         }
+        ToolKind::Forme(p) => p.hauteur(d),
         ToolKind::Flat | ToolKind::Other(_) => 0.0,
     }
 }
@@ -242,7 +351,14 @@ pub struct Simulation {
 impl Simulation {
     pub fn new(job: &Job) -> Self {
         let m = Matiere::new(job);
-        Self { blocs: blocs(job), neuve: m.clone(), matiere: m, fait: 0, bilan: Bilan::default(), outils: job.groups.iter().map(|g| g.tool.clone()).collect() }
+        Self {
+            blocs: blocs(job),
+            neuve: m.clone(),
+            matiere: m,
+            fait: 0,
+            bilan: Bilan::default(),
+            outils: job.groups.iter().map(|g| g.tool.clone()).collect(),
+        }
     }
 
     /// Joue les blocs jusqu'au rang `n` (exclu), au plus `budget` blocs ; revient au brut neuf
@@ -254,7 +370,7 @@ impl Simulation {
             self.fait = 0;
             self.bilan = Bilan::default();
         }
-        let fin = n.min(self.fait + budget.max(1));
+        let fin = n.min(self.fait.saturating_add(budget.max(1)));
         while self.fait < fin {
             let Some(b) = self.blocs.get(self.fait) else { break };
             let Some(outil) = self.outils.get(b.groupe) else { break };
@@ -308,12 +424,18 @@ mod tests {
             stock_corner: (0.0, 0.0),
             machine: String::new(),
             heights: Heights::new(10.0, 1.0),
-            groups: vec![ToolGroup::new(outil(kind, 6.0), vec![Operation { name: "rainure".into(), kind: "Découpe".into(), rpm: 10000.0, steps, warnings: Vec::new() }])],
+            groups: vec![ToolGroup::new(
+                outil(kind, 6.0),
+                vec![Operation { name: "rainure".into(), kind: "Découpe".into(), rpm: 10000.0, steps, ..Operation::default() }],
+            )],
             design: Vec::new(),
             warnings: Vec::new(),
             park: Park::default(),
             arcs: false,
+            approach: 0.0,
             z0_under: false,
+            trial: crate::job::Trial::default(),
+            material: String::new(),
         }
     }
 
@@ -383,11 +505,46 @@ mod tests {
     fn the_stock_check_visits_the_four_corners_with_a_pause() {
         let mut j = travail(ToolKind::Flat, rainure());
         j.z0_under = true;
-        let g = controle_brut(&j);
+        const LOIN: [f64; 4] = [-100.0, -100.0, 300.0, 300.0];
+        let g = controle_brut(&j, &[], LOIN);
         assert!(g.is_ascii());
         assert_eq!(g.matches("M0").count(), 4);
         assert!(g.contains("G0 X40 Y20"));
         assert!(g.contains("G0 Z20"), "{g}");
         assert!(!g.contains("M3"));
+        // bride à cheval sur le bord avant (brut de 40 x 20) : contournée par l'avant, à 5 mm
+        let g = controle_brut(&j, &[[15.0, -8.0, 25.0, 4.0]], LOIN);
+        assert!(g.contains("G0 X10 Y0\nG0 X10 Y-13\nG0 X30 Y-13\nG0 X30 Y0\nG0 X40 Y0"), "{g}");
+        // pas la place de la contourner : elle est survolée
+        let g = controle_brut(&j, &[[15.0, -8.0, 25.0, 4.0]], [0.0, 0.0, 300.0, 180.0]);
+        assert!(!g.contains("Y-13"), "{g}");
+    }
+
+    #[test]
+    fn only_passes_over_removed_material_go_faster() {
+        let f = |x: f64, y: f64, z: f64| Step::Move(Move::Feed(Vec3::new(x, y, z), 500.0));
+        let trait_ = vec![Step::Move(Move::Rapid(Vec3::new(5.0, 10.0, 5.0))), f(5.0, 10.0, -2.0), f(35.0, 10.0, -2.0), f(35.0, 10.0, 5.0)];
+        let mut job = travail(ToolKind::Flat, trait_.clone());
+        // une fraise plus fine repasse dans la même rainure : seul son trajet accélère
+        let mut fine = job.groups[0].clone();
+        fine.tool.diameter = 2.0;
+        job.groups.push(fine);
+        let vites = |j: &Job, g: usize| j.groups[g].ops[0].steps.iter().filter(|s| matches!(s, Step::Move(Move::Feed(_, v)) if *v > 2000.0)).count();
+        let (j, l) = accelerer(&job, 0.3, 3000.0);
+        assert_eq!(vites(&j, 1), 2, "le trait et la remontée");
+        assert!(l > 30.0);
+        // seul, le parcours reste celui d'un brut neuf (la remontée est libre)
+        let seul = travail(ToolKind::Flat, trait_);
+        assert!(vites(&accelerer(&seul, 0.3, 3000.0).0, 0) <= 1);
+    }
+
+    /// Finir d'un coup une simulation déjà entamée (fiche de gamme après l'étape Simulation).
+    #[test]
+    fn a_started_simulation_can_be_finished_without_a_budget() {
+        let mut s = Simulation::new(&travail(ToolKind::Flat, rainure()));
+        s.avancer(1, usize::MAX);
+        assert_eq!(s.fait, 1);
+        assert!(!s.avancer(usize::MAX, usize::MAX));
+        assert_eq!(s.fait, s.blocs.len());
     }
 }

@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/core/*", "crates/ext/*", "crates/ui/*", "apps/*", "xtask"]
 
 [workspace.package]
-version = "0.2.1"
+version = "0.3.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 rust-version = "1.95"
@@ -23,6 +23,7 @@ makercraft-cao = { path = "crates/ext/cao" }
 makercraft-mkc = { path = "crates/ext/mkc" }
 makercraft-fiches = { path = "crates/ext/fiches" }
 makercraft-nest = { path = "crates/ext/nest" }
+makercraft-classe = { path = "crates/ext/classe" }
 # --- assistants (fenêtre commune et une crate par assistant) ---
 makercraft-assistant-ui = { path = "crates/ui/assistant-ui" }
 makercraft-assistant-reception = { path = "crates/ui/assistant-reception" }
@@ -56,6 +57,7 @@ rand = "0.10"
 eframe = "0.37"
 rfd = "0.17"
 # décodage de l'illustration « À propos » (JPEG) de l'application
+nokhwa = { version = "0.10.11", default-features = false, features = ["input-msmf"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 
 # --- projets amont (MIT/Apache), épinglés sur leur dernière release stable : voir UPSTREAM.md ---
@@ -75,6 +77,7 @@ solidcore-record  = { git = "https://github.com/tangency-labs/solidcraft", tag =
 solidcore-tess    = { git = "https://github.com/tangency-labs/solidcraft", tag = "v0.68.0" }
 solidcraft-io     = { git = "https://github.com/tangency-labs/solidcraft", tag = "v0.68.0" }
 solidcraft-viewport = { git = "https://github.com/tangency-labs/solidcraft", tag = "v0.68.0" }
+solidcraft-design-preview = { git = "https://github.com/tangency-labs/solidcraft", tag = "v0.68.0" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

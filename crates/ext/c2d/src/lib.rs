@@ -129,6 +129,122 @@ pub enum ToolKind {
     Ball,
     VBit,
     Other(i64),
+    /// Outil de forme, décrit par son demi-profil (jamais dans un fichier Carbide Create).
+    Forme(Profil),
+}
+
+/// Demi-profil d'un outil de forme : rayon et hauteur au-dessus de la pointe (mm), en montant. Le
+/// rayon ne diminue jamais : une fraise en queue d'aronde ne se calcule pas en 2,5D.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Profil {
+    n: usize,
+    points: [[f32; 2]; Self::MAX],
+}
+
+impl Profil {
+    pub const MAX: usize = 16;
+
+    /// D'après des couples rayon, hauteur ; `None` s'ils ne décrivent pas un outil.
+    pub fn new(v: &[[f64; 2]]) -> Option<Self> {
+        let monte = v.windows(2).all(|w| w[1][0] >= w[0][0] - 1e-6 && w[1][1] >= w[0][1] - 1e-6);
+        let fini = v.iter().flatten().all(|x| x.is_finite() && *x >= 0.0);
+        if !(2..=Self::MAX).contains(&v.len()) || !monte || !fini || v[0][1] > 1e-6 || v[v.len() - 1][0] < 0.05 {
+            return None;
+        }
+        let mut points = [[0.0f32; 2]; Self::MAX];
+        for (p, q) in points.iter_mut().zip(v) {
+            *p = [q[0] as f32, q[1] as f32];
+        }
+        Some(Self { n: v.len(), points })
+    }
+
+    pub fn points(&self) -> &[[f32; 2]] {
+        &self.points[..self.n]
+    }
+
+    /// Hauteur de l'arête à la distance `d` de l'axe.
+    pub fn hauteur(&self, d: f64) -> f64 {
+        let v = self.points();
+        let mut avant = [0.0, f64::from(v[0][1])];
+        for p in v {
+            let p = [f64::from(p[0]), f64::from(p[1])];
+            if d <= p[0] + 1e-6 {
+                let l = p[0] - avant[0];
+                return if l < 1e-6 { avant[1] } else { avant[1] + (p[1] - avant[1]) * ((d - avant[0]) / l).clamp(0.0, 1.0) };
+            }
+            avant = p;
+        }
+        avant[1]
+    }
+
+    /// Lu sur un dessin : l'axe est la verticale `axe`, la pointe est en bas. Renvoie le profil et
+    /// le creux perdu sous une partie plus large (mm), que le calcul bouche.
+    pub fn du_dessin(contours: &[Contour], axe: f64) -> Result<(Vec<[f64; 2]>, f64), String> {
+        let mut seg: Vec<[Vec2; 2]> = Vec::new();
+        for c in contours {
+            seg.extend(c.points.windows(2).map(|w| [w[0], w[1]]));
+            if let (true, Some(a), Some(b)) = (c.closed, c.points.last(), c.points.first()) {
+                seg.push([*a, *b]);
+            }
+        }
+        let ys = |f: fn(f64, f64) -> f64, i: f64| seg.iter().flatten().map(|p| p.y).fold(i, f);
+        let (bas, haut) = (ys(f64::min, f64::INFINITY), ys(f64::max, f64::NEG_INFINITY));
+        if !(haut - bas).is_finite() || haut - bas < 0.05 {
+            return Err("ce tracé n'a pas de hauteur : dessiner le demi-profil debout, la pointe en bas".into());
+        }
+        // rayon le plus grand à chaque hauteur
+        const N: usize = 1500;
+        let mut v: Vec<[f64; 2]> = Vec::new();
+        let (mut max, mut perdu) = (0.0f64, 0.0f64);
+        for i in 0..=N {
+            let y = bas + (haut - bas) * i as f64 / N as f64;
+            let mut r = 0.0f64;
+            for [a, b] in &seg {
+                let (a, b) = if a.y <= b.y { (a, b) } else { (b, a) };
+                if y < a.y - 1e-9 || y > b.y + 1e-9 {
+                    continue;
+                }
+                if b.y - a.y < 1e-9 {
+                    r = r.max((a.x - axe).abs()).max((b.x - axe).abs());
+                } else {
+                    r = r.max((a.x + (b.x - a.x) * (y - a.y) / (b.y - a.y) - axe).abs());
+                }
+            }
+            perdu = perdu.max(max - r);
+            max = max.max(r);
+            // un épaulement ou un bout plat : le palier se fait à cette hauteur
+            if let Some(q) = v.last().copied()
+                && max - q[0] > 0.05 + 8.0 * (haut - bas) / N as f64
+            {
+                v.push([q[0], y - bas]);
+            }
+            v.push([max, y - bas]);
+        }
+        for tol in [0.005, 0.01, 0.02, 0.05, 0.1, 0.2] {
+            let s = simplifier(&v, tol);
+            if s.len() <= Self::MAX {
+                return if Self::new(&s).is_some() { Ok((s, perdu)) } else { Err("ce tracé ne décrit pas un demi-profil d'outil".into()) };
+            }
+        }
+        Err("profil trop compliqué : le redessiner avec moins de courbes".into())
+    }
+}
+
+/// Moins de points, à `tol` près (Douglas et Peucker).
+fn simplifier(v: &[[f64; 2]], tol: f64) -> Vec<[f64; 2]> {
+    let (Some(a), Some(b)) = (v.first(), v.last()) else { return Vec::new() };
+    let d = [b[0] - a[0], b[1] - a[1]];
+    let l = d[0].hypot(d[1]).max(1e-12);
+    let loin = v.iter().enumerate().map(|(i, p)| (i, ((p[0] - a[0]) * d[1] - (p[1] - a[1]) * d[0]).abs() / l)).max_by(|x, y| x.1.total_cmp(&y.1));
+    match loin {
+        Some((i, e)) if e > tol && i > 0 && i + 1 < v.len() => {
+            let mut g = simplifier(&v[..=i], tol);
+            g.pop();
+            g.extend(simplifier(&v[i..], tol));
+            g
+        }
+        _ => vec![*a, *b],
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -585,6 +701,25 @@ impl Project {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_form_tool_profile_is_read_from_a_drawing() {
+        // bout plat de rayon 1, congé creux de 3 mm de rayon, puis bord droit
+        let mut points = vec![Vec2::new(10.0, 5.0), Vec2::new(11.0, 5.0), Vec2::new(11.0, 7.0)];
+        points.extend((1..=40).map(|i| f64::from(i) / 40.0 * std::f64::consts::FRAC_PI_2).map(|a| Vec2::new(14.0 - 3.0 * a.cos(), 7.0 + 3.0 * a.sin())));
+        points.push(Vec2::new(14.0, 12.0));
+        let (v, perdu) = Profil::du_dessin(&[Contour { points, closed: false }], 10.0).unwrap_or_else(|e| panic!("{e}"));
+        assert!(perdu < 0.01 && v.len() <= Profil::MAX, "{perdu} {v:?}");
+        let p = Profil::new(&v).unwrap_or_else(|| panic!("{v:?}"));
+        for (d, h) in [(0.0, 0.0), (0.9, 0.0), (2.0, 2.0 + 5f64.sqrt()), (3.9, 2.0 + (9.0f64 - 0.01).sqrt())] {
+            assert!((p.hauteur(d) - h).abs() < 0.06, "{d} : {} au lieu de {h}", p.hauteur(d));
+        }
+        // une queue d'aronde a une partie cachée
+        let q = [Vec2::new(5.0, 0.0), Vec2::new(2.0, 5.0)].to_vec();
+        let (v, perdu) = Profil::du_dessin(&[Contour { points: q, closed: false }], 0.0).unwrap_or_else(|e| panic!("{e}"));
+        assert!((perdu - 3.0).abs() < 0.01 && (v[0][0] - 5.0).abs() < 0.01);
+        assert!(Profil::new(&[[3.0, 0.0], [1.0, 2.0]]).is_none());
+    }
     use std::io::Write;
 
     fn zlib(bytes: &[u8]) -> Vec<u8> {

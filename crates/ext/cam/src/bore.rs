@@ -9,21 +9,21 @@ use makercraft_geom::{Vec2, Vec3};
 use crate::{Heights, Pen, Step, depth_levels, equal_step};
 
 /// Forme d'un trou : un cylindre, avec ou sans fraisure en haut.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Hole {
     pub center: Vec2,
     /// Rayon du trou droit (mm).
     pub radius: f64,
     /// Fraisure (ou chanfrein) : rayon au départ et tangente du demi-angle du cône.
     pub cone: Option<(f64, f64)>,
-    /// Lamage : rayon et profondeur sous le départ.
-    pub counterbore: Option<(f64, f64)>,
+    /// Lamage ou étages : rayon et profondeur sous le départ de chacun.
+    pub steps: Vec<(f64, f64)>,
 }
 
 impl Hole {
     /// Trou droit de rayon `radius`, sans fraisure ni lamage.
     pub fn plain(center: Vec2, radius: f64) -> Self {
-        Self { center, radius, cone: None, counterbore: None }
+        Self { center, radius, cone: None, steps: Vec::new() }
     }
 
     /// Rayon du trou à `d` mm sous le départ.
@@ -32,15 +32,15 @@ impl Hole {
             Some((top, t)) => (top - d.max(0.0) * t).max(self.radius),
             None => self.radius,
         };
-        match self.counterbore {
-            Some((r, depth)) if d <= depth + 1e-9 => base.max(r),
-            _ => base,
-        }
+        self.steps.iter().filter(|(_, depth)| d <= depth + 1e-9).fold(base, |m, (r, _)| m.max(*r))
     }
 
-    /// Profondeur du fond du lamage sous le départ (0 sans lamage).
-    pub fn counterbore_floor(&self) -> f64 {
-        self.counterbore.filter(|(r, _)| *r > self.radius).map_or(0.0, |(_, d)| d.max(0.0))
+    /// Profondeurs sous le départ où le trou se resserre d'un coup : fond du lamage, de chaque étage.
+    pub fn floors(&self) -> Vec<f64> {
+        let mut v: Vec<f64> = self.steps.iter().map(|s| s.1).filter(|d| *d > 1e-6 && self.radius_at(*d) > self.radius_at(d + 1e-6) + 1e-6).collect();
+        v.sort_by(f64::total_cmp);
+        v.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
+        v
     }
 
     /// Profondeur sous le départ où la fraisure rejoint le trou droit (0 sans fraisure).
@@ -114,11 +114,12 @@ fn rough(pen: &mut Pen, hole: &Hole, b: &Bore, r: f64, leave: f64) {
     let (s, e) = (b.start_depth.max(0.0), b.end_depth);
     let mut levels = depth_levels(s, e, equal_step(s, e, b.stepdown.max(0.05)));
     // le fond d'un lamage est un niveau : il reste plat
-    let floor = s + hole.counterbore_floor();
-    if floor > s + 1e-6 && floor < e - 1e-6 && !levels.iter().any(|d| (d - floor).abs() < 1e-6) {
-        levels.push(floor);
-        levels.sort_by(f64::total_cmp);
+    for floor in hole.floors().into_iter().map(|d| s + d) {
+        if floor < e - 1e-6 && !levels.iter().any(|d| (d - floor).abs() < 1e-6) {
+            levels.push(floor);
+        }
     }
+    levels.sort_by(f64::total_cmp);
     let c = hole.center;
     let step = b.stepover.clamp(0.05, r);
     let mut done = s;
@@ -180,8 +181,7 @@ fn finish(pen: &mut Pen, hole: &Hole, b: &Bore, r: f64) {
     pen.up_to(-s);
     pen.feed(at(c, wall(s), 0.0, s), b.feed);
     let n = segments(hole.radius_at(0.0));
-    let floor = s + hole.counterbore_floor();
-    let mut floored = floor <= s + 1e-9;
+    let mut floors = hole.floors().into_iter().map(|d| s + d).filter(|d| *d < e - 1e-6).peekable();
     let (mut d, mut a) = (s, 0.0);
     let mut guard = 0;
     while d < e - 1e-9 && guard < 1_000_000 {
@@ -194,21 +194,22 @@ fn finish(pen: &mut Pen, hole: &Hole, b: &Bore, r: f64) {
             next = cone;
         }
         // le fond du lamage : on s'y arrête pour le tour de finition
-        if !floored && next > floor {
-            next = floor;
+        let floor = floors.peek().copied();
+        if let Some(f) = floor {
+            next = next.min(f);
         }
         d = next.min(e);
         a += da;
         pen.feed(at(c, wall(d), a, d), b.feed);
-        if !floored && (d - floor).abs() < 1e-9 {
-            floored = true;
+        if floor.is_some_and(|f| (d - f).abs() < 1e-9) {
+            floors.next();
             // un tour au fond du lamage, à sa paroi, puis vers la paroi du trou, sans descendre
             let rho = wall(d);
             let m = segments(rho);
             for i in 1..=m {
                 pen.feed(at(c, rho, a + std::f64::consts::TAU * i as f64 / m as f64, d), b.feed);
             }
-            pen.feed(at(c, (hole.radius - r).max(0.0), a, d), b.feed);
+            pen.feed(at(c, wall(d + 1e-6), a, d), b.feed);
         }
     }
     let rho = wall(e);
@@ -366,9 +367,9 @@ mod tests {
 
     #[test]
     fn a_hole_is_roughed_then_finished_to_size() {
-        let hole = Hole { center: Vec2::new(10.0, 5.0), radius: 1.75, cone: None, counterbore: None };
+        let hole = Hole { center: Vec2::new(10.0, 5.0), radius: 1.75, cone: None, steps: Vec::new() };
         let mut w = Vec::new();
-        let steps = bore(H, &[hole], &bore_of(0.1), &mut w);
+        let steps = bore(H, std::slice::from_ref(&hole), &bore_of(0.1), &mut w);
         assert!(w.is_empty(), "{w:?}");
         let pts = feeds(&steps);
         // jamais au-delà de la paroi
@@ -384,8 +385,8 @@ mod tests {
 
     #[test]
     fn a_wide_hole_is_cleared_to_the_middle() {
-        let hole = Hole { center: Vec2::ZERO, radius: 4.0, cone: None, counterbore: None };
-        let steps = bore(H, &[hole], &bore_of(0.0), &mut Vec::new());
+        let hole = Hole { center: Vec2::ZERO, radius: 4.0, cone: None, steps: Vec::new() };
+        let steps = bore(H, std::slice::from_ref(&hole), &bore_of(0.0), &mut Vec::new());
         // à chaque niveau, les tours se suivent à moins d'un diamètre de fraise : pas d'îlot
         for d in [1.0, 2.0, 3.0] {
             let mut radii: Vec<f64> = feeds(&steps).iter().filter(|p| (p.z + d).abs() < 1e-6).map(|p| p.xy().length()).collect();
@@ -400,9 +401,9 @@ mod tests {
     #[test]
     fn the_countersink_follows_the_cone() {
         // vis M3 : trou de 3,4, tête de 6,5 à 90°
-        let hole = Hole { center: Vec2::ZERO, radius: 1.7, cone: Some((3.25, 1.0)), counterbore: None };
+        let hole = Hole { center: Vec2::ZERO, radius: 1.7, cone: Some((3.25, 1.0)), steps: Vec::new() };
         assert!((hole.cone_end() - 1.55).abs() < 1e-9);
-        let steps = bore(H, &[hole], &bore_of(0.1), &mut Vec::new());
+        let steps = bore(H, std::slice::from_ref(&hole), &bore_of(0.1), &mut Vec::new());
         let pts = feeds(&steps);
         // le bord de la fraise ne passe jamais au-delà du cône ni du trou
         assert!(pts.iter().all(|p| (p.xy()).length() + 1.0 <= hole.radius_at(-p.z) + 1e-6));
@@ -416,17 +417,17 @@ mod tests {
 
     #[test]
     fn a_hole_smaller_than_the_tool_is_skipped() {
-        let hole = Hole { center: Vec2::ZERO, radius: 0.8, cone: None, counterbore: None };
+        let hole = Hole { center: Vec2::ZERO, radius: 0.8, cone: None, steps: Vec::new() };
         let mut w = Vec::new();
-        assert!(feeds(&bore(H, &[hole], &bore_of(0.1), &mut w)).is_empty());
+        assert!(feeds(&bore(H, std::slice::from_ref(&hole), &bore_of(0.1), &mut w)).is_empty());
         assert_eq!(w.len(), 1);
     }
 
     #[test]
     fn a_counterbore_has_a_flat_floor() {
         // vis CHC M3 : trou de 3,4, lamage de 6,5 sur 1,5 mm, fraise de Ø 2
-        let hole = Hole { center: Vec2::ZERO, radius: 1.7, cone: None, counterbore: Some((3.25, 1.5)) };
-        let steps = bore(H, &[hole], &bore_of(0.1), &mut Vec::new());
+        let hole = Hole { center: Vec2::ZERO, radius: 1.7, cone: None, steps: vec![(3.25, 1.5)] };
+        let steps = bore(H, std::slice::from_ref(&hole), &bore_of(0.1), &mut Vec::new());
         let pts = feeds(&steps);
         // jamais au-delà du lamage en haut, ni du trou en dessous
         assert!(pts.iter().all(|p| p.xy().length() + 1.0 <= hole.radius_at(-p.z) + 1e-6));
@@ -435,6 +436,17 @@ mod tests {
         assert!(pts.iter().filter(|p| -p.z > 1.5 + 1e-6).all(|p| p.xy().length() + 1.0 <= 1.7 + 1e-6));
         // et le trou va au fond à son diamètre
         assert!((reach(&steps, Vec2::ZERO, 1.0, 3.0) - 1.7).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_stepped_hole_keeps_every_floor_flat() {
+        let hole = Hole { center: Vec2::ZERO, radius: 1.7, cone: None, steps: vec![(5.0, 0.8), (3.0, 2.0)] };
+        assert_eq!(hole.floors(), [0.8, 2.0]);
+        let steps = bore(H, std::slice::from_ref(&hole), &bore_of(0.1), &mut Vec::new());
+        assert!(feeds(&steps).iter().all(|p| p.xy().length() + 1.0 <= hole.radius_at(-p.z) + 1e-6));
+        for (d, r) in [(0.8, 5.0), (2.0, 3.0), (3.0, 1.7)] {
+            assert!((reach(&steps, Vec2::ZERO, 1.0, d) - r).abs() < 1e-6, "{d}");
+        }
     }
 
     #[test]

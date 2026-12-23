@@ -17,6 +17,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 pub mod bibliotheque;
 mod fournisseurs;
+pub mod imports;
 mod magasin;
 mod stats;
 pub use fournisseurs::*;
@@ -36,6 +37,8 @@ pub enum Error {
     NotFound(String),
     #[error("magasin : {0}")]
     Stock(String),
+    #[error("bibliothèque d'outils illisible : {0}")]
+    Bibliotheque(String),
 }
 pub type Result<T> = std::result::Result<T, Error>;
 
@@ -332,7 +335,10 @@ impl ToolDb {
                  tool_id TEXT NOT NULL, material TEXT NOT NULL, machine TEXT NOT NULL,
                  rpm REAL, feed_mm_min REAL, plunge_mm_min REAL, stepdown_mm REAL, stepover_mm REAL,
                  note TEXT, updated TEXT NOT NULL DEFAULT (datetime('now')),
-                 PRIMARY KEY(tool_id, material, machine));",
+                 PRIMARY KEY(tool_id, material, machine));
+             CREATE TABLE IF NOT EXISTS perso.user_profile(
+                 tool_id TEXT NOT NULL, n INTEGER NOT NULL, radius_mm REAL NOT NULL, height_mm REAL NOT NULL,
+                 PRIMARY KEY(tool_id, n));",
         )?;
         let db = Self { conn };
         db.init_magasin()?;
@@ -383,10 +389,27 @@ impl ToolDb {
         Ok(())
     }
 
+    /// Demi-profil d'un outil de forme : rayon et hauteur au-dessus de la pointe (mm), en montant.
+    pub fn save_tool_profile(&self, id: &str, points: &[[f64; 2]]) -> Result<()> {
+        self.conn.execute("DELETE FROM perso.user_profile WHERE tool_id=?1", [id])?;
+        for (n, p) in points.iter().enumerate() {
+            self.conn.execute("INSERT INTO perso.user_profile VALUES(?1,?2,?3,?4)", params![id, n as i64, p[0], p[1]])?;
+        }
+        Ok(())
+    }
+
+    /// Demi-profil d'un outil de forme ; vide pour les autres.
+    pub fn tool_profile(&self, id: &str) -> Result<Vec<[f64; 2]>> {
+        let mut st = self.conn.prepare("SELECT radius_mm, height_mm FROM perso.user_profile WHERE tool_id=?1 ORDER BY n")?;
+        let rows = st.query_map([id], |r| Ok([r.get(0)?, r.get(1)?]))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
     /// Supprime un outil personnel et ses valeurs éprouvées.
     pub fn delete_user_tool(&self, id: &str) -> Result<()> {
         self.conn.execute("DELETE FROM perso.user_tool WHERE id=?1", [id])?;
         self.conn.execute("DELETE FROM perso.user_cut WHERE tool_id=?1", [id])?;
+        self.conn.execute("DELETE FROM perso.user_profile WHERE tool_id=?1", [id])?;
         Ok(())
     }
 

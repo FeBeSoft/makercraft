@@ -3,15 +3,17 @@
 
 use eframe::egui::{self, Color32, Painter, Rect, RichText, Stroke, Ui, Vec2, pos2, vec2};
 use makercraft_assistant_ui::{Aide, Assistant, Etape, Style, champs};
-use makercraft_mkc::{EdgeSide, EntryKind, OVERHANG, PathKind, ReliefKind, Toolpath};
+use makercraft_mkc::{EdgeSide, EntryKind, OVERHANG, PathKind, ReliefKind, TabSettings, Toolpath};
 
 use crate::bibliotheque::correspond;
 
+mod complements;
 mod percage;
 
-use percage::TypeTrou;
 use crate::coupe::apercu;
 use crate::outils::{Contexte, Coupe, cote, ligne_outil, proposer};
+pub use complements::ProfilPercage;
+use percage::TypeTrou;
 
 pub struct Parcours {
     pub tp: Toolpath,
@@ -33,6 +35,16 @@ pub struct Parcours {
     /// Trou fraisé, chanfreiné ou lamé : méthode choisie, une seule fraise droite qui tourne
     /// dans le trou plutôt que les outils dédiés.
     une_fraise: bool,
+    /// Angle de fraisure saisi à la main plutôt que pris dans la liste.
+    angle_libre: bool,
+    /// Pointage avant, ébavurage après, profils, perçage profond (t306 à t309, t331).
+    plus: complements::Complements,
+    /// Aperçu du perçage en relief plutôt qu'en coupe cotée.
+    relief: bool,
+    /// Un double face tient aussi la pièce : moins de ponts conseillés.
+    double_face: bool,
+    /// Les ponts prennent la taille conseillée tant que personne n'y a touché.
+    ponts_suivis: bool,
 }
 
 /// Second outil d'un trou : la fraisure (ou le chanfrein) à la fraise conique, ou le lamage à la
@@ -57,7 +69,24 @@ impl Cone {
 impl Parcours {
     /// Nouveau parcours : `tp` porte le type, le nom, le calque courant et les ponts de la machine.
     pub fn nouveau(tp: Toolpath, ctx: Contexte) -> Self {
-        let mut a = Self { tp, rang: None, ctx, conseil: None, outil_choisi: false, tout: false, cherche: String::new(), cone: None, trou: TypeTrou::Simple, rang_cone: None, une_fraise: false };
+        let mut a = Self {
+            tp,
+            rang: None,
+            ctx,
+            conseil: None,
+            outil_choisi: false,
+            tout: false,
+            cherche: String::new(),
+            cone: None,
+            trou: TypeTrou::Simple,
+            rang_cone: None,
+            une_fraise: false,
+            angle_libre: false,
+            plus: complements::Complements::default(),
+            relief: false,
+            double_face: false,
+            ponts_suivis: false,
+        };
         // un seul calque à usiner : il est choisi d'office
         a.tp.layers.retain(|l| a.ctx.calques.iter().any(|c| c.nom == *l));
         if a.tp.layers.is_empty()
@@ -66,22 +95,54 @@ impl Parcours {
             a.tp.layers.push(seul.nom.clone());
         }
         a.proposer_outil();
+        a.ponts_suivis = a.tp.tabs.enabled && a.tp.tabs.points.is_none();
+        a.suivre_conseil();
         a
+    }
+
+    /// Parcours tiré d'un modèle : son outil et ses valeurs de coupe sont gardés.
+    pub fn nouveau_modele(tp: Toolpath, ctx: Contexte) -> Self {
+        let garde = tp.clone();
+        let mut a = Self::nouveau(tp, ctx);
+        a.tp = Toolpath { layers: std::mem::take(&mut a.tp.layers), ..garde };
+        (a.outil_choisi, a.conseil, a.ponts_suivis) = (true, None, false);
+        a
+    }
+
+    /// Un outil a été trouvé pour ce parcours.
+    pub fn outil_propose(&self) -> bool {
+        self.conseil.is_some()
     }
 
     /// Détourage en un clic (t281) : le parcours arrive réglé (contour traversant, finition à la
     /// cote), avec les ponts conseillés pour la plaque et l'outil proposé.
     pub fn detourage(tp: Toolpath, ctx: Contexte) -> Self {
         let mut a = Self::nouveau(tp, ctx);
-        let c = conseil_ponts(&a.ctx.matiere, a.ctx.epaisseur, a.tp.tool.diameter);
-        a.tp.tabs.enabled = true;
-        (a.tp.tabs.width, a.tp.tabs.height, a.tp.tabs.count) = (c.largeur, c.hauteur, Some(c.nombre));
+        (a.tp.tabs.enabled, a.ponts_suivis) = (true, true);
+        a.suivre_conseil();
         a
     }
 
     /// Réglages du parcours de rang `rang`.
     pub fn reglages(tp: Toolpath, rang: usize, ctx: Contexte) -> Self {
-        let mut a = Self { tp, rang: Some(rang), ctx, conseil: None, outil_choisi: true, tout: false, cherche: String::new(), cone: None, trou: TypeTrou::Simple, rang_cone: None, une_fraise: false };
+        let mut a = Self {
+            tp,
+            rang: Some(rang),
+            ctx,
+            conseil: None,
+            outil_choisi: true,
+            tout: false,
+            cherche: String::new(),
+            cone: None,
+            trou: TypeTrou::Simple,
+            rang_cone: None,
+            une_fraise: false,
+            angle_libre: false,
+            plus: complements::Complements::default(),
+            relief: false,
+            double_face: false,
+            ponts_suivis: false,
+        };
         a.trou = TypeTrou::de(&a.tp, false);
         a.une_fraise = a.tp.interpolated();
         a
@@ -91,7 +152,8 @@ impl Parcours {
     /// L'assistant reprend alors les étapes de la création, pour les deux parcours ensemble.
     pub fn avec_fraisure(mut self, rang: usize, cone: Toolpath) -> Self {
         let lamage = matches!(cone.tool.kind.as_str(), "flat" | "counterbore");
-        let surface = if lamage { cone.tool.diameter } else { cone.half_angle_tan().map_or(cone.tool.diameter, |t| 2.0 * (cone.depth - cone.start_depth) * t) };
+        let surface =
+            if lamage { cone.tool.diameter } else { cone.half_angle_tan().map_or(cone.tool.diameter, |t| 2.0 * (cone.depth - cone.start_depth) * t) };
         let prof = (cone.depth - cone.start_depth).max(0.0);
         self.cone = Some(Cone { surface: (surface * 100.0).round() / 100.0, tp: cone, outil: true, lamage, prof });
         self.rang_cone = Some(rang);
@@ -113,7 +175,14 @@ impl Parcours {
         if self.outil_choisi {
             return;
         }
-        let choix = if self.tp.kind == PathKind::Percage { self.proposer_trou() } else { proposer(self.tp.kind, &self.ctx, &self.tp.layers, self.tp.drill.only) };
+        let choix = if self.tp.kind == PathKind::Percage {
+            self.proposer_trou()
+        } else {
+            match self.tp.kind {
+                PathKind::Relief3d => crate::outils::proposer_relief(self.tp.carve.finish, &self.ctx),
+                k => proposer(k, &self.ctx, &self.tp.layers, self.tp.drill.only),
+            }
+        };
         match choix {
             Some((i, pourquoi)) => {
                 self.prendre(i);
@@ -157,25 +226,36 @@ impl Parcours {
     fn fraises_coniques(&self, surface: f64) -> Vec<usize> {
         let convient = |o: &crate::outils::OutilDispo| {
             let t = &o.outil;
-            matches!(t.kind.as_str(), "vbit" | "engraver") && (60.0..=120.0).contains(&t.angle) && t.diameter >= surface - 1e-6 && (o.souci.is_none() || (o.gros && (o.atelier || o.retenu)))
+            matches!(t.kind.as_str(), "vbit" | "engraver")
+                && (60.0..=120.0).contains(&t.angle)
+                && t.diameter >= surface - 1e-6
+                && (o.souci.is_none() || (o.gros && (o.atelier || o.retenu)))
         };
         let mut v: Vec<usize> = (0..self.ctx.outils.len()).filter(|i| convient(&self.ctx.outils[*i])).collect();
         v.sort_by(|a, b| {
             let (a, b) = (&self.ctx.outils[*a], &self.ctx.outils[*b]);
             let ecart = |t: &makercraft_mkc::PathTool| (t.angle - 90.0).abs();
-            ecart(&a.outil).total_cmp(&ecart(&b.outil)).then((!a.retenu, !a.atelier, !a.utilise).cmp(&(!b.retenu, !b.atelier, !b.utilise))).then(a.outil.diameter.total_cmp(&b.outil.diameter))
+            ecart(&a.outil)
+                .total_cmp(&ecart(&b.outil))
+                .then((!a.retenu, !a.atelier, !a.utilise).cmp(&(!b.retenu, !b.atelier, !b.utilise)))
+                .then(a.outil.diameter.total_cmp(&b.outil.diameter))
         });
         v
     }
 
     /// Fraises à lamer (ou fraises droites) au diamètre du lamage, à 0,1 mm près.
     fn fraises_a_lamer(&self, surface: f64) -> Vec<usize> {
-        let convient = |o: &crate::outils::OutilDispo| matches!(o.outil.kind.as_str(), "counterbore" | "flat") && (o.outil.diameter - surface).abs() <= 0.1 + 1e-9 && o.souci.is_none();
+        let convient = |o: &crate::outils::OutilDispo| {
+            matches!(o.outil.kind.as_str(), "counterbore" | "flat") && (o.outil.diameter - surface).abs() <= 0.1 + 1e-9 && o.souci.is_none()
+        };
         let mut v: Vec<usize> = (0..self.ctx.outils.len()).filter(|i| convient(&self.ctx.outils[*i])).collect();
         v.sort_by(|a, b| {
             let (a, b) = (&self.ctx.outils[*a], &self.ctx.outils[*b]);
             let lamer = |o: &crate::outils::OutilDispo| o.outil.kind != "counterbore";
-            lamer(a).cmp(&lamer(b)).then((!a.retenu, !a.atelier, !a.utilise).cmp(&(!b.retenu, !b.atelier, !b.utilise))).then((a.outil.diameter - surface).abs().total_cmp(&(b.outil.diameter - surface).abs()))
+            lamer(a)
+                .cmp(&lamer(b))
+                .then((!a.retenu, !a.atelier, !a.utilise).cmp(&(!b.retenu, !b.atelier, !b.utilise)))
+                .then((a.outil.diameter - surface).abs().total_cmp(&(b.outil.diameter - surface).abs()))
         });
         v
     }
@@ -329,7 +409,9 @@ impl Parcours {
                 ui,
                 st,
                 match l.entry {
-                    EntryKind::Plongee => "La fraise descend tout droit. Une fraise plate bon marché coupe mal au centre : préfère l'hélice ou la rampe.",
+                    EntryKind::Plongee => {
+                        "La fraise descend tout droit. Une fraise plate bon marché coupe mal au centre : préfère l'hélice ou la rampe."
+                    }
                     EntryKind::Arc => "La fraise plonge dans la chute, à côté de la pièce, puis rejoint le contour en quart de cercle.",
                     EntryKind::Helice => "La fraise descend en tournant, dans la chute ou au milieu de la poche.",
                     EntryKind::Rampe => "La fraise descend en avançant le long du trajet. Aucune place n'est nécessaire à côté.",
@@ -339,7 +421,9 @@ impl Parcours {
                 champs::ligne(ui, st, "Pente", |ui| champs::nombre(ui, &mut l.angle, 0.5, 45.0, "°"));
             }
             if !matches!(kind, PathKind::SurLeTrait) {
-                champs::ligne(ui, st, if kind == PathKind::Poche { "Sortie des flancs" } else { "Sortie" }, |ui| champs::coche(ui, st, &mut l.exit, "En arc tangent", "Sur place"));
+                champs::ligne(ui, st, if kind == PathKind::Poche { "Sortie des flancs" } else { "Sortie" }, |ui| {
+                    champs::coche(ui, st, &mut l.exit, "En arc tangent", "Sur place")
+                });
             }
             if l.exit || matches!(l.entry, EntryKind::Arc | EntryKind::Helice) {
                 let mut r = l.radius.unwrap_or(outil);
@@ -395,7 +479,14 @@ impl Parcours {
         let Some(tan) = self.tp.half_angle_tan() else { return };
         let portee = ((self.tp.depth - self.tp.start_depth).max(0.0) * tan).min(self.tp.tool.diameter / 2.0);
         champs::groupe(ui, st, "Gravure en V", |ui| {
-            champs::note(ui, st, &format!("Avec cette fraise et cette profondeur, un trait de {} mm de large au plus est gravé jusqu'à son milieu. Au-delà, le fond est plat.", cote(portee * 2.0)));
+            champs::note(
+                ui,
+                st,
+                &format!(
+                    "Avec cette fraise et cette profondeur, un trait de {} mm de large au plus est gravé jusqu'à son milieu. Au-delà, le fond est plat.",
+                    cote(portee * 2.0)
+                ),
+            );
             let mut vider = !self.tp.keep_middle;
             champs::ligne(ui, st, "Milieu des formes larges", |ui| {
                 if champs::coche(ui, st, &mut vider, "Vidé à la pointe", "Laissé en relief").changed() {
@@ -403,9 +494,20 @@ impl Parcours {
                 }
             });
             if vider {
-                champs::note(ui, st, "Vider à la pointe est long et laisse de fines stries. L'écart entre passages doit rester petit, autour de 0,2 à 0,5 mm.");
+                champs::note(
+                    ui,
+                    st,
+                    "Vider à la pointe est long et laisse de fines stries. L'écart entre passages doit rester petit, autour de 0,2 à 0,5 mm.",
+                );
             } else {
-                champs::note(ui, st, &format!("Pour un fond net, ajoute avant ce parcours une poche de même profondeur avec une fraise droite, en laissant {} mm sur les flancs.", cote(portee)));
+                champs::note(
+                    ui,
+                    st,
+                    &format!(
+                        "Pour un fond net, ajoute avant ce parcours une poche de même profondeur avec une fraise droite, en laissant {} mm sur les flancs.",
+                        cote(portee)
+                    ),
+                );
             }
         });
     }
@@ -429,7 +531,33 @@ impl Parcours {
             if let Some(t) = tan
                 && c.width + c.tip * t > rayon + 1e-6
             {
-                champs::alerte(ui, st, &format!("Trop large pour cette fraise : {} mm au plus avec cette descente de pointe.", cote((rayon - c.tip * t).max(0.0))));
+                champs::alerte(
+                    ui,
+                    st,
+                    &format!("Trop large pour cette fraise : {} mm au plus avec cette descente de pointe.", cote((rayon - c.tip * t).max(0.0))),
+                );
+            }
+        });
+    }
+
+    /// Relief 3D : ébauche ou finition, et ce qu'elles laissent.
+    fn groupe_relief(&mut self, ui: &mut Ui, st: &Style) {
+        champs::groupe(ui, st, "Relief", |ui| {
+            champs::ligne(ui, st, "Passe", |ui| champs::coche(ui, st, &mut self.tp.carve.finish, "Finition en balayage", "Ébauche par niveaux"));
+            if !self.tp.carve.finish {
+                champs::ligne(ui, st, "Matière laissée", |ui| champs::nombre(ui, &mut self.tp.carve.stock, 0.0, 5.0, "mm"));
+            }
+            let mut angle = self.tp.raster.unwrap_or(0.0);
+            champs::ligne(ui, st, "Direction des lignes", |ui| {
+                if champs::nombre(ui, &mut angle, -90.0, 90.0, "°").changed() {
+                    self.tp.raster = Some(angle);
+                }
+            });
+            if let (true, Some(h)) = (self.tp.carve.finish, crete(&self.tp)) {
+                champs::note(ui, st, &format!("Crêtes laissées entre les lignes : {h:.3} mm. L'écart se règle à l'étape Vitesses."));
+            }
+            if self.tp.tool.kind == "flat" && self.tp.carve.finish {
+                champs::note(ui, st, "Une fraise droite laisse des marches sur les pentes : une boule finit mieux.");
             }
         });
     }
@@ -466,7 +594,13 @@ impl Parcours {
     fn groupe_reprise(&mut self, ui: &mut Ui, st: &Style) {
         let d = self.tp.tool.diameter;
         // fraise droite déjà au programme, plus grosse que celle-ci
-        let avant = self.ctx.outils.iter().filter(|o| o.utilise && o.outil.kind == "flat" && o.outil.diameter > d + 1e-6).map(|o| o.outil.diameter).fold(None, |a: Option<f64>, x| Some(a.map_or(x, |a| a.max(x))));
+        let avant = self
+            .ctx
+            .outils
+            .iter()
+            .filter(|o| o.utilise && o.outil.kind == "flat" && o.outil.diameter > d + 1e-6)
+            .map(|o| o.outil.diameter)
+            .fold(None, |a: Option<f64>, x| Some(a.map_or(x, |a| a.max(x))));
         let r = &mut self.tp.rest;
         champs::groupe(ui, st, "Reprise de matière", |ui| {
             let mut on = r.is_some();
@@ -480,7 +614,11 @@ impl Parcours {
                 if *x <= d + 1e-6 {
                     champs::alerte(ui, st, "La fraise de ce parcours doit être plus petite que la précédente.");
                 }
-                champs::note(ui, st, "Ce parcours ne passe que dans les coins et les endroits étroits. La poche doit d'abord être vidée avec la grosse fraise, sur les mêmes contours.");
+                champs::note(
+                    ui,
+                    st,
+                    "Ce parcours ne passe que dans les coins et les endroits étroits. La poche doit d'abord être vidée avec la grosse fraise, sur les mêmes contours.",
+                );
             }
         });
     }
@@ -501,8 +639,19 @@ impl Parcours {
                 }
             });
             champs::note(ui, st, "0° : lignes selon X. 90° : lignes selon Y.");
-            champs::alerte(ui, st, "La fraise passe sur tout le dessus et déborde : rien ne doit dépasser, ni bride ni vis. Serre la planche par les côtés, avec des cales.");
-            champs::note(ui, st, &format!("Les autres parcours comptent leur profondeur depuis l'ancien dessus. Pour qu'ils partent du dessus dressé, refais le zéro Z après le surfaçage, ou ajoute {} mm à leurs profondeurs.", cote(self.tp.depth)));
+            champs::alerte(
+                ui,
+                st,
+                "La fraise passe sur tout le dessus et déborde : rien ne doit dépasser, ni bride ni vis. Serre la planche par les côtés, avec des cales.",
+            );
+            champs::note(
+                ui,
+                st,
+                &format!(
+                    "Les autres parcours comptent leur profondeur depuis l'ancien dessus. Pour qu'ils partent du dessus dressé, refais le zéro Z après le surfaçage, ou ajoute {} mm à leurs profondeurs.",
+                    cote(self.tp.depth)
+                ),
+            );
         });
     }
 
@@ -510,7 +659,9 @@ impl Parcours {
     fn groupe_hauteurs(&mut self, ui: &mut Ui, st: &Style) {
         let haut = self.ctx.degagement.max(1.0);
         champs::groupe(ui, st, "Hauteurs au-dessus du brut", |ui| {
-            for (libelle, v, defaut, min) in [("Entre deux zones", &mut self.tp.retract, haut, 0.5), ("Début de la plongée", &mut self.tp.approach, 1.0, 0.1)] {
+            for (libelle, v, defaut, min) in
+                [("Entre deux zones", &mut self.tp.retract, haut, 0.5), ("Début de la plongée", &mut self.tp.approach, 1.0, 0.1)]
+            {
                 champs::ligne(ui, st, libelle, |ui| {
                     let mut propre = v.is_some();
                     if champs::coche(ui, st, &mut propre, "Choisie", &format!("{} mm", cote(defaut))).changed() {
@@ -522,7 +673,14 @@ impl Parcours {
                 });
             }
             if self.tp.retract.is_some_and(|r| r < haut - 1e-6) {
-                champs::note(ui, st, &format!("Le parcours commence et finit toujours à {} mm. Entre ses zones, l'outil passe plus bas : seules les brides déclarées dans le projet sont contrôlées.", cote(haut)));
+                champs::note(
+                    ui,
+                    st,
+                    &format!(
+                        "Le parcours commence et finit toujours à {} mm. Entre ses zones, l'outil passe plus bas : seules les brides déclarées dans le projet sont contrôlées.",
+                        cote(haut)
+                    ),
+                );
             }
         });
     }
@@ -563,7 +721,8 @@ impl Parcours {
 
     /// Une poche (ou ce qui se vide comme elle) : l'écart entre passages compte.
     fn poche(&self) -> bool {
-        matches!(self.tp.kind, PathKind::Poche | PathKind::Surfacage | PathKind::Texture) || (self.tp.kind == PathKind::GravureV && !self.tp.keep_middle)
+        matches!(self.tp.kind, PathKind::Poche | PathKind::Surfacage | PathKind::Texture | PathKind::Relief3d)
+            || (self.tp.kind == PathKind::GravureV && !self.tp.keep_middle)
     }
 
     /// Étape « Entrée et finition » : seulement hors mode élève (t295).
@@ -574,11 +733,11 @@ impl Parcours {
     /// Nom du parcours, et son type quand on le règle après coup.
     fn ligne_nom(&mut self, ui: &mut Ui, st: &Style) {
         champs::ligne(ui, st, "Nom du parcours", |ui| champs::texte(ui, &mut self.tp.name, "nom", 260.0));
-        if self.rang.is_some() {
+        if self.rang.is_some() && self.tp.kind != PathKind::Relief3d {
             champs::ligne(ui, st, "Type", |ui| {
                 egui::ComboBox::from_id_salt("parcours-type").width(200.0).selected_text(self.tp.kind.label()).show_ui(ui, |ui| {
                     for k in PathKind::ALL {
-                        if k != PathKind::Percage {
+                        if !matches!(k, PathKind::Percage | PathKind::Relief3d) {
                             ui.selectable_value(&mut self.tp.kind, k, k.label());
                         }
                     }
@@ -602,7 +761,11 @@ impl Parcours {
         }
         champs::groupe(ui, st, "Profondeurs", |ui| {
             if chanfrein {
-                champs::note(ui, st, &format!("La pointe descend à {} mm, d'après la largeur du chanfrein et l'angle de la fraise.", cote(self.tp.depth)));
+                champs::note(
+                    ui,
+                    st,
+                    &format!("La pointe descend à {} mm, d'après la largeur du chanfrein et l'angle de la fraise.", cote(self.tp.depth)),
+                );
             } else {
                 champs::ligne(ui, st, if self.tp.kind == PathKind::GravureV { "Profondeur totale, au plus" } else { "Profondeur totale" }, |ui| {
                     champs::nombre(ui, &mut self.tp.depth, 0.05, 200.0, "mm");
@@ -611,7 +774,10 @@ impl Parcours {
                     }
                 });
             }
-            valeur(ui, st, "Profondeur de passe", &mut self.tp.stepdown, 0.05, 50.0, "mm", origine.as_ref().map(|o| o.stepdown));
+            let libre = !self.ctx.eleve;
+            ui.add_enabled_ui(libre, |ui| {
+                valeur(ui, st, "Profondeur de passe", &mut self.tp.stepdown, 0.05, 50.0, "mm", origine.as_ref().map(|o| o.stepdown));
+            });
             champs::ligne(ui, st, "Départ, sous le dessus", |ui| champs::nombre(ui, &mut self.tp.start_depth, 0.0, 200.0, "mm"));
             let (n, h) = (passes(&self.tp), ebauche(&self.tp));
             if n == 1 {
@@ -620,19 +786,31 @@ impl Parcours {
                 champs::note(ui, st, &format!("{n} passes égales de {} mm, pour {} mm.", cote(h / f64::from(n)), cote(h)));
             }
             if self.tp.start_depth > 0.0 {
-                champs::note(ui, st, &format!("L'usinage commence {} mm sous le dessus du brut : un autre parcours doit avoir déjà creusé jusque-là.", cote(self.tp.start_depth)));
+                champs::note(
+                    ui,
+                    st,
+                    &format!(
+                        "L'usinage commence {} mm sous le dessus du brut : un autre parcours doit avoir déjà creusé jusque-là.",
+                        cote(self.tp.start_depth)
+                    ),
+                );
             }
             if chanfrein {
                 return;
             }
             if self.tp.depth > epaisseur + 1e-6 {
-                champs::alerte(ui, st, &format!("{} mm de plus que l'épaisseur du brut : l'outil entre dans le martyr.", cote(self.tp.depth - epaisseur)));
+                champs::alerte(
+                    ui,
+                    st,
+                    &format!("{} mm de plus que l'épaisseur du brut : l'outil entre dans le martyr.", cote(self.tp.depth - epaisseur)),
+                );
             }
         });
         match self.tp.kind {
             PathKind::Surfacage => self.groupe_surfacage(ui, st),
             PathKind::GravureV => self.groupe_vcarve(ui, st),
             PathKind::Texture => self.groupe_texture(ui, st),
+            PathKind::Relief3d => self.groupe_relief(ui, st),
             _ => {}
         }
     }
@@ -640,11 +818,20 @@ impl Parcours {
     fn page_vitesses(&mut self, ui: &mut Ui, st: &Style) {
         let poche = self.poche();
         let origine = self.origine();
+        let eleve = self.ctx.eleve;
         champs::groupe(ui, st, "Valeurs de coupe", |ui| {
+            if eleve {
+                champs::note(ui, st, "Ces valeurs sont verrouillées : le professeur peut les changer.");
+                ui.disable();
+            }
             match &origine {
                 Some(o) => champs::note(ui, st, &format!("Valeurs d'origine : {}.", o.source)),
-                None if self.ctx.matiere.is_empty() => champs::alerte(ui, st, "Matière du brut pas choisie (étape Brut) : aucune valeur proposée, celles-ci sont à vérifier."),
-                None => champs::alerte(ui, st, &format!("Pas de référence pour cet outil dans « {} » : ces valeurs sont à vérifier.", self.ctx.matiere)),
+                None if self.ctx.matiere.is_empty() => {
+                    champs::alerte(ui, st, "Matière du brut pas choisie (étape Brut) : aucune valeur proposée, celles-ci sont à vérifier.")
+                }
+                None => {
+                    champs::alerte(ui, st, &format!("Pas de référence pour cet outil dans « {} » : ces valeurs sont à vérifier.", self.ctx.matiere))
+                }
             }
             let o = origine.as_ref();
             if poche {
@@ -679,7 +866,11 @@ impl Parcours {
         champs::groupe(ui, st, "Sens et finitions", |ui| {
             champs::ligne(ui, st, "Sens d'usinage", |ui| champs::coche(ui, st, &mut self.tp.climb, "En avalant", "En opposition"));
             if self.tp.climb {
-                champs::note(ui, st, "En avalant, la fraise tire la pièce vers elle : à garder pour une machine sans jeu. L'opposition va mieux à une petite machine peu rigide.");
+                champs::note(
+                    ui,
+                    st,
+                    "En avalant, la fraise tire la pièce vers elle : à garder pour une machine sans jeu. L'opposition va mieux à une petite machine peu rigide.",
+                );
             }
             if poche {
                 let mut lignes = self.tp.raster.is_some();
@@ -692,17 +883,36 @@ impl Parcours {
                     }
                 });
             }
+            let diametre = self.tp.tool.diameter;
             let f = &mut self.tp.finish;
             champs::ligne(ui, st, "Ébauche", |ui| champs::coche(ui, st, &mut f.roughing, "Oui", "Déjà faite par un autre parcours"));
             champs::ligne(ui, st, "Laisser sur les flancs", |ui| champs::nombre(ui, &mut f.side_stock, 0.0, 10.0, "mm"));
             finition(ui, st, "Finir les flancs", &mut f.side, &mut f.side_feed, avance);
             champs::ligne(ui, st, "Laisser au fond", |ui| champs::nombre(ui, &mut f.floor_stock, 0.0, 10.0, "mm"));
             finition(ui, st, "Finir le fond", &mut f.floor, &mut f.floor_feed, avance);
+            if f.side
+                && let k = makercraft_mkc::chip_thinning(diametre, f.side_stock)
+                && k > 1.05
+            {
+                champs::note(
+                    ui,
+                    st,
+                    &format!(
+                        "La fraise ne prend que {} mm : le copeau s'amincit, l'avance de cette finition peut monter jusqu'à {:.0} mm/min.",
+                        cote(f.side_stock),
+                        (avance * k / 10.0).floor() * 10.0
+                    ),
+                );
+            }
             if f.side {
                 champs::note(ui, st, "Les flancs sont repris en une seule hauteur, pour ne pas laisser de trace de passe.");
             }
             if !poche && f.floor_stock > 0.0 && !f.floor {
-                champs::note(ui, st, &format!("Peau de {} mm au fond : elle retient la pièce sans pont, et se coupe au cutter.", cote(f.floor_stock)));
+                champs::note(
+                    ui,
+                    st,
+                    &format!("Peau de {} mm au fond : elle retient la pièce sans pont, et se coupe au cutter.", cote(f.floor_stock)),
+                );
             } else if (f.side_stock > 0.0 && !f.side) || (f.floor_stock > 0.0 && !f.floor) {
                 champs::note(ui, st, "La matière laissée sans finition reste sur la pièce : un autre parcours devra l'enlever.");
             }
@@ -712,27 +922,46 @@ impl Parcours {
         });
     }
 
+    fn conseil_de_ponts(&self) -> ConseilPonts {
+        let piece = self.ctx.calques.iter().filter(|c| self.tp.layers.contains(&c.nom)).filter_map(|c| c.longueur_max).max_by(f64::total_cmp);
+        conseil_ponts(&self.ctx.matiere, self.ctx.epaisseur, self.tp.tool.diameter, &Tenue { passe: self.tp.stepdown, piece, double_face: self.double_face })
+    }
+
+    /// Donne aux ponts la taille conseillée pour l'outil et la passe du moment, tant que
+    /// personne ne les a réglés.
+    fn suivre_conseil(&mut self) {
+        if self.ponts_suivis && self.tp.tabs.enabled && self.decoupe() {
+            self.conseil_de_ponts().poser(&mut self.tp.tabs);
+        }
+    }
+
     fn page_ponts(&mut self, ui: &mut Ui, st: &Style) {
         let traverse = self.tp.depth >= self.ctx.epaisseur - 1e-6;
-        let conseil = conseil_ponts(&self.ctx.matiere, self.ctx.epaisseur, self.tp.tool.diameter);
+        let conseil = self.conseil_de_ponts();
         let nouveau = self.rang.is_none();
         let t = &mut self.tp.tabs;
         let avant = t.enabled;
         champs::coche(ui, st, &mut t.enabled, "Laisser des ponts", "Sans pont");
         // un parcours neuf prend d'office les valeurs conseillées
         if t.enabled && !avant && nouveau && t.points.is_none() {
-            (t.width, t.height, t.count) = (conseil.largeur, conseil.hauteur, Some(conseil.nombre));
+            conseil.poser(t);
+            self.ponts_suivis = true;
         }
         ui.add_space(4.0);
         if t.enabled {
             ui.horizontal(|ui| {
-                ui.label(RichText::new(format!("Conseil : {} ponts de {} x {} mm.", conseil.nombre, cote(conseil.largeur), cote(conseil.hauteur))).size(12.5).color(st.texte));
-                let deja = t.count == Some(conseil.nombre) && (t.width - conseil.largeur).abs() < 1e-6 && (t.height - conseil.hauteur).abs() < 1e-6;
-                if champs::bouton(ui, st, "Prendre ces valeurs", false, !deja).clicked() {
-                    (t.width, t.height, t.count) = (conseil.largeur, conseil.hauteur, Some(conseil.nombre));
+                ui.label(
+                    RichText::new(format!("Conseil : {} ponts de {} x {} mm.", conseil.nombre, cote(conseil.largeur), cote(conseil.hauteur)))
+                        .size(12.5)
+                        .color(st.texte),
+                );
+                if champs::bouton(ui, st, "Prendre ces valeurs", false, !conseil.pose(t)).clicked() {
+                    conseil.poser(t);
+                    self.ponts_suivis = nouveau;
                 }
             });
             champs::note(ui, st, &conseil.raison);
+            champs::ligne(ui, st, "Double face sous la pièce", |ui| champs::coche(ui, st, &mut self.double_face, "Oui", "Non"));
             champs::ligne(ui, st, "Largeur", |ui| champs::nombre(ui, &mut t.width, 0.5, 50.0, "mm"));
             champs::ligne(ui, st, "Hauteur", |ui| champs::nombre(ui, &mut t.height, 0.1, 50.0, "mm"));
             if t.points.is_none() {
@@ -744,7 +973,11 @@ impl Parcours {
                 });
                 if let Some(n) = &mut t.count {
                     champs::ligne(ui, st, "Ponts par contour", |ui| champs::entier(ui, n, 1, 50, ""));
-                    champs::note(ui, st, "4 pour commencer. Davantage si la matière est dure ou la passe profonde ; moins si un double face retient aussi la pièce.");
+                    champs::note(
+                        ui,
+                        st,
+                        "4 pour commencer. Davantage si la matière est dure ou la passe profonde ; moins si un double face retient aussi la pièce.",
+                    );
                 } else {
                     champs::ligne(ui, st, "Espacement", |ui| champs::nombre(ui, &mut t.spacing, 5.0, 2000.0, "mm"));
                 }
@@ -756,17 +989,22 @@ impl Parcours {
                     }
                 });
             }
-            champs::note(ui, st, "Dans la vue 2D, parcours choisi : clic sur un contour pour ajouter un pont, glisser pour le déplacer, clic puis Suppr pour l'enlever.");
+            champs::note(
+                ui,
+                st,
+                "Au-delà de quatre, les ponts en plus vont d'abord sur les grands côtés. Dans la vue 2D, parcours choisi : clic sur un contour pour ajouter un pont, glisser pour le déplacer, clic puis Suppr pour l'enlever.",
+            );
             if !traverse {
                 champs::note(ui, st, "La découpe ne traverse pas le brut : les ponts s'ajoutent au fond qui reste.");
             }
             if t.height < 0.3 {
                 champs::alerte(ui, st, &format!("{} mm de haut : un pont aussi mince ne retient presque rien.", cote(t.height)));
             }
+            // une valeur changée à la main reste comme elle est
+            self.ponts_suivis &= conseil.pose(t);
         } else if traverse && self.tp.kind == PathKind::ContourExterieur {
             champs::alerte(ui, st, "La pièce sera libre à la dernière passe : elle peut bouger et casser la fraise.");
         }
-
     }
 }
 
@@ -779,21 +1017,63 @@ pub(crate) struct ConseilPonts {
     pub raison: String,
 }
 
+impl ConseilPonts {
+    fn poser(&self, t: &mut TabSettings) {
+        (t.width, t.height, t.count) = (self.largeur, self.hauteur, Some(self.nombre));
+    }
+
+    /// Les ponts ont déjà ces valeurs.
+    fn pose(&self, t: &TabSettings) -> bool {
+        t.count == Some(self.nombre) && (t.width - self.largeur).abs() < 1e-6 && (t.height - self.hauteur).abs() < 1e-6
+    }
+}
+
+/// Ponts conseillés posés sur un parcours créé sans l'assistant. `piece` : plus grande dimension
+/// de la pièce (mm). Sans effet sur un parcours sans pont.
+pub fn poser_ponts_conseilles(tp: &mut Toolpath, matiere: &str, epaisseur: f64, piece: Option<f64>) {
+    if tp.tabs.enabled {
+        conseil_ponts(matiere, epaisseur, tp.tool.diameter, &Tenue { passe: tp.stepdown, piece, double_face: false }).poser(&mut tp.tabs);
+    }
+}
+
+/// Ce qui tire sur la pièce ou la retient, en plus de la matière.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Tenue {
+    /// Profondeur de passe (mm).
+    pub passe: f64,
+    /// Plus grande dimension de la pièce (mm).
+    pub piece: Option<f64>,
+    pub double_face: bool,
+}
+
 /// Nombre et taille des ponts d'après la matière, l'épaisseur de la plaque et la fraise (t291).
 /// Règle maison, partie de l'exemple validé par Manu (plaque de 3 mm : 4 ponts de 3 x 0,5 mm,
 /// un au milieu de chaque côté) : hauteur d'environ un sixième de l'épaisseur (un cinquième dans
 /// les métaux, qui tirent davantage sur la pièce), largeur d'au moins 3 mm et une fois et demie
-/// la fraise, 4 ponts, 6 au-delà de 12 mm d'épaisseur ou dans le métal. À éprouver sur chute.
-pub(crate) fn conseil_ponts(matiere: &str, epaisseur: f64, fraise: f64) -> ConseilPonts {
+/// la fraise, 4 ponts, 6 au-delà de 12 mm d'épaisseur ou dans le métal. Une passe plus profonde
+/// que la fraise tire davantage : ponts plus hauts d'un quart. Une grande pièce demande un pont
+/// tous les 150 mm de sa longueur environ. Le PVC expansé (« mousse » dans la banque) suit la règle
+/// commune : la plaquette d'essai de 3 mm est tenue par des ponts de 0,5 mm. Un double face divise le nombre par deux. À éprouver
+/// sur chute.
+pub(crate) fn conseil_ponts(matiere: &str, epaisseur: f64, fraise: f64, t: &Tenue) -> ConseilPonts {
     let m = matiere.to_lowercase();
     let metal = ["alu", "laiton", "cuivre", "acier", "métal", "metal"].iter().any(|k| m.contains(k));
-    let tendre = ["mousse", "balsa", "liège", "liege"].iter().any(|k| m.contains(k));
+    let tendre = ["balsa", "liège", "liege"].iter().any(|k| m.contains(k));
     let e = if epaisseur > 0.0 { epaisseur } else { 3.0 };
     let arrondi = |v: f64| (v * 10.0).round() / 10.0;
-    let hauteur = arrondi(if metal { e / 5.0 } else { e / 6.0 }).clamp(if tendre { 1.0 } else { 0.4 }, 3.0);
-    let largeur = arrondi((1.5 * fraise).max(3.0)).min(12.0);
-    let nombre = if metal || e > 12.0 { 6 } else { 4 };
-    let mut raison = format!("Un pont au milieu de chaque côté, environ un {} de l'épaisseur de {} mm en hauteur, et au moins une fois et demie la fraise en largeur.", if metal { "cinquième" } else { "sixième" }, cote(e));
+    let profonde = fraise > 0.0 && t.passe > fraise + 1e-6;
+    let hauteur = arrondi((if metal { e / 5.0 } else { e / 6.0 }) * if profonde { 1.25 } else { 1.0 }).clamp(if tendre { 1.0 } else { 0.4 }, 3.0);
+    // sur une petite pièce, le pont ne prend pas plus du quart d'un côté
+    let largeur = arrondi((1.5 * fraise).max(3.0)).min(12.0).min(t.piece.map_or(12.0, |p| (p / 4.0).max(1.5)));
+    let base: u32 = if metal || e > 12.0 { 6 } else { 4 };
+    let grande = t.piece.map_or(0, |p| (p / 150.0).ceil() as u32 * 2).min(16);
+    let plein = base.max(grande);
+    let nombre = if t.double_face { (plein / 2).max(2) } else { plein };
+    let mut raison = format!(
+        "Un pont au milieu de chaque côté, environ un {} de l'épaisseur de {} mm en hauteur, et au moins une fois et demie la fraise en largeur.",
+        if metal { "cinquième" } else { "sixième" },
+        cote(e)
+    );
     if metal {
         raison.push_str(" Le métal tire fort sur la pièce : 6 ponts.");
     } else if e > 12.0 {
@@ -802,7 +1082,13 @@ pub(crate) fn conseil_ponts(matiere: &str, epaisseur: f64, fraise: f64) -> Conse
     if tendre {
         raison.push_str(" Matière tendre : ponts d'au moins 1 mm, sinon ils cassent.");
     }
-    raison.push_str(" Avec un double face sous la pièce, 2 suffisent souvent.");
+    if grande > base {
+        raison.push_str(&format!(" Grande pièce : {grande} ponts, un tous les 150 mm environ."));
+    }
+    if profonde {
+        raison.push_str(" La passe est plus profonde que la fraise n'est large, elle tire davantage : ponts plus hauts.");
+    }
+    raison.push_str(if t.double_face { " Le double face retient aussi la pièce : moitié moins de ponts." } else { " Avec un double face sous la pièce, la moitié suffit souvent." });
     ConseilPonts { nombre, largeur, hauteur, raison }
 }
 
@@ -878,7 +1164,7 @@ impl Assistant for Parcours {
             Etape::new("outil", "Outil", true),
             Etape::new("profondeurs", "Profondeurs", true),
             Etape::new("vitesses", "Vitesses", true),
-            Etape::new("finition", "Entrée et finition", self.a_finition()),
+            Etape::new("finition", "Entrée et finition", self.a_finition() && self.tp.kind != PathKind::Relief3d),
             Etape::new("ponts", "Ponts d'attache", self.decoupe()),
         ]
     }
@@ -892,6 +1178,7 @@ impl Assistant for Parcours {
             return self.consigne_percage(etape);
         }
         match etape {
+            "contours" if self.tp.kind == PathKind::Relief3d => "Aucun calque coché : tout le relief est usiné. Un contour fermé limite la zone.",
             "contours" => "Coche les calques à usiner : un calque = un contour.",
             "outil" => "L'outil proposé peut être remplacé par un autre de la liste.",
             "profondeurs" => "Jusqu'où descendre, et en combien de passes.",
@@ -904,6 +1191,7 @@ impl Assistant for Parcours {
     }
 
     fn contenu(&mut self, ui: &mut Ui, etape: &str, st: &Style) {
+        self.suivre_conseil();
         if self.tp.kind == PathKind::Percage {
             self.contenu_percage(ui, etape, st);
             return;
@@ -950,7 +1238,7 @@ impl Assistant for Parcours {
         if self.tp.kind == PathKind::Percage {
             return self.bloque_percage(etape);
         }
-        if etape == "contours" && self.tp.layers.is_empty() && self.tp.kind != PathKind::Surfacage {
+        if etape == "contours" && self.tp.layers.is_empty() && !matches!(self.tp.kind, PathKind::Surfacage | PathKind::Relief3d) {
             return Some("Choisir au moins un calque".to_owned());
         }
         if etape == "outil" && self.tp.tool.diameter <= 0.0 {
@@ -971,12 +1259,18 @@ impl Assistant for Parcours {
         }
         crate::aide(
             match etape {
-                "contours" => "Contour extérieur : la pièce garde ses cotes, la fraise passe autour. Contour intérieur : elle passe dedans. Poche : tout l'intérieur est vidé. Gravure en V : la profondeur suit la largeur des formes.",
-                "outil" => "Une grosse fraise casse moins et va plus vite ; une petite entre dans les coins. Garder le même outil évite un changement et une prise de zéro.",
+                "contours" => {
+                    "Contour extérieur : la pièce garde ses cotes, la fraise passe autour. Contour intérieur : elle passe dedans. Poche : tout l'intérieur est vidé. Gravure en V : la profondeur suit la largeur des formes."
+                }
+                "outil" => {
+                    "Une grosse fraise casse moins et va plus vite ; une petite entre dans les coins. Garder le même outil évite un changement et une prise de zéro."
+                }
                 "profondeurs" => "La profondeur de départ sert à graver au fond d'une poche, ou à reprendre là où un autre parcours s'est arrêté.",
-                "vitesses" => "Avance et rotation vont ensemble : trop lent, la fraise frotte et chauffe ; trop vite, elle casse. Partir des valeurs proposées et écouter la coupe.",
+                "vitesses" => {
+                    "Avance et rotation vont ensemble : trop lent, la fraise frotte et chauffe ; trop vite, elle casse. Partir des valeurs proposées et écouter la coupe."
+                }
                 "finition" => "Une rampe ou une hélice ménage la fraise à l'entrée. Une passe de finition légère donne des flancs propres.",
-                "ponts" => "4 mm de large et 2 mm de haut conviennent à la plupart des bois. On coupe les ponts ensuite, à la scie ou au ciseau.",
+                "ponts" => "Un parcours neuf prend la taille conseillée ; une valeur que vous changez reste comme elle est. On coupe les ponts ensuite, à la scie ou au ciseau.",
                 _ => "Une valeur changée affiche son origine, avec de quoi y revenir.",
             },
             &self.ctx.aide,
@@ -989,6 +1283,7 @@ impl Assistant for Parcours {
 
     fn terminer(&mut self) -> Result<(), String> {
         self.accorder();
+        self.suivre_conseil();
         let nom = self.tp.name.trim();
         self.tp.name = if nom.is_empty() { self.tp.kind.label().to_owned() } else { nom.to_owned() };
         Ok(())
@@ -1001,6 +1296,12 @@ impl Assistant for Parcours {
             _ => vec2(1040.0, 640.0),
         }
     }
+}
+
+/// Hauteur des crêtes qu'une boule laisse entre deux lignes (mm).
+fn crete(tp: &Toolpath) -> Option<f64> {
+    let (r, e) = (tp.tool.diameter / 2.0, tp.stepover / 2.0);
+    (tp.tool.kind == "ballnose" && r > e).then(|| r - (r * r - e * e).sqrt())
 }
 
 #[cfg(test)]
@@ -1026,13 +1327,15 @@ mod tests {
             outils: vec![outil(6.0, 900.0), outil(3.0, 600.0)],
             eleve: false,
             degagement: 5.0,
+            profils: Vec::new(),
             aide: None,
         }
     }
 
     #[test]
     fn the_wizard_proposes_a_tool_and_its_speeds() {
-        let mut a = Parcours::nouveau(Toolpath { kind: PathKind::Poche, layers: vec!["Grand".into()], depth: 2.0, ..Toolpath::default() }, contexte());
+        let mut a =
+            Parcours::nouveau(Toolpath { kind: PathKind::Poche, layers: vec!["Grand".into()], depth: 2.0, ..Toolpath::default() }, contexte());
         assert_eq!((a.tp.tool.diameter, a.tp.feed, a.tp.stepover), (6.0, 900.0, 3.0));
         // contour plus étroit : la proposition suit
         a.tp.layers = vec!["Petit".into()];
@@ -1065,7 +1368,12 @@ mod tests {
         let mut image = |a: &mut Parcours, f: &mut Fenetre, events: Vec<Event>| {
             t += 0.02;
             let mut fini = false;
-            let entree = RawInput { screen_rect: Some(eframe::egui::Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 1000.0))), time: Some(t), events, ..RawInput::default() };
+            let entree = RawInput {
+                screen_rect: Some(eframe::egui::Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 1000.0))),
+                time: Some(t),
+                events,
+                ..RawInput::default()
+            };
             let mut o = ctx.run_ui(entree, |ui| fini |= matches!(f.show(ui.ctx(), a, &Style::SOMBRE, &reglages), Issue::Termine));
             o.textures_delta.clear();
             let noms: Vec<(String, Pos2)> = o
@@ -1074,7 +1382,9 @@ mod tests {
                 .iter()
                 .flat_map(|u| &u.nodes)
                 .filter(|(_, n)| matches!(n.role(), accesskit::Role::Button | accesskit::Role::CheckBox))
-                .filter_map(|(_, n)| Some((n.label()?.to_owned(), n.bounds().map(|b| pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32))?)))
+                .filter_map(|(_, n)| {
+                    Some((n.label()?.to_owned(), n.bounds().map(|b| pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32))?))
+                })
                 .collect();
             (fini, noms)
         };
@@ -1116,17 +1426,29 @@ mod tests {
         ctx.enable_accesskit();
         let reglages = Reglages { fond: ModeFond::Voile, ..Reglages::default() };
         let mut c = contexte();
-        c.outils = vec![OutilDispo { outil: PathTool { name: "Plate 2 dents".into(), kind: "flat".into(), diameter: 2.0, flutes: 2, ..PathTool::default() }, atelier: true, ..OutilDispo::default() }];
+        c.outils = vec![OutilDispo {
+            outil: PathTool { name: "Plate 2 dents".into(), kind: "flat".into(), diameter: 2.0, flutes: 2, ..PathTool::default() },
+            atelier: true,
+            ..OutilDispo::default()
+        }];
         c.calques[1].cercle = Some(3.4);
         c.calques[1].trous = vec![(3.4, 4)];
-        let mut a = Parcours::nouveau(Toolpath { kind: PathKind::Percage, name: "Trous".into(), layers: vec!["Petit".into()], depth: 3.2, ..Toolpath::default() }, c);
+        let mut a = Parcours::nouveau(
+            Toolpath { kind: PathKind::Percage, name: "Trous".into(), layers: vec!["Petit".into()], depth: 3.2, ..Toolpath::default() },
+            c,
+        );
         assert_eq!((a.tp.tool.diameter, a.tp.interpolated()), (2.0, true));
         let mut f = Fenetre::new("essai");
         let mut t = 0.0;
         let mut image = |a: &mut Parcours, f: &mut Fenetre, events: Vec<Event>| {
             t += 0.02;
             let mut fini = false;
-            let entree = RawInput { screen_rect: Some(eframe::egui::Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 1000.0))), time: Some(t), events, ..RawInput::default() };
+            let entree = RawInput {
+                screen_rect: Some(eframe::egui::Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 1000.0))),
+                time: Some(t),
+                events,
+                ..RawInput::default()
+            };
             let mut o = ctx.run_ui(entree, |ui| fini |= matches!(f.show(ui.ctx(), a, &Style::SOMBRE, &reglages), Issue::Termine));
             o.textures_delta.clear();
             let noms: Vec<(String, Pos2)> = o
@@ -1134,7 +1456,9 @@ mod tests {
                 .accesskit_update
                 .iter()
                 .flat_map(|u| &u.nodes)
-                .filter_map(|(_, n)| Some((n.label()?.to_owned(), n.bounds().map(|b| pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32))?)))
+                .filter_map(|(_, n)| {
+                    Some((n.label()?.to_owned(), n.bounds().map(|b| pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32))?))
+                })
                 .collect();
             (fini, noms)
         };
@@ -1170,12 +1494,17 @@ mod tests {
     #[test]
     fn a_countersunk_hole_gives_two_paths() {
         let mut ctx = contexte();
-        let cone = |d: f64, angle: f64| OutilDispo { outil: PathTool { name: format!("V{angle}"), kind: "vbit".into(), diameter: d, angle, ..PathTool::default() }, atelier: true, ..OutilDispo::default() };
+        let cone = |d: f64, angle: f64| OutilDispo {
+            outil: PathTool { name: format!("V{angle}"), kind: "vbit".into(), diameter: d, angle, ..PathTool::default() },
+            atelier: true,
+            ..OutilDispo::default()
+        };
         // la fraise de l'atelier, plus grosse que le conseil de la machine, reste permise
         let grosse = OutilDispo { souci: Some("trop gros pour la broche".into()), gros: true, ..cone(10.0, 90.0) };
         ctx.outils.extend([cone(3.175, 60.0), OutilDispo { atelier: false, souci: grosse.souci.clone(), gros: true, ..cone(12.7, 90.0) }, grosse]);
         ctx.calques[1].cercle = Some(3.2);
-        let mut a = Parcours::nouveau(Toolpath { kind: PathKind::Percage, name: "FHC".into(), layers: vec!["Petit".into()], ..Toolpath::default() }, ctx);
+        let mut a =
+            Parcours::nouveau(Toolpath { kind: PathKind::Percage, name: "FHC".into(), layers: vec!["Petit".into()], ..Toolpath::default() }, ctx);
         assert_eq!((a.tp.tool.diameter, a.fraisure()), (3.0, None));
         a.cone = Some(Cone::nouveau(6.5, false, 0.0));
         a.suivre_cone();
@@ -1195,11 +1524,18 @@ mod tests {
     #[test]
     fn a_drill_and_a_countersink_make_two_linked_paths() {
         let mut ctx = contexte();
-        let outil = |kind: &str, d: f64, angle: f64| OutilDispo { outil: PathTool { name: format!("{kind} {d}"), kind: kind.into(), diameter: d, angle, ..PathTool::default() }, atelier: true, ..OutilDispo::default() };
+        let outil = |kind: &str, d: f64, angle: f64| OutilDispo {
+            outil: PathTool { name: format!("{kind} {d}"), kind: kind.into(), diameter: d, angle, ..PathTool::default() },
+            atelier: true,
+            ..OutilDispo::default()
+        };
         ctx.outils = vec![outil("drill", 3.4, 118.0), outil("vbit", 10.0, 90.0), outil("engraver", 3.175, 60.0)];
         ctx.calques[1].cercle = Some(3.4);
         ctx.calques[1].trous = vec![(3.4, 4)];
-        let mut a = Parcours::nouveau(Toolpath { kind: PathKind::Percage, name: "Trous".into(), layers: vec!["Petit".into()], depth: 5.0, ..Toolpath::default() }, ctx.clone());
+        let mut a = Parcours::nouveau(
+            Toolpath { kind: PathKind::Percage, name: "Trous".into(), layers: vec!["Petit".into()], depth: 5.0, ..Toolpath::default() },
+            ctx.clone(),
+        );
         assert_eq!(a.tp.tool.kind, "drill");
         a.choisir_type(TypeTrou::Fraise);
         let actives: Vec<&str> = a.etapes().into_iter().filter(|e| e.active).map(|e| e.id).collect();
@@ -1210,7 +1546,12 @@ mod tests {
         a.choisir_type(TypeTrou::Pointage);
         assert_eq!((a.tp.tool.kind.as_str(), a.tp.depth, a.fraisure().is_none()), ("engraver", 0.5, true));
         // réglages des deux parcours ensemble
-        let b = Parcours::reglages(Toolpath { kind: PathKind::Percage, layers: vec!["Petit".into()], tool: ctx.outils[0].outil.clone(), ..Toolpath::default() }, 3, ctx).avec_fraisure(2, f);
+        let b = Parcours::reglages(
+            Toolpath { kind: PathKind::Percage, layers: vec!["Petit".into()], tool: ctx.outils[0].outil.clone(), ..Toolpath::default() },
+            3,
+            ctx,
+        )
+        .avec_fraisure(2, f);
         assert_eq!((b.trou, b.rang_fraisure(), b.fraisure().is_some()), (TypeTrou::Fraise, Some(2), true));
         assert!(b.etapes().iter().any(|e| e.id == "fraisure" && e.active));
     }
@@ -1219,7 +1560,11 @@ mod tests {
     fn each_hole_kind_sets_its_own_settings() {
         use makercraft_mkc::{Counterbore, HoleKind};
         let mut ctx = contexte();
-        let outil = |kind: &str, d: f64| OutilDispo { outil: PathTool { name: format!("{kind} {d}"), kind: kind.into(), diameter: d, flutes: 2, ..PathTool::default() }, atelier: true, ..OutilDispo::default() };
+        let outil = |kind: &str, d: f64| OutilDispo {
+            outil: PathTool { name: format!("{kind} {d}"), kind: kind.into(), diameter: d, flutes: 2, ..PathTool::default() },
+            atelier: true,
+            ..OutilDispo::default()
+        };
         ctx.outils = vec![outil("drill", 3.4), outil("drill", 2.5), outil("flat", 2.0), outil("counterbore", 6.5), outil("thread", 2.0)];
         ctx.calques[1].cercle = Some(3.4);
         ctx.calques[1].trous = vec![(3.4, 4)];
@@ -1256,21 +1601,50 @@ mod tests {
     #[test]
     fn tabs_follow_the_plate_and_the_material() {
         // l'exemple de Manu : plaque de 3 mm, fraise de 2 : 4 ponts de 3 x 0,5
-        let c = conseil_ponts("Contreplaqué", 3.0, 2.0);
+        let c = conseil_ponts("Contreplaqué", 3.0, 2.0, &Tenue::default());
         assert_eq!((c.nombre, c.largeur, c.hauteur), (4, 3.0, 0.5));
-        let alu = conseil_ponts("Aluminium", 5.0, 3.175);
+        let alu = conseil_ponts("Aluminium", 5.0, 3.175, &Tenue::default());
         assert_eq!((alu.nombre, alu.largeur, alu.hauteur), (6, 4.8, 1.0));
-        assert_eq!(conseil_ponts("MDF", 18.0, 6.0).nombre, 6);
-        assert!(conseil_ponts("Mousse", 3.0, 3.0).hauteur >= 1.0);
+        assert_eq!(conseil_ponts("MDF", 18.0, 6.0, &Tenue::default()).nombre, 6);
+        // grande pièce, passe profonde, puis le même avec un double face
+        let t = Tenue { passe: 4.0, piece: Some(600.0), double_face: false };
+        let g = conseil_ponts("MDF", 12.0, 3.0, &t);
+        assert_eq!((g.nombre, g.hauteur), (8, 2.5));
+        assert_eq!(conseil_ponts("MDF", 12.0, 3.0, &Tenue { double_face: true, ..t }).nombre, 4);
+        assert!(conseil_ponts("Balsa", 3.0, 3.0, &Tenue::default()).hauteur >= 1.0);
+        // la plaquette 5 : PVC expansé de 3 mm, fraise de 2
+        let pvc = conseil_ponts("mousse", 3.0, 2.0, &Tenue::default());
+        assert_eq!((pvc.nombre, pvc.largeur, pvc.hauteur), (4, 3.0, 0.5));
     }
 
     #[test]
     fn a_cutout_comes_with_the_advised_tabs() {
         let tp = Toolpath { layers: vec!["Grand".into()], depth: 5.0, ..Toolpath::default() };
         let a = Parcours::detourage(tp, contexte());
-        let c = conseil_ponts("bois tendre", 5.0, a.tp.tool.diameter);
+        let c = conseil_ponts("bois tendre", 5.0, a.tp.tool.diameter, &Tenue::default());
         assert!(a.tp.tabs.enabled);
         assert_eq!((a.tp.tabs.count, a.tp.tabs.width, a.tp.tabs.height), (Some(c.nombre), c.largeur, c.hauteur));
+    }
+
+    #[test]
+    fn new_tabs_follow_the_advice_until_someone_sets_them() {
+        let mut tp = Toolpath { layers: vec!["Grand".into()], depth: 5.0, ..Toolpath::default() };
+        tp.tabs.enabled = true;
+        let mut a = Parcours::nouveau(tp.clone(), contexte());
+        assert!(a.conseil_de_ponts().pose(&a.tp.tabs), "{:?}", a.tp.tabs);
+        // un autre outil change la largeur conseillée
+        a.tp.tool.diameter = 6.0;
+        assert_eq!(a.terminer(), Ok(()));
+        assert_eq!(a.tp.tabs.width, a.conseil_de_ponts().largeur);
+        // réglés à la main, ils ne bougent plus
+        (a.ponts_suivis, a.tp.tabs.height) = (false, 1.3);
+        assert_eq!(a.terminer(), Ok(()));
+        assert_eq!(a.tp.tabs.height, 1.3);
+        // un modèle garde les siens
+        tp.tabs.height = 1.7;
+        let mut m = Parcours::nouveau_modele(tp, contexte());
+        assert_eq!(m.terminer(), Ok(()));
+        assert_eq!(m.tp.tabs.height, 1.7);
     }
 
     #[test]

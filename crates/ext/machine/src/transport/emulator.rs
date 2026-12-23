@@ -22,6 +22,23 @@ use crate::protocol::rt;
 pub const WELCOME: &str = "Grbl 1.1h ['$' for help]";
 const PLANNER_BLOCKS: usize = 15;
 
+/// Table de l'émulateur, un peu penchée, pour essayer les palpages (coordonnées machine, mm).
+fn table_z(x: f64, y: f64) -> f64 {
+    -30.0 + 0.001 * x - 0.0005 * y
+}
+
+/// Cale de palpage posée sur la table : coins, dessus, et trou au milieu.
+pub const BLOC: [[f64; 2]; 2] = [[40.0, 40.0], [90.0, 90.0]];
+pub const BLOC_DESSUS: f64 = -20.0;
+pub const TROU: ([f64; 2], f64) = ([65.0, 65.0], 10.0);
+
+/// L'outil touche-t-il la table ou la cale ?
+fn touche(p: Vec3) -> bool {
+    let dans = |v: f64, i: usize| (BLOC[0][i]..=BLOC[1][i]).contains(&v);
+    let (c, r) = TROU;
+    p.z <= table_z(p.x, p.y) || (p.z <= BLOC_DESSUS && dans(p.x, 0) && dans(p.y, 1) && (p.x - c[0]).hypot(p.y - c[1]) >= r)
+}
+
 pub struct GrblEmulator {
     open: bool,
     rx_size: usize,
@@ -147,7 +164,7 @@ impl GrblEmulator {
         let m = self.mpos;
         let w = self.wco;
         format!(
-            "<{}|MPos:{:.3},{:.3},{:.3}|Bf:{},{}|FS:{},{}|Ov:{},{},{}|WCO:{:.3},{:.3},{:.3}>",
+            "<{}|MPos:{:.3},{:.3},{:.3}|Bf:{},{}|FS:{},{}{}|Ov:{},{},{}|WCO:{:.3},{:.3},{:.3}>",
             self.state(),
             m.x,
             m.y,
@@ -156,6 +173,7 @@ impl GrblEmulator {
             self.rx_size.saturating_sub(self.rx_used),
             self.feed,
             if self.spindle_on { self.spindle } else { 0.0 },
+            if touche(m) { "|Pn:P" } else { "" },
             self.ov[0],
             self.ov[1],
             self.ov[2],
@@ -256,7 +274,13 @@ impl GrblEmulator {
             }
             _ if up.starts_with('$') => self.set_setting(&up[1..]),
             _ if self.alarm => Err(9),
-            _ => self.gcode(&up),
+            _ => match self.gcode(&up) {
+                Ok(retour) => {
+                    out.extend(retour);
+                    Ok(())
+                }
+                Err(e) => Err(e),
+            },
         };
         out.push(match result {
             Ok(()) => "ok".to_owned(),
@@ -294,13 +318,16 @@ impl GrblEmulator {
         Ok(())
     }
 
-    fn gcode(&mut self, line: &str) -> Result<(), u16> {
+    /// Renvoie les lignes à écrire avant le `ok` (contact et alarme d'un palpage).
+    fn gcode(&mut self, line: &str) -> Result<Vec<String>, u16> {
         let words = parse_words(line)?;
+        let palpe = words.iter().find_map(|(l, v)| (*l == 'G' && (382..=383).contains(&code10(*v))).then_some(code10(*v) == 382));
+        let direct = words.contains(&('G', 10.0)) && words.contains(&('L', 2.0));
         let (mut set_offset, mut machine, mut absolute) = (false, false, self.absolute);
         let (mut spindle, mut pause) = (self.spindle_on, false);
         for (l, v) in &words {
             match (*l, code10(*v)) {
-                ('G', 0 | 10 | 20 | 30 | 40 | 170 | 180 | 190 | 200 | 210 | 400 | 490 | 610 | 640 | 800 | 930 | 940 | 540..=590) => {}
+                ('G', 0 | 10 | 20 | 30 | 40 | 170 | 180 | 190 | 200 | 210 | 400 | 490 | 382 | 383 | 610 | 640 | 800 | 930 | 940 | 540..=590) => {}
                 ('G', 900) => absolute = true,
                 ('G', 910) => absolute = false,
                 ('G', 920 | 100) => set_offset = true,
@@ -320,11 +347,24 @@ impl GrblEmulator {
         }
         self.absolute = absolute;
         if self.check {
-            return Ok(());
+            return Ok(Vec::new());
         }
         self.spindle_on = spindle;
         self.hold |= pause;
-        if set_offset {
+        if let Some(alarme) = palpe {
+            return Ok(self.palper(&words, absolute, alarme));
+        }
+        if direct {
+            // G10 L2 : zéro pièce donné en coordonnées machine
+            for (l, v) in &words {
+                match l {
+                    'X' => self.wco.x = *v,
+                    'Y' => self.wco.y = *v,
+                    'Z' => self.wco.z = *v,
+                    _ => {}
+                }
+            }
+        } else if set_offset {
             // G92 / G10 L20 : la position actuelle prend les coordonnées de travail données.
             for (l, v) in &words {
                 match l {
@@ -337,7 +377,30 @@ impl GrblEmulator {
         } else {
             self.move_to(&words, absolute, machine);
         }
-        Ok(())
+        Ok(Vec::new())
+    }
+
+    /// `G38.2` / `G38.3` : avance jusqu'au contact. Comme sur la carte, alarme 4 si la sonde touche
+    /// déjà, alarme 5 (`G38.2`) si elle n'a rien touché.
+    fn palper(&mut self, words: &[(char, f64)], absolute: bool, alarme: bool) -> Vec<String> {
+        const PAS: f64 = 0.005;
+        let de = self.mpos;
+        if touche(de) {
+            self.alarm = true;
+            return vec!["ALARM:4".to_owned()];
+        }
+        self.move_to(words, absolute, false);
+        let d = self.mpos - de;
+        let n = ((d.x * d.x + d.y * d.y + d.z * d.z).sqrt() / PAS).ceil().clamp(1.0, 200_000.0) as u32;
+        let contact = (1..=n).map(|i| de + d * (f64::from(i) / f64::from(n))).find(|p| touche(*p));
+        let ici = contact.unwrap_or(self.mpos);
+        self.mpos = ici;
+        let mut out = vec![format!("[PRB:{:.3},{:.3},{:.3}:{}]", ici.x, ici.y, ici.z, u8::from(contact.is_some()))];
+        if contact.is_none() && alarme {
+            self.alarm = true;
+            out.insert(0, "ALARM:5".to_owned());
+        }
+        out
     }
 
     fn move_to(&mut self, words: &[(char, f64)], absolute: bool, machine: bool) {
@@ -472,6 +535,23 @@ mod tests {
         let _ = e.write(b"?");
         let status = drain(&mut e);
         assert!(status[0].starts_with("<Idle|MPos:10.000,5.000,0.000|Bf:15,128|"), "{status:?}");
+    }
+
+    #[test]
+    fn probing_stops_at_the_table_or_raises_an_alarm() {
+        let mut e = GrblEmulator::new();
+        drain(&mut e);
+        assert_eq!(send(&mut e, "G91G21G38.2Z-40F60"), ["[PRB:0.000,0.000,-30.000:1]", "ok"]);
+        assert!(e.status().contains("|Pn:P|"), "{}", e.status());
+        assert_eq!(send(&mut e, "G91G1Z5F300"), ["ok"]);
+        assert_eq!(send(&mut e, "G38.2Z-2F60"), ["ALARM:5", "[PRB:0.000,0.000,-27.000:0]", "ok"]);
+        assert_eq!(send(&mut e, "G1Z1F60"), ["error:9"]);
+        send(&mut e, "$X");
+        assert_eq!(send(&mut e, "G10L2P1Z-30"), ["ok"]);
+        assert_eq!(e.wco.z, -30.0);
+        // la cale : bord gauche à X 40
+        send(&mut e, "G90G53G1X30Y65Z-25F600");
+        assert_eq!(send(&mut e, "G91G38.2X20F60"), ["[PRB:40.000,65.000,-25.000:1]", "ok"]);
     }
 
     #[test]

@@ -41,6 +41,16 @@ name = "Acrylique / PMMA"
 aliases = ["Acrylic"]
 
 [[material]]
+id = "dibond"
+name = "Dibond (aluminium et polyethylene)"
+aliases = ["Dibond", "ACM", "Alupanel"]
+
+[[material]]
+id = "bicouche"
+name = "Bicouche a graver (ABS, acrylique)"
+aliases = ["Bicouche", "Gravoply"]
+
+[[material]]
 id = "plastique"
 name = "Plastiques (generique)"
 aliases = ["Plastics", "Plastic"]

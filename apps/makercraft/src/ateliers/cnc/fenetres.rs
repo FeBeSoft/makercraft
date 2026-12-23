@@ -1,11 +1,14 @@
 //! Fenêtres des étapes Outils et Parcours (crate `makercraft-assistant-parcours`, fenêtre
 //! standard des assistants), et annulation des changements de parcours.
 
+use makercraft_geom::Vec2 as P2;
 use eframe::egui;
 use makercraft_assistant_parcours::{Bibliotheque, ChoixMachine, Confirmation, Contexte, Copies, LigneOrdre, MachineDispo, Ordre, Parcours};
 use makercraft_assistant_ui::{Assistant, Fenetre, Issue, Style};
 use makercraft_mkc::{Grid, PathKind, PathTool, Project, ReliefKind, Toolpath};
 
+use super::bridage::{AjoutBride, reprendre_table};
+use super::ecriture::Ecriture;
 use super::imbrication::Imbrication;
 use super::texte::{Boite, Texte};
 use super::{Cnc, Request, Step, gamme, outillage, toolpaths};
@@ -23,7 +26,20 @@ pub(super) enum Ouverte {
     Machine(Box<ChoixMachine>),
     Texte(Box<Texte>),
     Boite(Box<Boite>),
+    Touche(Box<super::gadgets::Touche>),
+    Incrustation(Box<super::gadgets::Incrustation>),
+    Marqueterie(Box<super::marqueterie::Marqueterie>),
+    Usinages(Box<super::piece2d::Usinages>),
+    Forme(Box<super::forme::OutilForme>),
+    Relief(Box<super::relief3d::Relief>),
     Imbrication(Box<Imbrication>),
+    Ecriture(Box<Ecriture>),
+    Bride(Box<AjoutBride>),
+    Cote(Box<super::cote::Cote>),
+    Importer(Box<super::importer::Importer>),
+    Exporter(Box<super::importer::Exporter>),
+    ProjetModele(Box<super::modeles::ProjetModele>),
+    ModeleParcours(Box<super::modeles::ListeModeles>),
 }
 
 /// Ce que l'annulation remet en place à l'étape Parcours.
@@ -32,15 +48,19 @@ struct Etat {
     toolpaths: Vec<Toolpath>,
     tools: Vec<PathTool>,
     grid: Grid,
+    relief: Option<makercraft_mkc::Carte>,
+    /// Déplacement total du dessin par l'imbrication et le recentrage, et son coin à ce moment.
+    decale: [f64; 2],
+    coin: Option<P2>,
 }
 
 impl Etat {
-    fn de(p: &Project) -> Self {
-        Self { toolpaths: p.toolpaths.clone(), tools: p.tools.clone(), grid: p.grid.clone() }
+    fn de(p: &Project, decale: [f64; 2], coin: Option<P2>) -> Self {
+        Self { decale, coin, toolpaths: p.toolpaths.clone(), tools: p.tools.clone(), grid: p.grid.clone(), relief: p.relief.clone() }
     }
 
     fn rendre(self, p: &mut Project) {
-        (p.toolpaths, p.tools, p.grid) = (self.toolpaths, self.tools, self.grid);
+        (p.toolpaths, p.tools, p.grid, p.relief) = (self.toolpaths, self.tools, self.grid, self.relief);
     }
 }
 
@@ -50,6 +70,8 @@ pub(super) struct Historique {
     avant: Vec<(String, Etat)>,
     apres: Vec<(String, Etat)>,
     dernier: Option<std::time::Instant>,
+    /// Déplacement total du dessin depuis l'ouverture (imbrication, recentrage).
+    pub(super) decale: [f64; 2],
 }
 
 /// Changements gardés.
@@ -58,14 +80,16 @@ const MAX: usize = 100;
 impl Historique {
     /// Retient l'état d'avant un changement. `suivi` : un glissement de souris ou une saisie
     /// continue ne compte que pour un changement.
-    fn retenir(&mut self, quoi: &str, p: &Project, suivi: bool) {
+    fn retenir(&mut self, quoi: &str, p: &Project, coin: Option<P2>, suivi: bool) {
         let maintenant = std::time::Instant::now();
-        let continu = suivi && self.avant.last().is_some_and(|(q, _)| q == quoi) && self.dernier.is_some_and(|t| maintenant.duration_since(t).as_millis() < 800);
+        let continu = suivi
+            && self.avant.last().is_some_and(|(q, _)| q == quoi)
+            && self.dernier.is_some_and(|t| maintenant.duration_since(t).as_millis() < 800);
         self.dernier = Some(maintenant);
         if continu {
             return;
         }
-        self.avant.push((quoi.to_owned(), Etat::de(p)));
+        self.avant.push((quoi.to_owned(), Etat::de(p, self.decale, coin)));
         if self.avant.len() > MAX {
             self.avant.remove(0);
         }
@@ -77,18 +101,35 @@ impl Historique {
     }
 }
 
+fn fichier_profils() -> std::path::PathBuf {
+    crate::prefs::Prefs::dir().join("profils-percage.json")
+}
+
+fn profils() -> Vec<makercraft_assistant_parcours::ProfilPercage> {
+    std::fs::read_to_string(fichier_profils()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
+fn ecrire_profils(v: &[makercraft_assistant_parcours::ProfilPercage]) -> Result<(), String> {
+    std::fs::create_dir_all(crate::prefs::Prefs::dir()).map_err(|e| e.to_string())?;
+    let t = serde_json::to_string_pretty(v).map_err(|e| e.to_string())?;
+    std::fs::write(fichier_profils(), t).map_err(|e| e.to_string())
+}
+
 impl Cnc {
     /// À appeler juste avant de changer les parcours, les outils retenus ou les copies.
     pub(super) fn retenir(&mut self, quoi: &str) {
-        self.historique.retenir(quoi, &self.project, false);
+        let coin = self.coin_dessin();
+        self.historique.retenir(quoi, &self.project, coin, false);
     }
 
     pub(super) fn retenir_suivi(&mut self, quoi: &str) {
-        self.historique.retenir(quoi, &self.project, true);
+        let coin = self.coin_dessin();
+        self.historique.retenir(quoi, &self.project, coin, true);
     }
 
     /// Annule ou rétablit le dernier changement de parcours.
     pub(super) fn revenir(&mut self, annuler: bool, req: &mut Vec<Request>) {
+        let coin = self.coin_dessin();
         let h = &mut self.historique;
         let (de, vers) = if annuler { (&mut h.avant, &mut h.apres) } else { (&mut h.apres, &mut h.avant) };
         let verbe = if annuler { "annuler" } else { "rétablir" };
@@ -96,55 +137,38 @@ impl Cnc {
             req.push(Request::Status(format!("Rien à {verbe} dans les parcours")));
             return;
         };
-        vers.push((quoi.clone(), Etat::de(&self.project)));
+        vers.push((quoi.clone(), Etat::de(&self.project, h.decale, coin)));
         h.dernier = None;
+        // le dessin déplacé avec les copies revient avec elles, sauf s'il est déjà revenu
+        let t = P2::new(etat.decale[0] - h.decale[0], etat.decale[1] - h.decale[1]);
+        h.decale = etat.decale;
+        let deja = matches!((coin, etat.coin), (Some(a), Some(b)) if (a - b).length() < 1e-6);
+        if t.length() > 1e-9 && !deja {
+            self.bouger_dessin(t, req);
+        }
         etat.rendre(&mut self.project);
         self.selected_path = self.selected_path.filter(|i| *i < self.project.toolpaths.len());
         req.push(Request::Status(format!("{} : {quoi}", if annuler { "Annulé" } else { "Rétabli" })));
     }
 
-    fn contexte(&mut self) -> Contexte {
+    pub(super) fn contexte(&mut self) -> Contexte {
         let project = self.project.clone();
         let eleve = self.eleve;
         let outils = self.tooldb().and_then(|db| outillage::liste(db, &project, eleve)).unwrap_or_default();
-        Contexte { epaisseur: project.stock.size[2], matiere: project.stock.material.clone(), calques: outillage::calques(&self.sketch), outils, eleve, degagement: project.clearance(), aide: Some(aide::url("cnc.parcours")) }
+        Contexte {
+            epaisseur: project.stock.size[2],
+            matiere: project.stock.material.clone(),
+            calques: outillage::calques(&self.sketch),
+            outils,
+            eleve,
+            degagement: project.clearance(),
+            profils: profils(),
+            aide: Some(aide::url("cnc.parcours")),
+        }
     }
 
     pub(super) fn ouvrir(&mut self, o: Ouverte, id: &str) {
         self.fenetre = Some((o, Fenetre::new(id)));
-    }
-
-    /// Modèles de parcours (t276) : le parcours choisi, sans ses contours, dans un fichier
-    /// `.parcours.json` (dossier `modeles-parcours` des préférences par défaut).
-    pub(super) fn enregistrer_modele(&mut self, req: &mut Vec<Request>) {
-        let Some(tp) = self.selected_path.and_then(|i| self.project.toolpaths.get(i)).cloned() else { return };
-        let dir = crate::prefs::Prefs::dir().join("modeles-parcours");
-        let _ = std::fs::create_dir_all(&dir);
-        let Some(p) = rfd::FileDialog::new().set_title("Enregistrer comme modèle de parcours").set_directory(&dir).set_file_name(format!("{}.parcours.json", tp.name)).add_filter("Modèle de parcours", &["json"]).save_file() else { return };
-        let msg = match modele_texte(&tp).and_then(|t| std::fs::write(&p, t).map_err(|e| e.to_string())) {
-            Ok(()) => format!("Modèle « {} » enregistré, sans ses contours", tp.name),
-            Err(e) => format!("Modèle non enregistré : {e}"),
-        };
-        req.push(Request::Status(msg));
-    }
-
-    /// Recharge un modèle : l'assistant de parcours s'ouvre avec ses réglages, il reste à choisir les contours.
-    pub(super) fn ouvrir_modele(&mut self, req: &mut Vec<Request>) {
-        let dir = crate::prefs::Prefs::dir().join("modeles-parcours");
-        let Some(p) = rfd::FileDialog::new().set_title("Parcours depuis un modèle").set_directory(&dir).add_filter("Modèle de parcours", &["json"]).pick_file() else { return };
-        match std::fs::read_to_string(&p).map_err(|e| e.to_string()).and_then(|t| modele_lire(&t)) {
-            Ok(mut tp) => {
-                let n = self.project.toolpaths.iter().filter(|t| t.name.starts_with(&tp.name)).count();
-                if n > 0 {
-                    tp.name = format!("{} {}", tp.name, n + 1);
-                }
-                let ctx = self.contexte();
-                self.step = Step::Parcours;
-                self.ouvrir(Ouverte::Parcours(Box::new(Parcours::nouveau(tp, ctx))), "cnc-parcours");
-                req.push(Request::Status("Modèle chargé : choisissez les contours dans l'assistant".to_owned()));
-            }
-            Err(e) => req.push(Request::Status(format!("Modèle illisible : {e}"))),
-        }
     }
 
     /// Assistant de création, au clic sur un type de parcours.
@@ -203,10 +227,19 @@ impl Cnc {
     /// Perçage validé : le parcours, et sa fraisure liée quand elle se fait avec un second outil
     /// (ajoutée, remplacée ou retirée selon le type de trou choisi).
     fn poser_percage(&mut self, a: Parcours, req: &mut Vec<Request>) {
+        if let Some(v) = a.profils_a_ecrire()
+            && let Err(e) = ecrire_profils(&v)
+        {
+            req.push(Request::Status(format!("Profils de perçage non enregistrés : {e}")));
+        }
+        let (avant, apres) = a.complements();
         let fraisure = a.fraisure();
         let rang_cone = a.rang_fraisure().filter(|j| *j < self.project.toolpaths.len());
-        let mut tp = a.tp;
-        let lien = tp.link.or_else(|| rang_cone.and_then(|j| self.project.toolpaths[j].link)).unwrap_or_else(|| self.project.toolpaths.iter().filter_map(|t| t.link).max().map_or(1, |n| n + 1));
+        let mut tp = a.percage_final();
+        let lien = tp
+            .link
+            .or_else(|| rang_cone.and_then(|j| self.project.toolpaths[j].link))
+            .unwrap_or_else(|| self.project.toolpaths.iter().filter_map(|t| t.link).max().map_or(1, |n| n + 1));
         tp.link = fraisure.is_some().then_some(lien);
         match (fraisure, rang_cone) {
             (Some(mut f), Some(j)) => {
@@ -229,11 +262,37 @@ impl Cnc {
             }
             (None, None) => self.poser_parcours(tp, a.rang, req),
         }
+        self.poser_complements(avant, apres, req);
+    }
+
+    /// Pointage et étages juste avant le perçage choisi, ébavurage juste après.
+    fn poser_complements(&mut self, avant: Vec<Toolpath>, apres: Vec<Toolpath>, req: &mut Vec<Request>) {
+        let Some(mut i) = self.selected_path.filter(|i| *i < self.project.toolpaths.len()) else { return };
+        let noms: Vec<String> = avant.iter().chain(&apres).map(|t| format!("« {} »", t.name)).collect();
+        if noms.is_empty() {
+            return;
+        }
+        for t in apres.into_iter().rev() {
+            self.retenir_outil(&t.tool);
+            self.project.toolpaths.insert(i + 1, t);
+        }
+        for t in avant {
+            self.retenir_outil(&t.tool);
+            self.project.toolpaths.insert(i, t);
+            i += 1;
+        }
+        self.selected_path = Some(i);
+        req.push(Request::Status(format!("Perçage ajouté, avec {}", noms.join(", "))));
     }
 
     pub(super) fn demander_suppression(&mut self, i: usize) {
         let Some(t) = self.project.toolpaths.get(i) else { return };
-        let c = Confirmation::new("Supprimer un parcours", &format!("Supprimer « {} » ?", t.name), "Le dessin n'est pas touché. Annuler (Ctrl+Z) à l'étape Parcours le fait revenir.", "Supprimer");
+        let c = Confirmation::new(
+            "Supprimer un parcours",
+            &format!("Supprimer « {} » ?", t.name),
+            "Le dessin n'est pas touché. Annuler (Ctrl+Z) à l'étape Parcours le fait revenir.",
+            "Supprimer",
+        );
         self.ouvrir(Ouverte::Supprimer(i, Box::new(c)), "cnc-supprimer");
     }
 
@@ -252,18 +311,62 @@ impl Cnc {
             [h] => self.sketch.path_of(*h, 0.02).map(|p| (p.points, p.closed)),
             _ => None,
         };
-        let t = Texte::new(self.dernier_texte.clone(), centre, trace);
+        // un texte par copie sélectionné se rouvre avec sa liste
+        let calque = self.sketch.session.selection().first().and_then(|h| self.sketch.layer_of(*h));
+        let serie = self.project.grid.series.iter().find(|s| Some(&s.layer) == calque.as_ref());
+        if let Some((s, mut spec)) = serie.and_then(|s| Some((s, super::serie::reglages(s)?))) {
+            // le texte a pu être déplacé dans le dessin
+            spec.center = spec.center + super::serie::ecart(s, &self.sketch);
+            let trace = match &spec.support {
+                makercraft_dao::text::Support::Path { points, closed, .. } => Some((points.clone(), *closed)),
+                _ => None,
+            };
+            let t = Texte::new(Some(spec), centre, trace).rouvrir(s);
+            self.ouvrir(Ouverte::Texte(Box::new(t)), "cnc-texte");
+            return;
+        }
+        let mut t = Texte::new(self.dernier_texte.clone(), centre, trace);
+        // le contour de l'objet sélectionné, sinon le contour courant ; jamais un contour de repère
+        t.contours = self.sketch.layers().into_iter().filter(|l| !l.locked && !matches!(l.name.as_str(), "Construction" | "Cotes")).map(|l| l.name).collect();
+        let voulu = calque.unwrap_or_else(|| self.sketch.current_layer());
+        t.contour = t.contours.iter().find(|c| **c == voulu).cloned();
         self.ouvrir(Ouverte::Texte(Box::new(t)), "cnc-texte");
     }
 
-    /// Pose le texte sur un contour à son nom.
+    /// Pose le texte sur le contour choisi, ou sur un nouveau contour à son nom.
     pub(super) fn poser_texte(&mut self, t: Texte, req: &mut Vec<Request>) {
         self.dernier_texte = Some(t.spec.clone());
-        let calque = self.sketch.free_layer_name(&format!("Texte {}", t.spec.text));
+        let (champs, lignes) = t.table();
+        let (n, par_copie, debut) = (lignes.len(), t.par_copie, t.debut.saturating_sub(1) as usize);
+        let modele = if par_copie { champs.first().cloned().unwrap_or_default() } else { t.spec.text.clone() };
+        // un texte par copie garde un contour à lui : il y est remplacé en entier
+        let calque = match t.remplace.as_ref().or(t.contour.as_ref().filter(|_| !par_copie)) {
+            Some(c) => c.clone(),
+            None => self.sketch.free_layer_name(&format!("Texte {modele}")),
+        };
+        if t.remplace.is_some() {
+            let avant = self.sketch.objects_on(&calque);
+            if let Err(e) = self.sketch.retirer("Texte", &avant) {
+                req.push(Request::Status(e));
+                return;
+            }
+        }
+        let spec = t.spec.clone();
         match self.sketch.add_strokes("Texte", &calque, &t.traces()) {
             Ok(h) => {
                 self.sketch.session.set_selection(h);
-                req.push(Request::Status(format!("Texte posé sur le contour « {calque} »")));
+                if par_copie || self.project.grid.series.iter().any(|s| s.layer == calque) {
+                    self.retenir("texte par copie");
+                    self.project.grid.series.retain(|s| s.layer != calque);
+                }
+                if !par_copie {
+                    req.push(Request::Status(format!("Texte posé sur le contour « {calque} »")));
+                    return;
+                }
+                self.project.grid.series.push(super::serie::garder(&spec, &calque, champs, lignes, debut));
+                let copies = self.project.grid.count() as usize;
+                let suite = if copies < n - debut { ". Ajoutez les copies à l'étape Imbrication" } else { "" };
+                req.push(Request::Status(format!("Texte par copie posé sur le contour « {calque} » : {} ligne(s){suite}", n - debut)));
             }
             Err(e) => req.push(Request::Status(e)),
         }
@@ -318,10 +421,27 @@ impl Cnc {
             .iter()
             .map(|p| {
                 let t = p.travel_mm;
-                MachineDispo { id: p.id.clone(), nom: p.name.clone(), detail: format!("Courses {} x {} x {} mm, broche jusqu'à {:.0} tr/min, {}", num(t[0]), num(t[1]), num(t[2]), p.spindle_rpm_max, p.controller), atelier: true }
+                MachineDispo {
+                    id: p.id.clone(),
+                    nom: p.name.clone(),
+                    detail: format!(
+                        "Courses {} x {} x {} mm, broche jusqu'à {:.0} tr/min, {}",
+                        num(t[0]),
+                        num(t[1]),
+                        num(t[2]),
+                        p.spindle_rpm_max,
+                        p.controller
+                    ),
+                    atelier: true,
+                }
             })
             .collect();
-        v.extend(modeles.iter().map(|m| MachineDispo { id: m.id.clone(), nom: m.name.clone(), detail: format!("Broche de {:.0} à {:.0} tr/min, outils jusqu'à {} mm", m.rpm_min, m.rpm_max, num(m.max_diameter_mm)), atelier: false }));
+        v.extend(modeles.iter().map(|m| MachineDispo {
+            id: m.id.clone(),
+            nom: m.name.clone(),
+            detail: format!("Broche de {:.0} à {:.0} tr/min, outils jusqu'à {} mm", m.rpm_min, m.rpm_max, num(m.max_diameter_mm)),
+            atelier: false,
+        }));
         self.step = Step::Machine;
         let c = ChoixMachine::new(v, &self.project.machine.tooldb_id, Some(aide::url("cnc")));
         self.ouvrir(Ouverte::Machine(Box::new(c)), "cnc-machines");
@@ -343,6 +463,7 @@ impl Cnc {
                 return;
             }
         }
+        reprendre_table(&mut self.project);
         req.push(Request::Status(format!("Machine du projet : {}", self.project.machine.name)));
     }
 
@@ -364,7 +485,16 @@ impl Cnc {
             .iter()
             .filter_map(|(i, raison)| {
                 let t = v.get(*i)?;
-                Some(LigneOrdre { nom: t.name.clone(), outil: format!("{}Ø {} mm", t.tool.number.map_or_else(String::new, |n| format!("T{n} ")), makercraft_cam::gcode::num(t.tool.diameter)), avant: i + 1, raison: raison.clone() })
+                Some(LigneOrdre {
+                    nom: t.name.clone(),
+                    outil: format!(
+                        "{}Ø {} mm",
+                        t.tool.number.map_or_else(String::new, |n| format!("T{n} ")),
+                        makercraft_cam::gcode::num(t.tool.diameter)
+                    ),
+                    avant: i + 1,
+                    raison: raison.clone(),
+                })
             })
             .collect();
         let ordre = c.ordre.iter().map(|(i, _)| *i).collect();
@@ -372,7 +502,7 @@ impl Cnc {
     }
 
     /// Ajoute l'outil d'un parcours aux outils retenus.
-    fn retenir_outil(&mut self, t: &PathTool) {
+    pub(super) fn retenir_outil(&mut self, t: &PathTool) {
         if !self.project.tools.iter().any(|o| o.same(t)) {
             self.project.tools.push(t.clone());
         }
@@ -436,7 +566,20 @@ impl Cnc {
             Ouverte::Machine(a) => a.as_mut(),
             Ouverte::Texte(a) => a.as_mut(),
             Ouverte::Boite(a) => a.as_mut(),
+            Ouverte::Touche(a) => a.as_mut(),
+            Ouverte::Marqueterie(a) => a.as_mut(),
+            Ouverte::Usinages(a) => a.as_mut(),
+            Ouverte::Forme(a) => a.as_mut(),
+            Ouverte::Relief(a) => a.as_mut(),
+            Ouverte::Incrustation(a) => a.as_mut(),
             Ouverte::Imbrication(a) => a.as_mut(),
+            Ouverte::Ecriture(a) => a.as_mut(),
+            Ouverte::Bride(a) => a.as_mut(),
+            Ouverte::Cote(a) => a.as_mut(),
+            Ouverte::Importer(a) => a.as_mut(),
+            Ouverte::Exporter(a) => a.as_mut(),
+            Ouverte::ProjetModele(a) => a.as_mut(),
+            Ouverte::ModeleParcours(a) => a.as_mut(),
         };
         let issue = f.show(ctx, a, &st, &self.assistants);
         match issue {
@@ -450,8 +593,9 @@ impl Cnc {
                 }
                 self.fenetre = Some((o, f));
             }
-            Issue::Annule => {}
-            Issue::Termine => match o {
+            Issue::Annule => self.suite_fenetre(false, req),
+            Issue::Termine => {
+                match o {
                 Ouverte::Parcours(a) if a.tp.kind == PathKind::Percage => self.poser_percage(*a, req),
                 Ouverte::Parcours(a) => self.poser_parcours(a.tp, a.rang, req),
                 Ouverte::Supprimer(i, _) => self.supprimer_parcours(i, req),
@@ -462,7 +606,24 @@ impl Cnc {
                 }
                 Ouverte::Texte(a) => self.poser_texte(*a, req),
                 Ouverte::Boite(a) => self.poser_boite(*a, req),
+                Ouverte::Touche(a) => self.poser_touche(&a, req),
+                Ouverte::Marqueterie(a) => self.poser_marqueterie(&a, req),
+                Ouverte::Usinages(a) => self.poser_usinages(&a, req),
+                Ouverte::Forme(a) => self.poser_forme(&a, req),
+                Ouverte::Relief(a) => self.poser_relief(&a, req),
+                Ouverte::Incrustation(a) => self.poser_incrustation(&a, req),
                 Ouverte::Imbrication(a) => self.poser_imbrication(&a, req),
+                Ouverte::Ecriture(a) => self.ecrire(&a, req),
+                Ouverte::Bride(a) => self.poser_brides(&a, req),
+                Ouverte::Cote(a) => self.poser_cote(&a, req),
+                Ouverte::ProjetModele(a) => self.poser_projet_modele(&a, req),
+                Ouverte::ModeleParcours(a) => {
+                    if let Some(p) = a.fichier() {
+                        self.charger_modele(p, req);
+                    }
+                }
+                Ouverte::Importer(a) => self.poser_import(*a, req),
+                Ouverte::Exporter(a) => self.ecrire_export(&a, req),
                 Ouverte::Copies(c) => {
                     self.retenir("copies sur la plaque");
                     self.project.grid = Grid { placed: Vec::new(), ..c.grille };
@@ -482,42 +643,9 @@ impl Cnc {
                     self.project.tools = outillage::de_la_piece(&self.project);
                     req.push(Request::Status(format!("{} outil(s) retenu(s) pour la pièce", self.project.tools.len())));
                 }
-            },
+                }
+                self.suite_fenetre(true, req);
+            }
         }
-    }
-}
-
-/// Format d'un modèle de parcours : version et réglages, sans contours ni lien.
-#[derive(serde::Serialize, serde::Deserialize)]
-struct ModeleParcours {
-    modele_parcours: u32,
-    parcours: Toolpath,
-}
-
-fn modele_texte(tp: &Toolpath) -> Result<String, String> {
-    let parcours = Toolpath { layers: Vec::new(), link: None, ..tp.clone() };
-    serde_json::to_string_pretty(&ModeleParcours { modele_parcours: 1, parcours }).map_err(|e| e.to_string())
-}
-
-fn modele_lire(texte: &str) -> Result<Toolpath, String> {
-    let m: ModeleParcours = serde_json::from_str(texte).map_err(|e| e.to_string())?;
-    Ok(Toolpath { layers: Vec::new(), link: None, ..m.parcours })
-}
-
-#[cfg(test)]
-mod tests_modeles {
-    use super::*;
-
-    #[test]
-    fn modele_sans_contours_aller_retour() {
-        let tp = Toolpath { name: "Poche 6 mm".into(), layers: vec!["Calque 1".into()], depth: 4.5, stepdown: 1.5, link: Some(3), ..Toolpath::default() };
-        let t = modele_texte(&tp).unwrap_or_default();
-        assert!(!t.contains("Calque 1"));
-        let Ok(back) = modele_lire(&t) else { panic!("modèle illisible") };
-        assert_eq!(back.name, "Poche 6 mm");
-        assert!(back.layers.is_empty());
-        assert_eq!(back.link, None);
-        assert!((back.depth - 4.5).abs() < 1e-9);
-        assert!(modele_lire("{}").is_err());
     }
 }

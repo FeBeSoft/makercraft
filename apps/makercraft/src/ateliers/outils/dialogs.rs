@@ -3,9 +3,10 @@
 //! fenêtre standard des assistants, comme la réception d'un outil (`reception.rs`).
 
 use eframe::egui;
-use makercraft_assistant_outils::{Casse, FicheAccessoire, FicheOutil, Inventaire};
+use makercraft_assistant_outils::{Casse, FicheAccessoire, FicheOutil, ImporterOutils, Inventaire};
 use makercraft_assistant_ui::{Assistant, Fenetre, Issue, Reglages, Style};
-use makercraft_tooldb::{Accessory, StockItem, Supplier, bibliotheque};
+use makercraft_tooldb::imports::{self, Import};
+use makercraft_tooldb::{Accessory, Reception, StockItem, Supplier, bibliotheque};
 
 use super::{Outils, Request};
 use crate::aide;
@@ -18,6 +19,7 @@ pub(super) enum Dialog {
     Edit(Box<(FicheOutil, Fenetre)>),
     Accessory(Box<(FicheAccessoire, Fenetre)>),
     Inventory(Box<(Inventaire, Fenetre)>),
+    Import(Box<(ImporterOutils, Fenetre)>),
 }
 
 fn page_aide(rubrique: &str) -> Option<String> {
@@ -53,6 +55,57 @@ impl Outils {
         self.dialog = Some(Dialog::Inventory(Box::new((Inventaire::new(&self.items, page_aide("outils.magasin")), Fenetre::new("outils-inventaire")))));
     }
 
+    /// Bibliothèque d'outils Fusion ou Vectric (t124) : choix du fichier, puis l'assistant.
+    pub(super) fn ouvrir_import(&mut self, req: &mut Vec<Request>) {
+        let Some(chemin) = rfd::FileDialog::new().add_filter("Bibliothèques Fusion et Vectric", &["tools", "json", "vtdb"]).pick_file() else { return };
+        let Some(db) = &self.db else { return };
+        let nom = chemin.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let lu = imports::lire(&chemin).and_then(|b| Ok((b, db.materials()?, db.machines()?)));
+        match lu {
+            Ok((b, _, _)) if b.outils.is_empty() => req.push(Request::Status(format!("{nom} : aucun outil de fraisage dans ce fichier"))),
+            Ok((b, matieres, machines)) => {
+                let machines = machines.into_iter().map(|m| (m.id, m.name)).collect();
+                let a = ImporterOutils::new(nom, b, matieres, machines, page_aide("outils.outils"));
+                self.dialog = Some(Dialog::Import(Box::new((a, Fenetre::new("outils-import")))));
+            }
+            Err(e) => req.push(Request::Status(format!("{nom} : {e}"))),
+        }
+    }
+
+    fn import_ui(&mut self, ctx: &egui::Context, pal: &Palette, reglages: &Reglages, req: &mut Vec<Request>, mut b: Box<(ImporterOutils, Fenetre)>) -> Option<Box<(ImporterOutils, Fenetre)>> {
+        match montrer(ctx, pal, reglages, &mut b) {
+            Issue::EnCours => Some(b),
+            Issue::Annule => None,
+            Issue::Termine => {
+                let (choisis, valeurs, magasin) = (b.0.choisis(), b.0.valeurs(), b.0.au_magasin());
+                let refs: Vec<&Import> = choisis.iter().collect();
+                let res = self.essayer(|db| {
+                    let coupe = valeurs.as_ref().map(|v| (v.0.as_str(), v.1.as_str()));
+                    db.ajouter_bibliotheque(&refs, coupe, valeurs.as_ref().map(|v| v.2.as_str()))?;
+                    if magasin {
+                        // Un outil déjà au magasin garde sa fiche et son compte.
+                        let connus: Vec<String> = db.stock_items()?.into_iter().map(|i| i.tool_id).collect();
+                        for i in refs.iter().filter(|i| !connus.contains(&i.outil.id)) {
+                            let r = Reception { tool_id: i.outil.id.clone(), name: i.outil.name.clone(), maker_ref: i.reference.clone(), qty: 1, ..Default::default() };
+                            db.receive(&r, &today())?;
+                        }
+                    }
+                    Ok(())
+                });
+                match res {
+                    Ok(()) => {
+                        req.push(Request::Status(format!("{} outil(s) ajouté(s) à tes outils personnels", choisis.len())));
+                        None
+                    }
+                    Err(e) => {
+                        b.1.signaler(e);
+                        Some(b)
+                    }
+                }
+            }
+        }
+    }
+
     pub(super) fn dialog_ui(&mut self, ctx: &egui::Context, pal: &Palette, reglages: &Reglages, req: &mut Vec<Request>) {
         let Some(d) = self.dialog.take() else { return };
         self.dialog = match d {
@@ -60,6 +113,7 @@ impl Outils {
             Dialog::Edit(b) => self.fiche_ui_dialog(ctx, pal, reglages, req, b).map(Dialog::Edit),
             Dialog::Accessory(b) => self.accessoire_ui(ctx, pal, reglages, req, b).map(Dialog::Accessory),
             Dialog::Inventory(b) => self.inventaire_ui(ctx, pal, reglages, req, b).map(Dialog::Inventory),
+            Dialog::Import(b) => self.import_ui(ctx, pal, reglages, req, b).map(Dialog::Import),
         };
     }
 

@@ -1,0 +1,25 @@
+[package]
+name = "makercraft-classe"
+description = "Usage en classe : mot de passe du prof, liste des élèves, journal, dépôts et file d'attente"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+# clé tirée du mot de passe (PBKDF2-HMAC-SHA256) et chiffrement authentifié (AES-256-GCM)
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
+aes-gcm = "0.10"
+base64 = "0.22"
+# espace WebDAV du prof et dépôt par lien de partage, seulement à la demande
+ureq = "3"
+roxmltree = "0.21"
+# mot de passe d'application WebDAV rangé dans le coffre de Windows
+keyring = { version = "3", features = ["windows-native"] }
+
+[lints]
+workspace = true

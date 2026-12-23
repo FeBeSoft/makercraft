@@ -26,11 +26,20 @@ makercraft-assistant-reception.workspace = true
 makercraft-assistant-outils.workspace = true
 makercraft-assistant-parcours.workspace = true
 makercraft-fiches.workspace = true
+# usage en classe et espace en ligne
+makercraft-classe.workspace = true
 eframe.workspace = true
 rfd.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+# installation de l'Interface Charly (programme séparé) : archive et empreinte
+zip.workspace = true
+sha2.workspace = true
 image.workspace = true
+
+# caméra USB de surveillance (Media Foundation)
+[target.'cfg(windows)'.dependencies]
+nokhwa.workspace = true
 
 [build-dependencies]
 winresource.workspace = true

@@ -208,17 +208,43 @@ pub fn surface_mesh(origine: [f64; 2], pas: f64, nx: usize, ny: usize, z: &[f32]
         }
         m.tri_face.push(0);
     };
-    for j in 0..ny - 1 {
-        for i in 0..nx - 1 {
-            let a = (j * nx + i) as u32;
-            // la diagonale qui relie les deux hauteurs les plus proches : les bords de poche
-            // en biais ne font pas de dents de scie
-            if (h(i, j) - h(i + 1, j + 1)).abs() <= (h(i + 1, j) - h(i, j + 1)).abs() {
-                tri(&mut m, [a, a + 1, a + w + 1]);
-                tri(&mut m, [a, a + w + 1, a + w]);
-            } else {
-                tri(&mut m, [a, a + 1, a + w]);
-                tri(&mut m, [a + 1, a + w + 1, a + w]);
+    // Un carré de cases à la même hauteur se dessine en éventail depuis son centre : il garde tous
+    // les sommets de son tour, donc aucun jour avec ses voisins, et bien moins de triangles.
+    const BLOC: usize = 16;
+    for j0 in (0..ny - 1).step_by(BLOC) {
+        for i0 in (0..nx - 1).step_by(BLOC) {
+            let (i1, j1) = ((i0 + BLOC).min(nx - 1), (j0 + BLOC).min(ny - 1));
+            let h0 = h(i0, j0);
+            if (j0..=j1).all(|j| (i0..=i1).all(|i| h(i, j) == h0)) {
+                let tour: Vec<usize> = (i0..i1)
+                    .map(|i| j0 * nx + i)
+                    .chain((j0..j1).map(|j| j * nx + i1))
+                    .chain((i0 + 1..=i1).rev().map(|i| j1 * nx + i))
+                    .chain((j0 + 1..=j1).rev().map(|j| j * nx + i0))
+                    .collect();
+                let (a, b) = (xy(i0, j0), xy(i1, j1));
+                let centre = m.positions.len() as u32;
+                m.positions.push(v([(a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0, h0]));
+                m.normals.push(v([0.0, 0.0, 1.0]));
+                for (k, p) in tour.iter().enumerate() {
+                    m.triangles.push([centre, *p as u32, tour[(k + 1) % tour.len()] as u32]);
+                    m.tri_face.push(0);
+                }
+                continue;
+            }
+            for j in j0..j1 {
+                for i in i0..i1 {
+                    let a = (j * nx + i) as u32;
+                    // la diagonale qui relie les deux hauteurs les plus proches : les bords de poche
+                    // en biais ne font pas de dents de scie
+                    if (h(i, j) - h(i + 1, j + 1)).abs() <= (h(i + 1, j) - h(i, j + 1)).abs() {
+                        tri(&mut m, [a, a + 1, a + w + 1]);
+                        tri(&mut m, [a, a + w + 1, a + w]);
+                    } else {
+                        tri(&mut m, [a, a + 1, a + w]);
+                        tri(&mut m, [a + 1, a + w + 1, a + w]);
+                    }
+                }
             }
         }
     }
@@ -279,6 +305,33 @@ mod tests {
         assert_eq!(m.triangles.len(), 12);
         assert_eq!(m.tri_face.len(), 12);
         assert_eq!(m.normals.len(), m.positions.len());
+    }
+
+    /// Le dessus couvre toute la grille, tourné vers le haut, avec bien moins de triangles.
+    #[test]
+    fn flat_blocks_cover_the_grid_without_a_gap() {
+        let (nx, ny) = (101, 70);
+        let mut z = vec![0.0f32; nx * ny];
+        for j in 30..40 {
+            for i in 20..80 {
+                z[j * nx + i] = -2.0;
+            }
+        }
+        let m = surface_mesh([0.0, 0.0], 0.5, nx, ny, &z, -3.0);
+        let mut aire = 0.0;
+        let mut n = 0;
+        for (t, f) in m.triangles.iter().zip(&m.tri_face) {
+            if *f != 0 {
+                continue;
+            }
+            let [a, b, c] = t.map(|k| m.positions[k as usize]);
+            let s = ((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)) / 2.0;
+            assert!(s > 0.0);
+            aire += s;
+            n += 1;
+        }
+        assert!((aire - 100.0 * 69.0 * 0.25).abs() < 1e-6, "{aire}");
+        assert!(n < 100 * 69, "{n} triangles");
     }
 
     #[test]

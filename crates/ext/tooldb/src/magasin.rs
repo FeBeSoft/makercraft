@@ -76,6 +76,8 @@ pub struct StockItem {
     pub perso_no: String,
     /// Photo de l'outil (chemin d'un fichier image), vide si aucune.
     pub photo: String,
+    /// Exemplaires cassés ou usés dont le temps de coupe est connu : somme (min) et nombre.
+    pub ended: (f64, u32),
 }
 
 impl StockItem {
@@ -90,7 +92,20 @@ impl StockItem {
 
     /// Usure probable de l'exemplaire en service, de 0 à 1.
     pub fn wear(&self) -> f64 {
-        if self.life_min <= 0.0 { 0.0 } else { (self.service_min / self.life_min).clamp(0.0, 1.0) }
+        let life = self.life();
+        if life <= 0.0 { 0.0 } else { (self.service_min / life).clamp(0.0, 1.0) }
+    }
+
+    /// Durée de vie probable (min) : l'estimation de la fiche, qui compte pour deux exemplaires,
+    /// recalée sur ceux déjà cassés ou usés.
+    pub fn life(&self) -> f64 {
+        let (sum, n) = self.ended;
+        if self.life_min <= 0.0 { 0.0 } else { (2.0 * self.life_min + sum) / (2.0 + f64::from(n)) }
+    }
+
+    /// Coupe restante probable de l'exemplaire en service, à la vitesse conseillée (min).
+    pub fn left(&self) -> f64 {
+        (self.life() - self.service_min).max(0.0)
     }
 
     /// Sous le seuil de réappro (jamais pour un outil en fin de stock).
@@ -132,7 +147,9 @@ impl MoveKind {
     }
 
     pub fn from_id(id: &str) -> Option<Self> {
-        [Self::Entree, Self::MiseEnService, Self::Casse, Self::Usure, Self::RemiseEnService, Self::Rebut, Self::Inventaire].into_iter().find(|k| k.id() == id)
+        [Self::Entree, Self::MiseEnService, Self::Casse, Self::Usure, Self::RemiseEnService, Self::Rebut, Self::Inventaire]
+            .into_iter()
+            .find(|k| k.id() == id)
     }
 
     pub fn label(self) -> &'static str {
@@ -241,7 +258,9 @@ pub struct Reception {
 /// Durée de vie par défaut d'un exemplaire (minutes de coupe), à ajuster par outil.
 pub const DEFAULT_LIFE_MIN: f64 = 600.0;
 
-const ITEM_COLS: &str = "number,tool_id,name,maker_ref,supplier,price_eur,threshold,n_neuf,n_service,n_use,n_rebut,collet_mm,note,pupils,life_min,service_min,total_min,end_of_stock,replaced_by,perso_no,photo";
+const ITEM_COLS: &str = "number,tool_id,name,maker_ref,supplier,price_eur,threshold,n_neuf,n_service,n_use,n_rebut,collet_mm,note,pupils,life_min,service_min,total_min,end_of_stock,replaced_by,perso_no,photo,
+(SELECT COALESCE(SUM(m.minutes),0.0) FROM perso.stock_move m WHERE m.number=stock_item.number AND m.kind IN ('casse','usure') AND m.minutes>0),
+(SELECT COUNT(*) FROM perso.stock_move m WHERE m.number=stock_item.number AND m.kind IN ('casse','usure') AND m.minutes>0)";
 
 fn row_item(r: &rusqlite::Row<'_>) -> rusqlite::Result<StockItem> {
     Ok(StockItem {
@@ -263,6 +282,7 @@ fn row_item(r: &rusqlite::Row<'_>) -> rusqlite::Result<StockItem> {
         replaced_by: r.get(18)?,
         perso_no: r.get(19)?,
         photo: r.get(20)?,
+        ended: (r.get(21)?, r.get(22)?),
     })
 }
 
@@ -298,14 +318,16 @@ impl ToolDb {
         // colonnes ajoutées après la bêta 20261205 : cause d'une casse (liste `BREAK_CAUSES`)
         // et temps de coupe de l'exemplaire au moment de sa casse ou de son usure
         for (col, def) in [("cause", "TEXT NOT NULL DEFAULT ''"), ("minutes", "REAL")] {
-            let has: bool = self.conn.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('stock_move', 'perso') WHERE name=?1)", [col], |r| r.get(0))?;
+            let has: bool =
+                self.conn.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('stock_move', 'perso') WHERE name=?1)", [col], |r| r.get(0))?;
             if !has {
                 self.conn.execute_batch(&format!("ALTER TABLE perso.stock_move ADD COLUMN {col} {def}"))?;
             }
         }
         let add_cols = |table: &str, cols: &[(&str, &str)]| -> Result<()> {
             for (col, def) in cols {
-                let has: bool = self.conn.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1, 'perso') WHERE name=?2)", [table, col], |r| r.get(0))?;
+                let has: bool =
+                    self.conn.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1, 'perso') WHERE name=?2)", [table, col], |r| r.get(0))?;
                 if !has {
                     self.conn.execute_batch(&format!("ALTER TABLE perso.{table} ADD COLUMN {col} {def}"))?;
                 }
@@ -374,7 +396,8 @@ impl ToolDb {
         let number = match self.number_for(&r.tool_id, &r.maker_ref)? {
             Some(n) => {
                 if r.price_eur > 0.0 {
-                    self.conn.execute("UPDATE perso.stock_item SET price_eur=?2, supplier=?3 WHERE number=?1", params![n, r.price_eur, r.supplier])?;
+                    self.conn
+                        .execute("UPDATE perso.stock_item SET price_eur=?2, supplier=?3 WHERE number=?1", params![n, r.price_eur, r.supplier])?;
                 }
                 n
             }
@@ -383,7 +406,19 @@ impl ToolDb {
                 self.conn.execute(
                     "INSERT INTO perso.stock_item(number,tool_id,name,maker_ref,supplier,price_eur,threshold,collet_mm,life_min,perso_no,photo)
                      VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
-                    params![n, r.tool_id, r.name, r.maker_ref.trim(), r.supplier, r.price_eur, r.threshold, r.collet_mm, DEFAULT_LIFE_MIN, r.perso_no.trim(), r.photo],
+                    params![
+                        n,
+                        r.tool_id,
+                        r.name,
+                        r.maker_ref.trim(),
+                        r.supplier,
+                        r.price_eur,
+                        r.threshold,
+                        r.collet_mm,
+                        DEFAULT_LIFE_MIN,
+                        r.perso_no.trim(),
+                        r.photo
+                    ],
                 )?;
                 n
             }
@@ -441,7 +476,22 @@ impl ToolDb {
         let n = self.conn.execute(
             "UPDATE perso.stock_item SET name=?2, maker_ref=?3, supplier=?4, price_eur=?5, threshold=?6,
                  collet_mm=?7, note=?8, pupils=?9, life_min=?10, end_of_stock=?11, replaced_by=?12, perso_no=?13, photo=?14 WHERE number=?1",
-            params![it.number, it.name, it.maker_ref.trim(), it.supplier, it.price_eur, it.threshold, it.collet_mm, it.note, it.pupils, it.life_min, it.end_of_stock, it.replaced_by, it.perso_no.trim(), it.photo],
+            params![
+                it.number,
+                it.name,
+                it.maker_ref.trim(),
+                it.supplier,
+                it.price_eur,
+                it.threshold,
+                it.collet_mm,
+                it.note,
+                it.pupils,
+                it.life_min,
+                it.end_of_stock,
+                it.replaced_by,
+                it.perso_no.trim(),
+                it.photo
+            ],
         )?;
         if n == 0 { Err(Error::NotFound(format!("outil T{} du magasin", it.number))) } else { Ok(()) }
     }
@@ -494,6 +544,9 @@ impl ToolDb {
             MoveKind::Inventaire => c[0] = qty,
         }
         self.write_counts(&it)?;
+        if matches!(kind, MoveKind::MiseEnService | MoveKind::Casse | MoveKind::Usure) {
+            self.set_real_diameter(number, None, date)?;
+        }
         self.conn.execute(
             "INSERT INTO perso.stock_move(date,number,kind,qty,note,cause,minutes) VALUES(?1,?2,?3,?4,?5,?6,?7)",
             params![date, number, kind.id(), qty, note, cause, life],
@@ -507,7 +560,10 @@ impl ToolDb {
         let before = it.counts;
         it.counts = counts;
         self.write_counts(&it)?;
-        let note = format!("avant {} / {} / {} / {}, compté {} / {} / {} / {}", before[0], before[1], before[2], before[3], counts[0], counts[1], counts[2], counts[3]);
+        let note = format!(
+            "avant {} / {} / {} / {}, compté {} / {} / {} / {}",
+            before[0], before[1], before[2], before[3], counts[0], counts[1], counts[2], counts[3]
+        );
         self.conn.execute(
             "INSERT INTO perso.stock_move(date,number,kind,qty,note) VALUES(?1,?2,?3,?4,?5)",
             params![date, number, MoveKind::Inventaire.id(), counts[0], note],
@@ -528,14 +584,15 @@ impl ToolDb {
     }
 
     /// Ajoute du temps de coupe à l'exemplaire en service (fin d'usinage).
-    pub fn add_cut_time(&self, number: u32, minutes: f64) -> Result<()> {
+    /// `wear` : usure par minute, 1 à la vitesse conseillée.
+    pub fn add_cut_time(&self, number: u32, minutes: f64, wear: f64) -> Result<()> {
         if minutes <= 0.0 {
             return Ok(());
         }
         self.stock_item(number)?;
         self.conn.execute(
-            "UPDATE perso.stock_item SET service_min=service_min+?2, total_min=total_min+?2 WHERE number=?1",
-            params![number, minutes],
+            "UPDATE perso.stock_item SET service_min=service_min+?2*?3, total_min=total_min+?2 WHERE number=?1",
+            params![number, minutes, wear],
         )?;
         Ok(())
     }
@@ -548,7 +605,13 @@ impl ToolDb {
         )?;
         let rows = st.query_map(params![number, limit], |r| {
             let kind: String = r.get(2)?;
-            Ok(Move { date: r.get(0)?, number: r.get(1)?, kind: MoveKind::from_id(&kind).unwrap_or(MoveKind::Inventaire), qty: r.get(3)?, note: r.get(4)? })
+            Ok(Move {
+                date: r.get(0)?,
+                number: r.get(1)?,
+                kind: MoveKind::from_id(&kind).unwrap_or(MoveKind::Inventaire),
+                qty: r.get(3)?,
+                note: r.get(4)?,
+            })
         })?;
         Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
@@ -574,7 +637,15 @@ impl ToolDb {
             if worn {
                 reason.push_str(&format!(", exemplaire en service usé à {:.0} %", it.wear() * 100.0));
             }
-            out.push(PurchaseLine { number: it.number, name: it.name, maker_ref: it.maker_ref, supplier: it.supplier, qty, reason, price_eur: it.price_eur });
+            out.push(PurchaseLine {
+                number: it.number,
+                name: it.name,
+                maker_ref: it.maker_ref,
+                supplier: it.supplier,
+                qty,
+                reason,
+                price_eur: it.price_eur,
+            });
         }
         out.sort_by(|a, b| a.supplier.cmp(&b.supplier).then(a.number.cmp(&b.number)));
         Ok(out)
@@ -632,14 +703,39 @@ impl ToolDb {
             self.conn.execute(
                 "INSERT INTO perso.accessory(family,name,qty,note,maker_ref,supplier,price_eur,threshold,wanted,diameter_mm,image)
                  VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
-                params![a.family, a.name, a.qty, a.note, a.maker_ref.trim(), a.supplier.trim(), a.price_eur, a.threshold, a.wanted, a.diameter_mm, a.image],
+                params![
+                    a.family,
+                    a.name,
+                    a.qty,
+                    a.note,
+                    a.maker_ref.trim(),
+                    a.supplier.trim(),
+                    a.price_eur,
+                    a.threshold,
+                    a.wanted,
+                    a.diameter_mm,
+                    a.image
+                ],
             )?;
             Ok(self.conn.last_insert_rowid())
         } else {
             self.conn.execute(
                 "UPDATE perso.accessory SET family=?2, name=?3, qty=?4, note=?5, maker_ref=?6, supplier=?7, price_eur=?8,
                      threshold=?9, wanted=?10, diameter_mm=?11, image=?12 WHERE id=?1",
-                params![a.id, a.family, a.name, a.qty, a.note, a.maker_ref.trim(), a.supplier.trim(), a.price_eur, a.threshold, a.wanted, a.diameter_mm, a.image],
+                params![
+                    a.id,
+                    a.family,
+                    a.name,
+                    a.qty,
+                    a.note,
+                    a.maker_ref.trim(),
+                    a.supplier.trim(),
+                    a.price_eur,
+                    a.threshold,
+                    a.wanted,
+                    a.diameter_mm,
+                    a.image
+                ],
             )?;
             Ok(a.id)
         }
@@ -786,9 +882,20 @@ pub fn parse_ai_answer(text: &str) -> AiDraft {
             "nom" => d.name = Some(v.to_owned()),
             "type" => {
                 let t = v.to_lowercase();
-                let kind = [("plate", "flat"), ("boule", "ballnose"), ("torique", "bullnose"), ("v", "vbit"), ("pointe", "engraver"), ("foret", "drill"), ("forme", "form"), ("lamer", "counterbore"), ("fileter", "thread"), ("serrure", "keyhole")]
-                    .into_iter()
-                    .find(|(fr, _)| t == *fr || t.starts_with(&format!("{fr} ")) || (fr.len() > 1 && t.starts_with(fr)));
+                let kind = [
+                    ("plate", "flat"),
+                    ("boule", "ballnose"),
+                    ("torique", "bullnose"),
+                    ("v", "vbit"),
+                    ("pointe", "engraver"),
+                    ("foret", "drill"),
+                    ("forme", "form"),
+                    ("lamer", "counterbore"),
+                    ("fileter", "thread"),
+                    ("serrure", "keyhole"),
+                ]
+                .into_iter()
+                .find(|(fr, _)| t == *fr || t.starts_with(&format!("{fr} ")) || (fr.len() > 1 && t.starts_with(fr)));
                 d.kind = kind.map(|(_, id)| id.to_owned());
             }
             "diametre" => d.diameter_mm = num(v),
@@ -819,7 +926,17 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn reception(qty: u32, maker_ref: &str) -> Reception {
-        Reception { tool_id: "flat-2f-3.175".into(), name: "Fraise plate 3,175".into(), maker_ref: maker_ref.into(), supplier: "Sorotec".into(), price_eur: 12.5, qty, threshold: 2, collet_mm: Some(3.175), ..Reception::default() }
+        Reception {
+            tool_id: "flat-2f-3.175".into(),
+            name: "Fraise plate 3,175".into(),
+            maker_ref: maker_ref.into(),
+            supplier: "Sorotec".into(),
+            price_eur: 12.5,
+            qty,
+            threshold: 2,
+            collet_mm: Some(3.175),
+            ..Reception::default()
+        }
     }
 
     #[test]
@@ -863,7 +980,7 @@ pub(crate) mod tests {
         let db = db();
         let n = db.receive(&reception(2, ""), "2026-12-05").unwrap();
         db.record_move(n, MoveKind::MiseEnService, 1, "", "2026-12-05").unwrap();
-        db.add_cut_time(n, 90.0).unwrap();
+        db.add_cut_time(n, 90.0, 1.0).unwrap();
         assert!((db.stock_item(n).unwrap().wear() - 0.15).abs() < 1e-9);
         // casse : en service vers rebut, le dernier neuf est monté
         db.record_move(n, MoveKind::Casse, 1, "plongée trop rapide", "2026-12-06").unwrap();
@@ -903,8 +1020,26 @@ pub(crate) mod tests {
     #[test]
     fn accessories_are_kept() {
         let db = db();
-        let id = db.save_accessory(&Accessory { id: 0, family: "Pinces ER11".into(), name: "ER11 5 mm".into(), qty: 1, note: "reçue le 02/12".into(), ..Accessory::default() }).unwrap();
-        db.save_accessory(&Accessory { id, family: "Pinces ER11".into(), name: "ER11 5 mm".into(), qty: 2, supplier: "Sorotec".into(), threshold: 3, ..Accessory::default() }).unwrap();
+        let id = db
+            .save_accessory(&Accessory {
+                id: 0,
+                family: "Pinces ER11".into(),
+                name: "ER11 5 mm".into(),
+                qty: 1,
+                note: "reçue le 02/12".into(),
+                ..Accessory::default()
+            })
+            .unwrap();
+        db.save_accessory(&Accessory {
+            id,
+            family: "Pinces ER11".into(),
+            name: "ER11 5 mm".into(),
+            qty: 2,
+            supplier: "Sorotec".into(),
+            threshold: 3,
+            ..Accessory::default()
+        })
+        .unwrap();
         assert_eq!(db.accessories().unwrap()[0].qty, 2);
         assert_eq!(db.collet_for(5.0).unwrap().map(|a| a.id), Some(id), "trouvée par son nom");
         assert!(db.collet_for(3.175).unwrap().is_none());
@@ -923,7 +1058,9 @@ pub(crate) mod tests {
     fn ai_answer() {
         let p = ai_prompt("HAM 40-5680-4-3-6", "fraise boule");
         assert!(p.contains("HAM 40-5680-4-3-6") && p.contains("longueur_coupe"));
-        let d = parse_ai_answer("nom : Fraise boule HAM Ø4\ntype : boule\ndiamètre : 4,0 mm\nlongueur_coupe : inconnu\nqueue: 6\ndents : 2\n- revêtement : TA");
+        let d = parse_ai_answer(
+            "nom : Fraise boule HAM Ø4\ntype : boule\ndiamètre : 4,0 mm\nlongueur_coupe : inconnu\nqueue: 6\ndents : 2\n- revêtement : TA",
+        );
         assert_eq!(d.kind.as_deref(), Some("ballnose"));
         assert_eq!(d.diameter_mm, Some(4.0));
         assert_eq!(d.flute_length_mm, None);

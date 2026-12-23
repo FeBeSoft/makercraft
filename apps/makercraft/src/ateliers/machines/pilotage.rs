@@ -2,15 +2,17 @@
 //! (pièce et table), bandeau d'alarme ou de changement d'outil, déplacement manuel | broche et
 //! arrêt logiciel | vue 3D / 2D / caméra, rangée de commandes Grbl, programme et console.
 
-use eframe::egui::{self, Align2, Color32, CornerRadius, Key, Rect, Response, RichText, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, pos2, vec2};
-use makercraft_ext_machine::{MachineState, Pilote};
+use eframe::egui::{
+    self, Align2, Color32, CornerRadius, Key, Rect, Response, RichText, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, pos2, vec2,
+};
+use makercraft_ext_machine::{MachineState};
 
 use super::equip::Reference;
 use super::fiche::badge;
 use super::vue::{self, Scene, View};
 use super::{Machines, Request, Run};
 use crate::icons::{self, Icon};
-use crate::prefs::Units;
+use crate::prefs::{Mode, Units};
 use crate::theme::{self, Palette};
 use crate::widgets::{self, Kind};
 
@@ -95,7 +97,13 @@ fn segmented(ui: &mut Ui, pal: &Palette, labels: &[String], current: Option<usiz
         if i > 0 && !sel && current != Some(i - 1) {
             ui.painter().vline(r.left(), r.y_range().shrink(8.0), Stroke::new(1.0, pal.card_line));
         }
-        let c = if !on { pal.dim } else if sel { pal.on_blue } else { pal.text };
+        let c = if !on {
+            pal.dim
+        } else if sel {
+            pal.on_blue
+        } else {
+            pal.text
+        };
         ui.painter().text(r.center(), Align2::CENTER_CENTER, l, theme::bold(13.5), c);
         if resp.clicked() {
             clicked = Some(i);
@@ -127,7 +135,7 @@ impl Machines {
             ui.spacing_mut().item_spacing.y = 12.0;
             self.axes_row(ui, pal, units);
             self.banner_ui(ui, pal);
-            self.middle_row(ui, pal);
+            self.middle_row(ui, pal, req);
             self.actions_row(ui, pal, req);
             self.program_card(ui, pal, req);
             if self.console_open {
@@ -135,16 +143,116 @@ impl Machines {
             }
         });
         self.step_window(ui.ctx(), pal);
-        self.z_redo_window(ui.ctx(), pal);
+        self.reprise_window(ui.ctx(), pal);
+    }
+
+    /// Reprise après un arrêt (t074) : la ligne, ce que la machine va faire, puis l'envoi.
+    fn reprise_window(&mut self, ctx: &egui::Context, pal: &Palette) {
+        let Some(mut k) = self.reprise else { return };
+        let Some(p) = &self.program else {
+            self.reprise = None;
+            return;
+        };
+        let texte = p.entier.as_ref().unwrap_or(&p.text);
+        let n = texte.lines.len();
+        let essai = texte.resume(k);
+        let (mut go, mut ferme) = (false, false);
+        egui::Window::new("Reprendre à une ligne").collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0)).show(ctx, |ui| {
+            ui.set_width(460.0);
+            ui.horizontal(|ui| {
+                ui.label("Ligne");
+                let mut l = k + 1;
+                if ui.add(egui::DragValue::new(&mut l).range(1..=n.max(1))).changed() {
+                    k = l - 1;
+                }
+                if ui.button("Début de la passe").on_hover_text("Remonter au dernier déplacement rapide : la reprise ne marque pas la pièce").clicked() {
+                    k = texte.restart_line(k);
+                }
+            });
+            for i in k.saturating_sub(3)..(k + 4).min(n) {
+                let t = RichText::new(format!("{:<6} {}", i + 1, texte.lines[i])).font(theme::mono(12.5));
+                ui.label(if i == k { t.color(pal.orange).strong() } else { t.color(pal.weak) });
+            }
+            ui.separator();
+            match &essai {
+                Ok(r) => {
+                    let outil = if r.tool > 0 { format!("avec T{} monté, ", r.tool) } else { String::new() };
+                    let [x, y, z] = r.position;
+                    ui.add(egui::Label::new(format!("La broche remonte, tourne à {:.0} tr/min, va en X {x:.2} Y {y:.2}, puis descend à Z {z:.2} {outil}et le programme continue.", r.spindle)).wrap());
+                }
+                Err(e) => {
+                    ui.label(RichText::new(format!("Reprise impossible : {e}.")).color(pal.bad));
+                }
+            }
+            if self.reference == Reference::None {
+                ui.add(egui::Label::new(RichText::new("Un arrêt logiciel en plein mouvement peut faire perdre des pas. Refaire le zéro pièce, ou vérifier qu'il tombe toujours au bon endroit, avant de reprendre.").color(pal.warn)).wrap());
+            }
+            if !self.emulator {
+                ui.add(egui::Label::new(RichText::new("La machine va bouger : brut bridé, zone dégagée, lunettes.").color(pal.weak)).wrap());
+            }
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                go = widgets::button(ui, pal, Some(Icon::Play), "Reprendre ici", Kind::Component, essai.is_ok()).clicked();
+                ferme = widgets::button(ui, pal, None, "Annuler", Kind::Plain, true).clicked();
+            });
+        });
+        self.reprise = (!go && !ferme).then_some(k);
+        if go {
+            self.reprendre(k);
+        }
+    }
+
+    /// Commandes de la machine dans l'atelier CNC (t022, t072) : une fenêtre flottante, tant que la
+    /// machine est connectée. Étape Machine : déplacements ; étape Usinage : programme, pause et
+    /// arrêt. Un programme en cours garde sa pause et son arrêt sous la main à toutes les étapes.
+    pub fn direct_ui(&mut self, ctx: &egui::Context, pal: &Palette, mode: Mode, reglages: &makercraft_assistant_ui::Reglages, (machine, usinage): (bool, bool)) {
+        self.mode = mode;
+        let marche = self.run == Run::Running;
+        if !self.connected() || !(machine || usinage || marche) {
+            return;
+        }
+        egui::Window::new("Machine en direct")
+            .id(egui::Id::unique("machine-direct"))
+            .default_width(330.0)
+            .resizable(false)
+            .pivot(Align2::RIGHT_BOTTOM)
+            .default_pos(ctx.content_rect().right_bottom() - vec2(24.0, 60.0))
+            .show(ctx, |ui| {
+                ui.set_width(320.0);
+                self.banner_ui(ui, pal);
+                let w = &self.status.wpos;
+                ui.label(RichText::new(format!("X {:.3}   Y {:.3}   Z {:.3}   (pièce)", w.x, w.y, w.z)).font(theme::mono(13.0)));
+                if machine && !marche {
+                    self.jog_ui(ui, pal);
+                }
+                if marche || (usinage && self.program.is_some()) {
+                    let pr = self.progress;
+                    let part = if pr.total == 0 { 0.0 } else { pr.acked as f32 / pr.total as f32 };
+                    widgets::progress(ui, pal, part, &format!("{} / {} lignes", pr.acked, pr.total));
+                }
+                self.stop_ui(ui, pal);
+            });
+        self.step_window(ctx, pal);
+        self.procedure_window(ctx, pal, reglages, &mut Vec::new());
+        if self.proc.is_none() {
+            self.confirm_window(ctx, pal);
+        }
     }
 
     /// Flèches pour X et Y, Page préc. / Page suiv. pour Z, hors saisie de texte.
     fn keyboard_jog(&mut self, ui: &Ui) {
-        if ui.ctx().egui_wants_keyboard_input() || !self.connected() || self.confirm.is_some() || self.z_redo.is_some() {
+        if ui.ctx().egui_wants_keyboard_input() || !self.connected() || self.confirm.is_some() || self.proc.is_some() {
             return;
         }
         let s = self.step;
-        let keys = [(Key::ArrowUp, [0.0, s, 0.0]), (Key::ArrowDown, [0.0, -s, 0.0]), (Key::ArrowLeft, [-s, 0.0, 0.0]), (Key::ArrowRight, [s, 0.0, 0.0]), (Key::PageUp, [0.0, 0.0, s]), (Key::PageDown, [0.0, 0.0, -s])];
+        let keys = [
+            (Key::ArrowUp, [0.0, s, 0.0]),
+            (Key::ArrowDown, [0.0, -s, 0.0]),
+            (Key::ArrowLeft, [-s, 0.0, 0.0]),
+            (Key::ArrowRight, [s, 0.0, 0.0]),
+            (Key::PageUp, [0.0, 0.0, s]),
+            (Key::PageDown, [0.0, 0.0, -s]),
+        ];
         for (k, d) in keys {
             if ui.input(|i| i.key_pressed(k)) {
                 self.jog(d, false);
@@ -163,7 +271,10 @@ impl Machines {
         };
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 12.0;
-            if big(ui, pal, vec2(110.0, 96.0), None, "Zéro XYZ", "G10 L20", Kind::Component, on).on_hover_text("La position actuelle devient le zéro pièce (X0 Y0 Z0)").clicked() {
+            if big(ui, pal, vec2(110.0, 96.0), None, "Zéro XYZ", "G10 L20", Kind::Component, on)
+                .on_hover_text("La position actuelle devient le zéro pièce (X0 Y0 Z0)")
+                .clicked()
+            {
                 self.command("machine.zero", &mut Vec::new());
             }
             let w = ((ui.available_width() - 24.0) / 3.0).max(180.0);
@@ -179,7 +290,8 @@ impl Machines {
                 p.rect_filled(band, CornerRadius { nw: 12, ne: 12, sw: 0, se: 0 }, color);
                 p.text(band.left_center() + vec2(14.0, 0.0), Align2::LEFT_CENTER, axis, theme::bold(22.0), Color32::WHITE);
                 let g = p.layout_no_wrap(badge_text.to_owned(), theme::bold(11.5), Color32::WHITE);
-                let br = Rect::from_min_size(pos2(band.right() - g.size().x - 26.0, band.center().y - g.size().y / 2.0 - 4.0), g.size() + vec2(16.0, 8.0));
+                let br =
+                    Rect::from_min_size(pos2(band.right() - g.size().x - 26.0, band.center().y - g.size().y / 2.0 - 4.0), g.size() + vec2(16.0, 8.0));
                 p.rect_filled(br, CornerRadius::same(6), Color32::from_black_alpha(110));
                 p.galley(br.min + vec2(8.0, 4.0), g, Color32::WHITE);
                 // valeurs
@@ -233,7 +345,7 @@ impl Machines {
                         let r = widgets::button(ui, pal, Some(Icon::Down), "Refaire le Z", Kind::Plain, idle);
                         let r = if idle { r } else { r.on_disabled_hover_text("Grbl refuse les déplacements pendant une pause M0 : possible quand la machine est au repos (un fichier par outil)") };
                         if r.clicked() {
-                            self.z_redo = Some((0.1, self.shim_mm));
+                            self.ouvrir_refaire_z();
                         }
                     });
                 }
@@ -241,7 +353,7 @@ impl Machines {
         });
     }
 
-    fn middle_row(&mut self, ui: &mut Ui, pal: &Palette) {
+    fn middle_row(&mut self, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>) {
         let h = 400.0;
         let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
         let jog_w = 340.0_f32.min(row.width() * 0.32);
@@ -255,7 +367,7 @@ impl Machines {
         s.spacing_mut().item_spacing.y = 12.0;
         self.spindle_ui(&mut s, pal);
         self.stop_ui(&mut s, pal);
-        self.view_ui(ui, pal, view);
+        self.view_ui(ui, pal, view, req);
     }
 
     fn jog_ui(&mut self, ui: &mut Ui, pal: &Palette) {
@@ -292,7 +404,10 @@ impl Machines {
                     if big(ui, pal, b, Some(Icon::Left), "X-", "", Kind::Plain, on).on_hover_text("X- (flèche gauche)").clicked() {
                         jog = Some(([-s, 0.0, 0.0], false));
                     }
-                    if big(ui, pal, b, None, "ORIGINE", "PIÈCE", Kind::Primary, on).on_hover_text("Retour au zéro pièce en X et Y ($J=G90 X0 Y0)").clicked() {
+                    if big(ui, pal, b, None, "ORIGINE", "PIÈCE", Kind::Primary, on)
+                        .on_hover_text("Retour au zéro pièce en X et Y ($J=G90 X0 Y0)")
+                        .clicked()
+                    {
                         jog = Some(([0.0; 3], true));
                     }
                     if big(ui, pal, b, Some(Icon::Right), "X+", "", Kind::Plain, on).on_hover_text("X+ (flèche droite)").clicked() {
@@ -354,10 +469,16 @@ impl Machines {
                 let txt = if turning { format!("{} tr/min", super::thousands(self.status.spindle)) } else { "arrêtée".to_owned() };
                 ui.label(RichText::new(txt).size(15.0).color(if turning { pal.ok } else { pal.weak }));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if big(ui, pal, vec2(46.0, 40.0), Some(Icon::Stop), "", "", Kind::Plain, self.connected()).on_hover_text("M5 : arrêt de la broche").clicked() {
+                    if big(ui, pal, vec2(46.0, 40.0), Some(Icon::Stop), "", "", Kind::Plain, self.connected())
+                        .on_hover_text("M5 : arrêt de la broche")
+                        .clicked()
+                    {
                         self.command("machine.broche.arret", &mut Vec::new());
                     }
-                    if big(ui, pal, vec2(46.0, 40.0), Some(Icon::Play), "", "", Kind::Plain, on && r.spindle).on_hover_text("M3 : mise en marche (confirmation sur une vraie machine)").clicked() {
+                    if big(ui, pal, vec2(46.0, 40.0), Some(Icon::Play), "", "", Kind::Plain, on && r.spindle)
+                        .on_hover_text("M3 : mise en marche (confirmation sur une vraie machine)")
+                        .clicked()
+                    {
                         self.command("machine.broche.marche", &mut Vec::new());
                     }
                 });
@@ -384,7 +505,11 @@ impl Machines {
                     icons::paint(ui.painter(), r, Icon::Warn, pal.orange);
                     ui.label(RichText::new("Arrêt").font(theme::bold(17.0)).color(pal.orange));
                 });
-                let note = if self.equipment.estop { "Arrêt logiciel - pour couper vraiment, arrêt d'urgence" } else { "Arrêt logiciel - pour couper vraiment, débrancher l'alimentation" };
+                let note = if self.equipment.estop {
+                    "Arrêt logiciel - pour couper vraiment, arrêt d'urgence"
+                } else {
+                    "Arrêt logiciel - pour couper vraiment, débrancher l'alimentation"
+                };
                 ui.add(egui::Label::new(RichText::new(note).size(12.0).color(pal.weak)).wrap());
             });
             ui.add_space(4.0);
@@ -417,17 +542,17 @@ impl Machines {
         });
     }
 
-    fn view_ui(&mut self, ui: &mut Ui, pal: &Palette, rect: Rect) {
+    fn view_ui(&mut self, ui: &mut Ui, pal: &Palette, rect: Rect, req: &mut Vec<Request>) {
         let mut v = ui.new_child(UiBuilder::new().max_rect(rect));
         widgets::card(&mut v, pal, None, |ui| {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Vue").font(theme::bold(19.0)).color(pal.orange));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.allocate_ui(vec2(220.0, 34.0), |ui| {
-                        let views = [View::Iso, View::Top, View::Camera];
-                        let labels = ["3D".to_owned(), "2D".to_owned(), "Caméra".to_owned()];
+                    ui.allocate_ui(vec2(300.0, 34.0), |ui| {
+                        let views = [View::Iso, View::Top, View::Camera, View::Split];
+                        let labels = ["3D".to_owned(), "2D".to_owned(), "Caméra".to_owned(), "3D + cam.".to_owned()];
                         let current = views.iter().position(|v| *v == self.view);
-                        let (click, _) = segmented(ui, pal, &labels, current, &[true, true, self.equipment.camera], 32.0);
+                        let (click, _) = segmented(ui, pal, &labels, current, &[true; 4], 32.0);
                         if let Some(i) = click {
                             self.view = views[i];
                         }
@@ -445,7 +570,25 @@ impl Machines {
                 reference: self.reference,
                 connected: self.connected(),
             };
-            vue::paint(ui, pal, area, self.view, &scene);
+            // t071 : la caméra seule, ou la 3D et la caméra côte à côte
+            let camera = match self.view {
+                View::Camera => Some(area),
+                View::Split => Some(Rect::from_min_max(pos2(area.center().x + 4.0, area.top()), area.max)),
+                _ => None,
+            };
+            if self.view != View::Camera {
+                let a = if self.view == View::Split { Rect::from_min_max(area.min, pos2(area.center().x - 4.0, area.bottom())) } else { area };
+                vue::paint(ui, pal, a, self.view, &scene);
+            }
+            if let Some(r) = camera {
+                // sans caméra déclarée dans la fiche, la vue propose celles du poste
+                if self.equipment.camera && !self.equipment.camera_url.trim().is_empty() {
+                    self.camera.montrer(ui, pal, r, &self.equipment.camera_url);
+                } else if let Some(u) = super::camera::choix(ui, pal, r) {
+                    (self.equipment.camera, self.equipment.camera_url) = (true, u);
+                    self.save_equipment(req);
+                }
+            }
         });
     }
 
@@ -501,14 +644,37 @@ impl Machines {
                 let connected = self.connected();
                 let running = self.run == Run::Running;
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if widgets::button(ui, pal, Some(Icon::Play), "Démarrer", Kind::Component, connected && !running && self.program.is_some() && r.run_program).clicked() {
+                    if widgets::button(
+                        ui,
+                        pal,
+                        Some(Icon::Play),
+                        "Démarrer",
+                        Kind::Component,
+                        self.lancement(),
+                    )
+                    .clicked()
+                    {
                         self.command("machine.demarrer", req);
                     }
-                    if running && widgets::button(ui, pal, Some(Icon::Stop), "Arrêt", Kind::Danger, true).on_hover_text("Arrêt logiciel : pause puis reset de la carte").clicked() {
+                    if widgets::button(ui, pal, None, "Reprendre à...", Kind::Plain, connected && !running && self.program.is_some() && r.run_program)
+                        .on_hover_text("Reprendre un programme arrêté, à la ligne voulue")
+                        .clicked()
+                        && let Some(p) = &self.program
+                    {
+                        let t = p.entier.as_ref().unwrap_or(&p.text);
+                        // après une reprise, le compteur porte sur le programme raccourci
+                        let fait = (self.progress.acked + t.lines.len()).saturating_sub(p.text.lines.len());
+                        self.reprise = Some(t.restart_line(fait.min(t.lines.len().saturating_sub(1))));
+                    }
+                    if running
+                        && widgets::button(ui, pal, Some(Icon::Stop), "Arrêt", Kind::Danger, true)
+                            .on_hover_text("Arrêt logiciel : pause puis reset de la carte")
+                            .clicked()
+                    {
                         self.command("machine.arret", req);
                     }
                     if !r.run_program {
-                        ui.label(RichText::new("lancement par le prof").size(12.0).color(pal.weak));
+                        ui.label(RichText::new(if self.validation { "mot de passe du prof demandé" } else { "lancement par le prof" }).size(12.0).color(pal.weak));
                     }
                 });
             });
@@ -537,14 +703,22 @@ impl Machines {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             ui.label(RichText::new(format!("Avance {feed} %")).strong());
-            for (t, b, tip) in [("-10", rt::FEED_OV_MINUS_10, "Avance - 10 %"), ("100", rt::FEED_OV_RESET, "Avance programmée"), ("+10", rt::FEED_OV_PLUS_10, "Avance + 10 %")] {
+            for (t, b, tip) in [
+                ("-10", rt::FEED_OV_MINUS_10, "Avance - 10 %"),
+                ("100", rt::FEED_OV_RESET, "Avance programmée"),
+                ("+10", rt::FEED_OV_PLUS_10, "Avance + 10 %"),
+            ] {
                 if widgets::button(ui, pal, None, t, Kind::Plain, true).on_hover_text(tip).clicked() {
                     envoi = Some((b, tip));
                 }
             }
             ui.add_space(14.0);
             ui.label(RichText::new(format!("Rapides {rapid} %")).strong());
-            for (t, b, tip) in [("25", rt::RAPID_OV_25, "Rapides à 25 % (conseillé pour la première pièce)"), ("50", rt::RAPID_OV_50, "Rapides à 50 %"), ("100", rt::RAPID_OV_100, "Rapides à 100 %")] {
+            for (t, b, tip) in [
+                ("25", rt::RAPID_OV_25, "Rapides à 25 % (conseillé pour la première pièce)"),
+                ("50", rt::RAPID_OV_50, "Rapides à 50 %"),
+                ("100", rt::RAPID_OV_100, "Rapides à 100 %"),
+            ] {
                 let k = if rapid == t.parse().unwrap_or(0) { Kind::Component } else { Kind::Plain };
                 if widgets::button(ui, pal, None, t, k, true).on_hover_text(tip).clicked() {
                     envoi = Some((b, tip));
@@ -552,7 +726,11 @@ impl Machines {
             }
             ui.add_space(14.0);
             ui.label(RichText::new(format!("Broche {spindle} %")).strong());
-            for (t, b, tip) in [("-10", rt::SPINDLE_OV_MINUS_10, "Broche - 10 %"), ("100", rt::SPINDLE_OV_RESET, "Vitesse programmée"), ("+10", rt::SPINDLE_OV_PLUS_10, "Broche + 10 %")] {
+            for (t, b, tip) in [
+                ("-10", rt::SPINDLE_OV_MINUS_10, "Broche - 10 %"),
+                ("100", rt::SPINDLE_OV_RESET, "Vitesse programmée"),
+                ("+10", rt::SPINDLE_OV_PLUS_10, "Broche + 10 %"),
+            ] {
                 if widgets::button(ui, pal, None, t, Kind::Plain, true).on_hover_text(tip).clicked() {
                     envoi = Some((b, tip));
                 }
@@ -580,7 +758,12 @@ impl Machines {
             }
             ui.horizontal(|ui| {
                 let on = self.connected();
-                let r = ui.add_enabled(on, TextEdit::singleline(&mut self.input).hint_text("Commande Grbl (ex. ?, $X, M5, G10 L20 P1 X0), Entrée pour envoyer").desired_width(ui.available_width() - 110.0));
+                let r = ui.add_enabled(
+                    on,
+                    TextEdit::singleline(&mut self.input)
+                        .hint_text("Commande Grbl (ex. ?, $X, M5, G10 L20 P1 X0), Entrée pour envoyer")
+                        .desired_width(ui.available_width() - 110.0),
+                );
                 let enter = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
                 let click = widgets::button(ui, pal, None, "Envoyer", Kind::Plain, on).clicked();
                 if (enter || click) && !self.input.trim().is_empty() {
@@ -602,7 +785,9 @@ impl Machines {
         let max = self.rights().max_step_mm.min(100.0);
         let mut done = None;
         egui::Window::new("Modifier le pas").collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0)).show(ctx, |ui| {
-            ui.add(egui::DragValue::new(&mut v).custom_parser(makercraft_assistant_ui::champs::lire_nombre).range(0.01..=max).speed(0.05).suffix(" mm"));
+            ui.add(
+                egui::DragValue::new(&mut v).custom_parser(makercraft_assistant_ui::champs::lire_nombre).range(0.01..=max).speed(0.05).suffix(" mm"),
+            );
             ui.horizontal(|ui| {
                 if widgets::button(ui, pal, Some(Icon::Ok), "Valider", Kind::Primary, true).clicked() {
                     done = Some(true);
@@ -625,59 +810,5 @@ impl Machines {
             Some(false) => self.step_edit = None,
             None => self.step_edit = Some((i, v)),
         }
-    }
-
-    /// « Refaire le Z » après un changement d'outil : descendre à la cale par pas de 0,1 puis
-    /// 0,01 mm, puis le dessus de la pièce devient Z0 (épaisseur de la cale déduite).
-    fn z_redo_window(&mut self, ctx: &egui::Context, pal: &Palette) {
-        let Some((mut step, mut cale)) = self.z_redo else { return };
-        let mut close = false;
-        let mut jog = None;
-        let mut validate = false;
-        egui::Window::new("Refaire le Z").collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0)).show(ctx, |ui| {
-            ui.label("1. Glisser la cale sous l'outil (X et Y ne bougent pas).");
-            ui.label("2. Descendre par pas de 0,1 mm puis 0,01 mm.");
-            ui.label("3. S'arrêter quand la cale frotte légèrement, puis valider.");
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                ui.label("Cale utilisée :");
-                egui::ComboBox::from_id_salt("cale").selected_text(format!("{} mm", step_label(cale))).show_ui(ui, |ui| {
-                    ui.selectable_value(&mut cale, 0.10, "Papier 80-90 g/m² (0,10 mm)");
-                    ui.selectable_value(&mut cale, 0.08, "Papier fin (0,08 mm)");
-                });
-                ui.add(egui::DragValue::new(&mut cale).custom_parser(makercraft_assistant_ui::champs::lire_nombre).range(0.0..=1.0).speed(0.01).suffix(" mm")).on_hover_text("Lame du jeu de cales : épaisseur");
-            });
-            ui.horizontal(|ui| {
-                for s in [0.1, 0.01] {
-                    let k = if (step - s).abs() < 1e-9 { Kind::Primary } else { Kind::Plain };
-                    if widgets::button(ui, pal, None, &format!("{} mm", step_label(s)), k, true).clicked() {
-                        step = s;
-                    }
-                }
-                if widgets::button(ui, pal, Some(Icon::Up), "Z+", Kind::Plain, true).clicked() {
-                    jog = Some(step);
-                }
-                if widgets::button(ui, pal, Some(Icon::Down), "Z-", Kind::Plain, true).clicked() {
-                    jog = Some(-step);
-                }
-            });
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                validate = widgets::button(ui, pal, Some(Icon::Ok), "Valider le Z", Kind::Component, true).clicked();
-                close = widgets::button(ui, pal, None, "Annuler", Kind::Plain, true).clicked();
-            });
-        });
-        if let Some(dz) = jog {
-            self.jog([0.0, 0.0, dz], false);
-        }
-        if validate {
-            if let Some(c) = &self.ctrl {
-                c.set_work_z(cale);
-            }
-            self.log(format!("Z refait : dessus de la pièce = Z0 (cale de {} mm déduite)", step_label(cale)));
-            close = true;
-        }
-        self.shim_mm = cale;
-        self.z_redo = if close { None } else { Some((step, cale)) };
     }
 }

@@ -6,9 +6,9 @@
 use std::sync::Arc;
 
 use eframe::egui::{self, Align2, Color32, CornerRadius, Key, Painter, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2};
+use makercraft_dao::Sketch;
 use makercraft_dao::sketch::engine::{Input, Session, View, snap};
 use makercraft_dao::sketch::{cgeom, doc, render};
-use makercraft_dao::Sketch;
 
 use super::select_frame;
 use crate::theme::{self, Palette};
@@ -40,7 +40,6 @@ impl Xf {
         let c = self.rect.center();
         WVec::new(self.center.x + f64::from(s.x - c.x) / self.scale, self.center.y - f64::from(s.y - c.y) / self.scale)
     }
-
 }
 
 /// Aides au tracé (barre en bas à gauche de la vue, F3 / F8 / F9 / F10).
@@ -61,7 +60,16 @@ pub struct Aids {
 }
 
 /// Types d'accroches proposés : (bit AutoCAD, libellé).
-const SNAP_KINDS: [(u32, &str); 8] = [(1, "Extrémité"), (2, "Milieu"), (4, "Centre"), (16, "Quadrant"), (32, "Intersection"), (128, "Perpendiculaire"), (256, "Tangente"), (512, "Proche")];
+const SNAP_KINDS: [(u32, &str); 8] = [
+    (1, "Extrémité"),
+    (2, "Milieu"),
+    (4, "Centre"),
+    (16, "Quadrant"),
+    (32, "Intersection"),
+    (128, "Perpendiculaire"),
+    (256, "Tangente"),
+    (512, "Proche"),
+];
 
 impl Aids {
     pub fn osmode(&self) -> u32 {
@@ -122,6 +130,8 @@ pub struct Outcome {
     pub command: Option<&'static str>,
     /// Pont ajouté, déplacé ou supprimé.
     pub mark: Option<MarkEdit>,
+    /// Nouveau rayon ou chanfrein du rectangle en cours.
+    pub coins: Option<f64>,
 }
 
 /// Geste sur les ponts d'un parcours.
@@ -164,6 +174,12 @@ pub struct SketchView {
     /// Commandes de CadCraft refusées dans la ligne de commande (Options) : seules les valeurs
     /// demandées par une commande en cours y passent.
     pub no_commands: bool,
+    /// Rectangle en cours à coins cassés : (chanfrein, valeur), réglable dans la barre.
+    pub coins: Option<(bool, f64)>,
+    /// Dessin masqué (étape Brut).
+    pub sans_dessin: bool,
+    /// La commande en cours se répète jusqu'à Échap.
+    pub verrou: bool,
     /// Geste en cours sur le cadre de sélection.
     drag: Option<select_frame::Drag>,
     /// Coin de départ (écran) d'un rectangle de sélection.
@@ -334,7 +350,8 @@ impl SketchView {
             self.cursor = Some(w);
             self.snap = None;
             self.stock_snap = None;
-            if editable && ((running && !s.picking_objects()) || self.node_drag.is_some())
+            if editable
+                && ((running && !s.picking_objects()) || self.node_drag.is_some())
                 && let Ok(d) = s.doc()
             {
                 let base = s.current_prompt().and_then(|p| p.base);
@@ -357,7 +374,9 @@ impl SketchView {
             self.cursor = None;
             self.snap = None;
         }
-        if editable && !running && resp.drag_started_by(egui::PointerButton::Primary)
+        if editable
+            && !running
+            && resp.drag_started_by(egui::PointerButton::Primary)
             && let Some(o) = ui.input(|i| i.pointer.press_origin())
         {
             let node = self.nodes.and_then(|h| s.grips_of(h).ok()).and_then(|g| g.iter().position(|q| xf.to_screen(*q).distance(o) <= 8.0));
@@ -367,13 +386,14 @@ impl SketchView {
                 self.window = Some(o);
             } else {
                 match frame.and_then(|b| select_frame::hit(&xf, b, o).map(|g| (b, g))) {
-                Some((bbox, grip)) => self.drag = Some(select_frame::Drag { grip, start: xf.to_world(o), bbox }),
-                None => self.window = Some(o),
+                    Some((bbox, grip)) => self.drag = Some(select_frame::Drag { grip, start: xf.to_world(o), bbox }),
+                    None => self.window = Some(o),
                 }
             }
         }
         self.marks_input(ui, &resp, &xf, &mut out);
-        let pan = resp.dragged_by(egui::PointerButton::Middle) || (resp.dragged_by(egui::PointerButton::Primary) && !editable && self.mark_drag.is_none());
+        let pan =
+            resp.dragged_by(egui::PointerButton::Middle) || (resp.dragged_by(egui::PointerButton::Primary) && !editable && self.mark_drag.is_none());
         if pan {
             let d = resp.drag_delta();
             let v = View { center: view.center - WVec::new(f64::from(d.x), -f64::from(d.y)) / xf.scale, ..view };
@@ -385,7 +405,12 @@ impl SketchView {
         if resp.drag_stopped() {
             if let (Some(i), Some(h), Some(p)) = (self.node_drag.take(), self.nodes, pointer) {
                 // sommet déplacé : accroche, sinon aides au tracé (grille...)
-                let w = self.snap.as_ref().map(|hit| hit.point).or(self.stock_snap.map(|(q, _)| q)).unwrap_or_else(|| self.aids.constrain(xf.to_world(p), None));
+                let w = self
+                    .snap
+                    .as_ref()
+                    .map(|hit| hit.point)
+                    .or(self.stock_snap.map(|(q, _)| q))
+                    .unwrap_or_else(|| self.aids.constrain(xf.to_world(p), None));
                 if let Err(e) = sketch.session.grip_edit(h, i, w, makercraft_dao::sketch::engine::grips::GripMode::Stretch) {
                     out.status = Some(e.to_string());
                 }
@@ -406,7 +431,8 @@ impl SketchView {
             }
         }
         let s = &mut sketch.session;
-        if editable && resp.clicked()
+        if editable
+            && resp.clicked()
             && let Some(hp) = resp.interact_pointer_pos()
         {
             let w = xf.to_world(hp);
@@ -416,6 +442,10 @@ impl SketchView {
                         Ok(Some(h)) => s.input_object(h, Some(w)),
                         _ => Ok(()),
                     }
+                } else if s.current_prompt().is_some_and(|p| !p.accept.point && !p.accept.select) {
+                    // une valeur est attendue : un clic effacerait la question sans y répondre
+                    out.status = Some("Taper la valeur demandée dans la ligne de commande, puis Entrée".into());
+                    Ok(())
                 } else if let Some(hit) = self.snap {
                     s.input_snapped(hit)
                 } else if let Some((q, _)) = self.stock_snap {
@@ -448,7 +478,9 @@ impl SketchView {
             }
         }
         // double-clic sur un objet : édition de ses nœuds (sommets, milieux, centre)
-        if editable && !running && resp.double_clicked()
+        if editable
+            && !running
+            && resp.double_clicked()
             && let Some(hp) = resp.interact_pointer_pos()
             && let Ok(Some(h)) = sketch.session.pick_object(&doc::Space::Model, xf.to_world(hp), APERTURE_PX / xf.scale)
             && !sketch.editable(&[h]).is_empty()
@@ -489,14 +521,17 @@ impl SketchView {
         under(&p, &xf);
         let list = self.list(sketch, tol);
         let sel = sketch.session.selection();
-        paint_list(&p, &xf, &list, pal, &sel);
+        if !self.sans_dessin {
+            paint_list(&p, &xf, &list, pal, &sel);
+        }
         over(&p, &xf);
         if !self.hide_origin {
             let o = xf.to_screen(WVec::new(0.0, 0.0));
             origin_symbol(&p, o, pal);
             let zone = egui::Rect::from_center_size(o, vec2(22.0, 22.0));
             if canvas.contains(o) {
-                ui.interact(zone, ui.scope_id().with("zero-piece"), egui::Sense::hover()).on_hover_text("Zéro pièce : X0 Y0 ici, Z0 sur le dessus du brut (ou sur le martyr, selon le projet).");
+                ui.interact(zone, ui.scope_id().with("zero-piece"), egui::Sense::hover())
+                    .on_hover_text("Zéro pièce : X0 Y0 ici, Z0 sur le dessus du brut (ou sur le martyr, selon le projet).");
             }
         }
         for (i, m) in self.marks.iter().flatten().enumerate() {
@@ -520,7 +555,13 @@ impl SketchView {
             for (k, q) in g.iter().enumerate() {
                 let c = xf.to_screen(*q);
                 let hot = pointer.is_some_and(|m| m.distance(c) <= 8.0) || self.node_drag == Some(k);
-                p.rect(Rect::from_center_size(c, vec2(9.0, 9.0)), CornerRadius::same(1), if hot { pal.orange } else { pal.canvas }, Stroke::new(1.5, pal.orange), StrokeKind::Middle);
+                p.rect(
+                    Rect::from_center_size(c, vec2(9.0, 9.0)),
+                    CornerRadius::same(1),
+                    if hot { pal.orange } else { pal.canvas },
+                    Stroke::new(1.5, pal.orange),
+                    StrokeKind::Middle,
+                );
             }
             if let (Some(k), Some(m)) = (self.node_drag, pointer)
                 && let Some(q) = g.get(k)
@@ -536,7 +577,9 @@ impl SketchView {
             && let Some(c) = self.cursor
             && let Ok(d) = s.doc()
         {
-            let preview = s.preview(self.snap.as_ref().map(|h| h.point).or(self.stock_snap.map(|(q, _)| q)).unwrap_or_else(|| self.aids.constrain(c, aid_base(s))));
+            let preview = s.preview(
+                self.snap.as_ref().map(|h| h.point).or(self.stock_snap.map(|(q, _)| q)).unwrap_or_else(|| self.aids.constrain(c, aid_base(s))),
+            );
             if !preview.is_empty() {
                 let opts = render::Options { tolerance: tol, ..render::Options::default() };
                 let pl = render::build_entities(d, preview.iter(), &opts);
@@ -567,7 +610,13 @@ impl SketchView {
         }
         if let Some(c) = self.cursor {
             let pos = self.snap.as_ref().map_or(c, |h| h.point);
-            p.text(canvas.right_bottom() - vec2(12.0, 10.0), Align2::RIGHT_BOTTOM, format!("X {:.2}   Y {:.2}", pos.x, pos.y), theme::mono(12.0), pal.weak);
+            p.text(
+                canvas.right_bottom() - vec2(12.0, 10.0),
+                Align2::RIGHT_BOTTOM,
+                format!("X {:.2}   Y {:.2}", pos.x, pos.y),
+                theme::mono(12.0),
+                pal.weak,
+            );
         }
         p.rect_stroke(canvas, CornerRadius::same(10), Stroke::new(1.0, pal.card_line), StrokeKind::Inside);
 
@@ -579,9 +628,10 @@ impl SketchView {
         // ----------------------------------------------------------------- menus
         if editable {
             if resp.secondary_clicked() {
-                self.node_menu = self.nodes.zip(resp.interact_pointer_pos()).and_then(|(h, m)| {
-                    sketch.session.grips_of(h).ok()?.into_iter().find(|q| xf.to_screen(*q).distance(m) <= 8.0)
-                });
+                self.node_menu = self
+                    .nodes
+                    .zip(resp.interact_pointer_pos())
+                    .and_then(|(h, m)| sketch.session.grips_of(h).ok()?.into_iter().find(|q| xf.to_screen(*q).distance(m) <= 8.0));
             }
             let node = self.nodes.zip(self.node_menu);
             resp.context_menu(|ui| match node {
@@ -612,9 +662,18 @@ impl SketchView {
             && let Some(base) = sketch.session.current_prompt().and_then(|p| p.base)
             && let Some(m) = pointer
         {
-            let to = self.snap.as_ref().map(|h| h.point).or(self.stock_snap.map(|(q, _)| q)).unwrap_or_else(|| self.aids.constrain(c, aid_base(&sketch.session)));
+            let to = self
+                .snap
+                .as_ref()
+                .map(|h| h.point)
+                .or(self.stock_snap.map(|(q, _)| q))
+                .unwrap_or_else(|| self.aids.constrain(c, aid_base(&sketch.session)));
             let d = to - base;
-            let text = format!("L {}   {}°", fmt_num((d.x.hypot(d.y) * 100.0).round() / 100.0), fmt_num((d.y.atan2(d.x).to_degrees() * 10.0).round() / 10.0));
+            let text = format!(
+                "L {}   {}°",
+                fmt_num((d.x.hypot(d.y) * 100.0).round() / 100.0),
+                fmt_num((d.y.atan2(d.x).to_degrees() * 10.0).round() / 10.0)
+            );
             let font = theme::mono(11.5);
             let g = ui.painter().layout_no_wrap(text, font, pal.text);
             let r = Rect::from_min_size(m + vec2(16.0, 14.0), g.size() + vec2(10.0, 6.0));
@@ -741,7 +800,9 @@ impl SketchView {
         let r = egui::Area::new(ui.scope_id().with("menu-vues")).order(egui::Order::Foreground).fixed_pos(at).show(ui.ctx(), |ui| {
             egui::Frame::menu(ui.style()).show(ui, |ui| {
                 ui.set_min_width(170.0);
-                for (k, label) in [(0, "Tout voir"), (1, "Cadrer la sélection"), (2, "Cadrer le brut et le dessin"), (3, "Zoom avant"), (4, "Zoom arrière")] {
+                for (k, label) in
+                    [(0, "Tout voir"), (1, "Cadrer la sélection"), (2, "Cadrer le brut et le dessin"), (3, "Zoom avant"), (4, "Zoom arrière")]
+                {
                     if ui.button(label).clicked() {
                         pick = Some(k);
                     }
@@ -779,7 +840,10 @@ impl SketchView {
         // ligne de commande vide et active : Ctrl+Z / Ctrl+Y annulent et rétablissent le dessin
         if self.cmdline.is_empty() && s.running.is_none() && c.memory(|m| m.has_focus(id)) {
             let shortcut = |m: egui::Modifiers, k: Key| egui::KeyboardShortcut::new(m, k);
-            let redo = c.input_mut(|i| i.consume_shortcut(&shortcut(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::Z)) || i.consume_shortcut(&shortcut(egui::Modifiers::COMMAND, Key::Y)));
+            let redo = c.input_mut(|i| {
+                i.consume_shortcut(&shortcut(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::Z))
+                    || i.consume_shortcut(&shortcut(egui::Modifiers::COMMAND, Key::Y))
+            });
             let undo = !redo && c.input_mut(|i| i.consume_shortcut(&shortcut(egui::Modifiers::COMMAND, Key::Z)));
             if undo || redo {
                 out.status = s.cmdline(if undo { "undo" } else { "redo" }).err().map(|e| e.to_string());
@@ -788,6 +852,17 @@ impl SketchView {
         let prompt = s.current_prompt();
         let msg = prompt.as_ref().map_or_else(|| "Commande".to_owned(), |p| translate(&p.message));
         c.label(RichText::new(msg).font(theme::bold(13.0)).color(if prompt.is_some() { pal.orange } else { pal.weak }));
+        if self.verrou {
+            c.label(RichText::new("En boucle, Échap pour finir").font(theme::regular(12.0)).color(pal.blue));
+        }
+        if let Some((chanfrein, valeur)) = self.coins {
+            let mut v = valeur;
+            c.label(if chanfrein { "Chanfrein" } else { "Rayon" });
+            let r = c.add(egui::DragValue::new(&mut v).range(0.1..=500.0).speed(0.1).max_decimals(2).suffix(" mm"));
+            if r.on_hover_text("Coins de ce rectangle et des suivants").changed() {
+                out.coins = Some(v);
+            }
+        }
         let mut kw_clicked = None;
         if let Some(p) = &prompt {
             for k in &p.keywords {
@@ -886,7 +961,7 @@ fn command_alias(t: &str) -> String {
 }
 
 /// Invites de CadCraft en français (les autres restent en anglais).
-fn translate(msg: &str) -> String {
+pub(super) fn translate(msg: &str) -> String {
     const T: &[(&str, &str)] = &[
         ("Specify first point", "Premier point"),
         ("Specify next point", "Point suivant"),
@@ -1176,7 +1251,12 @@ fn context_menu(ui: &mut Ui, sketch: &mut Sketch, list: &render::DisplayList, ou
     ui.separator();
     // changer les objets de contour (calque)
     let here: Vec<String> = sel.iter().filter_map(|h| sketch.layer_of(*h)).collect();
-    let targets: Vec<String> = sketch.layers().into_iter().map(|l| l.name).filter(|n| n != "Defpoints" && !(here.len() == sel.len() && here.iter().all(|h| h == n))).collect();
+    let targets: Vec<String> = sketch
+        .layers()
+        .into_iter()
+        .map(|l| l.name)
+        .filter(|n| n != "Defpoints" && !(here.len() == sel.len() && here.iter().all(|h| h == n)))
+        .collect();
     ui.menu_button("Envoyer dans le contour", |ui| {
         for t in &targets {
             if ui.button(t).clicked() {
@@ -1258,7 +1338,8 @@ pub fn with_expressions(text: &str, w: f64, h: f64) -> Result<String, String> {
                 Some(c @ ('@' | '<')) => (c.to_string(), &t[1..]),
                 _ => (String::new(), t),
             };
-            let calc = body.chars().any(|c| matches!(c, '+' | '*' | '/' | '(' | ')' | 'W' | 'H' | 'w' | 'h')) || body.trim_start_matches('-').contains('-');
+            let calc =
+                body.chars().any(|c| matches!(c, '+' | '*' | '/' | '(' | ')' | 'W' | 'H' | 'w' | 'h')) || body.trim_start_matches('-').contains('-');
             if !calc || body.chars().any(|c| c.is_alphabetic() && !matches!(c, 'W' | 'H' | 'w' | 'h')) {
                 return Ok(part.to_owned());
             }

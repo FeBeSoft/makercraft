@@ -10,7 +10,8 @@ use makercraft_geom::{Vec2, Vec3};
 
 use crate::arcs::{self, Piece};
 use crate::job::{Job, Park, ToolGroup, tool_label};
-use crate::{Move, Step};
+use crate::{Move, Step, ncp};
+use serde::{Deserialize, Serialize};
 
 /// Texte → ASCII imprimable sûr pour un commentaire Grbl.
 pub fn ascii(s: &str) -> String {
@@ -64,11 +65,79 @@ pub fn num(v: f64) -> String {
 const LARGEUR: usize = 70;
 
 /// Langue du G-code écrit.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum Dialect {
     /// Grbl 1.1 / grblHAL : fins de ligne LF, pause `M0` aux changements d'outil.
     #[default]
     Grbl,
+    /// ISO pour GPilote (Charly Robot), mode expérimental : fins de ligne CRLF (GPilote refuse
+    /// le LF), `T.. M6` aux changements d'outil, arcs de moins de 180°, premier mouvement en X Y Z,
+    /// pas de `G53` ni de `G94`. GPilote place son Z0 sur le martyr et y ajoute l'épaisseur de
+    /// brut saisie : par défaut le fichier garde Z0 = dessus du brut (épaisseur à saisir dans
+    /// GPilote) ; `z0_martyr` remonte tout le fichier de l'épaisseur du brut, pour une épaisseur
+    /// saisie à 0.
+    Charly { z0_martyr: bool },
+    /// ISO réglé pour une autre commande numérique (t088).
+    Iso(Iso),
+    /// Fichier NCP des logiciels Isel, Remote et ProNC (t163, module `ncp`).
+    Ncp,
+}
+
+/// Ce qui change d'une commande numérique ISO à l'autre.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Iso {
+    pub extension: Extension,
+    /// Fins de ligne Windows.
+    pub crlf: bool,
+    /// Lignes numérotées de 10 en 10.
+    pub numeros: bool,
+    pub commentaires: bool,
+    /// Arcs `G2` / `G3` (centre I J relatif) ; sinon des segments.
+    pub arcs: bool,
+    /// `T.. M6` aux changements d'outil ; sinon une pause `M0`.
+    pub changeur: bool,
+    /// Attente `G4 P` en millisecondes ; sinon en secondes.
+    pub attente_ms: bool,
+    /// Fin par `M30` ; sinon `M2`.
+    pub m30: bool,
+}
+
+impl Default for Iso {
+    fn default() -> Self {
+        Self { extension: Extension::Nc, crlf: true, numeros: false, commentaires: true, arcs: true, changeur: true, attente_ms: false, m30: true }
+    }
+}
+
+/// Extensions courantes des programmes ISO.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Extension {
+    #[default]
+    Nc,
+    Ngc,
+    Tap,
+    Cnc,
+    Iso,
+    Ncd,
+    Gcode,
+    Txt,
+}
+
+impl Extension {
+    pub const TOUTES: [Self; 8] = [Self::Nc, Self::Ngc, Self::Tap, Self::Cnc, Self::Iso, Self::Ncd, Self::Gcode, Self::Txt];
+
+    pub fn texte(self) -> &'static str {
+        match self {
+            Self::Nc => "nc",
+            Self::Ngc => "ngc",
+            Self::Tap => "tap",
+            Self::Cnc => "cnc",
+            Self::Iso => "iso",
+            Self::Ncd => "ncd",
+            Self::Gcode => "gcode",
+            Self::Txt => "txt",
+        }
+    }
 }
 
 impl Dialect {
@@ -76,6 +145,9 @@ impl Dialect {
     pub fn extension(self) -> &'static str {
         match self {
             Self::Grbl => "nc",
+            Self::Charly { .. } => "iso",
+            Self::Iso(i) => i.extension.texte(),
+            Self::Ncp => "ncp",
         }
     }
 
@@ -83,9 +155,43 @@ impl Dialect {
     pub fn label(self) -> &'static str {
         match self {
             Self::Grbl => "Grbl",
+            Self::Charly { .. } => "Charly / GPilote (expérimental)",
+            Self::Iso(_) => "ISO réglable",
+            Self::Ncp => "Isel NCP (Remote, ProNC)",
         }
     }
+
+    /// Pour GPilote ?
+    pub fn charly(self) -> bool {
+        matches!(self, Self::Charly { .. })
+    }
+
+    /// La machine demande l'outil elle-même (`T.. M6`), sans pause `M0` ?
+    pub fn changeur(self) -> bool {
+        self.charly() || matches!(self, Self::Iso(Iso { changeur: true, .. }))
+    }
+
+    fn iso(self) -> Option<Iso> {
+        if let Self::Iso(i) = self { Some(i) } else { None }
+    }
 }
+
+/// Balayage d'un arc (radians, dans ]0, 2π]) de `start` à `end` autour de `center`.
+fn sweep(start: Vec2, end: Vec2, center: Vec2, ccw: bool) -> f64 {
+    let a0 = (start.y - center.y).atan2(start.x - center.x);
+    let a1 = (end.y - center.y).atan2(end.x - center.x);
+    let mut d = if ccw { a1 - a0 } else { a0 - a1 };
+    while d <= 1e-9 {
+        d += std::f64::consts::TAU;
+    }
+    while d > std::f64::consts::TAU + 1e-9 {
+        d -= std::f64::consts::TAU;
+    }
+    d
+}
+
+/// Plus grand balayage écrit d'un seul arc pour GPilote (« G2 / G3 de moins de 180° »).
+const CHARLY_MAX_SWEEP_DEG: f64 = 179.0;
 
 struct Writer {
     out: String,
@@ -93,14 +199,19 @@ struct Writer {
     axes: [Option<f64>; 3],
     motion: u8,
     feed: Option<f64>,
+    dialect: Dialect,
     /// Décalage ajouté à chaque Z écrit (épaisseur du brut si Z0 sur le martyr).
     dz: f64,
+    /// Dernier numéro de ligne écrit.
+    n: usize,
 }
 
 impl Writer {
-    fn with(_dialect: Dialect, job: &Job) -> Self {
-        let dz = if job.z0_under { job.stock_size.2 } else { 0.0 };
-        Self { out: String::new(), axes: [None; 3], motion: 255, feed: None, dz }
+    fn with(dialect: Dialect, job: &Job) -> Self {
+        let martyr = job.z0_under || matches!(dialect, Dialect::Charly { z0_martyr: true });
+        let martyr_up = if martyr { job.stock_size.2 } else { 0.0 };
+        let dz = martyr_up + job.trial.lift();
+        Self { out: String::new(), axes: [None; 3], motion: 255, feed: None, dialect, dz, n: 0 }
     }
 
     /// Z tel qu'écrit dans le fichier.
@@ -120,13 +231,21 @@ impl Writer {
     }
 
     fn line(&mut self, s: &str) {
+        let iso = self.dialect.iso();
+        if iso.is_some_and(|i| i.numeros) {
+            self.n += 10;
+            self.out.push_str(&format!("N{} ", self.n));
+        }
         self.out.push_str(s);
-        self.out.push('\n');
+        self.out.push_str(if self.dialect.charly() || iso.is_some_and(|i| i.crlf) { "\r\n" } else { "\n" });
     }
 
     /// Commentaire, coupé entre deux mots au-delà de [`LARGEUR`] caractères ; la suite commence
     /// par « .. », que l'atelier Machines recolle.
     fn comment(&mut self, s: &str) {
+        if self.dialect.iso().is_some_and(|i| !i.commentaires) {
+            return;
+        }
         let c = ascii(s);
         let mut l = String::new();
         for mot in c.split_whitespace() {
@@ -188,6 +307,20 @@ impl Writer {
             self.mv(&Move::Feed(Vec3::new(end.x, end.y, z), f));
             return;
         }
+        // GPilote : un arc de 180° ou plus est écrit en deux moitiés
+        if self.dialect.charly() {
+            let start = Vec2::new(x, y);
+            let d = sweep(start, end, center, ccw);
+            if d.to_degrees() > CHARLY_MAX_SWEEP_DEG {
+                let a0 = (start.y - center.y).atan2(start.x - center.x);
+                let a = if ccw { a0 + d / 2.0 } else { a0 - d / 2.0 };
+                let r = (start - center).length();
+                let mid = Vec2::new(center.x + r * a.cos(), center.y + r * a.sin());
+                self.arc(mid, center, ccw, z, f);
+                self.arc(end, center, ccw, z, f);
+                return;
+            }
+        }
         // I et J partent de la position écrite, arrondie au micron
         let round = |v: f64| (v * 1000.0).round() / 1000.0;
         let code = if ccw { 3 } else { 2 };
@@ -215,28 +348,92 @@ fn header(w: &mut Writer, job: &Job, what: &str) {
     } else {
         format!("a {} {} du coin avant gauche", num(-x), num(-y))
     };
-    let z0 = if w.dz > 0.0 { "dessus du MARTYR" } else { "dessus du brut" };
+    let martyr = job.z0_under || matches!(w.dialect, Dialect::Charly { z0_martyr: true });
+    let z0 = if martyr { "dessus du MARTYR" } else { "dessus du brut" };
+    match job.trial {
+        crate::job::Trial::None => {}
+        crate::job::Trial::Dry(d) => w.comment(&format!("PASSAGE A VIDE : broche arretee, tout le programme releve de {} mm", num(d))),
+        crate::job::Trial::Foam(d) => w.comment(&format!("ESSAI DANS UNE MOUSSE de {} mm posee sur le brut : garder le zero Z du brut", num(d))),
+    }
     w.comment(&format!("Brut {} x {} x {} mm - X0 Y0 = {zero}, Z0 = {z0}", num(sx), num(sy), num(sz)));
     if !job.machine.is_empty() {
         w.comment(&format!("Machine du projet : {}", job.machine));
     }
-    w.line("G90 G94 G17");
-    w.line("G21");
+    if !job.material.is_empty() {
+        w.comment(&format!("Matiere : {}", job.material));
+    }
+    if w.dialect.charly() {
+        w.comment("ISO pour GPilote [Charly Robot] - mode experimental, sans garantie");
+        if martyr {
+            w.comment("Dans GPilote : saisir une epaisseur de brut de 0");
+        } else {
+            w.comment(&format!("Dans GPilote : saisir une epaisseur de brut de {} mm", num(sz)));
+        }
+        w.comment("Unites : mm");
+        w.line("G90");
+    } else {
+        w.line("G90 G94 G17");
+        w.line("G21");
+    }
+}
+
+/// Premier point XY d'un groupe (GPilote veut un premier mouvement en X Y Z).
+fn first_xy(g: &ToolGroup) -> Option<Vec2> {
+    g.ops.iter().flat_map(|o| o.steps.iter()).find_map(|s| match s {
+        Step::Move(m) => {
+            let p = m.target();
+            Some(Vec2::new(p.x, p.y))
+        }
+        Step::Comment(_) => None,
+    })
+}
+
+/// Arrêt entre deux parcours : montée, broche coupée, outil dégagé, consigne, attente. Le zéro
+/// pièce ne change pas.
+fn stop(w: &mut Writer, job: &Job, g: &ToolGroup, what: &str) {
+    let safe = job.heights.safe_z;
+    w.rapid_z(safe);
+    w.line("M5");
+    let margin = if let Park::Stock { margin } = job.park { margin } else { 10.0 };
+    w.mv(&Move::Rapid(Vec3::new(job.stock_corner.0, job.stock_corner.1 + job.stock_size.1 + margin, safe)));
+    // juste avant l'arrêt : l'atelier Machines affiche cette ligne pendant la pause
+    w.comment(&format!("Controle : {what}"));
+    if w.dialect.charly() {
+        w.line(&format!("T{} M6", g.tool.number));
+        (w.axes, w.motion) = ([None; 3], 255);
+        if let Some(p) = first_xy(g) {
+            w.mv(&Move::Rapid(Vec3::new(p.x, p.y, safe)));
+        }
+    } else {
+        w.line("M0");
+        // tout a pu bouger pendant l'arrêt : remonter avant de repartir
+        (w.axes[2], w.motion) = (None, 255);
+        w.rapid_z(safe);
+    }
 }
 
 fn group_body(w: &mut Writer, job: &Job, g: &ToolGroup) {
     let safe = job.heights.safe_z;
-    w.rapid_z(safe);
+    match first_xy(g) {
+        Some(p) if w.dialect.charly() && (w.axes[0].is_none() || w.axes[1].is_none()) => {
+            w.mv(&Move::Rapid(Vec3::new(p.x, p.y, safe)));
+        }
+        _ => w.rapid_z(safe),
+    }
     let mut rpm = None;
     for op in &g.ops {
+        if let Some(s) = &op.stop {
+            stop(w, job, g, s);
+            rpm = None;
+        }
         w.comment(&format!("--- {} : {} ---", op.kind, op.name));
         for warn in &op.warnings {
             w.comment(&format!("ATTENTION : {warn}"));
         }
-        if rpm != Some(op.rpm) && op.rpm > 0.0 {
+        if rpm != Some(op.rpm) && op.rpm > 0.0 && !job.trial.spindle_off() {
             w.line(&format!("M3 S{}", num(op.rpm)));
             if rpm.is_none() {
-                w.line("G4 P2");
+                w.line(if w.dialect.iso().is_some_and(|i| i.attente_ms) { "G4 P2000" } else { "G4 P2" });
             }
             rpm = Some(op.rpm);
         }
@@ -251,6 +448,7 @@ fn group_body(w: &mut Writer, job: &Job, g: &ToolGroup) {
                 Step::Move(m) => m,
             };
             if job.arcs
+                && w.dialect.iso().is_none_or(|i| i.arcs)
                 && let Move::Feed(p, f) = m
                 && w.axes[0].is_some()
                 && w.axes[1].is_some()
@@ -267,6 +465,14 @@ fn group_body(w: &mut Writer, job: &Job, g: &ToolGroup) {
                 }
                 w.run(&pts, p.z, *f);
             } else {
+                if let (Move::Rapid(p), a) = (m, job.approach)
+                    && a > 0.0
+                    && w.axes[2] == Some(p.z)
+                    && !(w.axes[0] == Some(p.x) && w.axes[1] == Some(p.y))
+                    && !(w.axes[0].is_some_and(|x| x <= p.x - a) && w.axes[1].is_some_and(|y| y <= p.y - a))
+                {
+                    w.mv(&Move::Rapid(Vec3::new(p.x - a, p.y - a, p.z)));
+                }
                 w.mv(m);
             }
         }
@@ -282,6 +488,7 @@ pub fn tool_reminder(g: &ToolGroup) -> String {
         ToolKind::Flat => "fraise plate".to_owned(),
         ToolKind::Ball => "fraise boule".to_owned(),
         ToolKind::VBit => format!("fraise en V {} deg", num(t.angle)),
+        ToolKind::Forme(_) => "outil de forme".to_owned(),
         ToolKind::Other(_) => "outil".to_owned(),
     };
     let holder = match (g.collet_mm, g.shank_mm) {
@@ -296,7 +503,12 @@ pub fn tool_reminder(g: &ToolGroup) -> String {
 fn ending(w: &mut Writer, job: &Job) {
     let safe = job.heights.safe_z;
     w.rapid_z(safe);
-    match job.park {
+    // GPilote ne connaît pas G53 : dégagement derrière le brut
+    let park = match job.park {
+        Park::Machine { .. } if w.dialect.charly() => Park::default(),
+        p => p,
+    };
+    match park {
         Park::Stock { margin } => w.mv(&Move::Rapid(Vec3::new(job.stock_corner.0, job.stock_corner.1 + job.stock_size.1 + margin, safe))),
         Park::Work { x, y } => w.mv(&Move::Rapid(Vec3::new(x, y, safe))),
         Park::Machine { x, y } => {
@@ -307,7 +519,7 @@ fn ending(w: &mut Writer, job: &Job) {
             w.axes[1] = None;
         }
     }
-    w.line("M2");
+    w.line(if w.dialect.iso().is_some_and(|i| i.m30) { "M30" } else { "M2" });
 }
 
 /// Un fichier pour un groupe d'outil (à lancer après avoir fait le zéro avec CET outil).
@@ -315,13 +527,24 @@ pub fn write_group(job: &Job, index: usize) -> Option<String> {
     write_group_as(job, index, Dialect::Grbl)
 }
 
+/// Contenu du fichier : tout le travail, ou le seul groupe d'outil `index`.
+pub fn write_bytes(job: &Job, index: Option<usize>, dialect: Dialect) -> Option<Vec<u8>> {
+    index.map_or_else(|| Some(write_all_as(job, dialect)), |i| write_group_as(job, i, dialect)).map(String::into_bytes)
+}
+
 /// [`write_group`] dans la langue choisie.
 pub fn write_group_as(job: &Job, index: usize, dialect: Dialect) -> Option<String> {
     let g = job.groups.get(index)?;
+    if dialect == Dialect::Ncp {
+        return Some(ncp::write(job, std::slice::from_ref(g)));
+    }
     let mut w = Writer::with(dialect, job);
     header(&mut w, job, &format!("Fichier {}/{} - outil {}", index + 1, job.groups.len(), tool_label(&g.tool)));
     w.comment(&tool_reminder(g));
     w.comment("Monter cet outil et faire le zero X Y Z avant de lancer");
+    if dialect.changeur() {
+        w.line(&format!("T{} M6", g.tool.number));
+    }
     group_body(&mut w, job, g);
     ending(&mut w, job);
     Some(w.out)
@@ -332,10 +555,14 @@ pub fn write_all(job: &Job) -> String {
     write_all_as(job, Dialect::Grbl)
 }
 
-/// [`write_all`] dans la langue choisie.
+/// [`write_all`] dans la langue choisie : pour GPilote, `T.. M6` remplace la pause `M0`.
 pub fn write_all_as(job: &Job, dialect: Dialect) -> String {
+    if dialect == Dialect::Ncp {
+        return ncp::write(job, &job.groups);
+    }
     let mut w = Writer::with(dialect, job);
-    header(&mut w, job, &format!("{} outil(s), pause M0 a chaque changement", job.groups.len()));
+    let change = if dialect.changeur() { "T M6" } else { "pause M0" };
+    header(&mut w, job, &format!("{} outil(s), {change} a chaque changement", job.groups.len()));
     for (i, g) in job.groups.iter().enumerate() {
         if i > 0 {
             w.rapid_z(job.heights.safe_z);
@@ -343,12 +570,21 @@ pub fn write_all_as(job: &Job, dialect: Dialect) -> String {
             w.comment(&format!("CHANGEMENT D'OUTIL : monter {}, refaire le zero Z, puis reprendre", tool_label(&g.tool)));
             // juste avant M0 : l'atelier Machines affiche ce rappel pendant la pause
             w.comment(&tool_reminder(g));
-            w.line("M0");
-            // Z a pu être refait sur le brut : remonter avant tout déplacement en XY
-            (w.axes[2], w.motion) = (None, 255);
+            if dialect.changeur() {
+                w.line(&format!("T{} M6", g.tool.number));
+                // GPilote : la reprise repart d'un mouvement en X Y Z
+                (w.axes, w.motion) = ([None; 3], 255);
+            } else {
+                w.line("M0");
+                // Z a pu être refait sur le brut : remonter avant tout déplacement en XY
+                (w.axes[2], w.motion) = (None, 255);
+            }
         } else {
             w.comment(&format!("Outil : {}", tool_label(&g.tool)));
             w.comment(&tool_reminder(g));
+            if dialect.changeur() {
+                w.line(&format!("T{} M6", g.tool.number));
+            }
         }
         group_body(&mut w, job, g);
     }
@@ -388,7 +624,14 @@ mod tests {
             Step::Move(Move::Feed(Vec3::new(15.0, 9.0, -2.0), 800.0)),
             Step::Move(Move::Rapid(Vec3::new(15.0, 9.0, 10.0))),
         ];
-        let op = Operation { name: "Cutout 1".into(), kind: "Découpe".into(), rpm: 10000.0, steps, warnings: vec!["à vérifier".into()] };
+        let op = Operation {
+            name: "Cutout 1".into(),
+            kind: "Découpe".into(),
+            rpm: 10000.0,
+            steps,
+            warnings: vec!["à vérifier".into()],
+            ..Operation::default()
+        };
         Job {
             title: "Planche — essai".into(),
             stock_size: (290.0, 170.0, 9.0),
@@ -400,15 +643,75 @@ mod tests {
             warnings: vec![],
             park: Park::default(),
             arcs: false,
+            approach: 0.0,
             z0_under: false,
+            trial: crate::job::Trial::default(),
+            material: String::new(),
         }
+    }
+
+    /// Sortie réglée (t088) : numéros, fins de ligne, changeur, arcs refusés, M30.
+    #[test]
+    fn a_tuned_iso_output_follows_its_settings() {
+        let i = Iso { numeros: true, commentaires: false, arcs: false, attente_ms: true, ..Iso::default() };
+        let t = write_all_as(&Job { arcs: true, ..job() }, Dialect::Iso(i));
+        assert!(t.lines().all(|l| l.starts_with('N')) && !t.contains('('), "{t}");
+        assert!(t.starts_with("N10 G90 G94 G17\r\nN20 G21\r\n"), "{t}");
+        assert_eq!((t.matches("M6").count(), t.matches("M0\r").count(), t.matches("M30").count()), (2, 0, 1), "{t}");
+        assert!(t.contains("G4 P2000") && !t.contains(" G2 ") && !t.contains(" G3 "), "{t}");
+        // par défaut, rien ne change pour Grbl
+        assert_eq!(write_all_as(&job(), Dialect::Grbl), write_all(&job()));
+    }
+
+    /// NCP des logiciels Isel (t163) : micromètres, µm/s, outil levé avant tout déplacement.
+    #[test]
+    fn an_isel_ncp_file_is_in_micrometres() {
+        let t = write_all_as(&job(), Dialect::Ncp);
+        let l: Vec<&str> = t.lines().filter(|l| !l.starts_with(';')).collect();
+        assert_eq!(
+            l[..11],
+            [
+                "IMF_PBL makercraft",
+                "FASTABS Z10000",
+                "SPINDLE CW RPM10000",
+                "WAIT 2000",
+                "FASTABS X5000 Y5000",
+                "FASTABS Z1000",
+                "VEL 5000",
+                "MOVEABS Z-2000",
+                "VEL 13333",
+                "MOVEABS X15000",
+                "MOVEABS Y9000"
+            ],
+            "{t}"
+        );
+        assert_eq!(l.iter().filter(|x| **x == "HALT").count(), 1);
+        assert!(t.contains("HALT\r\nFASTABS Z10000\r\n") && t.ends_with("PROGEND\r\n") && t.is_ascii(), "{t}");
+        let mut j = job();
+        j.trial = crate::job::Trial::Dry(20.0);
+        let t = write_all_as(&j, Dialect::Ncp);
+        assert!(!t.contains("SPINDLE CW") && !t.contains("Z-"), "{t}");
+    }
+
+    /// Jeu des vis (t257) : la plongée se fait toujours en arrivant de l'avant gauche.
+    #[test]
+    fn plunges_are_approached_from_the_same_side() {
+        let mut j = job();
+        assert!(!write_all(&j).contains("X4 Y4"));
+        j.approach = 1.0;
+        let g = write_all(&j);
+        assert!(g.contains("X4 Y4\nX5 Y5\nZ1\n"), "{g}");
     }
 
     /// Zéro Z sous le brut (t036) : tout le fichier remonte de l'épaisseur du brut.
     #[test]
     fn z_zero_under_the_stock_lifts_every_z() {
         let premier = |s: &str| -> f64 {
-            s.lines().find_map(|l| l.strip_prefix("G1 Z")).and_then(|r| r.split_whitespace().next()).and_then(|v| v.parse().ok()).unwrap_or_else(|| panic!("pas de plongée : {s}"))
+            s.lines()
+                .find_map(|l| l.strip_prefix("G1 Z"))
+                .and_then(|r| r.split_whitespace().next())
+                .and_then(|v| v.parse().ok())
+                .unwrap_or_else(|| panic!("pas de plongée : {s}"))
         };
         let mut j = job();
         let dessus = write_all(&j);
@@ -472,6 +775,45 @@ mod tests {
         assert!(all.bytes().all(|b| b.is_ascii()));
     }
 
+    /// Arrêt demandé avant un parcours (t250) : broche coupée, consigne, attente, puis la broche
+    /// repart avant de redescendre.
+    #[test]
+    fn a_stop_waits_with_the_spindle_off() {
+        let mut j = job();
+        j.groups.truncate(1);
+        let mut second = j.groups[0].ops[0].clone();
+        second.stop = Some("mesurer la poche".into());
+        j.groups[0].ops.push(second);
+        let all = write_all(&j);
+        assert!(all.contains("M5\nX0 Y180\n(Controle : mesurer la poche)\nM0\nG0 Z10\n"), "{all}");
+        let apres = all.split("\nM0\n").nth(1).unwrap_or_default();
+        let (m3, z) = (apres.find("M3 S10000"), apres.find("Z-2"));
+        assert!(m3.is_some() && m3 < z, "{apres}");
+    }
+
+    /// Passage à vide (t073) : aucune broche, aucun Z dans la matière.
+    #[test]
+    fn a_dry_run_stays_above_the_stock() {
+        let mut j = job();
+        j.trial = crate::job::Trial::Dry(10.0);
+        let all = write_all(&j);
+        assert!(!all.contains("M3"), "{all}");
+        assert!(all.contains("Z0 = dessus du"), "{all}");
+        for l in all.lines().filter(|l| !l.starts_with('(')) {
+            for m in l.split_whitespace().filter_map(|m| m.strip_prefix('Z')) {
+                assert!(m.parse::<f64>().is_ok_and(|z| z >= 8.0), "{l}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_job_can_be_cut_down_to_some_paths() {
+        let mut j = job();
+        j.groups[1].ops[0].path = 1;
+        assert_eq!(j.only(|p| p == 1).groups.len(), 1);
+        assert_eq!(j.only(|_| true), j);
+    }
+
     #[test]
     fn collet_reminder_just_before_m0() {
         let mut j = job();
@@ -510,5 +852,83 @@ mod tests {
         assert_eq!(tail, ["M2", "G53 G0 X-5 Y-2", "M5"]);
         assert!(all.bytes().all(|b| b.is_ascii()));
         assert_eq!(Park::for_machine(false, Some((1.0, 1.0))), Park::default());
+    }
+
+    const CHARLY: Dialect = Dialect::Charly { z0_martyr: false };
+
+    /// Lignes de code (sans commentaires) d'un fichier écrit en CRLF.
+    fn code_lines(s: &str) -> Vec<&str> {
+        s.split("\r\n").filter(|l| !l.is_empty() && !l.starts_with('(')).collect()
+    }
+
+    #[test]
+    fn charly_file_is_crlf_with_tool_changes() {
+        let mut j = job();
+        j.park = Park::for_machine(true, Some((-5.0, -2.0)));
+        let all = write_all_as(&j, CHARLY);
+        assert!(all.bytes().all(|b| b.is_ascii()), "{all}");
+        // aucune fin de ligne LF seule : GPilote refuse le fichier
+        assert_eq!(all.matches('\n').count(), all.matches("\r\n").count(), "{all}");
+        assert!(all.ends_with("M2\r\n"));
+        let lines = code_lines(&all);
+        assert_eq!(lines[0], "G90");
+        assert_eq!(lines[1], "T102 M6");
+        // premier mouvement en X Y Z
+        assert_eq!(lines[2], "G0 X5 Y5 Z10");
+        assert!(lines.contains(&"T2 M6"), "{lines:?}");
+        for absent in ["M0", "G94", "G53", "G21", "G17"] {
+            assert!(!lines.iter().any(|l| l.contains(absent)), "{absent} : {lines:?}");
+        }
+        // après le changement d'outil, la reprise repart aussi en X Y Z
+        let Some(i) = lines.iter().position(|l| *l == "T2 M6") else { panic!("T2 M6 absent") };
+        assert_eq!(lines[i + 1], "G0 X5 Y5 Z10", "{lines:?}");
+        assert!(all.contains("saisir une epaisseur de brut de 9 mm"), "{all}");
+        assert_eq!(CHARLY.extension(), "iso");
+        assert_eq!(Dialect::default(), Dialect::Grbl);
+    }
+
+    #[test]
+    fn charly_group_file_has_its_tool() {
+        let Some(g) = write_group_as(&job(), 1, CHARLY) else { panic!("groupe absent") };
+        let lines = code_lines(&g);
+        assert_eq!(&lines[..3], ["G90", "T2 M6", "G0 X5 Y5 Z10"]);
+        // le fichier Grbl ne change pas
+        assert_eq!(write_group_as(&job(), 0, Dialect::Grbl), write_group(&job(), 0));
+    }
+
+    #[test]
+    fn charly_z0_on_the_spoilboard_lifts_every_z() {
+        let j = job();
+        let all = write_all_as(&j, Dialect::Charly { z0_martyr: true });
+        let lines = code_lines(&all);
+        // brut de 9 mm : Z10 -> Z19, Z-2 -> Z7
+        assert_eq!(lines[2], "G0 X5 Y5 Z19");
+        assert!(lines.contains(&"G1 Z7 F300"), "{lines:?}");
+        // commentaire d'en-tête coupé en deux lignes : on le recolle
+        assert!(all.replace(")\r\n(.. ", " ").contains("Z0 = dessus du MARTYR"), "{all}");
+        assert!(all.contains("saisir une epaisseur de brut de 0"));
+        assert!(!lines.iter().any(|l| l.contains("Z-")), "{lines:?}");
+    }
+
+    #[test]
+    fn charly_arcs_stay_under_180_degrees() {
+        let mut j = job();
+        j.arcs = true;
+        let at = |i: i32| {
+            let a = f64::from(i * 5).to_radians();
+            Vec3::new(20.0 + 8.0 * a.cos(), 30.0 + 8.0 * a.sin(), -2.0)
+        };
+        let mut steps = vec![Step::Move(Move::Rapid(Vec3::new(28.0, 30.0, 1.0))), Step::Move(Move::Feed(at(0), 300.0))];
+        steps.extend((1..=72).map(|i| Step::Move(Move::Feed(at(i), 800.0))));
+        j.groups[0].ops[0].steps = steps;
+        let Some(g) = write_group_as(&j, 0, CHARLY) else { panic!("groupe absent") };
+        let lines = code_lines(&g);
+        let arcs: Vec<&&str> = lines.iter().filter(|l| l.contains(" I")).collect();
+        // deux demi-tours en Grbl, quatre quarts pour GPilote
+        assert_eq!(arcs.len(), 4, "{lines:?}");
+        assert!(lines.contains(&"G3 X20 Y38 I-8 J0 F800"), "{lines:?}");
+        assert!(lines.contains(&"X12 Y30 I0 J-8"), "{lines:?}");
+        assert!((sweep(Vec2::new(1.0, 0.0), Vec2::new(-1.0, 0.0), Vec2::ZERO, true).to_degrees() - 180.0).abs() < 1e-9);
+        assert!((sweep(Vec2::new(0.0, 1.0), Vec2::new(1.0, 0.0), Vec2::ZERO, false).to_degrees() - 90.0).abs() < 1e-9);
     }
 }

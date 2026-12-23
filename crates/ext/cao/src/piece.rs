@@ -1,7 +1,9 @@
-//! Pièce 3D lue dans un fichier STEP et maillée pour l'affichage, par le noyau de SolidCraft.
+//! Pièce 3D lue dans un fichier STEP et maillée pour l'affichage, par le noyau de SolidCraft, ou
+//! prise telle quelle dans un fichier STL (triangles).
 
 use std::sync::Arc;
 
+use makercraft_cam::maillage::Maillage;
 use solidcore_record::Vec3;
 use solidcore_tess::{Mesh, MeshTolerance};
 
@@ -26,6 +28,33 @@ pub struct Piece {
 }
 
 impl Piece {
+    /// Lit une pièce STEP ou STL, d'après son contenu.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
+        if bytes.trim_ascii_start().starts_with(b"ISO-10303") { Self::from_step(bytes) } else { Ok(Self::from_mesh(&Maillage::lire_stl(bytes)?)) }
+    }
+
+    /// Pièce en triangles (en mm), reposée comme un STEP. Chaque face garde sa propre normale.
+    pub fn from_mesh(m: &Maillage) -> Self {
+        let m = m.poser(1.0, 0);
+        let mut mesh = Mesh::default();
+        let v = |p: makercraft_cam::maillage::Point| Vec3::new(p.x, p.y, p.z);
+        for t in &m.triangles {
+            let n = (t[1] - t[0]).cross(t[2] - t[0]);
+            let l = n.length();
+            if l < 1e-15 {
+                continue;
+            }
+            let base = mesh.positions.len() as u32;
+            for p in t {
+                mesh.positions.push(v(*p));
+                mesh.normals.push(Vec3::new(n.x / l, n.y / l, n.z / l));
+            }
+            mesh.triangles.push([base, base + 1, base + 2]);
+            mesh.tri_face.push(0);
+        }
+        Self { size: m.taille(), bodies: vec![PieceBody { name: "STL".into(), mesh: Arc::new(mesh), rgb: GREY }], warnings: Vec::new() }
+    }
+
     /// Lit un fichier STEP. Les corps marqués invisibles dans le fichier sont laissés de côté.
     pub fn from_step(bytes: &[u8]) -> Result<Self, String> {
         let text = String::from_utf8_lossy(bytes);
@@ -64,6 +93,16 @@ impl Piece {
     }
 }
 
+impl Piece {
+    /// Triangles de tous les corps.
+    pub fn maillage(&self) -> Maillage {
+        let points = |b: &PieceBody, t: &[u32; 3]| {
+            t.map(|i| b.mesh.positions.get(i as usize).map_or_else(Default::default, |p| makercraft_cam::maillage::Point::new(p.x, p.y, p.z)))
+        };
+        Maillage { triangles: self.bodies.iter().flat_map(|b| b.mesh.triangles.iter().map(move |t| points(b, t))).collect() }
+    }
+}
+
 /// Copie du maillage, déplacée de `d`.
 pub(crate) fn moved(m: &Mesh, d: Vec3) -> Mesh {
     let mut m = m.clone();
@@ -76,6 +115,18 @@ pub(crate) fn moved(m: &Mesh, d: Vec3) -> Mesh {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_stl_is_shown_like_a_step() {
+        let mut t = b"solid t\n".to_vec();
+        for f in ["0 0 0 10 0 0 0 10 0", "0 0 0 0 10 0 0 0 5"] {
+            let v: Vec<&str> = f.split(' ').collect();
+            t.extend(format!("facet\nvertex {}\nvertex {}\nvertex {}\nendfacet\n", v[..3].join(" "), v[3..6].join(" "), v[6..].join(" ")).bytes());
+        }
+        let p = Piece::from_bytes(&t).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!((p.size, p.bodies[0].mesh.triangles.len()), ([10.0, 10.0, 5.0], 2));
+        assert!(p.bodies[0].mesh.positions.iter().all(|q| q.z <= 1e-9));
+    }
 
     #[test]
     fn a_text_that_is_not_step_is_refused() {

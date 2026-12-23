@@ -37,6 +37,7 @@ pub(super) fn icone(kind: PathKind) -> Icon {
         PathKind::GravureV => Icon::VCarve,
         PathKind::Chanfrein => Icon::Chamfer,
         PathKind::Texture => Icon::Texture,
+        PathKind::Relief3d => Icon::Cube,
     }
 }
 
@@ -83,7 +84,7 @@ pub(super) fn parcours(c: &mut Cnc, ui: &mut Ui, pal: &Palette, req: &mut Vec<Re
     let groupes = gamme::groupes(&c.project.toolpaths);
     let fiches = c.fiches_outils();
     let mut action = None;
-    widgets::card(ui, pal, Some("Parcours"), |ui| {
+    super::onglets::carte(ui, pal, "Parcours", "Parcours", |ui| {
         if c.project.toolpaths.is_empty() {
             ui.label(RichText::new("Aucun parcours. Choisis un type dans le ruban : un assistant propose l'outil et les vitesses.").size(13.0).color(pal.weak));
             return;
@@ -234,7 +235,7 @@ pub(super) fn outils(c: &mut Cnc, ui: &mut Ui, pal: &Palette, req: &mut Vec<Requ
     let mut ouvrir = false;
     let mut retirer = None;
     let mut maj: Option<(PathTool, PathTool)> = None;
-    widgets::card(ui, pal, Some("Outils de la pièce"), |ui| {
+    super::onglets::carte(ui, pal, "Outils", "Outils de la pièce", |ui| {
         if liste.is_empty() {
             ui.label(RichText::new("Aucun outil retenu. Les parcours en ajouteront, ou choisis-les dès maintenant dans la bibliothèque.").size(13.0).color(pal.weak));
         }

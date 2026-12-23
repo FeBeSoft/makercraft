@@ -17,6 +17,8 @@ pub enum View {
     Iso,
     Top,
     Camera,
+    /// La 3D et la caméra côte à côte.
+    Split,
 }
 
 /// Données affichées.
@@ -53,10 +55,8 @@ pub fn paint(ui: &mut Ui, pal: &Palette, rect: Rect, view: View, s: &Scene) {
     p.rect_filled(rect, CornerRadius::same(10), pal.canvas);
     match view {
         View::Top => top(&p, pal, rect, s),
-        View::Iso => iso(&p, pal, rect, s),
-        View::Camera => {
-            p.text(rect.center(), Align2::CENTER_CENTER, "Aucune caméra détectée", theme::regular(14.0), pal.weak);
-        }
+        View::Iso | View::Split => iso(&p, pal, rect, s),
+        View::Camera => {}
     }
     let note = if !s.connected {
         Some("machine déconnectée")
@@ -98,7 +98,14 @@ fn iso(p: &eframe::egui::Painter, pal: &Palette, rect: Rect, s: &Scene) {
     let (c30, s30) = (0.866_f64, 0.5_f64);
     let raw = |x: f64, y: f64, z: f64| ((x - y) * c30, -(x + y) * s30 - z);
     // cadrage : boîte des courses
-    let corners = [(0.0, 0.0, 0.0), (s.travel[0], 0.0, 0.0), (0.0, s.travel[1], 0.0), (s.travel[0], s.travel[1], 0.0), (0.0, 0.0, s.travel[2]), (s.travel[0], s.travel[1], s.travel[2])];
+    let corners = [
+        (0.0, 0.0, 0.0),
+        (s.travel[0], 0.0, 0.0),
+        (0.0, s.travel[1], 0.0),
+        (s.travel[0], s.travel[1], 0.0),
+        (0.0, 0.0, s.travel[2]),
+        (s.travel[0], s.travel[1], s.travel[2]),
+    ];
     let pts: Vec<(f64, f64)> = corners.iter().map(|&(x, y, z)| raw(x, y, z)).collect();
     let (mut x0, mut x1, mut y0, mut y1) = (f64::MAX, f64::MIN, f64::MAX, f64::MIN);
     for (x, y) in &pts {
@@ -125,8 +132,16 @@ fn iso(p: &eframe::egui::Painter, pal: &Palette, rect: Rect, s: &Scene) {
         y += 15.0;
     }
     let m = s.spoilboard_mm;
-    p.add(Shape::convex_polygon(vec![at(0.0, 0.0, 0.0), at(tx, 0.0, 0.0), at(tx, 0.0, m), at(0.0, 0.0, m)], theme::alpha(pal.stock_fill, 0.9), Stroke::new(1.0, pal.stock_line)));
-    p.add(Shape::convex_polygon(vec![at(tx, 0.0, 0.0), at(tx, ty, 0.0), at(tx, ty, m), at(tx, 0.0, m)], theme::alpha(pal.stock_fill, 0.7), Stroke::new(1.0, pal.stock_line)));
+    p.add(Shape::convex_polygon(
+        vec![at(0.0, 0.0, 0.0), at(tx, 0.0, 0.0), at(tx, 0.0, m), at(0.0, 0.0, m)],
+        theme::alpha(pal.stock_fill, 0.9),
+        Stroke::new(1.0, pal.stock_line),
+    ));
+    p.add(Shape::convex_polygon(
+        vec![at(tx, 0.0, 0.0), at(tx, ty, 0.0), at(tx, ty, m), at(tx, 0.0, m)],
+        theme::alpha(pal.stock_fill, 0.7),
+        Stroke::new(1.0, pal.stock_line),
+    ));
     p.add(Shape::convex_polygon(face(m), pal.stock_fill, Stroke::new(1.2, pal.stock_line)));
     p.text(at(tx, 0.0, 0.0) + vec2(10.0, 4.0), Align2::LEFT_CENTER, "X", theme::bold(12.0), pal.weak);
     p.text(at(0.0, ty, 0.0) + vec2(-10.0, 4.0), Align2::RIGHT_CENTER, "Y", theme::bold(12.0), pal.weak);
@@ -155,7 +170,11 @@ fn iso(p: &eframe::egui::Painter, pal: &Palette, rect: Rect, s: &Scene) {
         let (a, b) = (135.0 + 180.0 * f64::from(i) / f64::from(STRIPS), 135.0 + 180.0 * f64::from(i + 1) / f64::from(STRIPS));
         let light = (f64::from(i) / f64::from(STRIPS - 1) - 0.3).abs();
         let v = (178.0 - 110.0 * light) as u8;
-        p.add(Shape::convex_polygon(vec![side(a, low), side(b, low), side(b, high), side(a, high)], Color32::from_rgb(v, v, v.saturating_add(6)), Stroke::NONE));
+        p.add(Shape::convex_polygon(
+            vec![side(a, low), side(b, low), side(b, high), side(a, high)],
+            Color32::from_rgb(v, v, v.saturating_add(6)),
+            Stroke::NONE,
+        ));
     }
     let top: Vec<Pos2> = (0..24).map(|i| side(f64::from(i) * 15.0, high)).collect();
     p.add(Shape::convex_polygon(top, Color32::from_gray(150), Stroke::new(1.0, Color32::from_gray(95))));

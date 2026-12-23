@@ -14,6 +14,8 @@ pub struct Calque {
     pub largeur_min: Option<f64>,
     /// Diamètre commun si tous les contours fermés sont des cercles égaux (perçage).
     pub cercle: Option<f64>,
+    /// Plus grande dimension d'un contour fermé (mm).
+    pub longueur_max: Option<f64>,
     /// Diamètres des cercles du calque, et leur nombre.
     pub trous: Vec<(f64, usize)>,
 }
@@ -47,6 +49,8 @@ pub struct OutilDispo {
     /// Trop gros pour la broche, et aucune pince de l'atelier ne prend sa queue : il ne peut pas
     /// se monter (sans pince adaptée, un outil au-dessus du Ø conseillé reste permis).
     pub sans_pince: bool,
+    /// Longueur de coupe (mm), si la banque la connaît.
+    pub longueur: Option<f64>,
     pub coupe: Option<Coupe>,
 }
 
@@ -63,6 +67,8 @@ pub struct Contexte {
     pub eleve: bool,
     /// Hauteur de sécurité du projet, brides comprises (mm).
     pub degagement: f64,
+    /// Profils de perçage enregistrés (t331).
+    pub profils: Vec<crate::ProfilPercage>,
     /// Page d'aide (adresse complète).
     pub aide: Option<String>,
 }
@@ -110,6 +116,18 @@ pub(crate) fn proposer_genres(liste: &[&str], ctx: &Contexte, calques: &[String]
     choisir(PathKind::Percage, liste, au_trou, ctx, calques, trou)
 }
 
+/// Outil pour l'ébauche ou la finition d'un relief : aucun contour n'en limite la taille, et la
+/// finition demande un bout rond.
+pub(crate) fn proposer_relief(finition: bool, ctx: &Contexte) -> Option<(usize, String)> {
+    let liste: &[&str] = if finition { &["ballnose", "tapered_ballnose", "flat"] } else { &["flat", "ballnose"] };
+    choisir(PathKind::Relief3d, liste, false, ctx, &[], None)
+}
+
+/// Rang de l'outil proposé pour un relief.
+pub fn outil_relief(finition: bool, ctx: &Contexte) -> Option<usize> {
+    proposer_relief(finition, ctx).map(|p| p.0)
+}
+
 /// Choix parmi les genres donnés ; `au_trou` : un perçage cherche le diamètre des trous.
 fn choisir(kind: PathKind, liste: &[&str], au_trou: bool, ctx: &Contexte, calques: &[String], trou: Option<f64>) -> Option<(usize, String)> {
     let (largeur, cercle) = ctx.mesures(calques);
@@ -133,6 +151,8 @@ fn choisir(kind: PathKind, liste: &[&str], au_trou: bool, ctx: &Contexte, calque
                 Some(c) if d > c => continue,
                 _ => 0.0,
             },
+            // relief : la forme du bout passe avant l'outil déjà monté
+            PathKind::Relief3d => -(genre as f64),
             _ => 0.0,
         };
         let oui = |b: bool| if b { 1.0 } else { 0.0 };
@@ -168,6 +188,7 @@ pub(crate) fn genre(kind: &str) -> &'static str {
         "tapered_ballnose" => "boule conique",
         "vbit" => "fraise en V",
         "engraver" => "pointe à graver",
+        "form" => "outil de forme",
         "drill" => "foret",
         "counterbore" => "fraise à lamer",
         "thread" => "fraise à fileter",

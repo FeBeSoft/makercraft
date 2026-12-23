@@ -9,7 +9,7 @@ pub const SITE: &str = "https://makercraft.fe-be.fr/";
 /// Adresse propre au logiciel (les autres contacts FeBe sont sur son site).
 pub const CONTACT: &str = "makercraft@fe-be.fr";
 /// Étape de développement affichée avec le numéro de version.
-pub const STAGE: &str = "bêta 20261220";
+pub const STAGE: &str = "bêta 20261223";
 
 /// « v0.1.0 bêta ».
 pub fn version_label() -> String {
@@ -88,7 +88,7 @@ pub fn main_library() -> String {
 }
 
 /// Ce que fait MakerCraft en particulier, affiché après la déclaration commune.
-pub const RGPD_MAKERCRAFT: &str = "MakerCraft en particulier : il ne fait aucune connexion réseau de lui-même. Il dialogue avec les machines (CNC, laser) uniquement par les ports USB ou série de votre ordinateur. Dessins, projets, banque d'outils, réglages et fichiers récents sont enregistrés sur votre ordinateur et n'en sortent que si vous les envoyez vous-même. La vérification des mises à jour interroge GitHub (GitHub Inc., États-Unis) : quand vous cliquez sur « Mettre à jour », et au démarrage seulement si vous avez coché l'option « Vérifier les mises à jour au démarrage » (Options > Général > Démarrage, non cochée par défaut ; vous pouvez la décocher à tout moment). La requête demande la dernière version publiée ; seule l'adresse IP de votre ordinateur est transmise à GitHub, comme pour toute visite d'un site, et MakerCraft n'envoie aucune autre donnée.";
+pub const RGPD_MAKERCRAFT: &str = "MakerCraft en particulier : il ne fait aucune connexion réseau tant que vous n'avez pas réglé ou demandé une fonction qui en a besoin. Il dialogue avec les machines (CNC, laser) uniquement par les ports USB ou série de votre ordinateur. Dessins, projets, banque d'outils, réglages et fichiers récents sont enregistrés sur votre ordinateur et n'en sortent que si vous les envoyez vous-même. Caméra de surveillance : si vous en choisissez une dans la fiche d'une machine, son image s'affiche dans la fenêtre et n'est jamais enregistrée ni transmise. En classe : la liste des élèves, le journal et la file de passage restent sur le poste du professeur, chiffrés ; le journal est gardé trois ans d'origine, quatre au plus, et tout s'efface par classe. Les travaux remis partent vers l'espace choisi par le professeur (dossier commun ou Nuage par WebDAV), à l'adresse qu'il a donnée. L'Interface Charly, facultative, se télécharge sur GitHub quand vous le demandez dans Options > Machines. La vérification des mises à jour interroge GitHub (GitHub Inc., États-Unis) : quand vous cliquez sur « Mettre à jour », et au démarrage seulement si vous avez coché l'option « Vérifier les mises à jour au démarrage » (Options > Général > Démarrage, non cochée par défaut ; vous pouvez la décocher à tout moment). La requête demande la dernière version publiée ; seule l'adresse IP de votre ordinateur est transmise à GitHub, comme pour toute visite d'un site, et MakerCraft n'envoie aucune autre donnée.";
 
 /// Texte complet de l'onglet « RGPD ».
 pub fn rgpd() -> String {
@@ -130,6 +130,7 @@ Composants tiers (licences compatibles avec la GPL-3) :
 - CadCraft, SolidCraft : MIT / Apache-2.0, utilisés tels quels
 - LaserGRBL, Candle, Universal G-Code Sender : GPL-3, portages
 - Sparrow : MIT ; jagua-rs : MPL-2.0
+- nokhwa (caméra USB) : Apache-2.0
 - egui, eframe, serde, rusqlite, geo, rfd, image : MIT / Apache-2.0";
 
 /// (titre, bibliothèque de Cargo.lock pour la version ou "", description, adresse)

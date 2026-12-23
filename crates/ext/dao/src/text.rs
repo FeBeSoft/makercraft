@@ -6,7 +6,7 @@
 //! lues telles quelles dans leurs fichiers SVG (`fonts/`, licences dans `fonts/LICENCES.txt`).
 
 use std::collections::HashMap;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use cadcraft_fonts::{TextFont, shape_line, ttf};
 use geo::{Area, BooleanOps, LineString, MultiPolygon, Polygon, Simplify};
@@ -20,7 +20,7 @@ const BEZIER: u32 = 24;
 pub const MAX_CHARS: usize = 400;
 
 /// Polices à trait unique fournies : nom affiché et fichier.
-const STROKE: [(&str, &str); 7] = [
+const STROKE: [(&str, &str); 12] = [
     ("Relief (bâton)", include_str!("../fonts/ReliefSingleLine-Regular.svg")),
     ("Hershey Sans", include_str!("../fonts/HersheySans1.svg")),
     ("Hershey Script", include_str!("../fonts/HersheyScript1smooth.svg")),
@@ -28,7 +28,25 @@ const STROKE: [(&str, &str); 7] = [
     ("EMS Readability", include_str!("../fonts/EMSReadability.svg")),
     ("EMS Casual Hand (manuscrite)", include_str!("../fonts/EMSCasualHand.svg")),
     ("EMS Tech", include_str!("../fonts/EMSTech.svg")),
+    ("EMS Osmotron (carrée)", include_str!("../fonts/EMSOsmotron.svg")),
+    ("EMS Delight (fantaisie)", include_str!("../fonts/EMSDelight.svg")),
+    ("EMS Pancakes (ronde)", include_str!("../fonts/EMSPancakes.svg")),
+    ("Hershey Serif (deux traits)", include_str!("../fonts/HersheySerifMed.svg")),
+    ("Hershey Gothique", include_str!("../fonts/HersheyGothEnglish.svg")),
 ];
+
+/// Polices pochoir fournies : l'intérieur des lettres reste attaché, rien ne tombe à la découpe.
+const STENCIL: [(&str, &[u8]); 4] = [
+    ("Allerta Stencil", include_bytes!("../fonts/AllertaStencil-Regular.ttf")),
+    ("Saira Stencil One", include_bytes!("../fonts/SairaStencilOne-Regular.ttf")),
+    ("Black Ops One", include_bytes!("../fonts/BlackOpsOne-Regular.ttf")),
+    ("Stardos Stencil", include_bytes!("../fonts/StardosStencil-Regular.ttf")),
+];
+
+/// Noms des polices pochoir.
+pub fn stencil_fonts() -> impl Iterator<Item = &'static str> {
+    STENCIL.iter().map(|f| f.0)
+}
 
 /// Noms des polices à trait unique.
 pub fn stroke_fonts() -> impl Iterator<Item = &'static str> {
@@ -47,6 +65,8 @@ pub fn system_fonts() -> Vec<String> {
 pub enum Font {
     /// Rang dans `stroke_fonts`.
     Stroke(usize),
+    /// Rang dans `stencil_fonts`.
+    Stencil(usize),
     /// Police du poste, par nom de fichier.
     System(String),
 }
@@ -127,8 +147,12 @@ pub fn trace(s: &TextSpec) -> Result<(Vec<Stroke>, String), String> {
             let f = stroke_font(*i).ok_or("police inconnue")?;
             lines.iter().map(|l| f.lay(l, s.height, s.spacing, &mut missing)).collect()
         }
-        Font::System(n) => {
-            let face = ttf::find(n).ok_or_else(|| format!("police « {n} » introuvable"))?;
+        Font::Stencil(_) | Font::System(_) => {
+            let face = match &s.font {
+                Font::System(n) => ttf::find(n).ok_or_else(|| format!("police « {n} » introuvable"))?,
+                Font::Stencil(i) => STENCIL.get(*i).and_then(|f| ttf::Face::new(Arc::new(f.1.to_vec()), 0)).ok_or("police inconnue")?,
+                Font::Stroke(_) => return Err("police inconnue".into()),
+            };
             for c in s.text.chars().filter(|c| !c.is_whitespace() && !face.has_glyph(*c)) {
                 if !missing.contains(c) {
                     missing.push(c);
@@ -589,6 +613,23 @@ mod tests {
             assert!(v.len() > 12, "{}", name);
             let b = bounds(&run(&spec("H", Font::Stroke(i))));
             assert!((b[3] - 25.0).abs() < 0.02, "{} {b:?}", name);
+        }
+    }
+
+    #[test]
+    fn stencil_letters_have_no_loose_centre() {
+        for (i, (name, _)) in STENCIL.iter().enumerate() {
+            let (_, missing) = trace(&spec("Éàçùêï Zoé n. 1", Font::Stencil(i))).unwrap_or_else(|e| panic!("{name} {e}"));
+            assert!(missing.is_empty(), "{name} : {missing}");
+            for c in "ABDOPQR04689abdegopq".chars() {
+                let v = run(&spec(&c.to_string(), Font::Stencil(i)));
+                let inside = |p: &Vec2, q: &Stroke| geo::Contains::contains(&Polygon::new(line(&q.points), Vec::new()), &geo::Point::new(p.x, p.y));
+                for (k, s) in v.iter().enumerate() {
+                    assert!(!v.iter().enumerate().any(|(j, q)| j != k && inside(&s.points[0], q)), "{name} : {c}");
+                }
+            }
+            let b = bounds(&run(&spec("H", Font::Stencil(i))));
+            assert!((b[3] - 25.0).abs() < 0.3, "{name} {b:?}");
         }
     }
 

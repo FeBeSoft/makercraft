@@ -69,6 +69,8 @@ pub struct Prefs {
     /// Dernier port série et vitesse utilisés.
     pub port: String,
     pub baud: u32,
+    /// Écran d'ouverture (nouveau, ouvrir, fichiers récents) au démarrage.
+    pub accueil: bool,
     /// Rouvrir au démarrage l'atelier utilisé en dernier.
     pub remember_atelier: bool,
     /// Identifiant du dernier atelier (voir `Atelier::id`).
@@ -100,6 +102,18 @@ pub struct Prefs {
     pub fiche_compacte: bool,
     /// Aide contextuelle à gauche de l'atelier (t166), activée d'origine.
     pub aide_contextuelle: bool,
+    /// Format des programmes écrits, par machine (t088).
+    pub sorties: crate::ateliers::cnc::Sorties,
+    /// Fraiseuse Isel à carte IMC4 : port, axes et vitesses (t089).
+    pub isel: crate::ateliers::machines::isel::Reglages,
+    /// Dossier commun de l'établissement où chercher les modules (Interface Charly) ; vide : aucun.
+    pub dossier_modules: String,
+    /// Aucune partie prof ni élève dans l'interface (t102).
+    pub maker_seul: bool,
+    /// Espace de rangement des projets : dossier synchronisé ou WebDAV.
+    pub espace: crate::espace::ReglagesEspace,
+    /// Durée de conservation du journal de la classe (années).
+    pub journal_ans: u32,
     /// Rubriques dont l'aide contextuelle est masquée (« Je maîtrise »), par utilisateur Windows.
     pub aide_maitrisee: std::collections::BTreeSet<String>,
 }
@@ -115,6 +129,7 @@ impl Default for Prefs {
             recent_dirs: Vec::new(),
             port: String::new(),
             baud: 115_200,
+            accueil: true,
             remember_atelier: true,
             last_atelier: String::new(),
             cadcraft_commands: true,
@@ -131,6 +146,12 @@ impl Default for Prefs {
             memoire_reception: Default::default(),
             fiche_compacte: false,
             aide_contextuelle: true,
+            sorties: Default::default(),
+            isel: Default::default(),
+            dossier_modules: String::new(),
+            maker_seul: false,
+            espace: Default::default(),
+            journal_ans: makercraft_classe::journal::ANNEES,
             aide_maitrisee: Default::default(),
         }
     }

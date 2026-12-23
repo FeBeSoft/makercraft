@@ -11,9 +11,9 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use typst::foundations::{Dict, IntoValue};
+use typst::layout::PagedDocument;
 use typst_as_lib::TypstEngine;
 use typst_as_lib::typst_kit_options::TypstKitFontOptions;
-use typst::layout::PagedDocument;
 
 /// Modèle livré de la fiche outil.
 pub const MODELE_FICHE_OUTIL: &str = include_str!("../modeles/fiche-outil.typ");
@@ -31,14 +31,18 @@ pub const FICHIER_FICHE_GAMME: &str = "fiche-gamme.typ";
 /// Modèle livré du gabarit papier à l'échelle 1 (t270).
 pub const MODELE_GABARIT: &str = include_str!("../modeles/gabarit.typ");
 pub const FICHIER_GABARIT: &str = "gabarit.typ";
+/// Modèle livré du guide « Ranger ses projets dans le Nuage » (t015).
+pub const MODELE_GUIDE_NUAGE: &str = include_str!("../modeles/guide-nuage.typ");
+pub const FICHIER_GUIDE_NUAGE: &str = "guide-nuage.typ";
 
 /// Modèles livrés : nom de fichier et contenu.
-pub const MODELES: [(&str, &str); 5] = [
+pub const MODELES: [(&str, &str); 6] = [
     (FICHIER_FICHE_OUTIL, MODELE_FICHE_OUTIL),
     (FICHIER_ETIQUETTE, MODELE_ETIQUETTE),
     (FICHIER_FICHE_ACCESSOIRE, MODELE_FICHE_ACCESSOIRE),
     (FICHIER_FICHE_GAMME, MODELE_FICHE_GAMME),
     (FICHIER_GABARIT, MODELE_GABARIT),
+    (FICHIER_GUIDE_NUAGE, MODELE_GUIDE_NUAGE),
 ];
 
 /// Pose les modèles livrés dans `dossier` pour les adapter. Un fichier déjà présent est laissé
@@ -62,7 +66,11 @@ pub fn modeles_modifies(dossier: &Path) -> Vec<&'static str> {
         return Vec::new();
     }
     let net = |t: &str| t.replace("\r\n", "\n");
-    MODELES.iter().filter(|(nom, contenu)| std::fs::read(dossier.join(nom)).is_ok_and(|o| net(&String::from_utf8_lossy(&o)) != net(contenu))).map(|(nom, _)| *nom).collect()
+    MODELES
+        .iter()
+        .filter(|(nom, contenu)| std::fs::read(dossier.join(nom)).is_ok_and(|o| net(&String::from_utf8_lossy(&o)) != net(contenu)))
+        .map(|(nom, _)| *nom)
+        .collect()
 }
 
 /// Remet le modèle livré. Le fichier modifié est gardé à côté, dans `<nom>.ancien` (puis
@@ -143,7 +151,16 @@ pub struct Reglages {
 
 impl Default for Reglages {
     fn default() -> Self {
-        Self { dossier_modeles: PathBuf::new(), papier: Papier::A5, paysage: true, pdf_auto: false, dossier_pdf: PathBuf::new(), motif: "T{T} - {nom}".to_owned(), effacer_apercu: true, qr: true }
+        Self {
+            dossier_modeles: PathBuf::new(),
+            papier: Papier::A5,
+            paysage: true,
+            pdf_auto: false,
+            dossier_pdf: PathBuf::new(),
+            motif: "T{T} - {nom}".to_owned(),
+            effacer_apercu: true,
+            qr: true,
+        }
     }
 }
 
@@ -242,6 +259,11 @@ pub fn etiquette(e: &Etiquette, r: &Reglages, logiciel: &str) -> Result<Document
     compiler(FICHIER_ETIQUETTE, MODELE_ETIQUETTE, e, &qr, None, r, logiciel)
 }
 
+/// Compile le guide de connexion au Nuage. Il ne contient aucune donnée du poste ni du compte.
+pub fn guide_nuage(date: &str, r: &Reglages, logiciel: &str) -> Result<Document> {
+    compiler(FICHIER_GUIDE_NUAGE, MODELE_GUIDE_NUAGE, &serde_json::json!({ "date": date }), "", None, r, logiciel)
+}
+
 /// Compile la fiche d'un accessoire.
 pub fn fiche_accessoire(a: &FicheAccessoire, photo: Option<Image>, r: &Reglages, logiciel: &str) -> Result<Document> {
     compiler(FICHIER_FICHE_ACCESSOIRE, MODELE_FICHE_ACCESSOIRE, a, &format!("MakerCraft {} : {}", a.famille, a.nom), photo, r, logiciel)
@@ -271,6 +293,8 @@ pub struct FicheGamme {
     pub outils: Vec<String>,
     pub parcours: Vec<LigneGamme>,
     pub duree: String,
+    /// Coût de revient en une ligne (t262) ; vide : pas de prix réglé, rien n'est imprimé.
+    pub cout: String,
     pub vigilance: Vec<String>,
     /// Date AAAA-MM-JJ.
     pub date: String,
@@ -381,7 +405,9 @@ pub fn qr_svg(texte: &str) -> Option<String> {
             chemin.push_str(&format!("M{} {}h1v1h-1z", i % w + marge, i / w + marge));
         }
     }
-    Some(format!("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {n} {n}\" shape-rendering=\"crispEdges\"><rect width=\"{n}\" height=\"{n}\" fill=\"#fff\"/><path d=\"{chemin}\" fill=\"#000\"/></svg>"))
+    Some(format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {n} {n}\" shape-rendering=\"crispEdges\"><rect width=\"{n}\" height=\"{n}\" fill=\"#fff\"/><path d=\"{chemin}\" fill=\"#000\"/></svg>"
+    ))
 }
 
 /// Remplace les caractères interdits dans un nom de fichier.
@@ -392,7 +418,8 @@ pub fn nom_propre(t: &str) -> String {
 
 /// Nom de fichier tiré du motif ({T}, {perso}, {nom}, {date}), sans caractère interdit.
 pub fn nom_fichier(motif: &str, f: &FicheOutil) -> String {
-    let propre = nom_propre(&motif.replace("{T}", &f.numero.to_string()).replace("{perso}", &f.perso).replace("{nom}", &f.nom).replace("{date}", &f.date));
+    let propre =
+        nom_propre(&motif.replace("{T}", &f.numero.to_string()).replace("{perso}", &f.perso).replace("{nom}", &f.nom).replace("{date}", &f.date));
     if propre.is_empty() { format!("T{}", f.numero) } else { propre }
 }
 
@@ -448,7 +475,13 @@ mod tests {
     #[test]
     fn etiquette_et_accessoire() {
         let r = Reglages::default();
-        let e = Etiquette { numero: 12, perso: "A-03".into(), nom: "Fraise plate \"longue\" #3 à deux dents, revêtement TiAlN".into(), cotes: "Ø 3,175 · queue 3,175".into(), pince: "ER11 3,175".into() };
+        let e = Etiquette {
+            numero: 12,
+            perso: "A-03".into(),
+            nom: "Fraise plate \"longue\" #3 à deux dents, revêtement TiAlN".into(),
+            cotes: "Ø 3,175 · queue 3,175".into(),
+            pince: "ER11 3,175".into(),
+        };
         for qr in [true, false] {
             let doc = etiquette(&e, &Reglages { qr, ..r.clone() }, "MakerCraft essai").unwrap_or_else(|e| panic!("{e}"));
             assert_eq!(doc.pages.len(), 1, "l'étiquette tient sur une page");
@@ -475,12 +508,21 @@ mod tests {
             zero: "coin avant gauche, dessus du brut".into(),
             brides: vec!["Bride 1 : X 0, Y 60".into()],
             outils: vec!["T1 Fraise plate 3,175".into()],
-            parcours: vec![LigneGamme { ordre: 1, nom: "Poche".into(), genre: "Poche".into(), outil: "T1".into(), profondeur: "3 mm".into(), duree: "4 min".into() }],
+            parcours: vec![LigneGamme {
+                ordre: 1,
+                nom: "Poche".into(),
+                genre: "Poche".into(),
+                outil: "T1".into(),
+                profondeur: "3 mm".into(),
+                duree: "4 min".into(),
+            }],
             duree: "4 min".into(),
+            cout: "7,00 €".into(),
             vigilance: vec!["Vérifier les brides".into()],
             date: "2026-12-19".into(),
         };
-        let doc = fiche_gamme(&g, None, &Reglages { papier: Papier::A4, paysage: false, ..r.clone() }, "MakerCraft essai").unwrap_or_else(|e| panic!("{e}"));
+        let doc = fiche_gamme(&g, None, &Reglages { papier: Papier::A4, paysage: false, ..r.clone() }, "MakerCraft essai")
+            .unwrap_or_else(|e| panic!("{e}"));
         assert!(doc.pdf.starts_with(b"%PDF"));
     }
 
@@ -491,6 +533,15 @@ mod tests {
         let doc = gabarit(&g, &Reglages::default(), "MakerCraft essai").unwrap_or_else(|e| panic!("{e}"));
         assert!(doc.pdf.starts_with(b"%PDF"));
         assert_eq!(doc.pages.len(), 2, "300 mm de large : deux feuilles A4");
+    }
+
+    #[test]
+    fn guide_du_nuage_sur_une_page() {
+        let doc = guide_nuage("2026-12-23", &Reglages::default(), "MakerCraft essai").unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(doc.pages.len(), 1);
+        if let Some(p) = std::env::var_os("MC_PDF") {
+            std::fs::write(p, &doc.pdf).unwrap_or_else(|e| panic!("{e}"));
+        }
     }
 
     #[test]

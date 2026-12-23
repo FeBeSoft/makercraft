@@ -11,6 +11,7 @@ authors.workspace = true
 makercraft-assistant-ui.workspace = true
 makercraft-mkc.workspace = true
 eframe.workspace = true
+serde.workspace = true
 
 [lints]
 workspace = true

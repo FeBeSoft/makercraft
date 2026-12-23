@@ -52,6 +52,7 @@ impl Cnc {
                     l.clone_from(x);
                 }
             }
+            self.conseiller_ponts(&mut tp);
             self.project.toolpaths.push(tp);
         }
         let nom = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -89,7 +90,7 @@ fn nom_parcours(tp: &c2d::Toolpath) -> String {
 
 fn outil(t: &c2d::Tool) -> PathTool {
     let kind = match t.kind {
-        ToolKind::Flat | ToolKind::Other(_) => "flat",
+        ToolKind::Flat | ToolKind::Other(_) | ToolKind::Forme(_) => "flat",
         ToolKind::Ball => "ballnose",
         ToolKind::VBit => "vbit",
     };

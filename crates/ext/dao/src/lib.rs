@@ -9,7 +9,9 @@
 //! Entités lues : LINE, LWPOLYLINE (avec arrondis « bulge »), POLYLINE/VERTEX, CIRCLE, ARC,
 //! POINT. Les autres (textes, cotes, splines, blocs) sont comptées et signalées, pas dessinées.
 
+pub mod coins;
 pub mod fingers;
+pub mod lutherie;
 pub mod pieces;
 pub mod shapes;
 pub mod sketch;

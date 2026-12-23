@@ -203,6 +203,8 @@ pub struct Ribbon {
     pub collapsed: bool,
     /// Dernier choix fait dans une liste déroulante : (identifiant, rang).
     pub picked: Option<(&'static str, usize)>,
+    /// Le dernier bouton cliqué l'a été deux fois de suite (outil à verrouiller).
+    pub double: bool,
     /// Dernière saisie dans un champ : (identifiant, texte).
     pub edited: Option<(&'static str, String)>,
     /// Décalage du défilement horizontal des groupes (px).
@@ -310,6 +312,7 @@ impl Ribbon {
             self.open = None;
         }
         let mut clicked = None;
+        self.double = ui.input(|i| i.pointer.button_double_clicked(egui::PointerButton::Primary));
         // ------------------------------------------------------------ défilement
         let over = self.content_w > r.width() + 0.5;
         let max_scroll = if over { self.content_w - r.width() + 2.0 * ARROW_W } else { 0.0 };

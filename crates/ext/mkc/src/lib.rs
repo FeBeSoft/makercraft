@@ -35,11 +35,13 @@ pub const CONTOURS_PART: &str = "dessin/contours.json";
 pub const MODELE_PART: &str = "modele/modele.sc";
 /// Pièce 3D importée, fichier STEP d'origine.
 pub const PIECE_PART: &str = "modele/piece.step";
+/// Relief à usiner (t200).
+pub const RELIEF_PART: &str = "modele/relief.bin";
 /// G-code gardé dans le projet (t150) et sa fiche (parties dont il dépend).
 pub const GCODE_PART: &str = "usinage/programme.nc";
 pub const USINAGE_PART: &str = "usinage/usinage.json";
 /// Parties dont dépend le G-code : s'il en change une, il est « périmé ».
-const GCODE_DEPENDS: [&str; 5] = [MACHINE_PART, BRUT_PART, PARCOURS_PART, "dessin/dessin.dxf", "dessin/dessin.dwg"];
+const GCODE_DEPENDS: [&str; 6] = [MACHINE_PART, BRUT_PART, PARCOURS_PART, RELIEF_PART, "dessin/dessin.dxf", "dessin/dessin.dwg"];
 /// Version de chacune de nos parties : monte à chaque changement incompatible.
 pub const PART_VERSION: u64 = 1;
 /// Version de `projet/parcours.json` quand il contient des ponts ou une grille. Une version de
@@ -58,9 +60,19 @@ pub const PARCOURS_CASES_VERSION: u64 = 5;
 /// Version de `parcours.json` avec des copies posées une à une (imbrication) : une version plus
 /// ancienne n'usinerait que le dessin.
 pub const PARCOURS_PLACES_VERSION: u64 = 6;
+/// Version de `parcours.json` avec des arrêts entre parcours ou plusieurs montages : une version
+/// plus ancienne enchaînerait sans attendre le changement de bridage.
+pub const PARCOURS_MONTAGE_VERSION: u64 = 7;
+/// Version de `parcours.json` avec un texte différent par copie ou un tampon d'incrustation : une
+/// version plus ancienne graverait le même texte partout, ou plongerait d'un coup dans le tampon.
+pub const PARCOURS_SERIE_VERSION: u64 = 8;
+/// Relief 3D et outils de forme : une version qui les ignore usinerait autre chose.
+pub const PARCOURS_RELIEF_VERSION: u64 = 9;
+/// Version de `brut.json` avec des cales, un retournement, plusieurs montages ou des zones rondes.
+pub const BRUT_MONTAGE_VERSION: u64 = 2;
 /// Versions des natifs écrits (à garder en accord avec le Cargo.toml du dépôt).
-pub const CADCRAFT_VERSION: &str = "0.21.0";
-pub const SOLIDCRAFT_VERSION: &str = "0.61.0";
+pub const CADCRAFT_VERSION: &str = "0.22.1";
+pub const SOLIDCRAFT_VERSION: &str = "0.68.0";
 
 /// Machine choisie (étape 1).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -72,11 +84,65 @@ pub struct MachineSetup {
     /// Courses X, Y, Z (mm).
     pub travel: [f64; 3],
     pub controller: String,
+    /// Plaque martyre posée sur la table (t032).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub martyr: Option<Martyr>,
+    /// Zones fixes de la table que l'outil ne traverse jamais (vis du martyr...), repérées depuis
+    /// le coin avant gauche de la course ; hauteur au-dessus du martyr (t275).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub zones: Vec<Clamp>,
+    /// Sabot ou brosse d'aspiration monté : longueur d'outil libre sous la brosse (mm, t263).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sabot: Option<f64>,
 }
 
 impl Default for MachineSetup {
     fn default() -> Self {
-        Self { tooldb_id: String::new(), name: "CNC 3018 Pro".into(), travel: [300.0, 180.0, 45.0], controller: "Grbl 1.1".into() }
+        Self {
+            tooldb_id: String::new(),
+            name: "CNC 3018 Pro".into(),
+            travel: [300.0, 180.0, 45.0],
+            controller: "Grbl 1.1".into(),
+            martyr: None,
+            zones: Vec::new(),
+            sabot: None,
+        }
+    }
+}
+
+/// Plaque martyre : planche sacrifiée entre la table et le brut.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Martyr {
+    /// Coin avant gauche sur la table et dimensions X, Y, épaisseur (mm).
+    pub at: [f64; 2],
+    pub size: [f64; 3],
+    pub material: String,
+}
+
+impl Default for Martyr {
+    fn default() -> Self {
+        Self { at: [0.0; 2], size: [300.0, 180.0, 8.0], material: "MDF".into() }
+    }
+}
+
+impl Martyr {
+    /// Un martyr qui couvre toute la table.
+    pub fn full(travel: [f64; 3]) -> Self {
+        Self { size: [travel[0], travel[1], 8.0], ..Self::default() }
+    }
+
+    /// Les quatre vis FHC M6 (fraisure de 13,5 mm) à `bords` des côtés en X et en Y, en zones fixes
+    /// de la table. Sur la 3018 : 15 et 22,5 mm, l'axe des rainures (entraxes 270 et 135 mm).
+    /// Leur tête est noyée : hauteur nulle, elles ne gênent qu'une passe qui entre dans le martyr.
+    pub fn screws(&self, [mx, my]: [f64; 2]) -> Vec<Clamp> {
+        let (x, y) = (self.at[0], self.at[1]);
+        let (w, h) = (self.size[0], self.size[1]);
+        [(mx, my), (w - mx, my), (w - mx, h - my), (mx, h - my)]
+            .iter()
+            .enumerate()
+            .map(|(i, (dx, dy))| Clamp::screw(&format!("Vis M6 du martyr {}", i + 1), x + dx, y + dy, 13.5, 0.0))
+            .collect()
     }
 }
 
@@ -98,7 +164,17 @@ pub enum XyOrigin {
 
 impl XyOrigin {
     /// Dans l'ordre de lecture d'une grille 3 x 3 vue de dessus (arrière en haut).
-    pub const ALL: [Self; 9] = [Self::ArriereGauche, Self::ArriereMilieu, Self::ArriereDroit, Self::MilieuGauche, Self::Centre, Self::MilieuDroit, Self::AvantGauche, Self::AvantMilieu, Self::AvantDroit];
+    pub const ALL: [Self; 9] = [
+        Self::ArriereGauche,
+        Self::ArriereMilieu,
+        Self::ArriereDroit,
+        Self::MilieuGauche,
+        Self::Centre,
+        Self::MilieuDroit,
+        Self::AvantGauche,
+        Self::AvantMilieu,
+        Self::AvantDroit,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -176,11 +252,59 @@ pub struct Stock {
     pub table_offset: [f64; 2],
     /// Sens du fil du bois (t266).
     pub grain: Grain,
+    /// Cales sous le brut : hauteur entre le martyr (ou la table) et le dessous du brut (mm, t269).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub shims: f64,
+    /// Bandes de double face sous le brut (t038) : aucune zone interdite, ponts conseillés.
+    #[serde(skip_serializing_if = "is_false")]
+    pub tape: bool,
+    /// Pièce retournée pour ce montage (t192) : le dessin est lu en miroir.
+    #[serde(skip_serializing_if = "Flip::is_none")]
+    pub flip: Flip,
+}
+
+/// Retournement du brut entre deux montages (t192).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Flip {
+    #[default]
+    Aucun,
+    /// Autour d'un axe parallèle à X : l'avant passe à l'arrière.
+    X,
+    /// Autour d'un axe parallèle à Y : la gauche passe à droite.
+    Y,
+}
+
+impl Flip {
+    pub const ALL: [Self; 3] = [Self::Aucun, Self::X, Self::Y];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Aucun => "Pièce non retournée",
+            Self::X => "Retournée d'avant en arrière (axe X)",
+            Self::Y => "Retournée de gauche à droite (axe Y)",
+        }
+    }
+
+    #[allow(clippy::trivially_copy_pass_by_ref)] // signature demandée par serde
+    pub fn is_none(&self) -> bool {
+        *self == Self::Aucun
+    }
 }
 
 impl Default for Stock {
     fn default() -> Self {
-        Self { size: [200.0, 150.0, 10.0], material: String::new(), xy_origin: XyOrigin::AvantGauche, z_origin: ZOrigin::Dessus, table_anchor: XyOrigin::AvantGauche, table_offset: [0.0; 2], grain: Grain::Aucun }
+        Self {
+            size: [200.0, 150.0, 10.0],
+            material: String::new(),
+            xy_origin: XyOrigin::AvantGauche,
+            z_origin: ZOrigin::Dessus,
+            table_anchor: XyOrigin::AvantGauche,
+            table_offset: [0.0; 2],
+            grain: Grain::Aucun,
+            shims: 0.0,
+            tape: false,
+            flip: Flip::Aucun,
+        }
     }
 }
 
@@ -198,11 +322,97 @@ impl Stock {
     }
 }
 
+/// Ce qui tient le brut, ou ce que l'outil ne doit pas toucher.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum ClampKind {
+    #[default]
+    Bride,
+    /// Bride en T du kit de quatre, serrée dans une rainure de la table.
+    BrideT,
+    /// Vis à travers le brut, dans le martyr.
+    Vis,
+    /// Mors d'étau.
+    Mors,
+    /// Butée contre laquelle on pousse le brut.
+    Butee,
+    /// Zone réservée dessinée à la main.
+    Zone,
+}
+
+impl ClampKind {
+    pub const ALL: [Self; 6] = [Self::Bride, Self::BrideT, Self::Vis, Self::Mors, Self::Butee, Self::Zone];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Bride => "Bride plate",
+            Self::BrideT => "Bride en T",
+            Self::Vis => "Vis dans le martyr",
+            Self::Mors => "Mors d'étau",
+            Self::Butee => "Butée",
+            Self::Zone => "Zone interdite",
+        }
+    }
+}
+
+/// Tête d'une vis de bridage.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum ScrewHead {
+    /// Posée sur le brut : elle dépasse de sa hauteur.
+    #[default]
+    Depasse,
+    /// Cylindrique (CHC), noyée dans un lamage.
+    Lamee,
+    /// Conique (FHC), noyée dans une fraisure.
+    Fraisee,
+}
+
+impl ScrewHead {
+    pub const ALL: [Self; 3] = [Self::Lamee, Self::Fraisee, Self::Depasse];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Depasse => "Tête apparente",
+            Self::Lamee => "Lamée (CHC)",
+            Self::Fraisee => "Fraisée (FHC)",
+        }
+    }
+
+    /// Diamètre de tête d'une vis `m` (3 à 6) : ISO 4762 pour la CHC, ISO 10642 pour la FHC.
+    pub fn diameter(self, m: u32) -> f64 {
+        match (self, m) {
+            (Self::Fraisee, 3) => 6.72,
+            (Self::Fraisee, 4) => 8.96,
+            (Self::Fraisee, 5) => 11.2,
+            (Self::Fraisee, _) => 13.44,
+            (_, 3) => 5.5,
+            (_, 4) => 7.0,
+            (_, 5) => 8.5,
+            _ => 10.0,
+        }
+    }
+
+    #[allow(clippy::trivially_copy_pass_by_ref)] // signature demandée par serde
+    fn is_plain(&self) -> bool {
+        *self == Self::Depasse
+    }
+}
+
 /// Zone de bridage : rectangle interdit à l'outil, avec la hauteur de la bride au-dessus du brut.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Clamp {
     pub name: String,
+    #[serde(skip_serializing_if = "ClampKind::is_plain")]
+    pub kind: ClampKind,
+    /// Tête de la vis, si c'en est une.
+    #[serde(skip_serializing_if = "ScrewHead::is_plain")]
+    pub head: ScrewHead,
+    /// Zone ronde (tête de vis) : le disque inscrit dans le rectangle.
+    #[serde(skip_serializing_if = "is_false")]
+    pub round: bool,
+    /// Jeu gardé tout autour (mm).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub margin: f64,
     /// Coin bas gauche et dimensions (mm, repère du brut : X0 Y0 au coin avant gauche).
     pub x: f64,
     pub y: f64,
@@ -214,8 +424,56 @@ pub struct Clamp {
 
 impl Default for Clamp {
     fn default() -> Self {
-        Self { name: "Bride".into(), x: 0.0, y: 0.0, w: 20.0, h: 20.0, height: 15.0 }
+        Self { name: "Bride".into(), kind: ClampKind::Bride, head: ScrewHead::Depasse, round: false, margin: 0.0, x: 0.0, y: 0.0, w: 20.0, h: 20.0, height: 15.0 }
     }
+}
+
+impl ClampKind {
+    #[allow(clippy::trivially_copy_pass_by_ref)] // signature demandée par serde
+    fn is_plain(&self) -> bool {
+        *self == Self::Bride
+    }
+}
+
+impl Clamp {
+    /// Tête de vis ronde de diamètre `d`, centrée en `x`, `y`, avec 2 mm de jeu.
+    pub fn screw(name: &str, x: f64, y: f64, d: f64, height: f64) -> Self {
+        Self { name: name.to_owned(), kind: ClampKind::Vis, head: ScrewHead::Depasse, round: true, margin: 2.0, x: x - d / 2.0, y: y - d / 2.0, w: d, h: d, height }
+    }
+
+    pub fn center(&self) -> [f64; 2] {
+        [self.x + self.w / 2.0, self.y + self.h / 2.0]
+    }
+
+    fn is_extended(&self) -> bool {
+        self.kind != ClampKind::Bride || self.round || self.margin != 0.0
+    }
+}
+
+/// Arrêt demandé avant un parcours (t250) : la machine attend, on contrôle, on change le bridage
+/// si besoin, puis on reprend. Le zéro pièce reste valable : la pièce ne bouge pas.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Stop {
+    /// Ce qu'il faut faire ou mesurer pendant l'arrêt.
+    pub note: String,
+    /// Brides à poser pendant l'arrêt (elles n'existent pas avant) et à retirer (plus rien après).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub add: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub remove: Vec<String>,
+}
+
+/// Un montage de la pièce (t192) : comment le brut est posé et tenu. Le montage affiché vit dans
+/// [`Project::stock`] et [`Project::clamps`] ; les autres attendent ici.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Setup {
+    pub name: String,
+    /// Ce que l'opérateur fait pour passer à ce montage.
+    pub note: String,
+    pub stock: Stock,
+    pub clamps: Vec<Clamp>,
 }
 
 /// Type de parcours.
@@ -236,10 +494,12 @@ pub enum PathKind {
     Chanfrein,
     /// Coups de gouge alignés.
     Texture,
+    /// Usinage en 3D du relief du projet ([`Carte`]) : ébauche par niveaux ou finition en balayage.
+    Relief3d,
 }
 
 impl PathKind {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::ContourExterieur,
         Self::ContourInterieur,
         Self::SurLeTrait,
@@ -249,6 +509,7 @@ impl PathKind {
         Self::GravureV,
         Self::Chanfrein,
         Self::Texture,
+        Self::Relief3d,
         Self::Surfacage,
     ];
     pub fn label(self) -> &'static str {
@@ -263,6 +524,7 @@ impl PathKind {
             Self::GravureV => "Gravure en V",
             Self::Chanfrein => "Chanfrein",
             Self::Texture => "Texture",
+            Self::Relief3d => "Relief 3D",
         }
     }
 
@@ -279,6 +541,93 @@ impl PathKind {
     /// Vrai pour les parcours qui détachent une pièce ou une chute (ils peuvent garder des ponts).
     pub fn is_cutout(self) -> bool {
         matches!(self, Self::ContourExterieur | Self::ContourInterieur | Self::SurLeTrait)
+    }
+}
+
+/// Hauteurs partagées : un projet se copie souvent, elles sont lourdes et ne changent pas.
+#[derive(Debug, Clone, Default)]
+pub struct Hauteurs(pub std::sync::Arc<Vec<f32>>);
+
+impl PartialEq for Hauteurs {
+    fn eq(&self, o: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &o.0) || self.0 == o.0
+    }
+}
+
+/// Relief à usiner : hauteurs en cases régulières, 0 au dessus du brut, négatives en dessous.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Carte {
+    /// Coin avant gauche (mm, repère du dessin) et côté d'une case.
+    pub origin: [f64; 2],
+    pub step: f64,
+    pub nx: usize,
+    pub ny: usize,
+    pub z: Hauteurs,
+}
+
+/// Une unité de [`Carte::octets`] : 5 microns, donc 160 mm de profondeur au plus.
+const CARTE_UNITE: f64 = 0.005;
+const CARTE_MAGIE: &[u8; 4] = b"MKR1";
+/// Plus grand nombre de cases accepté : au-delà, le fichier est abîmé ou malveillant.
+pub const CARTE_MAX: usize = 4_000_000;
+
+impl Carte {
+    /// Profondeur la plus grande (mm, positive).
+    pub fn depth(&self) -> f64 {
+        -f64::from(self.z.0.iter().copied().fold(0.0f32, f32::min))
+    }
+
+    pub fn size(&self) -> [f64; 2] {
+        [self.nx as f64 * self.step, self.ny as f64 * self.step]
+    }
+
+    /// Contenu de la partie `modele/relief.bin`.
+    pub fn octets(&self) -> Vec<u8> {
+        let mut b = CARTE_MAGIE.to_vec();
+        b.extend((self.nx as u32).to_le_bytes());
+        b.extend((self.ny as u32).to_le_bytes());
+        [self.step, self.origin[0], self.origin[1]].iter().for_each(|v| b.extend(v.to_le_bytes()));
+        for z in self.z.0.iter() {
+            let v = (f64::from(*z) / CARTE_UNITE).round().clamp(f64::from(i16::MIN), 0.0) as i16;
+            b.extend(v.to_le_bytes());
+        }
+        b
+    }
+
+    pub fn lire(b: &[u8]) -> Result<Self, String> {
+        let abime = || "relief abîmé".to_owned();
+        let n = |i: usize| b.get(i..i + 4).and_then(|s| s.try_into().ok()).map(|s| u32::from_le_bytes(s) as usize).ok_or_else(abime);
+        let f = |i: usize| b.get(i..i + 8).and_then(|s| s.try_into().ok()).map(f64::from_le_bytes).filter(|v| v.is_finite()).ok_or_else(abime);
+        let (nx, ny, step) = (n(4)?, n(8)?, f(12)?);
+        let cases = nx.checked_mul(ny).filter(|c| (1..=CARTE_MAX).contains(c)).ok_or_else(abime)?;
+        if !b.starts_with(CARTE_MAGIE) || step <= 0.0 || b.len() != 36 + 2 * cases {
+            return Err(abime());
+        }
+        let z = b[36..].as_chunks::<2>().0.iter().map(|c| (f64::from(i16::from_le_bytes([c[0], c[1]])) * CARTE_UNITE) as f32).collect();
+        Ok(Self { origin: [f(20)?, f(28)?], step, nx, ny, z: Hauteurs(std::sync::Arc::new(z)) })
+    }
+}
+
+/// Réglages d'un parcours [`PathKind::Relief3d`]. L'angle du balayage est dans `raster`, l'écart
+/// entre deux lignes dans `stepover`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CarveSettings {
+    /// Finition en balayage ; sinon ébauche par niveaux.
+    pub finish: bool,
+    /// Matière laissée par l'ébauche (mm).
+    pub stock: f64,
+}
+
+impl Default for CarveSettings {
+    fn default() -> Self {
+        Self { finish: false, stock: 0.3 }
+    }
+}
+
+impl CarveSettings {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
     }
 }
 
@@ -302,21 +651,65 @@ pub struct PathTool {
     pub collet: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shank: Option<f64>,
+    /// Diamètre de coupe réel, déduit d'une pièce mesurée (t271) ; absent : le diamètre nominal.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub measured: Option<f64>,
+    /// Outil de forme (genre « form ») : rayon et hauteur au-dessus de la pointe (mm), en montant.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub profile: Vec<[f64; 2]>,
+}
+
+/// De combien l'avance peut monter quand la fraise ne prend que `ae` mm de côté (t260) : sous la
+/// moitié du diamètre, le copeau est plus mince que l'avance par dent. Borné à 2.
+pub fn chip_thinning(diameter: f64, ae: f64) -> f64 {
+    if ae <= 0.0 || diameter <= 0.0 || ae >= diameter / 2.0 {
+        return 1.0;
+    }
+    (diameter / (2.0 * (ae * (diameter - ae)).sqrt())).clamp(1.0, 2.0)
 }
 
 impl PathTool {
+    /// Rayon pris pour calculer les trajets. Un outil de forme se règle sur son bout : la pièce est
+    /// à la cote au fond de la coupe, et la moulure mord au-dessus.
+    pub fn cut_radius(&self) -> f64 {
+        if let Some(r) = self.tip_radius() {
+            return r;
+        }
+        self.measured.filter(|d| d.is_finite() && *d > 0.0).unwrap_or(self.diameter) / 2.0
+    }
+
+    /// Rayon du bout d'un outil de forme.
+    pub fn tip_radius(&self) -> Option<f64> {
+        if self.kind != "form" {
+            return None;
+        }
+        self.profile.iter().take_while(|p| p[1] < 1e-3).map(|p| p[0]).reduce(f64::max)
+    }
+
     /// Même outil à monter : même référence ou même nom, mêmes cotes, et pas deux numéros
     /// différents du magasin.
     pub fn same(&self, o: &Self) -> bool {
         let reference = (!self.id.is_empty() && self.id == o.id) || self.name == o.name;
         let numero = self.number.zip(o.number).is_none_or(|(a, b)| a == b);
-        reference && numero && (self.diameter - o.diameter).abs() < 1e-9 && (self.angle - o.angle).abs() < 1e-9
+        reference && numero && (self.diameter - o.diameter).abs() < 1e-9 && (self.angle - o.angle).abs() < 1e-9 && self.profile == o.profile
     }
 }
 
 impl Default for PathTool {
     fn default() -> Self {
-        Self { id: String::new(), name: "Fraise droite 3,175 mm".into(), kind: "flat".into(), diameter: 3.175, angle: 0.0, flutes: 2, number: None, collet: None, shank: None }
+        Self {
+            id: String::new(),
+            name: "Fraise droite 3,175 mm".into(),
+            kind: "flat".into(),
+            diameter: 3.175,
+            angle: 0.0,
+            flutes: 2,
+            measured: None,
+            number: None,
+            collet: None,
+            shank: None,
+            profile: Vec::new(),
+        }
     }
 }
 
@@ -389,6 +782,9 @@ pub struct DrillSettings {
     /// Lamage pour une vis à tête cylindrique, fait par la même fraise droite.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub counterbore: Option<Counterbore>,
+    /// Trou étagé (t308) : diamètre et profondeur de chaque étage au-dessus du trou.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<Counterbore>,
     /// Filet usiné en hélice avec une fraise à fileter.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thread: Option<ThreadMill>,
@@ -433,6 +829,7 @@ impl Default for DrillSettings {
             hole: HoleKind::Simple,
             diameter: None,
             counterbore: None,
+            steps: Vec::new(),
             thread: None,
             keyhole: None,
         }
@@ -460,6 +857,8 @@ pub enum HoleKind {
     Pointage,
     /// Trou de serrure (accroche murale) à la fraise en T.
     Serrure,
+    /// Plusieurs diamètres dans le même axe (t308).
+    Etage,
 }
 
 /// Lamage : un cylindre plus large en haut du trou.
@@ -497,7 +896,8 @@ impl Default for ThreadMill {
 }
 
 /// Filetage métrique ISO à pas gros : diamètre, pas et diamètre de l'avant-trou au foret.
-pub const METRIC_THREADS: [(f64, f64, f64); 8] = [(2.0, 0.4, 1.6), (2.5, 0.45, 2.05), (3.0, 0.5, 2.5), (4.0, 0.7, 3.3), (5.0, 0.8, 4.2), (6.0, 1.0, 5.0), (8.0, 1.25, 6.8), (10.0, 1.5, 8.5)];
+pub const METRIC_THREADS: [(f64, f64, f64); 8] =
+    [(2.0, 0.4, 1.6), (2.5, 0.45, 2.05), (3.0, 0.5, 2.5), (4.0, 0.7, 3.3), (5.0, 0.8, 4.2), (6.0, 1.0, 5.0), (8.0, 1.25, 6.8), (10.0, 1.5, 8.5)];
 
 /// Fraisure pour une vis à tête conique.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -792,6 +1192,46 @@ pub struct Grid {
     /// dessin. Quand il y en a, elles remplacent les colonnes et les rangées.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub placed: Vec<Placed>,
+    /// Textes qui changent d'une copie à l'autre (t151).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub series: Vec<SerieTexte>,
+}
+
+/// Texte différent sur chaque copie : un modèle avec des champs `!!nom!!`, et une ligne de valeurs
+/// par copie. Le calque du dessin porte le texte de la première.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SerieTexte {
+    pub layer: String,
+    pub text: String,
+    /// Genre et nom de la police (« trait:EMS Tech », « pochoir:... », « poste:arial.ttf »).
+    pub font: String,
+    pub height: f64,
+    pub spacing: f64,
+    /// Alignement : -1 à gauche, 0 centré, 1 à droite.
+    pub align: i32,
+    pub support: SupportTexte,
+    pub center: [f64; 2],
+    pub lift: f64,
+    pub fields: Vec<String>,
+    pub rows: Vec<Vec<String>>,
+    /// Rang, dans la liste, du texte porté par le dessin (plaques suivantes).
+    pub first: usize,
+}
+
+/// Ligne sur laquelle un texte est écrit.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SupportTexte {
+    Droit { angle: f64 },
+    Cercle { rayon: f64, bas: bool },
+    Trace { points: Vec<[f64; 2]>, ferme: bool, retourne: bool },
+}
+
+impl Default for SupportTexte {
+    fn default() -> Self {
+        Self::Droit { angle: 0.0 }
+    }
 }
 
 /// Une copie posée : le dessin tourné de `angle` degrés autour de son origine, puis déplacé de
@@ -822,7 +1262,7 @@ impl Placed {
 
 impl Default for Grid {
     fn default() -> Self {
-        Self { columns: 1, rows: 1, gap: None, piece_by_piece: false, removed: Vec::new(), placed: Vec::new() }
+        Self { columns: 1, rows: 1, gap: None, piece_by_piece: false, removed: Vec::new(), placed: Vec::new(), series: Vec::new() }
     }
 }
 
@@ -916,10 +1356,16 @@ pub struct Toolpath {
     /// Gravure en V : laisser en relief le milieu des formes trop larges pour la profondeur.
     #[serde(skip_serializing_if = "is_false")]
     pub keep_middle: bool,
+    /// Tampon d'une incrustation en V : la matière est encore là au-dessus de la profondeur de
+    /// départ, elle s'enlève par passes.
+    #[serde(skip_serializing_if = "is_false")]
+    pub plug: bool,
     #[serde(skip_serializing_if = "ChamferSettings::is_default")]
     pub chamfer: ChamferSettings,
     #[serde(skip_serializing_if = "TextureSettings::is_default")]
     pub texture: TextureSettings,
+    #[serde(skip_serializing_if = "CarveSettings::is_default")]
+    pub carve: CarveSettings,
     /// Débord d'un surfaçage autour du brut (mm) ; absent : [`OVERHANG`].
     #[serde(skip_serializing_if = "Option::is_none")]
     pub overhang: Option<f64>,
@@ -927,6 +1373,12 @@ pub struct Toolpath {
     /// perçage) porte le même numéro sur ses deux parcours, réglés ensemble dans l'assistant.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub link: Option<u32>,
+    /// Arrêt avant ce parcours (t250).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stop: Option<Stop>,
+    /// Rang du montage où il s'usine (t192) ; 0 : le premier.
+    #[serde(skip_serializing_if = "is_first")]
+    pub setup: usize,
 }
 
 impl Toolpath {
@@ -986,6 +1438,11 @@ fn is_false(v: &bool) -> bool {
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)] // signature demandée par serde
+fn is_first(v: &usize) -> bool {
+    *v == 0
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)] // signature demandée par serde
 fn is_zero(v: &f64) -> bool {
     *v == 0.0
 }
@@ -1016,10 +1473,14 @@ impl Default for Toolpath {
             approach: None,
             rest: None,
             keep_middle: false,
+            plug: false,
             chamfer: ChamferSettings::default(),
             texture: TextureSettings::default(),
+            carve: CarveSettings::default(),
             overhang: None,
             link: None,
+            stop: None,
+            setup: 0,
         }
     }
 }
@@ -1048,6 +1509,16 @@ pub struct Project {
     /// Placement de l'image de fond (l'image elle-même est dans [`MkcFile::fond`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fond: Option<Fond>,
+    /// Profondeur permise dans le martyr sous le brut (mm, t251) ; 0 : ne pas l'entamer.
+    pub into_martyr: f64,
+    /// Montages (t192), vide tant qu'il n'y en a qu'un ; `setup` : rang de celui affiché.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub setups: Vec<Setup>,
+    #[serde(skip_serializing_if = "is_first")]
+    pub setup: usize,
+    /// Relief à usiner, rangé dans sa propre partie de l'archive.
+    #[serde(skip)]
+    pub relief: Option<Carte>,
 }
 
 impl Default for Project {
@@ -1063,6 +1534,10 @@ impl Default for Project {
             safe_z: 5.0,
             comments: std::collections::BTreeMap::new(),
             fond: None,
+            into_martyr: 0.5,
+            setups: Vec::new(),
+            setup: 0,
+            relief: None,
         }
     }
 }
@@ -1071,6 +1546,77 @@ impl Project {
     /// Hauteur de dégagement réelle : au-dessus des brides les plus hautes.
     pub fn clearance(&self) -> f64 {
         self.clamps.iter().map(|c| c.height + 2.0).fold(self.safe_z, f64::max)
+    }
+
+    /// Nombre de montages (au moins un).
+    pub fn setup_count(&self) -> usize {
+        self.setups.len().max(1)
+    }
+
+    /// Range le montage affiché avec les autres ; crée le premier s'il n'y en avait pas.
+    pub fn keep_setup(&mut self) {
+        if self.setups.is_empty() {
+            self.setups.push(Setup { name: "Montage 1".into(), ..Setup::default() });
+            self.setup = 0;
+        }
+        self.setup = self.setup.min(self.setups.len() - 1);
+        let s = &mut self.setups[self.setup];
+        s.stock.clone_from(&self.stock);
+        s.clamps.clone_from(&self.clamps);
+    }
+
+    /// Affiche le montage `i`.
+    pub fn show_setup(&mut self, i: usize) {
+        if i == self.setup || i >= self.setups.len() {
+            return;
+        }
+        self.keep_setup();
+        self.setup = i;
+        self.stock.clone_from(&self.setups[i].stock);
+        self.clamps.clone_from(&self.setups[i].clamps);
+    }
+
+    /// Ajoute un montage, copie du montage affiché, et l'affiche.
+    pub fn add_setup(&mut self) {
+        self.keep_setup();
+        let n = self.setups.len() + 1;
+        self.setups.push(Setup { name: format!("Montage {n}"), note: String::new(), stock: self.stock.clone(), clamps: Vec::new() });
+        self.show_setup(n - 1);
+    }
+
+    /// Retire le montage affiché : ses parcours passent au premier.
+    pub fn remove_setup(&mut self) {
+        if self.setups.len() < 2 {
+            return;
+        }
+        let i = self.setup;
+        self.setups.remove(i);
+        for t in &mut self.toolpaths {
+            t.setup = match t.setup {
+                s if s == i => 0,
+                s if s > i => s - 1,
+                s => s,
+            };
+        }
+        self.setup = i.saturating_sub(1);
+        self.stock.clone_from(&self.setups[self.setup].stock);
+        self.clamps.clone_from(&self.setups[self.setup].clamps);
+        if self.setups.len() == 1 {
+            self.setups.clear();
+        }
+    }
+
+    /// Brides en place pendant le parcours de rang `i`, d'après les arrêts qui le précèdent : une
+    /// bride posée plus tard n'est pas encore là, une bride retirée avant n'y est plus.
+    pub fn clamps_at(&self, i: usize) -> Vec<&Clamp> {
+        let stops = |r: std::ops::Range<usize>| {
+            self.toolpaths.get(r).unwrap_or(&[]).iter().filter(|t| t.enabled && t.setup == self.setup).filter_map(|t| t.stop.as_ref())
+        };
+        let (before, after) = (i.saturating_add(1).min(self.toolpaths.len()), self.toolpaths.len());
+        self.clamps
+            .iter()
+            .filter(|c| !stops(0..before).any(|s| s.remove.contains(&c.name)) && !stops(before..after).any(|s| s.add.contains(&c.name)))
+            .collect()
     }
 }
 
@@ -1147,6 +1693,22 @@ impl Default for ProjetPart {
 struct BrutPart {
     stock: Stock,
     clamps: Vec<Clamp>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    into_martyr: Option<f64>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    setups: Vec<Setup>,
+    #[serde(skip_serializing_if = "is_first")]
+    setup: usize,
+}
+
+impl BrutPart {
+    /// Une version qui ignorerait les cales, le retournement ou les zones rondes contrôlerait mal
+    /// le bridage : elle doit refuser la partie.
+    fn version(&self) -> u64 {
+        let s = &self.stock;
+        let extended = s.shims != 0.0 || s.flip != Flip::Aucun || !self.setups.is_empty() || self.clamps.iter().any(Clamp::is_extended);
+        if extended { BRUT_MONTAGE_VERSION } else { PART_VERSION }
+    }
 }
 
 /// `projet/parcours.json`.
@@ -1164,6 +1726,15 @@ impl ParcoursPart {
     /// La plus ancienne version qui dit tout : les projets sans pont, ni grille, ni profondeur de
     /// départ restent lisibles par les versions précédentes.
     fn version(&self) -> u64 {
+        if self.toolpaths.iter().any(|t| t.kind == PathKind::Relief3d || t.tool.kind == "form") {
+            return PARCOURS_RELIEF_VERSION;
+        }
+        if !self.grid.series.is_empty() || self.toolpaths.iter().any(|t| t.plug) {
+            return PARCOURS_SERIE_VERSION;
+        }
+        if self.toolpaths.iter().any(|t| t.stop.is_some() || t.setup != 0) {
+            return PARCOURS_MONTAGE_VERSION;
+        }
         if !self.grid.placed.is_empty() {
             return PARCOURS_PLACES_VERSION;
         }
@@ -1194,7 +1765,11 @@ fn regroup(v: &[Toolpath]) -> Vec<Toolpath> {
 
 /// Version la plus récente que l'on sait lire, selon le type de la partie.
 fn known_version(kind: &str) -> u64 {
-    if kind == "mkc.parcours" { PARCOURS_PLACES_VERSION } else { PART_VERSION }
+    match kind {
+        "mkc.parcours" => PARCOURS_RELIEF_VERSION,
+        "mkc.brut" => BRUT_MONTAGE_VERSION,
+        _ => PART_VERSION,
+    }
 }
 
 /// `dessin/contours.json` : ce que CadCraft ne garde pas.
@@ -1249,10 +1824,16 @@ impl MkcFile {
     pub fn parts(&self) -> Result<Vec<Part>, String> {
         let p = &self.project;
         let parcours = ParcoursPart { toolpaths: p.toolpaths.clone(), tools: p.tools.clone(), grid: p.grid.clone() };
+        let mut p2 = p.clone();
+        if !p2.setups.is_empty() {
+            p2.keep_setup();
+        }
+        let brut =
+            BrutPart { stock: p.stock.clone(), clamps: p.clamps.clone(), into_martyr: Some(p.into_martyr), setups: p2.setups, setup: p2.setup };
         let mut parts = vec![
             json_part(PROJET_PART, "mkc.projet", &ProjetPart { units: "mm".into(), safe_z: p.safe_z })?,
             json_part(MACHINE_PART, "mkc.machine", &p.machine)?,
-            json_part(BRUT_PART, "mkc.brut", &BrutPart { stock: p.stock.clone(), clamps: p.clamps.clone() })?,
+            json_part_version(BRUT_PART, "mkc.brut", brut.version(), &brut)?,
             json_part_version(PARCOURS_PART, "mkc.parcours", parcours.version(), &parcours)?,
         ];
         if !p.comments.is_empty() || p.fond.is_some() {
@@ -1269,11 +1850,20 @@ impl MkcFile {
             parts.push(Part::new(MODELE_PART, "solidcraft.sc", SOLIDCRAFT_VERSION.into(), bytes.clone()));
         }
         if let Some(bytes) = &self.piece {
-            parts.push(Part::new(PIECE_PART, "model/step", serde_json::Value::Null, bytes.clone()));
+            // une pièce STL (t283) est rangée au même endroit : elle se lit à son contenu
+            let kind = if bytes.trim_ascii_start().starts_with(b"ISO-10303") { "model/step" } else { "model/stl" };
+            parts.push(Part::new(PIECE_PART, kind, serde_json::Value::Null, bytes.clone()));
+        }
+        if let Some(r) = &p.relief {
+            parts.push(Part::new(RELIEF_PART, "mkc.relief", serde_json::Value::Null, r.octets()));
         }
         if let Some(g) = &self.gcode {
             let depends = if g.depends.is_empty() {
-                parts.iter().filter(|p| GCODE_DEPENDS.contains(&p.entry.path.as_str())).map(|p| (p.entry.path.clone(), p.entry.sha256.clone())).collect()
+                parts
+                    .iter()
+                    .filter(|p| GCODE_DEPENDS.contains(&p.entry.path.as_str()))
+                    .map(|p| (p.entry.path.clone(), p.entry.sha256.clone()))
+                    .collect()
             } else {
                 g.depends.clone()
             };
@@ -1382,6 +1972,11 @@ impl MkcFile {
                 let v: BrutPart = serde_json::from_slice(b).map_err(bad)?;
                 self.project.stock = v.stock;
                 self.project.clamps = v.clamps;
+                self.project.setup = if v.setups.is_empty() { 0 } else { v.setup.min(v.setups.len() - 1) };
+                self.project.setups = v.setups;
+                if let Some(e) = v.into_martyr {
+                    self.project.into_martyr = e;
+                }
             }
             "mkc.parcours" => {
                 let v: ParcoursPart = serde_json::from_slice(b).map_err(bad)?;
@@ -1400,7 +1995,8 @@ impl MkcFile {
                 self.drawing = Some((name.to_owned(), b.to_vec()));
             }
             "solidcraft.sc" => self.model = Some(b.to_vec()),
-            "model/step" if path == PIECE_PART => self.piece = Some(b.to_vec()),
+            "model/step" | "model/stl" if path == PIECE_PART => self.piece = Some(b.to_vec()),
+            "mkc.relief" => self.project.relief = Some(Carte::lire(b)?),
             _ => self.extra.push(part.clone()),
         }
         Ok(())
@@ -1578,7 +2174,13 @@ mod tests {
 
     #[test]
     fn stock_on_table_and_nine_zero_points() {
-        let s = Stock { size: [100.0, 50.0, 10.0], table_anchor: XyOrigin::Centre, table_offset: [5.0, -2.0], xy_origin: XyOrigin::ArriereDroit, ..Stock::default() };
+        let s = Stock {
+            size: [100.0, 50.0, 10.0],
+            table_anchor: XyOrigin::Centre,
+            table_offset: [5.0, -2.0],
+            xy_origin: XyOrigin::ArriereDroit,
+            ..Stock::default()
+        };
         assert_eq!(s.on_table([300.0, 180.0, 45.0]), [105.0, 63.0]);
         assert_eq!(s.corner_from_zero(), [-100.0, -50.0]);
         assert_eq!(XyOrigin::AvantGauche.fraction(), (0.0, 0.0));
@@ -1599,6 +2201,41 @@ mod tests {
         assert_eq!(back.model, f.model);
     }
 
+    /// Martyr, zones, montages et arrêts (lots 4 et 9) : gardés, et les anciens projets se lisent.
+    #[test]
+    fn tables_setups_and_stops_survive_a_round_trip() {
+        let mut f = sample();
+        let p = &mut f.project;
+        p.machine.martyr = Some(Martyr::default());
+        p.machine.zones = Martyr::default().screws([15.0, 22.5]);
+        p.machine.sabot = Some(8.0);
+        p.stock.tape = true;
+        p.into_martyr = 0.3;
+        p.toolpaths[0].stop = Some(Stop { note: "mesurer".into(), remove: vec!["B1".into()], ..Stop::default() });
+        p.add_setup();
+        p.stock.flip = Flip::X;
+        p.keep_setup();
+        let back = open(&bytes_of(&f));
+        assert!(back.warnings.is_empty(), "{:?}", back.warnings);
+        assert_eq!(back.project, f.project);
+        assert_eq!(back.project.machine.zones.len(), 4);
+        // un projet simple garde les versions que les versions d'avant savent lire
+        let simple = open(&bytes_of(&sample()));
+        assert_eq!(simple.project.setup_count(), 1);
+    }
+
+    #[test]
+    fn clamps_come_and_go_with_the_stops() {
+        let mut p = Project {
+            clamps: vec![Clamp { name: "A".into(), ..Clamp::default() }, Clamp { name: "B".into(), ..Clamp::default() }],
+            ..Project::default()
+        };
+        p.toolpaths = (0..3).map(|i| Toolpath { name: format!("P{i}"), enabled: true, ..Toolpath::default() }).collect();
+        p.toolpaths[1].stop = Some(Stop { add: vec!["B".into()], remove: vec!["A".into()], ..Stop::default() });
+        let noms = |i| p.clamps_at(i).iter().map(|c| c.name.as_str()).collect::<Vec<_>>();
+        assert_eq!((noms(0), noms(1), noms(2)), (vec!["A"], vec!["B"], vec!["B"]));
+    }
+
     #[test]
     fn placed_copies_raise_the_part_version_and_turn_around_a_point() {
         let mut f = sample();
@@ -1608,6 +2245,12 @@ mod tests {
         let back = open(&bytes_of(&f));
         assert_eq!((back.project.grid.placed.len(), back.project.grid.count()), (2, 3));
         assert_eq!(back.project, f.project);
+        // un texte par copie
+        let mut g = f.clone();
+        g.project.grid.series.push(SerieTexte { layer: "Texte".into(), text: "!!nom!!".into(), fields: vec!["nom".into()], rows: vec![vec!["Zoé".into()]], ..SerieTexte::default() });
+        let v = g.parts().unwrap_or_else(|e| panic!("{e}"));
+        assert!(v.iter().any(|p| p.entry.path == PARCOURS_PART && p.int_version() == PARCOURS_SERIE_VERSION));
+        assert_eq!(open(&bytes_of(&g)).project, g.project);
         // demi-tour autour du centre d'une pièce de 10 x 4 posée en 50, 0
         let p = Placed { x: 50.0, y: 0.0, angle: 0.0 }.turned(180.0, [55.0, 2.0]);
         let q = p.apply([0.0, 0.0]);
@@ -1649,7 +2292,11 @@ mod tests {
         assert_eq!(d.levels(0.0, 7.0, 3.0), [3.0, 5.0, 6.0, 6.5, 7.0]);
         assert_eq!(DrillSettings::default().levels(0.0, 7.0, 3.0), [3.0, 6.0, 7.0]);
         assert_eq!(d.levels(0.0, 2.0, 3.0), [2.0]);
-        let mut t = Toolpath { kind: PathKind::Percage, tool: PathTool { kind: "drill".into(), diameter: 4.0, angle: 90.0, ..PathTool::default() }, ..Toolpath::default() };
+        let mut t = Toolpath {
+            kind: PathKind::Percage,
+            tool: PathTool { kind: "drill".into(), diameter: 4.0, angle: 90.0, ..PathTool::default() },
+            ..Toolpath::default()
+        };
         assert_eq!(t.tip(), 0.0);
         t.drill.tip_through = true;
         assert!((t.tip() - 2.0).abs() < 1e-9);
@@ -1704,6 +2351,23 @@ mod tests {
         let back = open(&bytes_of(&f));
         assert_eq!((back.fond, back.project.fond), (f.fond, f.project.fond));
         assert!(back.extra.is_empty() && back.warnings.is_empty());
+    }
+
+    #[test]
+    fn a_relief_travels_with_the_project() {
+        let z = Hauteurs(std::sync::Arc::new(vec![0.0, -1.0, -2.5, -0.005, 0.0, -10.0]));
+        let carte = Carte { origin: [5.0, -3.0], step: 0.5, nx: 3, ny: 2, z };
+        assert_eq!((carte.depth(), carte.size()), (10.0, [1.5, 1.0]));
+        let mut f = MkcFile::default();
+        f.project.relief = Some(carte.clone());
+        f.project.toolpaths = vec![Toolpath { kind: PathKind::Relief3d, carve: CarveSettings { finish: true, stock: 0.0 }, ..Toolpath::default() }];
+        let back = open(&bytes_of(&f));
+        assert_eq!((&back.project, back.warnings.len()), (&f.project, 0));
+        let b = carte.octets();
+        assert!(Carte::lire(&b[..b.len() - 1]).is_err() && Carte::lire(b"MKR1").is_err());
+        let mut geant = b;
+        geant[4..12].fill(0xFF);
+        assert!(Carte::lire(&geant).is_err());
     }
 
     #[test]
@@ -1870,5 +2534,15 @@ mod tests {
         assert!(a.same(&PathTool::default()));
         assert!(!a.same(&PathTool { number: Some(2), ..PathTool::default() }));
         assert!(!a.same(&PathTool { diameter: 1.0, ..a.clone() }));
+    }
+
+    #[test]
+    fn thin_side_passes_allow_a_faster_feed() {
+        assert!((chip_thinning(6.0, 3.0) - 1.0).abs() < 1e-9);
+        assert!((chip_thinning(6.0, 0.6) - 1.0 / 0.6).abs() < 1e-9);
+        assert!((chip_thinning(6.0, 0.01) - 2.0).abs() < 1e-9);
+        assert!((chip_thinning(6.0, 0.0) - 1.0).abs() < 1e-9);
+        let t = PathTool { diameter: 3.0, measured: Some(2.94), ..PathTool::default() };
+        assert!((t.cut_radius() - 1.47).abs() < 1e-9);
     }
 }

@@ -34,6 +34,7 @@
       text(fill: gris)[Matière], [#d.matiere],
       text(fill: gris)[Zéro pièce], [#d.zero],
       text(fill: gris)[Durée estimée], [#d.duree],
+      ..if d.cout != "" { (text(fill: gris)[Coût de revient], [#d.cout]) },
     )
     #if d.brides.len() > 0 [
       #text(11pt, weight: "bold", fill: orange)[Bridage]

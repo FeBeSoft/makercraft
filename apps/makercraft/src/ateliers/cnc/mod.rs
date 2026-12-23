@@ -8,26 +8,40 @@
 //! et données MakerCraft (machine, brut, brides, parcours).
 
 mod arbre;
+mod bridage;
 mod calcul;
+mod cote;
 mod cout;
+mod echanges;
+mod ecriture;
 mod fenetres;
 mod fond;
+mod forme;
+mod gadgets;
+mod marqueterie;
+mod piece2d;
+mod relief3d;
 mod gamme;
 mod imbrication;
 mod import_c2d;
 mod matieres;
+mod modeles;
+mod onglets;
 mod outillage;
 mod panels;
+mod plateau;
 mod props;
+mod securite;
+mod serie;
 mod select_frame;
 mod simulation;
 pub mod sketch_view;
 mod table_outils;
-mod verif;
 mod texte;
 pub mod toolpaths;
+mod importer;
+mod verif;
 pub mod view3d;
-mod echanges;
 
 use std::path::{Path, PathBuf};
 
@@ -38,6 +52,7 @@ use makercraft_dao::Sketch;
 use makercraft_mkc::{MkcFile, PathKind, Project, Toolpath};
 use makercraft_tooldb::ToolDb;
 
+use crate::fichiers_charly::{EXTENSIONS, Lecteur};
 use crate::icons::Icon;
 use crate::prefs::{Prefs, Units};
 use crate::ribbon::{Group, Item, Tab, Tone, Variant};
@@ -53,7 +68,12 @@ pub enum Request {
     SendProgram(PathBuf),
     /// Mémoriser ce fichier dans les récents.
     Recent(PathBuf),
+    /// Mémoriser le format des programmes de chaque machine (t088).
+    Sorties(Sorties),
 }
+
+/// Format des programmes, par nom de machine.
+pub type Sorties = std::collections::BTreeMap<String, makercraft_cam::gcode::Dialect>;
 
 /// Repères du parcours choisi dans la vue 2D.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -81,7 +101,8 @@ pub enum Step {
 }
 
 impl Step {
-    pub const ALL: [Step; 9] = [Step::Machine, Step::Brut, Step::Dessin, Step::Outils, Step::Parcours, Step::Imbrication, Step::Cout, Step::Simulation, Step::Usinage];
+    pub const ALL: [Step; 9] =
+        [Step::Machine, Step::Brut, Step::Dessin, Step::Outils, Step::Parcours, Step::Imbrication, Step::Cout, Step::Simulation, Step::Usinage];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -109,12 +130,12 @@ impl Step {
 /// Fichiers que l'atelier ouvre.
 pub fn open_filters() -> Vec<(&'static str, Vec<&'static str>)> {
     vec![
-        ("Tout ce que MakerCraft ouvre", vec!["mkc", "dxf", "dwg", "step", "stp", "c2d", "svg", "nc", "gcode", "ngc", "tap"]),
+        ("Tout ce que MakerCraft ouvre", vec!["mkc", "dxf", "dwg", "step", "stp", "sc", "c2d", "svg", "nc", "gcode", "ngc", "tap"]),
         ("Projet MakerCraft", vec!["mkc"]),
         ("Projet Carbide Create", vec!["c2d"]),
         ("Dessin CadCraft (DXF, DWG)", vec!["dxf", "dwg"]),
         ("Dessin SVG", vec!["svg"]),
-        ("Pièce 3D (STEP)", vec!["step", "stp"]),
+        ("Pièce 3D (STEP, SolidCraft)", vec!["step", "stp", "sc"]),
     ]
 }
 
@@ -151,6 +172,13 @@ pub struct Cnc {
     cout: cout::Reglages,
     /// Dernière vérification des tracés (t278).
     verif: Option<Vec<verif::Defaut>>,
+    /// Révision du dessin vérifiée.
+    verif_revision: u64,
+    /// Derniers contrôles de sécurité (lot 4) : pour quel projet, sur un calcul fini ou non.
+    planeite: bridage::Planeite,
+    nid: bridage::Nid,
+    etroits_faits: Option<(calcul::Cle, Vec<securite::Etroit>)>,
+    controles_faits: Option<(calcul::Cle, bool, Vec<securite::Controle>)>,
     /// Réglages des fiches (Options), pour la fiche de gamme.
     fiches_reglages: makercraft_fiches::Reglages,
     /// Fiche de gamme demandée (compilée à l'affichage suivant) et son aperçu.
@@ -164,6 +192,12 @@ pub struct Cnc {
     pub(crate) selected_path: Option<usize>,
     pub(crate) selected_clamp: Option<usize>,
     pub(crate) show_rapids: bool,
+    /// Sortie ISO pour GPilote (t164) : Z0 sur le martyr plutôt que sur le dessus du brut.
+    pub(crate) charly_z0_martyr: bool,
+    /// Interface Charly installée : lit les `.cao`, `.fao`, `.pcb` et écrit les `.pcb`.
+    pub(crate) lecteur: Option<Lecteur>,
+    /// Format des programmes retenu pour chaque machine.
+    sorties: Sorties,
     tooldb: Option<Result<ToolDb, String>>,
     /// Ce que montre la vue 2D sur le parcours choisi.
     reperes: Reperes,
@@ -189,6 +223,7 @@ pub struct Cnc {
     /// Derniers réglages des fenêtres Texte et Boîte à tenons.
     dernier_texte: Option<makercraft_dao::text::TextSpec>,
     derniere_boite: Option<makercraft_dao::fingers::BoxSpec>,
+    derniere_touche: Option<makercraft_dao::lutherie::Fretboard>,
     /// Contour en cours de renommage : (ancien nom, saisie).
     pub(crate) renaming: Option<(String, String)>,
     /// Contour à supprimer, en attente de confirmation.
@@ -198,8 +233,20 @@ pub struct Cnc {
     /// Commande de réseau lancée par ses invites : nombre de réseaux avant elle, pour choisir le
     /// nouveau réseau à la fin (ses paramètres s'affichent alors dans Propriétés).
     arrays_before: Option<usize>,
+    /// Commande de dessin répétée jusqu'à Échap (double clic dans le ruban).
+    verrou: Option<String>,
+    /// Commande à fenêtre (texte, étoile, parcours...) rouverte après chaque validation.
+    verrou_fenetre: Option<String>,
+    /// Trajectoires montrées à l'étape Simulation (cachées d'office : elles couvrent la matière).
+    montrer_trajets: bool,
+    /// Rayon et chanfrein des prochains rectangles à coins cassés (mm).
+    coins: [f64; 2],
+    /// Rectangle à coins cassés en cours : rang dans `coins`, objets du dessin avant lui.
+    coins_en_cours: Option<(usize, usize)>,
     /// Boîte des dégagements d'angle : (T-bone, rayon de la fraise).
     relief: Option<(bool, f64)>,
+    /// Relief 3D déjà mis en triangles : hauteurs, épaisseur du brut, surface.
+    relief_vu: Option<(std::sync::Arc<Vec<f32>>, f64, makercraft_cao::view3d::Mesh3)>,
     /// Historique de construction affiché dans la colonne de droite (jusqu'à la prochaine action).
     history: bool,
     /// Fenêtre de parcours, d'outils ou de copies ouverte.
@@ -213,6 +260,10 @@ pub struct Cnc {
     table: Option<((String, String), table_outils::Table)>,
     /// Étape Machine : petit cube des courses en 3D (option, décochée au départ).
     pub(crate) cube_courses: bool,
+    /// Onglets de la bande latérale : un par carte de réglages de l'étape.
+    onglets: onglets::Onglets,
+    /// Ce qui est retiré de la vue 3D (t290) : table et martyr, brut, brides, dessin.
+    hors3d: [bool; 5],
     /// Tableau de l'étape Machine : « Reste de la banque » déplié (replié au départ).
     pub(crate) banque_depliee: bool,
     /// Projet neuf : prendre la machine de l'atelier au premier affichage (la banque n'est pas
@@ -220,6 +271,8 @@ pub struct Cnc {
     machine_auto: bool,
     /// Mode élève : outils ouverts aux élèves seulement, fiches non modifiables.
     eleve: bool,
+    /// Dossier commun des modèles du prof.
+    pub modeles_prof: Option<PathBuf>,
     /// Réglages communs des assistants (Options).
     assistants: makercraft_assistant_ui::Reglages,
 }
@@ -263,6 +316,11 @@ impl Default for Cnc {
             rejeu: simulation::Rejeu::default(),
             cout: cout::Reglages::ouvrir(),
             verif: None,
+            verif_revision: 0,
+            planeite: bridage::Planeite::default(),
+            nid: bridage::Nid::default(),
+            etroits_faits: None,
+            controles_faits: None,
             fiches_reglages: makercraft_fiches::Reglages::default(),
             gamme_voulue: false,
             gabarit_voulu: false,
@@ -272,6 +330,9 @@ impl Default for Cnc {
             selected_path: None,
             selected_clamp: None,
             show_rapids: false,
+            charly_z0_martyr: false,
+            lecteur: None,
+            sorties: Sorties::new(),
             tooldb: None,
             reperes: Reperes::default(),
             copie: None,
@@ -287,20 +348,30 @@ impl Default for Cnc {
             shape: None,
             dernier_texte: None,
             derniere_boite: None,
+            derniere_touche: None,
             renaming: None,
             delete_contour: None,
             restore_layer: None,
             arrays_before: None,
+            verrou: None,
+            verrou_fenetre: None,
+            montrer_trajets: false,
+            coins: [5.0, 5.0],
+            coins_en_cours: None,
             relief: None,
+            relief_vu: None,
             history: false,
             fenetre: None,
             historique: fenetres::Historique::default(),
             fiches: None,
             table: None,
             cube_courses: false,
+            onglets: onglets::Onglets::default(),
+            hors3d: [false; 5],
             banque_depliee: false,
             machine_auto: true,
             eleve: false,
+            modeles_prof: None,
             assistants: makercraft_assistant_ui::Reglages::default(),
         }
     }
@@ -369,7 +440,17 @@ impl Cnc {
     }
 
     pub fn new_project(&mut self) {
-        *self = Self { tooldb: self.tooldb.take(), split: self.split, keep_gcode: self.keep_gcode, fiches_reglages: std::mem::take(&mut self.fiches_reglages), ..Self::default() };
+        *self = Self {
+            tooldb: self.tooldb.take(),
+            split: self.split,
+            keep_gcode: self.keep_gcode,
+            sorties: std::mem::take(&mut self.sorties),
+            lecteur: self.lecteur.take(),
+            eleve: self.eleve,
+            modeles_prof: self.modeles_prof.take(),
+            fiches_reglages: std::mem::take(&mut self.fiches_reglages),
+            ..Self::default()
+        };
     }
 
     /// Projet neuf : la machine de l'atelier (premier profil de la banque) avec ses courses, sans
@@ -382,6 +463,7 @@ impl Cnc {
             return;
         }
         (m.tooldb_id, m.name, m.travel, m.controller) = (p.id, p.name, p.travel_mm, p.controller);
+        bridage::reprendre_table(&mut self.project);
         if propre {
             self.saved.0 = self.project.clone();
         }
@@ -434,9 +516,12 @@ impl Cnc {
                 self.drawing_name = format!("dessin.{ext}");
                 self.fit_stock_to_drawing();
                 self.step = Step::Dessin;
-                Ok(format!("Dessin {} importé dans un nouveau projet", path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()))
+                Ok(format!(
+                    "Dessin {} importé dans un nouveau projet",
+                    path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+                ))
             }
-            "step" | "stp" => self.open_step(path),
+            "step" | "stp" | "sc" => self.open_step(path),
             "svg" => {
                 self.new_project();
                 let msg = self.poser_svg(path)?;
@@ -454,26 +539,16 @@ impl Cnc {
         }
     }
 
-    /// Remplace le dessin du projet par un DXF ou un DWG (le reste du projet est gardé).
-    fn import_drawing(&mut self, req: &mut Vec<Request>) {
-        let Some(p) = rfd::FileDialog::new().set_title("Importer un dessin").add_filter("Dessin CadCraft (DXF, DWG)", &["dxf", "dwg"]).pick_file() else { return };
-        match Sketch::open(&p) {
-            Ok(s) => {
-                self.sketch = s;
-                let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_else(|| "dxf".into());
-                self.drawing_name = format!("dessin.{ext}");
-                self.view2d.reset();
-                req.push(Request::Status(format!("Dessin {} importé ({} objets)", p.display(), self.sketch.objects())));
-            }
-            Err(e) => req.push(Request::Status(format!("Import impossible : {e}"))),
-        }
-    }
-
     fn save(&mut self, ask: bool, req: &mut Vec<Request>) {
         let path = match (&self.path, ask) {
             (Some(p), false) => p.clone(),
             _ => {
-                let Some(mut p) = rfd::FileDialog::new().set_title("Enregistrer le projet").add_filter("Projet MakerCraft", &["mkc"]).set_file_name("projet.mkc").save_file() else {
+                let Some(mut p) = rfd::FileDialog::new()
+                    .set_title("Enregistrer le projet")
+                    .add_filter("Projet MakerCraft", &["mkc"])
+                    .set_file_name("projet.mkc")
+                    .save_file()
+                else {
                     return;
                 };
                 if p.extension().is_none() {
@@ -509,7 +584,16 @@ impl Cnc {
     fn project_file(&mut self) -> Result<MkcFile, String> {
         let drawing = self.sketch.to_bytes(&self.drawing_name).map_err(|e| format!("Dessin non écrit : {e}"))?;
         let gcode = if self.keep_gcode { self.gcode_for_project() } else { None };
-        Ok(MkcFile { project: self.project.clone(), drawing: Some((self.drawing_name.clone(), drawing)), model: self.model.clone(), piece: self.piece.step.clone(), extra: self.mkc_extra.clone(), gcode, fond: self.fond.fichier.clone(), ..MkcFile::default() })
+        Ok(MkcFile {
+            project: self.project.clone(),
+            drawing: Some((self.drawing_name.clone(), drawing)),
+            model: self.model.clone(),
+            piece: self.piece.step.clone(),
+            extra: self.mkc_extra.clone(),
+            gcode,
+            fond: self.fond.fichier.clone(),
+            ..MkcFile::default()
+        })
     }
 
     /// Enregistrement automatique (t006) : copie le projet modifié toutes les 2 minutes. Renvoie
@@ -532,6 +616,31 @@ impl Cnc {
             let _ = crate::reprise::save(&bytes, self.path.as_deref());
         }
         Some(crate::reprise::INTERVAL)
+    }
+
+    /// Projet ouvert, au format .mkc, sans l'enregistrer.
+    pub fn octets(&mut self) -> Result<Vec<u8>, String> {
+        self.project_file()?.to_bytes().map_err(|e| e.to_string())
+    }
+
+    /// Projet à remettre au prof, avec ce que sa file d'attente affiche.
+    pub fn travail(&mut self) -> Result<crate::classe::Travail, String> {
+        if self.sketch.objects() == 0 {
+            return Err("Rien à remettre : le dessin est vide".into());
+        }
+        let contenu = self.octets()?;
+        let job = self.job().clone();
+        let start = makercraft_geom::Vec3::new(0.0, 0.0, job.heights.safe_z);
+        let duree_s = makercraft_cam::stats(job.groups.iter().flat_map(|g| &g.ops).flat_map(|o| o.moves()), start).seconds;
+        let depot = makercraft_classe::depot::Depot {
+            projet: self.path.as_ref().and_then(|p| p.file_stem()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+            duree_s,
+            machine: self.project.machine.name.clone(),
+            matiere: self.project.stock.material.clone(),
+            outils: outillage::de_la_piece(&self.project).into_iter().map(|t| t.name).collect(),
+            ..Default::default()
+        };
+        Ok(crate::classe::Travail { contenu, depot })
     }
 
     /// Reprend une copie automatique : le projet garde son chemin d'origine et reste « modifié ».
@@ -582,36 +691,61 @@ impl Cnc {
         true
     }
 
+    /// Brut vu dans le dessin, quel que soit le montage affiché.
     fn stock_rect(&self) -> [f64; 4] {
-        let (ox, oy) = toolpaths::stock_offset(&self.project);
+        let (ox, oy) = toolpaths::Montage::de(&self.project).coin_dessin();
         let s = self.project.stock.size;
         [ox, oy, ox + s[0], oy + s[1]]
+    }
+
+    /// Rubrique d'aide : la commande de dessin en cours si elle a sa section, sinon l'étape.
+    pub fn help_topic(&self) -> String {
+        if self.step == Step::Dessin
+            && let Some(r) = &self.sketch.session.running
+        {
+            let t = format!("{}{}", crate::aide::COMMANDE, r.id.to_lowercase());
+            if crate::aide_contexte::markdown(&t).is_some() {
+                return t;
+            }
+        }
+        format!("cnc.{}", self.step.label().to_lowercase())
     }
 
     /// Lance une commande de dessin de CadCraft (la commande en cours est annulée).
     fn draw_command(&mut self, name: &str, req: &mut Vec<Request>) {
         self.step = Step::Dessin;
         self.history = false;
+        if self.verrou.as_deref().is_some_and(|v| v != name) {
+            self.verrou = None;
+        }
         // points de construction : la commande des points multiples, sur le contour Construction
         let (name, construction) = match name.strip_suffix(".construction") {
             Some("point") => ("point.multiple", true),
             _ => (name, false),
         };
-        // rectangle simple, chanfreiné ou à coins arrondis : CadCraft garde le dernier mode d'un
-        // rectangle à l'autre, on le remet à zéro puis on pose l'option voulue (la distance du
-        // chanfrein ou le rayon est demandé avant le premier coin)
-        let (name, option) = match name {
+        // rectangle simple, chanfreiné ou à coins arrondis : CadCraft part du dernier mode d'un
+        // rectangle. On y pose la valeur voulue, réglable dans la barre de commande : deux clics
+        // suffisent, sans question avant le premier coin
+        self.coins_en_cours = None;
+        let name = match name {
             "rectang" | "rectang.chamfer" | "rectang.fillet" => {
                 let m = &mut self.sketch.session.last_used.rectang;
                 m.chamfer = (0.0, 0.0);
                 m.fillet = 0.0;
-                ("rectang", match name {
-                    "rectang.chamfer" => Some("Chamfer"),
-                    "rectang.fillet" => Some("Fillet"),
-                    _ => None,
-                })
+                match name {
+                    "rectang.fillet" => {
+                        m.fillet = self.coins[0];
+                        self.coins_en_cours = Some((0, self.sketch.objects()));
+                    }
+                    "rectang.chamfer" => {
+                        m.chamfer = (self.coins[1], self.coins[1]);
+                        self.coins_en_cours = Some((1, self.sketch.objects()));
+                    }
+                    _ => {}
+                }
+                "rectang"
             }
-            _ => (name, None),
+            _ => name,
         };
         let sel = self.sketch.session.selection();
         if name == "explode" && !self.explode_confirm && self.sketch.has_array(&sel) {
@@ -668,8 +802,65 @@ impl Cnc {
         }
         if let Err(e) = self.sketch.session.cmdline(name) {
             req.push(Request::Status(e.to_string()));
-        } else if let Some(k) = option
-            && let Err(e) = self.sketch.session.input(makercraft_dao::sketch::engine::Input::Keyword(k.into()))
+        }
+    }
+
+    /// Double clic sur un outil de dessin : il se relance après chaque tracé, jusqu'à Échap.
+    pub fn verrouiller(&mut self, id: &str, req: &mut Vec<Request>) {
+        // une commande qui s'exécute d'un coup (décomposer...) n'a rien à répéter
+        if let Some(name) = id.strip_prefix("cnc.cmd.")
+            && self.sketch.session.running.is_some()
+        {
+            self.verrou = Some(name.to_owned());
+            req.push(Request::Status("Outil verrouillé : il se répète jusqu'à Échap".into()));
+        } else if REPETABLES.contains(&id) && (self.fenetre.is_some() || self.shape.is_some()) {
+            self.verrou_fenetre = Some(id.to_owned());
+            req.push(Request::Status("Commande verrouillée : sa fenêtre revient après chaque validation, jusqu'à Annuler ou Échap".into()));
+        }
+    }
+
+    /// Suite d'une fenêtre fermée : rouverte si sa commande est verrouillée et qu'elle a été validée.
+    fn suite_fenetre(&mut self, validee: bool, req: &mut Vec<Request>) {
+        let Some(id) = self.verrou_fenetre.clone() else { return };
+        // une autre fenêtre a pris la suite, ou l'étape a changé : on ne s'impose pas
+        if validee && self.fenetre.is_none() && self.shape.is_none() {
+            self.command(&id, req);
+        }
+        if !validee || (self.fenetre.is_none() && self.shape.is_none()) {
+            self.verrou_fenetre = None;
+        }
+    }
+
+    /// Suite d'une commande de dessin finie : coins trop grands signalés, outil verrouillé relancé.
+    fn suite_commande(&mut self, req: &mut Vec<Request>) {
+        if self.sketch.session.running.is_some() {
+            return;
+        }
+        if let Some((i, avant)) = self.coins_en_cours.take()
+            && self.sketch.objects() > avant
+            && self.sketch.all_contours(0.05).last().is_some_and(|c| c.points.len() <= 4)
+        {
+            let quoi = ["Rayon", "Chanfrein"][i];
+            req.push(Request::Status(format!("{quoi} de {} mm trop grand pour ce rectangle : coins laissés droits", format!("{}", self.coins[i]).replace('.', ","))));
+        }
+        if let Some(name) = self.verrou.clone() {
+            // objets suivants à choisir : on ne repart pas de la sélection précédente
+            self.sketch.session.set_selection(Vec::new());
+            self.draw_command(&name, req);
+            if self.sketch.session.running.is_none() {
+                self.verrou = None;
+            }
+        }
+    }
+
+    /// Change le rayon ou le chanfrein du rectangle en cours, sans perdre son premier coin.
+    fn changer_coins(&mut self, v: f64, req: &mut Vec<Request>) {
+        let Some((i, _)) = self.coins_en_cours else { return };
+        self.coins[i] = v.max(0.1);
+        let premier = self.sketch.session.current_prompt().and_then(|p| p.base);
+        self.draw_command(["rectang.fillet", "rectang.chamfer"][i], req);
+        if let Some(p) = premier
+            && let Err(e) = self.sketch.session.input(makercraft_dao::sketch::engine::Input::Point(p))
         {
             req.push(Request::Status(e.to_string()));
         }
@@ -686,12 +877,13 @@ impl Cnc {
             PathKind::GravureV => (self.project.stock.size[2] / 3.0).clamp(0.2, 3.0),
             PathKind::Chanfrein => 1.5,
             PathKind::Texture => 1.0,
+            PathKind::Relief3d => self.project.relief.as_ref().map_or(self.project.stock.size[2] / 3.0, makercraft_mkc::Carte::depth),
             _ => self.project.stock.size[2],
         };
-        if kind == PathKind::Surfacage {
+        if matches!(kind, PathKind::Surfacage | PathKind::Relief3d) {
             tp.layers.clear();
         }
-        // une pièce détourée reste tenue par ses ponts ; leurs cotes sont celles de la machine
+        // une pièce détourée reste tenue par ses ponts ; sans conseil, leurs cotes sont celles de la machine
         tp.tabs.enabled = kind == PathKind::ContourExterieur;
         tp.tabs.count = Some(4);
         let projet = self.project.clone();
@@ -755,7 +947,9 @@ impl Cnc {
             return;
         }
         let (Some(i), Some(mut marks)) = (self.cutout_selected(), self.tab_marks()) else { return };
-        let snap = |p: makercraft_dao::sketch::cgeom::Vec2| toolpaths::snap_to_contours(&self.sketch, &self.project.toolpaths[i], makercraft_geom::Vec2::new(p.x, p.y));
+        let snap = |p: makercraft_dao::sketch::cgeom::Vec2| {
+            toolpaths::snap_to_contours(&self.sketch, &self.project.toolpaths[i], makercraft_geom::Vec2::new(p.x, p.y))
+        };
         if self.reperes == Reperes::Departs {
             let contour = |q| toolpaths::contour_at(&self.sketch, &self.project.toolpaths[i], q);
             // un seul départ par contour : le nouveau remplace l'ancien
@@ -770,11 +964,16 @@ impl Cnc {
                 }
                 MarkEdit::Remove(k) | MarkEdit::Click(k) => (marks.get(k).and_then(|m| contour(*m)), None),
             };
-            let mut v: Vec<[f64; 2]> = self.project.toolpaths[i].lead.starts.iter().copied().filter(|s| contour(makercraft_geom::Vec2::new(s[0], s[1])) != place).collect();
+            let mut v: Vec<[f64; 2]> =
+                self.project.toolpaths[i].lead.starts.iter().copied().filter(|s| contour(makercraft_geom::Vec2::new(s[0], s[1])) != place).collect();
             v.extend(pris.map(|q| [q.x, q.y]));
             self.retenir_suivi("point de départ");
             self.project.toolpaths[i].lead.starts = v;
-            req.push(Request::Status(if pris.is_some() { "Point de départ choisi".to_owned() } else { "Point de départ choisi d'office".to_owned() }));
+            req.push(Request::Status(if pris.is_some() {
+                "Point de départ choisi".to_owned()
+            } else {
+                "Point de départ choisi d'office".to_owned()
+            }));
             return;
         }
         match e {
@@ -830,9 +1029,13 @@ impl Cnc {
             label: "Projet",
             items: vec![
                 Item::large("cnc.nouveau", "Nouveau", Icon::New).tip("Nouveau projet (Ctrl+N)"),
-                Item::large("cnc.ouvrir", "Ouvrir", Icon::Open).tone(Tone::Design).tip("Ouvrir un projet .mkc, un dessin DXF/DWG ou une pièce STEP (Ctrl+O)"),
+                Item::large("cnc.ouvrir", "Ouvrir", Icon::Open)
+                    .tone(Tone::Design)
+                    .tip("Ouvrir un projet .mkc, un dessin DXF/DWG ou une pièce STEP (Ctrl+O)"),
                 Item::large("cnc.enregistrer", "Enregistrer", Icon::Save).tone(Tone::Design).tip("Enregistrer le projet .mkc (Ctrl+S)"),
                 Item::small("cnc.enregistrer_sous", "Enregistrer sous", Icon::Save),
+                Item::small("cnc.projet.modele", "Modèles...", Icon::Copy).tip("Projet prêt à usiner : porte-clés, badge, et vos propres modèles"),
+                Item::small("cnc.projet.modele.garder", "Garder comme modèle", Icon::Library).tip("Ajouter ce projet à la liste des modèles"),
             ],
         };
         let view = Group {
@@ -840,6 +1043,17 @@ impl Cnc {
             items: vec![
                 Item::small("cnc.ajuster", "Ajuster la 2D", Icon::Fit).tip("Cadrer le brut et le dessin"),
                 Item::small("cnc.vue3d", "Vue 3D de départ", Icon::Cube),
+            ],
+        };
+        let montre = |id: &'static str, label: &'static str, icon: Icon, k: usize| Item::small(id, label, icon).checked(!self.hors3d[k]).tip(if k == 3 { "Montrer ou masquer le dessin, en 2D et en 3D" } else { "Montrer ou masquer dans la vue 3D" });
+        let montrer = Group {
+            label: "Montrer",
+            items: vec![
+                montre("cnc.montrer.table", "Table", Icon::Machines, 0),
+                montre("cnc.montrer.martyr", "Martyr", Icon::Layers, 4),
+                montre("cnc.montrer.brut", "Brut", Icon::Stock, 1),
+                montre("cnc.montrer.brides", "Brides", Icon::Clamp, 2),
+                montre("cnc.montrer.dessin", "Dessin", Icon::Rect, 3),
             ],
         };
         let draw = |id: &'static str, label: &'static str, icon: Icon| Item::large(id, label, icon).tone(Tone::Design);
@@ -857,6 +1071,7 @@ impl Cnc {
                             Item::small("cnc.bride_supprimer", "Supprimer", Icon::Trash).enabled(has_clamp),
                         ],
                     },
+                    view_clone(&montrer),
                     view_clone(&view),
                 ],
                 Step::Dessin => vec![
@@ -866,9 +1081,20 @@ impl Cnc {
                             Item::large("cnc.importer", "Importer", Icon::Open).tone(Tone::Design).tip("Importer un dessin : choisir le format").menu().variants(vec![
                             Variant::new("cnc.importer", "DXF ou DWG (AutoCAD, CadCraft...)", "Importer", Icon::Open),
                             Variant::new("cnc.importer_c2d", "Carbide Create (.c2d), avec ses parcours", "c2d", Icon::Open),
+                            if self.lecteur.is_some() {
+                                Variant::new("cnc.importer_charly", "Charly Robot (.cao, .fao, .pcb)", "Charly", Icon::Open)
+                            } else {
+                                Variant::new("cnc.importer_charly", "Charly Robot (.cao, .fao, .pcb), avec l'Interface Charly", "Charly", Icon::Open).off()
+                            },
                             Variant::new("cnc.importer_gal", "Galaad (.gal)", "gal", Icon::Open).off(),
                             Variant::new("cnc.importer_svg", "SVG (Inkscape...)", "svg", Icon::Open),
-                            Variant::new("cnc.importer_step", "Pièce 3D, dans la vue 3D (STEP)", "step", Icon::Cube),
+                            Variant::new("cnc.importer_step", "Pièce 3D, dans la vue 3D (STEP, SolidCraft)", "step", Icon::Cube),
+                            Variant::new("cnc.importer_stl", "Pièce 3D et son contour à une hauteur (STL)", "stl", Icon::Cube),
+                            if self.piece.present() {
+                                Variant::new("cnc.piece_usinages", "Usinages de la pièce 3D : contours et parcours...", "usinages", Icon::Cube)
+                            } else {
+                                Variant::new("cnc.piece_usinages", "Usinages de la pièce 3D : contours et parcours...", "usinages", Icon::Cube).off()
+                            },
                             if self.piece.present() {
                                 Variant::new("cnc.piece_retirer", "Retirer la pièce 3D", "retirer", Icon::Trash)
                             } else {
@@ -925,6 +1151,16 @@ impl Cnc {
                             draw("cnc.cmd.spline", "Spline", Icon::Spline).more(),
                             draw("cnc.texte", "Texte", Icon::Text).tip("Texte à graver ou à découper : droit, sur un cercle ou le long d'un tracé"),
                             draw("cnc.boite", "Boîte", Icon::FingerBox).more().tip("Boîte à tenons : panneaux qui s'emboîtent, à l'épaisseur réelle de la plaque"),
+                            draw("cnc.incrustation", "Incruster", Icon::Inlay).more().tip("Incrustation : un creux et une pièce qui s'emboîtent, à partir du motif sélectionné").variants(vec![
+                                Variant::new("cnc.incrustation", "Fraise en V : bords fins, joint invisible", "Incruster", Icon::Inlay),
+                                Variant::new("cnc.marqueterie", "Fraise droite : deux pièces à plat", "Incruster droit", Icon::Pocket),
+                            ]),
+                            draw("cnc.relief", "Relief", Icon::Texture).more().tip("Relief : dôme, image, couleurs ou pièce 3D, avec son ébauche et sa finition").variants(vec![
+                                Variant::new("cnc.relief", "Créer ou compléter un relief...", "Relief", Icon::Texture),
+                                Variant::new("cnc.relief.stl", "Exporter le relief en STL...", "Relief STL", Icon::Export),
+                                Variant::new("cnc.relief.retirer", "Retirer le relief et ses parcours", "Sans relief", Icon::Trash),
+                            ]),
+                            draw("cnc.touche", "Touche", Icon::Frets).more().tip("Touche de guitare : tour, frettes et repères d'après le diapason"),
                             draw("cnc.etoile", "Étoile", Icon::Star).more().tip("Étoile : branches, rayons, rotation"),
                             draw("cnc.oblong", "Oblong", Icon::Oblong).more().tip("Oblong (rainure, boutonnière) : longueur, largeur"),
                         ],
@@ -1026,7 +1262,9 @@ impl Cnc {
                 Step::Outils => vec![
                     Group {
                         label: "Outils de la pièce",
-                        items: vec![Item::large("cnc.outils", "Bibliothèque", Icon::Library).tone(Tone::Component).tip("Choisir les outils qui serviront à la pièce")],
+                        items: vec![Item::large("cnc.outils", "Bibliothèque", Icon::Library).tone(Tone::Component).tip("Choisir les outils qui serviront à la pièce"),
+                            Item::large("cnc.forme", "Outil de forme", Icon::Chamfer).tone(Tone::Component).tip("Fraise à moulurer ou à profil spécial, d'après un demi-profil dessiné"),
+                        ],
                     },
                     view_clone(&view),
                 ],
@@ -1045,6 +1283,7 @@ impl Cnc {
                             Item::small("cnc.parcours.texture", "Texture", Icon::Texture).tip("Remplit une forme de petits coups de gouge"),
                             Item::large("cnc.parcours.percage", "Perçage", Icon::Drill).tone(Tone::Component),
                             Item::large("cnc.parcours.surfacer", "Surfaçage", Icon::Stock).tone(Tone::Component).tip("Dresse le dessus du brut, sans calque à choisir"),
+                            Item::small("cnc.piece_usinages", "Pièce 3D", Icon::Cube).enabled(self.piece.present()).tip("Trouve les usinages de la pièce 3D : tour, poches, trous et chanfreins, à valider un par un"),
                         ],
                     },
                     Group {
@@ -1053,9 +1292,11 @@ impl Cnc {
                             Item::large("cnc.parcours.regler", "Réglages", Icon::Machines).enabled(has_path).tip("Outil, profondeurs, vitesses et ponts (ou double-clic dans l'arbre)"),
                             Item::large("cnc.parcours.ordre", "Ordre conseillé", Icon::Journal).enabled(self.project.toolpaths.len() > 1).tip("Ordre selon la gamme d'usinage, avec la raison de chaque place"),
                             Item::small("cnc.parcours.vitesses", "Proposer les vitesses", Icon::Check).enabled(has_path).tip("Avance, plongée, rotation et passes d'après la banque d'outils"),
+                            Item::small("cnc.parcours.cote", "Corriger la cote...", Icon::Check).enabled(has_path).tip("Mesurer la pièce usinée : MakerCraft en déduit le diamètre réel de la fraise"),
                             Item::small("cnc.parcours.dupliquer", "Dupliquer", Icon::Copy).enabled(has_path),
                             Item::small("cnc.parcours.supprimer", "Supprimer", Icon::Trash).enabled(has_path),
                             Item::small("cnc.parcours.modele.enregistrer", "Enregistrer comme modèle", Icon::Save).enabled(has_path).tip("Garder les réglages de ce parcours, sans ses contours, pour un autre projet"),
+                            Item::small("cnc.parcours.modele.tous", "Tous en un modèle", Icon::Save).enabled(self.project.toolpaths.len() > 1).tip("Garder tous les parcours du projet ; ils se recalent sur les contours du même nom"),
                             Item::small("cnc.parcours.modele.ouvrir", "Depuis un modèle", Icon::Open).tip("Recharger un parcours enregistré comme modèle, puis choisir ses contours"),
                         ],
                     },
@@ -1091,6 +1332,7 @@ impl Cnc {
                                 Item::large("cnc.imbrication", "Imbriquer", Icon::Nest).tone(Tone::Component).enabled(has_paths).tip("Ranger des copies de la pièce au plus serré, ou en rangées, sur la plaque"),
                                 Item::small("cnc.grille", "Grille...", Icon::Copy).enabled(has_paths).tip("Colonnes, rangées et écart des copies sur la plaque"),
                                 Item::small("cnc.grille.remplir", "Remplir la plaque", Icon::Array).enabled(has_paths).tip("Répéter la pièce en colonnes et rangées, autant que le brut en contient"),
+                                Item::small("cnc.grille.centrer", "Recentrer", Icon::Fit).enabled(has_paths).tip("Mettre l'ensemble des pièces au milieu du brut, sans changer leur disposition"),
                                 Item::small("cnc.grille.une", "Une seule pièce", Icon::Rect).enabled(self.project.grid.count() > 1).tip("Retirer toutes les copies"),
                             ],
                         },
@@ -1123,7 +1365,10 @@ impl Cnc {
                     view_clone(&view),
                 ],
                 Step::Simulation => vec![
-                    Group { label: "Affichage", items: vec![Item::small("cnc.rapides", "Déplacements rapides", Icon::Rapids).checked(self.show_rapids)] },
+                    Group { label: "Affichage", items: vec![
+                            Item::small("cnc.trajets", "Trajectoires", Icon::Spline).checked(self.montrer_trajets).tip("Chemin du centre de la fraise, du clair en surface au foncé au fond"),
+                            Item::small("cnc.rapides", "Déplacements rapides", Icon::Rapids).checked(self.show_rapids),
+                        ] },
                     Group {
                         label: "Atelier",
                         items: vec![
@@ -1139,16 +1384,25 @@ impl Cnc {
                     items: vec![
                         Item::large("cnc.gcode", "Écrire le .nc", Icon::Export).tone(Tone::Component).enabled(has_paths).tip("Programme Grbl, pause M0 aux changements d'outil"),
                         Item::large("cnc.envoyer", "Vers Machines", Icon::Play).tone(Tone::Component).enabled(has_paths).tip("Ouvrir le programme dans l'atelier Machines"),
+                        Item::large("cnc.gcode.charly", "Pour GPilote", Icon::Export).enabled(has_paths).tip("Charly Robot, expérimental et sans garantie : fichier .iso pour GPilote, ou .pcb avec l'Interface Charly"),
+                        Item::small("cnc.charly.martyr", "Z0 sur le martyr", Icon::Export).checked(self.charly_z0_martyr).tip("ISO GPilote : coché, tout remonte de l'épaisseur du brut (saisir 0 dans GPilote) ; décoché, Z0 = dessus du brut (saisir l'épaisseur dans GPilote)"),
                     ],
                 }],
             };
             tabs.push(Tab::new(step.label(), groups));
         }
-        tabs
+        if self.eleve { simplifier(tabs) } else { tabs }
     }
 
     /// Exécute une commande du ruban ou de la barre d'accès rapide.
     pub fn command(&mut self, id: &str, req: &mut Vec<Request>) {
+        if self.eleve && RESERVEES.contains(&id) {
+            req.push(Request::Status("Commande réservée au professeur".into()));
+            return;
+        }
+        if self.verrou_fenetre.as_deref().is_some_and(|v| v != id) {
+            self.verrou_fenetre = None;
+        }
         if let Some(name) = id.strip_prefix("cnc.cmd.") {
             self.draw_command(name, req);
             return;
@@ -1171,17 +1425,8 @@ impl Cnc {
                 }
             }
             "cnc.bride_ajouter" => {
-                let n = self.project.clamps.len() + 1;
-                let s = self.project.stock.size;
-                let (x, y) = match n % 4 {
-                    1 => (-10.0, s[1] / 2.0 - 10.0),
-                    2 => (s[0] - 10.0, s[1] / 2.0 - 10.0),
-                    3 => (s[0] / 2.0 - 10.0, -10.0),
-                    _ => (s[0] / 2.0 - 10.0, s[1] - 10.0),
-                };
-                self.project.clamps.push(makercraft_mkc::Clamp { name: format!("Bride {n}"), x, y, ..makercraft_mkc::Clamp::default() });
-                self.selected_clamp = Some(self.project.clamps.len() - 1);
                 self.step = Step::Brut;
+                self.ouvrir_bride();
             }
             "cnc.bride_supprimer" => {
                 if let Some(i) = self.selected_clamp.filter(|i| *i < self.project.clamps.len()) {
@@ -1189,12 +1434,20 @@ impl Cnc {
                     self.selected_clamp = None;
                 }
             }
-            "cnc.importer" => self.import_drawing(req),
+            "cnc.importer" => self.ouvrir_import("Importer un dessin", "Dessin CadCraft (DXF, DWG)", &["dxf", "dwg"], req),
+            "cnc.montrer.table" => self.hors3d[0] ^= true,
+            "cnc.montrer.martyr" => self.hors3d[4] ^= true,
+            "cnc.montrer.brut" => self.hors3d[1] ^= true,
+            "cnc.montrer.brides" => self.hors3d[2] ^= true,
+            "cnc.montrer.dessin" => self.hors3d[3] ^= true,
+            "cnc.importer_charly" => self.ouvrir_import("Importer un fichier de Charly Robot", "Charly Robot", &EXTENSIONS, req),
             "cnc.importer_step" => self.import_step(req),
             "cnc.importer_c2d" => self.import_c2d(req),
-            "cnc.importer_svg" => self.import_svg(req),
+            "cnc.importer_svg" => self.ouvrir_import("Importer un dessin SVG", "Dessin SVG", &["svg"], req),
+            "cnc.importer_stl" => self.ouvrir_import("Importer une pièce STL", "Pièce en triangles (STL)", &["stl"], req),
             "cnc.piece_retirer" => self.remove_piece(),
-            "cnc.exporter_dxf" | "cnc.exporter_pdf" => self.export_drawing(id == "cnc.exporter_pdf", req),
+            "cnc.piece_usinages" => self.ouvrir_usinages(req),
+            "cnc.exporter_dxf" | "cnc.exporter_pdf" => self.ouvrir_export(id == "cnc.exporter_pdf", req),
             "cnc.contour_nouveau" => {
                 let name = self.sketch.next_contour_name();
                 self.sketch.set_current_layer(&name);
@@ -1202,7 +1455,11 @@ impl Cnc {
             }
             // une fenêtre est ouverte : elle a son propre bouton Annuler
             "cnc.annuler" | "cnc.retablir" if self.fenetre.is_some() => {}
-            "cnc.annuler" | "cnc.retablir" if matches!(self.step, Step::Outils | Step::Parcours | Step::Imbrication | Step::Cout | Step::Simulation | Step::Usinage) => self.revenir(id == "cnc.annuler", req),
+            "cnc.annuler" | "cnc.retablir"
+                if matches!(self.step, Step::Outils | Step::Parcours | Step::Imbrication | Step::Cout | Step::Simulation | Step::Usinage) =>
+            {
+                self.revenir(id == "cnc.annuler", req)
+            }
             "cnc.annuler" => {
                 if let Err(e) = self.sketch.session.undo() {
                     req.push(Request::Status(e.to_string()));
@@ -1214,6 +1471,7 @@ impl Cnc {
                 }
             }
             "cnc.parcours.ext" => self.creer_parcours(PathKind::ContourExterieur),
+            "cnc.parcours.cote" => self.ouvrir_cote(),
             "cnc.parcours.detourage" => self.creer_detourage(),
             "cnc.parcours.int" => self.creer_parcours(PathKind::ContourInterieur),
             "cnc.parcours.trait" => self.creer_parcours(PathKind::SurLeTrait),
@@ -1245,7 +1503,10 @@ impl Cnc {
                     self.selected_path = Some(i + 1);
                 }
             }
-            "cnc.parcours.modele.enregistrer" => self.enregistrer_modele(req),
+            "cnc.parcours.modele.enregistrer" => self.enregistrer_modele(false, req),
+            "cnc.parcours.modele.tous" => self.enregistrer_modele(true, req),
+            "cnc.projet.modele" => self.ouvrir_projet_modele(),
+            "cnc.projet.modele.garder" => self.enregistrer_projet_modele(req),
             "cnc.parcours.modele.ouvrir" => self.ouvrir_modele(req),
             "cnc.parcours.supprimer" => {
                 if let Some(i) = self.selected_path {
@@ -1268,14 +1529,21 @@ impl Cnc {
                 self.reperes = Reperes::Ponts;
                 if let Some(i) = self.cutout_selected() {
                     self.retenir("ponts");
-                    let t = &mut self.project.toolpaths[i].tabs;
-                    t.enabled = !t.enabled;
+                    let mut tp = self.project.toolpaths[i].clone();
+                    tp.tabs.enabled = !tp.tabs.enabled;
+                    // jamais réglés : la taille conseillée
+                    let t = &tp.tabs;
+                    if t.points.is_none() && (t.width, t.height) == (4.0, 2.0) {
+                        self.conseiller_ponts(&mut tp);
+                    }
+                    self.project.toolpaths[i] = tp;
                 }
             }
             "cnc.grille.remplir" => {
                 let msg = self.fill_plate();
                 req.push(Request::Status(msg));
             }
+            "cnc.grille.centrer" => self.recentrer_pieces(req),
             "cnc.grille.une" => {
                 self.retenir("copies sur la plaque");
                 (self.project.grid.columns, self.project.grid.rows) = (1, 1);
@@ -1314,13 +1582,32 @@ impl Cnc {
             }
             "cnc.texte" => self.ouvrir_texte(),
             "cnc.boite" => self.ouvrir_boite(),
+            "cnc.touche" => self.ouvrir_touche(),
+            "cnc.forme" => self.ouvrir_forme(),
+            "cnc.relief" => self.ouvrir_relief(),
+            "cnc.relief.stl" => self.exporter_relief(req),
+            "cnc.relief.retirer" => self.retirer_relief(req),
+            "cnc.incrustation" => self.ouvrir_incrustation(req),
+            "cnc.marqueterie" => self.ouvrir_marqueterie(req),
             "cnc.imbrication" => self.ouvrir_imbrication(req),
             "cnc.etoile" | "cnc.oblong" => {
                 self.step = Step::Dessin;
                 let s = self.stock_rect();
                 let (cx, cy) = ((s[0] + s[2]) / 2.0, (s[1] + s[3]) / 2.0);
-                self.shape = Some(ShapeDialog { star: id == "cnc.etoile", branches: 5, outer: 25.0, inner: 10.0, length: 60.0, width: 20.0, overall: true, rot: 0.0, cx, cy });
+                self.shape = Some(ShapeDialog {
+                    star: id == "cnc.etoile",
+                    branches: 5,
+                    outer: 25.0,
+                    inner: 10.0,
+                    length: 60.0,
+                    width: 20.0,
+                    overall: true,
+                    rot: 0.0,
+                    cx,
+                    cy,
+                });
             }
+            "cnc.trajets" => self.montrer_trajets = !self.montrer_trajets,
             "cnc.rapides" => self.show_rapids = !self.show_rapids,
             "cnc.gamme" => self.gamme_voulue = true,
             "cnc.etape.simulation" => self.step = Step::Simulation,
@@ -1328,6 +1615,8 @@ impl Cnc {
             "cnc.controle_brut" => self.ecrire_controle_brut(req),
             "cnc.gcode" => panels::write_gcode(self, req, false),
             "cnc.envoyer" => panels::write_gcode(self, req, true),
+            "cnc.gcode.charly" => panels::write_charly(self, req),
+            "cnc.charly.martyr" => self.charly_z0_martyr = !self.charly_z0_martyr,
             _ => {}
         }
     }
@@ -1341,6 +1630,7 @@ impl Cnc {
         self.eleve = p.mode == crate::prefs::Mode::Eleve;
         self.assistants.clone_from(&p.assistants);
         self.fiches_reglages.clone_from(&p.fiches);
+        self.sorties.clone_from(&p.sorties);
     }
 
     // ------------------------------------------------------------------ fenêtre
@@ -1380,14 +1670,24 @@ impl Cnc {
         let split_x = if dessin { work.right() - side_w - 7.0 } else { work.left() + work.width() * self.split };
         let r2d = Rect::from_min_max(work.min, pos2(split_x - 5.0, work.bottom()));
         let r3d = Rect::from_min_max(pos2(split_x + 5.0, work.top()), work.max);
+        // étape Simulation : le code sous une vue 2D réduite (t070)
+        let mut r2d = r2d;
+        if self.step == Step::Simulation && !self.rejeu.sans_code && self.rejeu.total() > 0 {
+            let h = (r2d.height() * 0.3).clamp(90.0, 240.0);
+            let zone = Rect::from_min_max(pos2(r2d.left(), r2d.bottom() - h), r2d.max);
+            r2d.max.y = zone.top() - 8.0;
+            ui.painter().rect_filled(zone, CornerRadius::same(6), pal.panel);
+            let mut cui = ui.new_child(UiBuilder::new().max_rect(zone.shrink(8.0)));
+            simulation::zone_code(&mut self.rejeu, &mut cui, pal);
+        }
 
         // panneau de l'étape
         let mut pui = ui.new_child(UiBuilder::new().max_rect(panel));
-        ScrollArea::vertical().id_salt(("cnc-panneau", self.step.index())).auto_shrink([false, false]).show(&mut pui, |ui| {
-            ui.set_max_width(panel.width() - 12.0);
-            ui.spacing_mut().item_spacing.y = 12.0;
-            panels::show(self, ui, pal, units, req);
-        });
+        panels::entete(self, &mut pui, pal);
+        let reste = Rect::from_min_max(pos2(panel.left(), pui.min_rect().bottom() + 10.0), panel.max);
+        let mut onglets = std::mem::take(&mut self.onglets);
+        onglets.show(ui, reste, pal, self.step.index(), |ui| panels::show(self, ui, pal, units, req));
+        self.onglets = onglets;
 
         // séparation 2D | 3D
         if !dessin {
@@ -1396,7 +1696,11 @@ impl Cnc {
             if sresp.dragged() {
                 self.split = ((split_x + sresp.drag_delta().x - work.left()) / work.width()).clamp(0.25, 0.8);
             }
-            ui.painter().rect_filled(Rect::from_center_size(sep.center(), vec2(3.0, 40.0)), CornerRadius::same(2), if sresp.hovered() { pal.blue } else { pal.line2 });
+            ui.painter().rect_filled(
+                Rect::from_center_size(sep.center(), vec2(3.0, 40.0)),
+                CornerRadius::same(2),
+                if sresp.hovered() { pal.blue } else { pal.line2 },
+            );
         }
 
         // 2D
@@ -1409,20 +1713,51 @@ impl Cnc {
             self.view2d.frame(&mut self.sketch, b, f64::from(r2d.width() / r2d.height().max(1.0)));
         }
         self.view2d.editable = self.step == Step::Dessin;
+        if self.verrou.is_some() && (self.step != Step::Dessin || ui.input(|i| i.key_pressed(egui::Key::Escape))) {
+            self.verrou = None;
+            self.coins_en_cours = None;
+            self.sketch.session.cancel();
+        }
+        let en_cours = self.sketch.session.running.is_some();
+        self.view2d.sans_dessin = self.step == Step::Brut && self.hors3d[3];
+        self.view2d.verrou = self.verrou.is_some();
+        self.view2d.coins = self.coins_en_cours.filter(|_| en_cours).map(|(i, _)| (i == 1, self.coins[i]));
         self.view2d.free_scale = !self.props.linked;
         self.view2d.stock = self.stock_rect();
         let stock = self.stock_rect();
-        let clamps: Vec<[f64; 4]> = {
+        // brides (jeu compris à part) et zones de la table, dans le repère du dessin
+        let montage = toolpaths::Montage::de(&self.project);
+        let clamps: Vec<([f64; 4], f64, bool)> = {
             let (ox, oy) = toolpaths::stock_offset(&self.project);
-            self.project.clamps.iter().map(|c| [c.x + ox, c.y + oy, c.x + ox + c.w, c.y + oy + c.h]).collect()
+            let cadre = |x: f64, y: f64, c: &makercraft_mkc::Clamp| {
+                let a = montage.vers_dessin(makercraft_geom::Vec2::new(x, y));
+                let b = montage.vers_dessin(makercraft_geom::Vec2::new(x + c.w, y + c.h));
+                ([a.x.min(b.x), a.y.min(b.y), a.x.max(b.x), a.y.max(b.y)], c.margin.max(0.0), c.round)
+            };
+            let [tx, ty] = self.project.stock.on_table(self.project.machine.travel);
+            let brides = self.project.clamps.iter().map(|c| cadre(c.x + ox, c.y + oy, c));
+            brides.chain(self.project.machine.zones.iter().map(|z| cadre(z.x + ox - tx, z.y + oy - ty, z))).collect()
+        };
+        let table2d = matches!(self.step, Step::Machine | Step::Brut).then(|| bridage::cadres2d(&self.project));
+        let etroits = if matches!(self.step, Step::Parcours | Step::Simulation) { self.zones_etroites() } else { Vec::new() };
+        let defauts: Vec<(makercraft_geom::Vec2, Option<makercraft_geom::Vec2>)> = match &self.verif {
+            Some(v) if self.step == Step::Dessin && self.verif_revision == self.sketch.revision() => v.iter().map(|d| (d.ou, d.fin)).collect(),
+            _ => Vec::new(),
         };
         let sel_clamp = self.selected_clamp;
         let show_paths = matches!(self.step, Step::Outils | Step::Parcours | Step::Imbrication | Step::Cout | Step::Simulation | Step::Usinage);
-        let paths2d: Vec<Vec<[f64; 3]>> = if show_paths { self.feed_lines() } else { Vec::new() };
+        let mut paths2d: Vec<Vec<[f64; 3]>> = if show_paths { self.feed_lines() } else { Vec::new() };
+        if !montage.neutre() {
+            for q in paths2d.iter_mut().flatten() {
+                let v = montage.vers_dessin(makercraft_geom::Vec2::new(q[0], q[1]));
+                (q[0], q[1]) = (v.x, v.y);
+            }
+        }
         let copies: Vec<makercraft_c2d::Contour> = if show_paths { self.apercu().copies.clone() } else { Vec::new() };
         self.view2d.marks_fixed = self.reperes == Reperes::Coins;
         // ponts des copies : mêmes places que sur le dessin, pour les voir seulement
-        let copies_ponts: Vec<makercraft_geom::Vec2> = self.tab_marks().filter(|_| self.reperes == Reperes::Ponts).map_or_else(Vec::new, |m| self.apercu().layout.on_copies(&m));
+        let copies_ponts: Vec<makercraft_geom::Vec2> =
+            if self.step == Step::Imbrication { self.ponts_partout() } else { self.tab_marks().filter(|_| self.reperes == Reperes::Ponts).map_or_else(Vec::new, |m| self.apercu().layout.on_copies(&m)) };
         self.view2d.marks = self.tab_marks().map(|v| v.iter().map(|m| cg(m.x, m.y)).collect());
         let imbrication = self.step == Step::Imbrication;
         let mut cadre_copie = None;
@@ -1436,7 +1771,7 @@ impl Cnc {
         let blue = pal.blue;
         let stock_fill = pal.stock_fill;
         let stock_line = pal.stock_line;
-        let (orange, orange_soft) = (pal.orange, pal.orange_soft);
+        let orange = pal.orange;
         // image de fond (t282) : posée sur le brut, sous le dessin
         let image_fond = match self.project.fond.clone() {
             Some(f) if f.visible && matches!(self.step, Step::Dessin | Step::Brut) => {
@@ -1469,11 +1804,23 @@ impl Cnc {
                     let uv = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
                     p.image(tex, ri, uv, egui::Color32::from_white_alpha((opacite.clamp(0.0, 1.0) * 255.0) as u8));
                 }
-                for (i, c) in clamps.iter().enumerate() {
+                if let Some((table, martyr)) = &table2d {
+                    let pts = |v: &[[f64; 2]]| -> Vec<egui::Pos2> { v.iter().map(|q| xf.to_screen(cg(q[0], q[1]))).collect() };
+                    // t033 : table en trait mixte, martyr en pointillé
+                    p.extend(egui::Shape::dashed_line_with_offset(&pts(table), egui::Stroke::new(1.4, stock_line), &[14.0, 2.0], &[4.0, 4.0], 0.0));
+                    if let Some(m) = martyr {
+                        p.extend(egui::Shape::dashed_line(&pts(m), egui::Stroke::new(1.2, orange), 4.0, 4.0));
+                    }
+                }
+                for (i, (c, jeu, rond)) in clamps.iter().enumerate() {
                     let cr = Rect::from_two_pos(xf.to_screen(cg(c[0], c[1])), xf.to_screen(cg(c[2], c[3])));
-                    p.rect_filled(cr, CornerRadius::same(2), orange_soft);
-                    let w = if sel_clamp == Some(i) { 2.4 } else { 1.2 };
-                    p.rect_stroke(cr, CornerRadius::same(2), egui::Stroke::new(w, orange), egui::StrokeKind::Middle);
+                    let grand = Rect::from_two_pos(xf.to_screen(cg(c[0] - jeu, c[1] - jeu)), xf.to_screen(cg(c[2] + jeu, c[3] + jeu)));
+                    let w = if sel_clamp == Some(i) { 3.0 } else { 1.8 };
+                    let coin = |r: Rect| if *rond { CornerRadius::same((r.width() / 2.0).clamp(0.0, 255.0) as u8) } else { CornerRadius::same(2) };
+                    // zone interdite (jeu compris) en rouge, bride ou tête de vis en orange plein
+                    p.rect_filled(grand, coin(grand), rouge.gamma_multiply(0.28));
+                    p.rect_stroke(grand, coin(grand), egui::Stroke::new(w, rouge), egui::StrokeKind::Inside);
+                    p.rect_filled(cr, coin(cr), orange.gamma_multiply(0.75));
                 }
             },
             |p, xf| {
@@ -1488,6 +1835,20 @@ impl Cnc {
                     let pts: Vec<egui::Pos2> = l.iter().map(|q| xf.to_screen(cg(q[0], q[1]))).collect();
                     p.add(egui::Shape::line(pts, egui::Stroke::new(1.2, orange)));
                 }
+                // t253 : ce que la fraise ne peut pas atteindre
+                for z in &etroits {
+                    let mut pts: Vec<egui::Pos2> = z.contour.iter().map(|q| xf.to_screen(cg(q.x, q.y))).collect();
+                    pts.extend(pts.first().copied());
+                    p.add(egui::Shape::line(pts, egui::Stroke::new(3.0, rouge)));
+                }
+                // t278 : défauts trouvés par la vérification
+                for (a, b) in &defauts {
+                    let c = xf.to_screen(cg(a.x, a.y));
+                    match b {
+                        Some(b) => drop(p.line_segment([c, xf.to_screen(cg(b.x, b.y))], egui::Stroke::new(4.0, rouge))),
+                        None => drop(p.circle_stroke(c, 7.0, egui::Stroke::new(2.0, rouge))),
+                    }
+                }
                 for m in &copies_ponts {
                     p.circle_filled(xf.to_screen(cg(m.x, m.y)), 3.0, orange);
                 }
@@ -1497,7 +1858,11 @@ impl Cnc {
                     p.add(egui::Shape::dashed_line(&pts, egui::Stroke::new(1.6, orange), 6.0, 4.0));
                 }
                 if let Some(l) = ligne_coupe {
-                    let pts = [xf.to_screen(cg(l[0], l[1])), xf.to_screen(cg(l[2], l[3]))];
+                    let v = |x: f64, y: f64| {
+                        let q = montage.vers_dessin(makercraft_geom::Vec2::new(x, y));
+                        xf.to_screen(cg(q.x, q.y))
+                    };
+                    let pts = [v(l[0], l[1]), v(l[2], l[3])];
                     p.add(egui::Shape::dashed_line(&pts, egui::Stroke::new(1.6, bleu), 8.0, 4.0));
                 }
                 if let Some((o, r)) = outil_sim {
@@ -1531,6 +1896,9 @@ impl Cnc {
             if let Some(c) = out.command {
                 self.draw_command(c, req);
             }
+            if let Some(v) = out.coins {
+                self.changer_coins(v, req);
+            }
             // l'historique se cache à la prochaine action dans la vue
             if self.history && (out.changed || ui.input(|i| i.pointer.any_pressed()) && ui.rect_contains_pointer(r2d)) {
                 self.history = false;
@@ -1552,6 +1920,7 @@ impl Cnc {
                     self.side_tab = props::SideTab::Props;
                 }
             }
+            self.suite_commande(req);
             self.explode_window(ui, req);
             self.shape_window(ui, req);
             self.relief_window(ui, req);
@@ -1579,7 +1948,8 @@ impl Cnc {
             Step::Brut => "brut et brides",
             Step::Dessin => "contours posés sur le brut",
             Step::Outils | Step::Parcours | Step::Imbrication | Step::Cout | Step::Usinage => "trajectoires de l'outil",
-            Step::Simulation => "trajectoires (enlèvement de matière : à venir)",
+            Step::Simulation if self.montrer_trajets => "matière restante et trajectoires",
+            Step::Simulation => "matière restante",
         };
         self.view3d.show(ui, r3d, pal, &scene, caption);
     }
@@ -1596,18 +1966,25 @@ impl Cnc {
             ScrollArea::vertical().id_salt("cnc-historique").auto_shrink([false, false]).show(&mut cui, |ui| {
                 ui.set_max_width(r.width() - 12.0);
                 crate::widgets::card(ui, pal, Some("Historique de construction"), |ui| {
-                    let steps: Vec<String> = self.sketch.session.state().map(|st| st.undo.iter().map(|s| s.label.clone()).collect()).unwrap_or_default();
+                    let steps: Vec<String> =
+                        self.sketch.session.state().map(|st| st.undo.iter().map(|s| s.label.clone()).collect()).unwrap_or_default();
                     if steps.is_empty() {
                         ui.label(egui::RichText::new("Aucune étape depuis l'ouverture.").color(pal.weak));
                     }
                     let n = steps.len();
                     for (i, s) in steps.iter().enumerate().rev() {
                         let label = format!("{}. {}", i + 1, props::step_label(s));
-                        if ui.selectable_label(i + 1 == n, label).on_hover_text("Revenir juste après cette étape (les suivantes restent en Rétablir)").clicked() {
+                        if ui
+                            .selectable_label(i + 1 == n, label)
+                            .on_hover_text("Revenir juste après cette étape (les suivantes restent en Rétablir)")
+                            .clicked()
+                        {
                             undo_to = Some(n - (i + 1));
                         }
                     }
-                    ui.label(egui::RichText::new("Clic sur une étape : revenir juste après. Caché à la prochaine action.").size(12.0).color(pal.weak));
+                    ui.label(
+                        egui::RichText::new("Clic sur une étape : revenir juste après. Caché à la prochaine action.").size(12.0).color(pal.weak),
+                    );
                 });
             });
             if let Some(k) = undo_to {
@@ -1633,7 +2010,8 @@ impl Cnc {
                         }
                     });
                 } else {
-                    let layer = self.sketch.session.selection().first().and_then(|h| self.sketch.layer_of(*h)).unwrap_or_else(|| self.sketch.current_layer());
+                    let layer =
+                        self.sketch.session.selection().first().and_then(|h| self.sketch.layer_of(*h)).unwrap_or_else(|| self.sketch.current_layer());
                     crate::widgets::card(ui, pal, Some("Commentaires"), |ui| props::comments(ui, pal, &mut self.project.comments, &layer));
                 }
             });
@@ -1700,7 +2078,14 @@ impl Cnc {
             let row = |ui: &mut Ui, label: &str, v: &mut f64, min: f64, suffix: &str| {
                 ui.horizontal(|ui| {
                     ui.add_sized(vec2(140.0, 20.0), egui::Label::new(label));
-                    ui.add(egui::DragValue::new(v).custom_parser(makercraft_assistant_ui::champs::lire_nombre).range(min..=1e5).speed(0.1).max_decimals(3).suffix(suffix));
+                    ui.add(
+                        egui::DragValue::new(v)
+                            .custom_parser(makercraft_assistant_ui::champs::lire_nombre)
+                            .range(min..=1e5)
+                            .speed(0.1)
+                            .max_decimals(3)
+                            .suffix(suffix),
+                    );
                 });
             };
             if d.star {
@@ -1722,7 +2107,11 @@ impl Cnc {
             row(ui, "Rotation", &mut d.rot, -360.0, "°");
             row(ui, "Centre X", &mut d.cx, -1e5, " mm");
             row(ui, "Centre Y", &mut d.cy, -1e5, " mm");
-            ui.label(egui::RichText::new("Posée sur le contour courant ; elle se déplace ensuite avec le cadre de sélection ou dans Propriétés.").size(12.0).weak());
+            ui.label(
+                egui::RichText::new("Posée sur le contour courant ; elle se déplace ensuite avec le cadre de sélection ou dans Propriétés.")
+                    .size(12.0)
+                    .weak(),
+            );
             ui.horizontal(|ui| {
                 if ui.button("Placer").clicked() {
                     place = true;
@@ -1733,6 +2122,7 @@ impl Cnc {
             });
         });
         self.shape = Some(d);
+        let mut pose = false;
         if place {
             let v = if d.star {
                 makercraft_dao::shapes::star(d.branches, d.outer, d.inner, (d.cx, d.cy), d.rot)
@@ -1743,13 +2133,14 @@ impl Cnc {
                 Ok(h) => {
                     self.sketch.session.set_selection(h.into_iter().collect());
                     self.side_tab = props::SideTab::Props;
-                    open = false;
+                    (open, pose) = (false, true);
                 }
                 Err(e) => req.push(Request::Status(e)),
             }
         }
         if !open || cancel || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.shape = None;
+            self.suite_fenetre(pose, req);
         }
     }
 
@@ -1855,7 +2246,13 @@ impl Cnc {
     fn feed_lines(&mut self) -> Vec<Vec<[f64; 3]>> {
         let start = [0.0, 0.0, self.project.clearance()];
         let job = &self.apercu().job;
-        job.groups.iter().flat_map(|g| g.ops.iter()).flat_map(|op| toolpaths::polylines(op, start)).filter(|(_, rapid)| !rapid).map(|(p, _)| p).collect()
+        job.groups
+            .iter()
+            .flat_map(|g| g.ops.iter())
+            .flat_map(|op| toolpaths::polylines(op, start))
+            .filter(|(_, rapid)| !rapid)
+            .map(|(p, _)| p)
+            .collect()
     }
 
     fn scene3d(&mut self, pal: &Palette) -> Scene3 {
@@ -1863,7 +2260,9 @@ impl Cnc {
         let mut sc = Scene3::default();
         let s = self.project.stock.size;
         let (ox, oy) = toolpaths::stock_offset(&self.project);
+        let montage = toolpaths::Montage::de(&self.project);
         if matches!(self.step, Step::Machine | Step::Brut) {
+            bridage::scene(&self.project, pal, &mut sc, !self.hors3d[0], !self.hors3d[4]);
             // course de la machine, placée pour que le brut soit à sa position sur la table (t132)
             let t = self.project.machine.travel;
             let [tx, ty] = self.project.stock.on_table(t);
@@ -1898,29 +2297,45 @@ impl Cnc {
         }
         let see_through = matches!(self.step, Step::Parcours | Step::Imbrication | Step::Cout | Step::Simulation | Step::Usinage);
         // étape Simulation : la matière restante (t062) à la place du brut plein
-        let surface = if self.step == Step::Simulation { self.rejeu.surface() } else { None };
-        if surface.is_none() {
-            sc.boxes.push(Box3 { min: [ox, oy, -s[2]], max: [ox + s[0], oy + s[1], 0.0], rgb: [196, 160, 112], opacity: if self.piece.present() { 0.2 } else if see_through { 0.45 } else { 1.0 } });
+        let surface = if self.step == Step::Simulation { self.rejeu.surface(self.view3d.bouge) } else { None };
+        if surface.is_none() && !self.hors3d[1] {
+            sc.boxes.push(Box3 {
+                min: [ox, oy, -s[2]],
+                max: [ox + s[0], oy + s[1], 0.0],
+                rgb: [196, 160, 112],
+                opacity: if self.piece.present() || self.project.relief.is_some() {
+                    0.2
+                } else if see_through || self.step == Step::Brut {
+                    0.45
+                } else {
+                    1.0
+                },
+            });
         }
         sc.meshes = self.piece_meshes();
-        sc.meshes.extend(surface);
-        for c in &self.project.clamps {
-            sc.boxes.push(Box3 { min: [c.x + ox, c.y + oy, 0.0], max: [c.x + ox + c.w, c.y + oy + c.h, c.height], rgb: rgb(pal.orange), opacity: 1.0 });
+        if surface.is_none() {
+            sc.meshes.extend(self.relief_mesh());
         }
-        if self.step != Step::Machine {
+        sc.meshes.extend(surface.clone());
+        for c in self.project.clamps.iter().filter(|_| !self.hors3d[2]) {
+            bridage::bride3d(c, (ox, oy), rgb(pal.orange), rgb(pal.bad), &mut sc);
+        }
+        if self.step != Step::Machine && !self.hors3d[3] {
             for p in self.sketch.all_contours(0.05) {
-                let mut pts: Vec<[f64; 3]> = p.points.iter().map(|v| [v.x, v.y, 0.05]).collect();
+                let mut pts: Vec<[f64; 3]> = p.points.iter().map(|v| montage.vers_machine(*v)).map(|v| [v.x, v.y, 0.05]).collect();
                 if p.closed
                     && let Some(f) = pts.first().copied()
                 {
                     pts.push(f);
                 }
-                sc.lines.push(Line3 { points: pts, rgb: rgb(pal.blue), width: 1.6, on_top: true });
+                sc.lines.push(Line3 { points: pts, rgb: rgb(pal.blue), width: 1.6, on_top: surface.is_none() });
             }
         }
         if see_through {
             let start = [0.0, 0.0, self.project.clearance()];
             let rapids = self.show_rapids;
+            let en_simulation = surface.is_some();
+            let trajets = !en_simulation || self.montrer_trajets;
             let (feed_c, rapid_c, blue_c) = (rgb(pal.orange), rgb(pal.rapid), rgb(pal.blue));
             let built = self.apercu();
             for c in &built.copies {
@@ -1928,15 +2343,24 @@ impl Cnc {
                 if c.closed {
                     pts.extend(pts.first().copied());
                 }
-                sc.lines.push(Line3 { points: pts, rgb: blue_c, width: 1.0, on_top: true });
+                sc.lines.push(Line3 { points: pts, rgb: blue_c, width: 1.0, on_top: !en_simulation });
             }
             let job = &built.job;
             for op in job.groups.iter().flat_map(|g| g.ops.iter()) {
                 for (pts, rapid) in toolpaths::polylines(op, start) {
-                    if rapid && !rapids {
+                    if if rapid { !rapids } else { !trajets } {
                         continue;
                     }
-                    sc.lines.push(Line3 { points: pts, rgb: if rapid { rapid_c } else { feed_c }, width: if rapid { 1.0 } else { 1.6 }, on_top: false });
+                    if en_simulation && !rapid {
+                        sc.lines.extend(par_profondeur(&pts, s[2]));
+                        continue;
+                    }
+                    sc.lines.push(Line3 {
+                        points: pts,
+                        rgb: if rapid { rapid_c } else { feed_c },
+                        width: if rapid { 1.0 } else { 1.6 },
+                        on_top: false,
+                    });
                 }
             }
         }
@@ -1959,10 +2383,12 @@ impl Cnc {
             }
             // rond du zéro pièce, à plat sur le dessus du brut
             let r = k * 0.14;
-            let ring: Vec<[f64; 3]> = (0..=24).map(|i| {
-                let t = std::f64::consts::TAU * i as f64 / 24.0;
-                [r * t.cos(), r * t.sin(), 0.0]
-            }).collect();
+            let ring: Vec<[f64; 3]> = (0..=24)
+                .map(|i| {
+                    let t = std::f64::consts::TAU * i as f64 / 24.0;
+                    [r * t.cos(), r * t.sin(), 0.0]
+                })
+                .collect();
             sc.lines.push(Line3 { points: ring, rgb: rgb(pal.drawing), width: 2.0, on_top: true });
             sc.lines.push(Line3 { points: vec![[-r, 0.0, 0.0], [r, 0.0, 0.0]], rgb: rgb(pal.drawing), width: 1.4, on_top: true });
             sc.lines.push(Line3 { points: vec![[0.0, -r, 0.0], [0.0, r, 0.0]], rgb: rgb(pal.drawing), width: 1.4, on_top: true });
@@ -2011,8 +2437,111 @@ fn empty_built() -> &'static toolpaths::Built {
     EMPTY.get_or_init(toolpaths::Built::empty)
 }
 
+/// Commandes du prof et du maker, absentes en mode élève.
+const RESERVEES: [&str; 8] = [
+    "cnc.machine.choisir",
+    "cnc.projet.modele.garder",
+    "cnc.parcours.vitesses",
+    "cnc.parcours.cote",
+    "cnc.parcours.modele.enregistrer",
+    "cnc.parcours.modele.tous",
+    "cnc.gcode.charly",
+    "cnc.charly.martyr",
+];
+
+/// Commandes permises mais retirées du ruban de l'élève, pour ne garder que l'utile.
+const RARES: [&str; 22] = [
+    "cnc.cmd.spline",
+    "cnc.incrustation",
+    "cnc.touche",
+    "cnc.forme",
+    "cnc.relief",
+    "cnc.cmd.align",
+    "cnc.cmd.stretch",
+    "cnc.cmd.pedit",
+    "cnc.cmd.divide",
+    "cnc.cmd.measure",
+    "cnc.cmd.lengthen",
+    "cnc.cmd.reverse",
+    "cnc.cmd.blend",
+    "cnc.cmd.overkill",
+    "cnc.cmd.autoconstrain",
+    "cnc.grouper",
+    "cnc.booleens",
+    "cnc.aligner",
+    "cnc.repartir",
+    "cnc.parcours.texture",
+    "cnc.gabarit",
+    "cnc.departs",
+];
+
+/// Ruban de l'élève (t103).
+fn simplifier(mut tabs: Vec<Tab>) -> Vec<Tab> {
+    for t in &mut tabs {
+        for g in &mut t.groups {
+            g.items.retain(|i| !RESERVEES.contains(&i.id) && !RARES.contains(&i.id));
+        }
+        t.groups.retain(|g| !g.items.is_empty());
+    }
+    tabs
+}
+
+/// Commandes à fenêtre que le double clic répète.
+const REPETABLES: [&str; 16] = [
+    "cnc.texte",
+    "cnc.etoile",
+    "cnc.oblong",
+    "cnc.boite",
+    "cnc.touche",
+    "cnc.bride_ajouter",
+    "cnc.parcours.ext",
+    "cnc.parcours.detourage",
+    "cnc.parcours.int",
+    "cnc.parcours.trait",
+    "cnc.parcours.poche",
+    "cnc.parcours.gravure",
+    "cnc.parcours.vcarve",
+    "cnc.parcours.chanfrein",
+    "cnc.parcours.texture",
+    "cnc.parcours.percage",
+];
+
+/// Trajectoire en traits fins, du clair (dessus du brut) au foncé (fond) : une teinte par passe.
+fn par_profondeur(pts: &[[f64; 3]], epaisseur: f64) -> Vec<Line3> {
+    const CLAIR: [f64; 3] = [255.0, 214.0, 120.0];
+    const FONCE: [f64; 3] = [214.0, 60.0, 20.0];
+    let teinte = |z: f64| {
+        let t = (-z / epaisseur.max(0.01)).clamp(0.0, 1.0);
+        // huit teintes au plus : une plongée ne fait pas mille traits
+        let t = (t * 8.0).round() / 8.0;
+        [0, 1, 2].map(|k| (CLAIR[k] + (FONCE[k] - CLAIR[k]) * t) as u8)
+    };
+    let mut v: Vec<Line3> = Vec::new();
+    for w in pts.windows(2) {
+        let rgb = teinte(w[0][2].min(w[1][2]));
+        match v.last_mut() {
+            Some(l) if l.rgb == rgb => l.points.push(w[1]),
+            _ => v.push(Line3 { points: w.to_vec(), rgb, width: 1.0, on_top: false }),
+        }
+    }
+    v
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_pupil_gets_a_shorter_ribbon() {
+        let mut c = Cnc::default();
+        let n = |c: &Cnc| c.ribbon().iter().flat_map(|t| &t.groups).map(|g| g.items.len()).sum::<usize>();
+        let avant = n(&c);
+        c.eleve = true;
+        assert!(n(&c) + 25 < avant);
+        assert!(c.ribbon().iter().all(|t| t.groups.iter().all(|g| !g.items.is_empty())));
+        let mut req = Vec::new();
+        c.command("cnc.machine.choisir", &mut req);
+        assert!(c.fenetre.is_none() && matches!(req.as_slice(), [Request::Status(s)] if s.contains("professeur")));
+    }
+
     use super::*;
 
     #[test]
@@ -2083,10 +2612,65 @@ mod tests {
         assert!(makercraft_assistant_ui::Assistant::terminer(t.as_mut()).is_err());
         t.spec.text = "Zoé".into();
         assert!(makercraft_assistant_ui::Assistant::terminer(t.as_mut()).is_ok());
+        t.contour = None;
         c.poser_texte(*t, &mut req);
         assert_eq!(c.sketch.current_layer(), "Texte Zoé");
         assert!(c.sketch.contours("Texte Zoé", 0.01).len() >= 4);
         assert_eq!(c.dernier_texte.as_ref().map(|t| t.text.as_str()), Some("Zoé"));
+    }
+
+    #[test]
+    fn a_text_goes_on_the_selected_contour_first() {
+        let mut c = Cnc::default();
+        let mut req = Vec::new();
+        let points = vec![makercraft_geom::Vec2::new(0.0, 0.0), makercraft_geom::Vec2::new(120.0, 0.0)];
+        let h = c.sketch.add_strokes("essai", "Plaque", &[makercraft_dao::text::Stroke { points, closed: false }]).unwrap_or_else(|e| panic!("{e}"));
+        c.sketch.session.set_selection(h);
+        let avant = c.sketch.layers().len();
+        c.command("cnc.texte", &mut req);
+        let Some((fenetres::Ouverte::Texte(mut t), _)) = c.fenetre.take() else { panic!("fenêtre") };
+        assert_eq!(t.contour.as_deref(), Some("Plaque"));
+        t.spec.text = "Zoé".into();
+        assert!(makercraft_assistant_ui::Assistant::terminer(t.as_mut()).is_ok());
+        c.poser_texte(*t, &mut req);
+        assert_eq!(c.sketch.layers().len(), avant);
+        assert!(c.sketch.contours("Plaque", 0.01).len() >= 5);
+    }
+
+    #[test]
+    fn a_text_per_copy_is_kept_and_reopened() {
+        use makercraft_assistant_ui::Assistant;
+        let mut c = Cnc::default();
+        let mut req = Vec::new();
+        c.command("cnc.texte", &mut req);
+        let Some((fenetres::Ouverte::Texte(mut t), _)) = c.fenetre.take() else { panic!("fenêtre") };
+        (t.spec.text, t.par_copie) = ("!!nom!!".into(), true);
+        assert!(t.terminer().is_err() && t.bloque("texte").is_none() && t.bloque("liste").is_some());
+        t.liste = "Zoé\nLéo\nInès".into();
+        assert!(t.terminer().is_ok() && t.bloque("liste").is_none());
+        c.poser_texte(*t, &mut req);
+        assert_eq!((c.sketch.current_layer().as_str(), c.project.grid.series[0].rows.len()), ("Texte nom", 3));
+        // le texte est encore sélectionné : il se rouvre avec sa liste, à la place où il a été poussé
+        let h = c.sketch.session.selection();
+        c.sketch.place("déplacer", &[(h, vec![(0.0, makercraft_geom::Vec2::new(7.0, 0.0))])]).unwrap_or_else(|e| panic!("{e}"));
+        let h = c.sketch.objects_on("Texte nom");
+        c.sketch.session.set_selection(h);
+        let centre = c.project.grid.series[0].center;
+        c.command("cnc.texte", &mut req);
+        let Some((fenetres::Ouverte::Texte(mut t), _)) = c.fenetre.take() else { panic!("fenêtre") };
+        assert!((t.spec.center.x - centre[0] - 7.0).abs() < 0.01, "{:?}", t.spec.center);
+        assert_eq!(t.table().1, vec![vec!["Zoé"], vec!["Léo"], vec!["Inès"]]);
+        t.debut = 2;
+        assert!(t.terminer().is_ok());
+        c.poser_texte(*t, &mut req);
+        assert_eq!((c.project.grid.series.len(), c.project.grid.series[0].first), (1, 1));
+        // revenu à un texte simple, la série disparaît
+        c.command("cnc.texte", &mut req);
+        let Some((fenetres::Ouverte::Texte(mut t), _)) = c.fenetre.take() else { panic!("fenêtre") };
+        (t.spec.text, t.par_copie) = ("Atelier".into(), false);
+        assert!(t.terminer().is_ok());
+        c.poser_texte(*t, &mut req);
+        assert!(c.project.grid.series.is_empty());
     }
 
     #[test]
@@ -2105,6 +2689,43 @@ mod tests {
         let Some((fenetres::Ouverte::Parcours(p), _)) = &c.fenetre else { panic!("parcours") };
         assert_eq!((p.tp.kind, p.tp.depth, p.tp.layers.clone()), (PathKind::ContourExterieur, 5.2, vec!["Boîte".to_owned()]));
         assert!(p.tp.tabs.enabled && p.tp.relief.kind != makercraft_mkc::ReliefKind::Aucun);
+    }
+
+    #[test]
+    fn an_inlay_makes_a_pocket_and_its_plug() {
+        use makercraft_assistant_ui::Assistant;
+        let mut c = Cnc::default();
+        let mut req = Vec::new();
+        c.project.stock.size = [200.0, 100.0, 12.0];
+        c.command("cnc.incrustation", &mut req);
+        assert!(c.fenetre.is_none() && req.len() == 1);
+        // un L : le miroir se voit
+        let l = [(20.0, 20.0), (50.0, 20.0), (50.0, 30.0), (30.0, 30.0), (30.0, 60.0), (20.0, 60.0)];
+        let t = makercraft_dao::text::Stroke { points: l.iter().map(|p| makercraft_geom::Vec2::new(p.0, p.1)).collect(), closed: true };
+        let h = c.sketch.add_strokes("essai", "Motif", &[t]).unwrap_or_else(|e| panic!("{e}"));
+        c.sketch.session.set_selection(h);
+        c.command("cnc.incrustation", &mut req);
+        let Some((fenetres::Ouverte::Incrustation(mut i), _)) = c.fenetre.take() else { panic!("fenêtre") };
+        i.creux = 40.0;
+        assert!(i.terminer().is_err());
+        (i.creux, i.colle, i.scie) = (3.0, 0.3, 1.5);
+        assert_eq!(i.terminer(), Ok(()));
+        c.poser_incrustation(&i, &mut req);
+        let v = &c.project.toolpaths;
+        assert_eq!((v.len(), v[0].layers.clone(), v[1].plug), (2, vec!["Motif".to_owned()], true));
+        assert!((v[1].start_depth - 2.7).abs() < 1e-9 && (v[1].depth - 4.2).abs() < 1e-9);
+        // la barre du L passe de l'autre côté, sans toucher le dessin d'origine
+        let k = c.sketch.contours("Incrustation tampon", 0.01);
+        assert_eq!(k.len(), 2);
+        let coin = k.iter().flat_map(|p| &p.points).filter(|p| (p.y - 30.0).abs() < 1e-6).map(|p| p.x).fold(f64::MAX, f64::min);
+        assert!((coin - 68.0).abs() < 1e-6, "{coin}");
+        let b = c.built();
+        assert!(b.paths.iter().all(|p| p.warnings.is_empty()), "{:?}", b.paths);
+        c.command("cnc.touche", &mut req);
+        let Some((fenetres::Ouverte::Touche(mut t), _)) = c.fenetre.take() else { panic!("fenêtre") };
+        assert_eq!(t.terminer(), Ok(()));
+        c.poser_touche(&t, &mut req);
+        assert_eq!((c.sketch.contours("Touche frettes", 0.01).len(), c.sketch.contours("Touche repères", 0.01).len()), (22, 10));
     }
 
     #[test]
@@ -2196,6 +2817,31 @@ mod tests {
         assert!(c.project.grid.placed.is_empty() && c.project.grid.count() == 1);
     }
 
+    /// t337 : ponts montrés sur le dessin et sur chaque copie à l'étape Imbrication.
+    #[test]
+    fn nesting_shows_the_tabs_of_every_piece() {
+        let mut c = Cnc::default();
+        c.project.stock.size = [400.0, 300.0, 3.0];
+        c.project.stock.material = "mousse".into();
+        let l = [(10.0, 10.0), (70.0, 10.0), (70.0, 30.0), (10.0, 30.0)];
+        let t = makercraft_dao::text::Stroke { points: l.iter().map(|p| makercraft_geom::Vec2::new(p.0, p.1)).collect(), closed: true };
+        c.sketch.add_strokes("essai", "Pièce", &[t]).unwrap_or_else(|e| panic!("{e}"));
+        let mut tp = c.modele_parcours(PathKind::ContourExterieur);
+        tp.layers = vec!["Pièce".to_owned()];
+        tp.tool.diameter = 2.0;
+        c.conseiller_ponts(&mut tp);
+        assert_eq!((tp.tabs.count, tp.tabs.width, tp.tabs.height), (Some(4), 3.0, 0.5));
+        c.project.toolpaths = vec![tp];
+        c.project.grid.columns = 3;
+        c.step = Step::Imbrication;
+        assert_eq!(c.ponts_partout().len(), 12);
+        // six par pièce : les deux de plus sur les grands côtés (y 10 et 30)
+        c.project.toolpaths[0].tabs.count = Some(6);
+        let v = c.ponts_partout();
+        assert_eq!(v.len(), 18);
+        assert_eq!(v[..6].iter().filter(|p| p.x > 10.5 && p.x < 69.5).count(), 4, "{v:?}");
+    }
+
     #[test]
     fn the_machine_is_chosen_in_a_window() {
         let mut c = Cnc::default();
@@ -2221,7 +2867,14 @@ mod tests {
         assert!(t.lignes.iter().all(|(_, o)| o.coupe.is_none() && !o.sans_pince));
         assert!(t.lignes.windows(2).all(|w| w[0].0 <= w[1].0), "magasin, profil, puis banque");
         // la matière choisie à l'étape Machine est celle du brut : le tableau se relit
-        let bois = c.tooldb().and_then(|db| db.materials().map_err(|e| e.to_string())).unwrap_or_default().into_iter().find(|m| m.0.contains("bois")).map(|m| m.0).unwrap_or_default();
+        let bois = c
+            .tooldb()
+            .and_then(|db| db.materials().map_err(|e| e.to_string()))
+            .unwrap_or_default()
+            .into_iter()
+            .find(|m| m.0.contains("bois"))
+            .map(|m| m.0)
+            .unwrap_or_default();
         c.project.stock.material = bois;
         let t = c.table_outils();
         assert!(!t.lignes.is_empty() && t.lignes.iter().all(|(_, o)| o.coupe.is_some()), "les outils sans vitesses pour la matière sont écartés");
@@ -2321,5 +2974,152 @@ mod tests {
         let mut req = Vec::new();
         c.command("cnc.parcours.poche", &mut req);
         assert!(c.fenetre.is_some() && c.project.toolpaths.is_empty() && c.step == Step::Parcours);
+    }
+
+    /// Un clic dans la vue pendant la question du rayon ne doit pas l'effacer.
+    #[test]
+    fn a_rounded_rectangle_is_rounded_with_two_clicks() {
+        use makercraft_dao::sketch::engine::Input;
+        for (nom, coins) in [("rectang", 4), ("rectang.fillet", 8), ("rectang.chamfer", 8)] {
+            let mut c = Cnc::default();
+            let mut req = Vec::new();
+            c.command(&format!("cnc.cmd.{nom}"), &mut req);
+            for (x, y) in [(10.0, 10.0), (60.0, 50.0)] {
+                let _ = c.sketch.session.input(Input::Point(makercraft_dao::sketch::cgeom::Vec2::new(x, y)));
+            }
+            let v = c.sketch.all_contours(0.0);
+            assert_eq!(v.len(), 1, "{nom}");
+            assert!(v[0].points.len() >= coins, "{nom} : {} points", v[0].points.len());
+        }
+    }
+
+    /// Les trois rectangles du ruban se relisent, changent de coins et s'annulent.
+    #[test]
+    fn the_corners_of_a_drawn_rectangle_can_be_edited() {
+        use makercraft_dao::coins::Taille;
+        use makercraft_dao::sketch::engine::Input;
+        for nom in ["rectang", "rectang.fillet", "rectang.chamfer"] {
+            let mut c = Cnc::default();
+            c.command(&format!("cnc.cmd.{nom}"), &mut Vec::new());
+            for (x, y) in [(10.0, 10.0), (60.0, 50.0)] {
+                let _ = c.sketch.session.input(Input::Point(makercraft_dao::sketch::cgeom::Vec2::new(x, y)));
+            }
+            let couche = c.sketch.all_contours(0.1).first().map(|k| k.layer.clone()).unwrap_or_default();
+            let Some(&h) = c.sketch.objects_on(&couche).first() else { panic!("{nom} : rien de dessiné") };
+            let lu = |c: &Cnc| c.sketch.coins_de(h).unwrap_or_else(|| panic!("{nom} : coins non reconnus"));
+            let avant = lu(&c);
+            assert!(avant.rectangle, "{nom}");
+            c.sketch.changer_coins(h, Taille::Chanfrein(8.0, 3.0)).unwrap_or_else(|e| panic!("{e}"));
+            assert!(matches!(lu(&c).taille, Taille::Chanfrein(x, y) if (x - 8.0).abs() < 1e-6 && (y - 3.0).abs() < 1e-6), "{:?}", lu(&c).taille);
+            assert!(c.sketch.session.undo().is_ok());
+            assert_eq!(lu(&c).taille, avant.taille, "{nom}");
+        }
+    }
+
+    #[test]
+    fn a_locked_tool_starts_again_until_it_is_released() {
+        use makercraft_dao::sketch::engine::Input;
+        let mut c = Cnc::default();
+        let mut req = Vec::new();
+        c.command("cnc.cmd.rectang.fillet", &mut req);
+        c.verrouiller("cnc.cmd.rectang.fillet", &mut req);
+        for k in 0..3 {
+            for d in [0.0, 30.0] {
+                let p = makercraft_dao::sketch::cgeom::Vec2::new(f64::from(k) * 40.0 + d, d);
+                c.sketch.session.input(Input::Point(p)).unwrap_or_else(|e| panic!("{e}"));
+            }
+            c.suite_commande(&mut req);
+            assert!(c.sketch.session.running.is_some());
+        }
+        assert_eq!(c.sketch.objects(), 3);
+        // le rayon change en cours de route, le premier coin reste
+        let p = |x: f64, y: f64| Input::Point(makercraft_dao::sketch::cgeom::Vec2::new(x, y));
+        c.sketch.session.input(p(0.0, 50.0)).unwrap_or_else(|e| panic!("{e}"));
+        c.changer_coins(40.0, &mut req);
+        c.sketch.session.input(p(30.0, 80.0)).unwrap_or_else(|e| panic!("{e}"));
+        req.clear();
+        c.suite_commande(&mut req);
+        assert_eq!(c.sketch.objects(), 4);
+        assert!(matches!(req.first(), Some(Request::Status(s)) if s.contains("trop grand")));
+        // un autre outil libère le verrou
+        c.command("cnc.cmd.line", &mut req);
+        assert!(c.verrou.is_none());
+    }
+
+    #[test]
+    fn the_pieces_go_to_the_middle_together() {
+        let mut c = Cnc::default();
+        c.project.stock.size = [200.0, 100.0, 3.0];
+        let points = [(0.0, 0.0), (20.0, 0.0), (20.0, 10.0), (0.0, 10.0)].map(|(x, y)| makercraft_geom::Vec2::new(x, y)).to_vec();
+        if let Err(e) = c.sketch.add_strokes("essai", "Plaque", &[makercraft_dao::text::Stroke { points, closed: true }]) {
+            panic!("{e}");
+        }
+        c.project.toolpaths.push(makercraft_mkc::Toolpath { kind: PathKind::ContourExterieur, layers: vec!["Plaque".into()], enabled: true, ..Default::default() });
+        // une copie tournée d'un quart de tour, 40 mm plus loin
+        c.project.grid.placed = vec![makercraft_mkc::Placed { x: 60.0, y: 0.0, angle: 90.0 }];
+        let boite = |c: &Cnc| {
+            let piece = toolpaths::silhouette(&c.project, &c.sketch);
+            let v: Vec<_> = toolpaths::layout(&c.project, &c.sketch).offsets.iter().flat_map(|o| piece.iter().map(|p| o.apply(*p)).collect::<Vec<_>>()).collect();
+            let f = |k: fn(f64, f64) -> f64, d: f64| (v.iter().map(|p| p.x).fold(d, k), v.iter().map(|p| p.y).fold(d, k));
+            (f(f64::min, f64::MAX), f(f64::max, f64::MIN))
+        };
+        let (a, b) = boite(&c);
+        let mut req = Vec::new();
+        c.command("cnc.grille.centrer", &mut req);
+        let (a2, b2) = boite(&c);
+        let s = c.stock_rect();
+        assert!((a2.0 + b2.0 - s[0] - s[2]).abs() < 1e-6 && (a2.1 + b2.1 - s[1] - s[3]).abs() < 1e-6, "{a2:?} {b2:?}");
+        // même encombrement : la disposition n'a pas bougé
+        assert!((b2.0 - a2.0 - b.0 + a.0).abs() < 1e-6 && (b2.1 - a2.1 - b.1 + a.1).abs() < 1e-6);
+        // annuler remet le dessin et les copies, rétablir les recentre
+        let pareil = |c: &Cnc, x: (f64, f64)| (boite(c).0.0 - x.0).abs() < 1e-6 && (boite(c).0.1 - x.1).abs() < 1e-6;
+        c.revenir(true, &mut req);
+        assert!(pareil(&c, a), "{:?}", boite(&c));
+        c.revenir(false, &mut req);
+        assert!(pareil(&c, a2), "{:?}", boite(&c));
+        // déplacement déjà annulé à l'étape Dessin : pas de second recul
+        assert!(c.sketch.session.undo().is_ok());
+        assert!(c.sketch.session.undo().is_ok());
+        assert!(c.sketch.session.undo().is_ok());
+        c.revenir(true, &mut req);
+        assert!(pareil(&c, a), "{:?}", boite(&c));
+    }
+
+    #[test]
+    fn the_section_opens_the_material_in_3d() {
+        let mut c = Cnc::default();
+        c.project.stock.size = [60.0, 40.0, 5.0];
+        let job = c.apercu().job.clone();
+        c.rejeu.suivre(&job, 0.0);
+        let haut = |c: &mut Cnc| c.rejeu.surface(false).map_or(0, |m| m.mesh.positions.len());
+        let entier = haut(&mut c);
+        c.rejeu.coupe.montrer = true;
+        let coupe = haut(&mut c);
+        assert!(coupe > 0 && coupe < entier * 3 / 4, "{coupe} / {entier}");
+        c.rejeu.coupe.montrer = false;
+        assert_eq!(haut(&mut c), entier);
+    }
+
+    #[test]
+    fn a_window_tool_comes_back_until_cancelled() {
+        let mut c = Cnc::default();
+        let mut req = Vec::new();
+        c.command("cnc.etoile", &mut req);
+        c.verrouiller("cnc.etoile", &mut req);
+        for _ in 0..3 {
+            c.shape = None;
+            c.suite_fenetre(true, &mut req);
+            assert!(c.shape.is_some());
+        }
+        c.shape = None;
+        c.suite_fenetre(false, &mut req);
+        assert!(c.shape.is_none() && c.verrou_fenetre.is_none());
+        // les points de construction gardent aussi leur verrou
+        c.command("cnc.cmd.point.construction", &mut req);
+        c.verrouiller("cnc.cmd.point.construction", &mut req);
+        assert_eq!(c.verrou.as_deref(), Some("point.construction"));
+        c.sketch.session.cancel();
+        c.suite_commande(&mut req);
+        assert!(c.verrou.is_some() && c.sketch.session.running.is_some());
     }
 }

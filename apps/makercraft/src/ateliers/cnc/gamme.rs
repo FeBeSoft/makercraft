@@ -6,7 +6,7 @@
 //! grosse fraise avant la petite dans une même poche. Le reste suit le nombre de changements
 //! d'outil, puis l'ordre habituel : perçages (du moins profond au plus profond), poches, gravures, contours.
 
-use makercraft_mkc::{PathKind, Project, Toolpath};
+use makercraft_mkc::{HoleKind, PathKind, Project, Toolpath};
 
 const EPS: f64 = 1e-6;
 
@@ -55,6 +55,18 @@ fn avant(p: &Project, a: &Toolpath, b: &Toolpath) -> Option<String> {
     if a.start_depth < b.start_depth - EPS && a.depth >= b.start_depth - EPS && (commun || a.kind == PathKind::Poche) {
         return Some(format!("Après « {} », qui creuse jusqu'à sa profondeur de départ", a.name));
     }
+    if commun && a.kind == PathKind::Percage && b.kind == PathKind::Percage {
+        // empreinte plus étroite que le trou : un pointage ; plus large : elle casse l'arête du trou
+        let empreinte = |t: &Toolpath| (t.drill.hole == HoleKind::Pointage).then(|| t.half_angle_tan().map(|k| 2.0 * (t.depth - t.start_depth) * k)).flatten();
+        match (empreinte(a), empreinte(b)) {
+            (Some(e), None) if e < b.tool.diameter => return Some(format!("Après « {} » : l'empreinte guide le foret", a.name)),
+            (None, Some(e)) if e > a.tool.diameter => return Some(format!("Après « {} » : l'arête du trou se casse une fois percé", a.name)),
+            _ => {}
+        }
+    }
+    if a.kind == PathKind::Relief3d && b.kind == PathKind::Relief3d && !a.carve.finish && b.carve.finish {
+        return Some(format!("Après « {} » : l'ébauche dégage, la finition lisse", a.name));
+    }
     if (a.start_depth - b.start_depth).abs() < EPS && commun && a.kind == PathKind::Poche && b.kind == PathKind::Poche && a.tool.diameter > b.tool.diameter + EPS {
         return Some(format!("Après « {} » : la grosse fraise ébauche, la petite finit", a.name));
     }
@@ -67,7 +79,7 @@ fn rang(t: &Toolpath) -> u8 {
         PathKind::Surfacage => 0,
         PathKind::Percage => 1,
         PathKind::Poche => 2,
-        PathKind::Gravure | PathKind::GravureV | PathKind::Chanfrein | PathKind::Texture => 3,
+        PathKind::Gravure | PathKind::GravureV | PathKind::Chanfrein | PathKind::Texture | PathKind::Relief3d => 3,
         _ => 4,
     }
 }
@@ -89,7 +101,7 @@ fn raison(p: &Project, place: &[usize], i: usize) -> String {
         PathKind::Surfacage => "En premier : il donne le dessus de la planche",
         PathKind::Percage => "Tôt : la plaque est encore entière et bien tenue",
         PathKind::Poche => "Avant toute découpe : le brut est encore rigide",
-        PathKind::Gravure | PathKind::GravureV | PathKind::Chanfrein | PathKind::Texture => "Avant toute découpe : la surface ne bouge pas",
+        PathKind::Gravure | PathKind::GravureV | PathKind::Chanfrein | PathKind::Texture | PathKind::Relief3d => "Avant toute découpe : la surface ne bouge pas",
         _ => "Après les perçages, poches et gravures",
     }
     .to_owned()
@@ -196,6 +208,23 @@ mod tests {
 
     fn noms(p: &Project) -> Vec<&str> {
         conseiller(p).ordre.iter().map(|(i, _)| p.toolpaths[*i].name.as_str()).collect()
+    }
+
+    #[test]
+    fn spotting_drilling_then_deburring() {
+        let percage = |nom: &str, d: f64, depth: f64, angle: f64, hole: HoleKind| {
+            let mut t = tp(nom, PathKind::Percage, d, depth);
+            t.layers = vec!["Trous".into()];
+            t.tool.angle = angle;
+            t.drill.hole = hole;
+            t
+        };
+        let p = projet(vec![
+            percage("Ébavurage", 10.0, 2.0, 90.0, HoleKind::Pointage),
+            percage("Foret", 3.4, 5.0, 118.0, HoleKind::Simple),
+            percage("Pointage", 3.175, 0.5, 30.0, HoleKind::Pointage),
+        ]);
+        assert_eq!(noms(&p), ["Pointage", "Foret", "Ébavurage"]);
     }
 
     #[test]

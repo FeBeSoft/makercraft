@@ -8,11 +8,16 @@ rust-version.workspace = true
 
 [dependencies]
 makercraft-ext-api.workspace = true
+makercraft-cam.workspace = true
 solidcraft-kernel.workspace = true
 solidcraft-io.workspace = true
 solidcore-record.workspace = true
 solidcore-tess.workspace = true
 solidcraft-viewport.workspace = true
+solidcraft-design-preview.workspace = true
+
+[dev-dependencies]
+makercraft-c2d.workspace = true
 
 [lints]
 workspace = true

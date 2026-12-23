@@ -4,6 +4,8 @@ MakerCraft est un atelier numérique libre (GPL-3.0) pour Windows 10 / 11 : on y
 
 ## Bien démarrer
 
+MakerCraft s'ouvre sur un écran avec les projets récents, un projet vide et les modèles. Il revient par le menu Fichier, et se coupe dans Options, Général.
+
 Commencez avec l'émulateur intégré, sans machine réelle : il répond comme une carte Grbl et permet de tout essayer sans risque. Ne branchez la vraie machine qu'une fois à l'aise, et gardez toujours l'arrêt d'urgence à portée de main.
 
 La touche **F1** et le menu **Aide** ouvrent la page qui correspond à l'écran en cours. Dans les assistants, l'ampoule en haut à droite de chaque étape donne une aide courte et renvoie ici. Cette aide se lit en ligne, sur [makercraft.fe-be.fr/aide](https://makercraft.fe-be.fr/aide/). Si un dossier `aide` se trouve à côté de `makercraft.exe`, MakerCraft l'ouvre en priorité, sans connexion.

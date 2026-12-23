@@ -8,6 +8,7 @@
 //! Pour la v0.1, l'adaptateur lit un fichier STEP et en donne les corps avec leurs mesures
 //! (volume, surface, encombrement) : c'est la porte d'entrée de l'usinage 3D à venir.
 
+pub mod modele;
 pub mod piece;
 pub mod view3d;
 
@@ -16,7 +17,7 @@ use std::path::Path;
 use makercraft_ext_api::{CommandSpec, ExtError, Extension, Registry, Value, json};
 
 /// Version de SolidCraft greffée (doit suivre le tag de `Cargo.toml`).
-pub const SOLIDCRAFT_VERSION: &str = "0.61.0";
+pub const SOLIDCRAFT_VERSION: &str = "0.68.0";
 
 /// Un corps lu dans un fichier STEP, avec ses mesures (mm, mm², mm³).
 #[derive(Debug, Clone, PartialEq)]

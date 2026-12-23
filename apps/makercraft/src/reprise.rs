@@ -93,6 +93,11 @@ fn age(path: &Path) -> String {
     }
 }
 
+/// Une copie locale attend-elle d'être reprise ?
+pub fn existe() -> bool {
+    dir().join(COPY).is_file()
+}
+
 /// Copie locale laissée par un plantage, à proposer au démarrage.
 pub fn pending() -> Option<Recovery> {
     let d = dir();

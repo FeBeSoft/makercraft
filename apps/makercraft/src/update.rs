@@ -29,14 +29,55 @@ enum State {
     Done(Result<Release, String>),
 }
 
+/// Une interface installée à côté de MakerCraft, et ce que sa page de publication en dit.
+pub struct Interface {
+    nom: &'static str,
+    version: String,
+    chercher: fn() -> Result<String, String>,
+    reponse: Option<Receiver<Result<String, String>>>,
+    publiee: Option<Result<String, String>>,
+}
+
+impl Interface {
+    pub fn new(nom: &'static str, version: &str, chercher: fn() -> Result<String, String>) -> Self {
+        Self { nom, version: version.to_owned(), chercher, reponse: None, publiee: None }
+    }
+
+    fn lancer(&mut self) {
+        let (tx, rx) = channel();
+        let f = self.chercher;
+        std::thread::spawn(move || {
+            let _ = tx.send(f());
+        });
+        self.reponse = Some(rx);
+    }
+
+    fn relever(&mut self) {
+        if let Some(r) = self.reponse.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            (self.publiee, self.reponse) = (Some(r), None);
+        }
+    }
+
+    /// Version publiée plus récente que celle installée.
+    fn nouvelle(&self) -> Option<&str> {
+        match &self.publiee {
+            Some(Ok(v)) if is_newer(v, &self.version) => Some(v),
+            _ => None,
+        }
+    }
+}
+
 pub struct Updater {
     pub open: bool,
     state: State,
+    interfaces: Vec<Interface>,
+    /// Clic sur « Mettre à jour » de l'Interface Charly, à reprendre par l'application.
+    pub installer_charly: bool,
 }
 
 impl Default for Updater {
     fn default() -> Self {
-        Self { open: false, state: State::Idle }
+        Self { open: false, state: State::Idle, interfaces: Vec::new(), installer_charly: false }
     }
 }
 
@@ -67,7 +108,7 @@ fn version_key(tag: &str) -> Option<[u64; 4]> {
 }
 
 /// L'étiquette `tag` est-elle une version plus récente que `current` ?
-fn is_newer(tag: &str, current: &str) -> bool {
+pub fn is_newer(tag: &str, current: &str) -> bool {
     match (version_key(tag), version_key(current)) {
         (Some(a), Some(b)) => a > b,
         _ => false,
@@ -118,14 +159,21 @@ fn fetch(repo: &str) -> Result<Release, String> {
 
 impl Updater {
     /// Vérification silencieuse (option « au démarrage ») : pas de fenêtre.
-    pub fn check_quietly(&mut self) {
-        self.start();
+    pub fn check_quietly(&mut self, interfaces: Vec<Interface>) {
+        self.start(interfaces);
         self.open = false;
     }
 
-    /// Lance la vérification et ouvre la fenêtre.
-    pub fn start(&mut self) {
+    /// Nom et version de la première interface installée qui a une mise à jour.
+    pub fn interface_newer(&self) -> Option<String> {
+        self.interfaces.iter().find_map(|i| i.nouvelle().map(|v| format!("{} {v}", i.nom)))
+    }
+
+    /// Lance la vérification de MakerCraft et des interfaces installées, et ouvre la fenêtre.
+    pub fn start(&mut self, interfaces: Vec<Interface>) {
         self.open = true;
+        self.interfaces = interfaces;
+        self.interfaces.iter_mut().for_each(Interface::lancer);
         let Some(repo) = repo_path(about::GITHUB_REPO) else {
             self.state = State::Done(Err("Le dépôt GitHub de MakerCraft n'est pas encore publié : pas de vérification possible pour l'instant.".to_owned()));
             return;
@@ -152,7 +200,8 @@ impl Updater {
         {
             self.state = State::Done(r);
         }
-        if matches!(self.state, State::Running(_)) {
+        self.interfaces.iter_mut().for_each(Interface::relever);
+        if matches!(self.state, State::Running(_)) || self.interfaces.iter().any(|i| i.reponse.is_some()) {
             ctx.request_repaint_after(std::time::Duration::from_millis(500));
         }
         if !self.open {
@@ -160,10 +209,31 @@ impl Updater {
         }
         let mut changed = false;
         let mut close = false;
+        let mut installer = false;
         let current = current_tag();
         egui::Window::new("Mettre à jour MakerCraft").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
             ui.set_width(420.0);
             ui.label(RichText::new(format!("Version installée : MakerCraft {}", about::version_label())).color(pal.weak));
+            for i in &self.interfaces {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(format!("{} {} installée :", i.nom, i.version)).color(pal.weak));
+                    match (&i.publiee, i.nouvelle()) {
+                        (_, Some(v)) => {
+                            ui.label(RichText::new(format!("version {v} disponible")).color(pal.orange));
+                            installer |= ui.button("Mettre à jour").on_hover_text("Télécharge et contrôle la nouvelle version, puis demande votre accord avant de l'installer").clicked();
+                        }
+                        (None, _) => {
+                            ui.label("recherche en cours...");
+                        }
+                        (Some(Ok(_)), _) => {
+                            ui.label(RichText::new("à jour").color(pal.ok));
+                        }
+                        (Some(Err(e)), _) => {
+                            ui.label(e);
+                        }
+                    }
+                });
+            }
             ui.add_space(6.0);
             match &self.state {
                 State::Idle | State::Running(_) => {
@@ -226,6 +296,10 @@ impl Updater {
                 }
             }
         });
+        if installer {
+            self.installer_charly = true;
+            close = true;
+        }
         if close || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.open = false;
         }
@@ -253,6 +327,18 @@ mod tests {
         assert_eq!(repo_path("https://github.com/FeBeSoft/makercraft").as_deref(), Some("FeBeSoft/makercraft"));
         assert_eq!(repo_path(""), None);
         assert!(current_tag().starts_with('v'));
+    }
+
+    #[test]
+    fn an_installed_interface_is_checked_too() {
+        let essai = |f: fn() -> Result<String, String>| {
+            let mut u = Updater { interfaces: vec![Interface::new("Interface Charly", "0.1.0", f)], ..Updater::default() };
+            u.interfaces[0].publiee = Some(f());
+            u.interface_newer()
+        };
+        assert_eq!(essai(|| Ok("0.2.0".into())).as_deref(), Some("Interface Charly 0.2.0"));
+        assert_eq!(essai(|| Ok("0.1.0".into())), None);
+        assert_eq!(essai(|| Err("pas de réponse".into())), None);
     }
 
     #[test]

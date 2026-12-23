@@ -22,6 +22,23 @@ pub fn card<R>(ui: &mut Ui, pal: &Palette, title: Option<&str>, add: impl FnOnce
         .inner
 }
 
+/// Titre d'une page d'atelier, suivi de l'ampoule d'aide de l'écran et d'un filet.
+pub fn titre_page(ui: &mut Ui, pal: &Palette, icone: crate::icons::Icon, titre: &str, rubrique: &str, suite: impl FnOnce(&mut Ui)) {
+    ui.horizontal(|ui| {
+        let (r, _) = ui.allocate_exact_size(egui::vec2(26.0, 26.0), egui::Sense::hover());
+        crate::icons::paint(ui.painter(), r, icone, pal.orange);
+        ui.label(RichText::new(titre).font(theme::bold(19.0)).color(pal.orange));
+        crate::aide_contexte::icone(ui, rubrique);
+        suite(ui);
+    });
+    let r = ui.available_rect_before_wrap();
+    ui.painter().hline(r.x_range(), r.top() + 4.0, Stroke::new(1.0, pal.card_line));
+    ui.add_space(10.0);
+    // aide de la page, tant qu'elle n'est pas masquée par l'ampoule
+    crate::aide_contexte::zone(ui, rubrique);
+    ui.add_space(4.0);
+}
+
 /// Carte qui remplit exactement `r` : titre en haut, puis contenu qui défile dans les deux sens
 /// si besoin. C'est la carte qui porte les barres de défilement, jamais la fenêtre.
 pub fn panel<R>(ui: &mut Ui, pal: &Palette, r: egui::Rect, title: Option<&str>, id: &str, add: impl FnOnce(&mut Ui) -> R) -> R {

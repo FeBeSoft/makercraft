@@ -6,8 +6,9 @@ Ne jamais y modifier de fichier.
 | Projet | Licence | Usage | Version épinglée |
 |---|---|---|---|
 | CadCraft | MIT/Apache | dépendances Rust : `cadcraft-*` (extension dao), DXF par `craft-dxf` (storytold/craft-libs) | v0.22.1 |
-| SolidCraft | MIT/Apache | dépendance Rust : `solidcraft-kernel` (extension cao) | v0.68.0 |
+| SolidCraft | MIT/Apache | dépendances Rust : `solidcraft-kernel`, `-io`, `-viewport` et `-design-preview` (lecture des `.sc`), extension cao | v0.68.0 |
 | Sparrow | MIT | dépendance Rust : `sparrow` (extension nest, imbrication), avec `jagua-rs` 1.0.0 (MPL-2.0, crates.io) | v0.3.0 |
+| nokhwa | Apache-2.0 | dépendance Rust, Windows seulement : images d'une caméra USB par Media Foundation | 0.10.11 (crates.io) |
 | LaserGRBL | GPLv3 | portage C# → Rust (machine, cam laser) | v7.14.1 |
 | Candle | GPLv3 | portage C++ → Rust (G-code, heightmap) | c04e6f2 |
 | UGS | GPLv3 | portage Java → Rust (architecture contrôleur) | v2.1.27 |

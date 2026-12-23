@@ -1,4 +1,4 @@
-//! Matière du brut en tuiles (t080l) : les 12 matières courantes, chacune avec son icône
+//! Matière du brut en tuiles (t080l) : les 14 matières courantes, chacune avec son icône
 //! dessinée au pinceau, grisées quand la machine du projet ne doit pas les couper. Les autres
 //! matières de la banque restent dans une liste en dessous.
 
@@ -14,7 +14,7 @@ struct Matiere {
     fond: Color32,
 }
 
-const COMMUNES: [Matiere; 12] = [
+const COMMUNES: [Matiere; 14] = [
     Matiere { cle: "bois_tendre", nom: "Bois tendre", fond: Color32::from_rgb(0xE8, 0xC9, 0x8E) },
     Matiere { cle: "bois_dur", nom: "Bois dur", fond: Color32::from_rgb(0x9C, 0x62, 0x34) },
     Matiere { cle: "contreplaque", nom: "Contreplaqué", fond: Color32::from_rgb(0xD9, 0xB0, 0x72) },
@@ -22,8 +22,10 @@ const COMMUNES: [Matiere; 12] = [
     Matiere { cle: "osb", nom: "OSB", fond: Color32::from_rgb(0xD4, 0xA9, 0x5E) },
     Matiere { cle: "pmma", nom: "PMMA", fond: Color32::from_rgb(0xBF, 0xE3, 0xF2) },
     Matiere { cle: "plastique_dur", nom: "PVC", fond: Color32::from_rgb(0xB9, 0xBE, 0xC6) },
+    Matiere { cle: "bicouche", nom: "Bicouche", fond: Color32::from_rgb(0xC6, 0x3A, 0x3A) },
     Matiere { cle: "mousse", nom: "Mousse", fond: Color32::from_rgb(0xF2, 0xDC, 0x6B) },
     Matiere { cle: "alu", nom: "Aluminium", fond: Color32::from_rgb(0xC8, 0xCE, 0xD6) },
+    Matiere { cle: "dibond", nom: "Dibond", fond: Color32::from_rgb(0x3A, 0x3F, 0x46) },
     Matiere { cle: "laiton", nom: "Cuivre, laiton", fond: Color32::from_rgb(0xD8, 0xA8, 0x3C) },
     Matiere { cle: "pcb", nom: "PCB", fond: Color32::from_rgb(0x2E, 0x7D, 0x4F) },
     Matiere { cle: "acier", nom: "Acier doux", fond: Color32::from_rgb(0x6E, 0x74, 0x7C) },
@@ -92,6 +94,19 @@ fn icone(p: &Painter, r: Rect, m: &Matiere) {
         }
         "plastique_dur" => {
             p.rect_stroke(r.shrink(w * 0.22), CornerRadius::same(3), Stroke::new(1.5, fonce), StrokeKind::Inside);
+        }
+        "bicouche" => {
+            // couche de couleur gravée, l'âme claire apparaît
+            for (v, l) in [(0.35, 0.6), (0.65, 0.4)] {
+                p.line_segment([at(0.2, v), at(0.2 + l, v)], Stroke::new(3.0, Color32::from_rgb(0xF4, 0xF1, 0xEA)));
+            }
+        }
+        "dibond" => {
+            // deux peaux d'aluminium, âme en polyéthylène
+            let peau = Color32::from_rgb(0xC8, 0xCE, 0xD6);
+            for v in [0.12, 0.7] {
+                p.rect_filled(Rect::from_min_size(at(0.0, v), vec2(w, h * 0.18)), CornerRadius::ZERO, peau);
+            }
         }
         "mousse" => {
             let bulles = [(0.25, 0.3, 0.09), (0.6, 0.25, 0.06), (0.45, 0.6, 0.11), (0.78, 0.7, 0.07), (0.2, 0.75, 0.05)];
@@ -182,6 +197,9 @@ pub(super) fn choix(ui: &mut Ui, pal: &Palette, toutes: &[(String, String)], mat
             ui.label(RichText::new(format!("Attention : {t}")).size(12.5).color(pal.bad));
         }
         Avis::Oui => {}
+    }
+    if let Some(p) = super::securite::poussieres(matiere) {
+        ui.label(RichText::new(format!("{} Aspirateur de classe {} au moins.", p.danger, p.classe)).size(12.0).color(pal.weak));
     }
     *matiere != avant
 }

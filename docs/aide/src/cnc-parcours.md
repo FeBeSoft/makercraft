@@ -84,15 +84,23 @@ La profondeur réglée n'est jamais dépassée. Une forme trop large garde un fo
 
 ## Percer
 
-L'assistant **Perçage** avance en étapes, avec la vue en coupe du trou à droite, sur toute la hauteur : elle suit chaque réglage, fraisure comprise.
+L'assistant **Perçage** avance en étapes, avec la vue en coupe du trou à droite, sur toute la hauteur : elle suit chaque réglage, fraisure comprise. **En relief** montre la même plaque sciée par le milieu du trou.
 
-1. **Trou à percer** : choisissez dans la liste le contour qui porte les cercles, puis le type de trou d'un clic sur sa vignette, **Trou simple**, **Trou fraisé** (vis à tête conique) ou **Pointage**. S'il y a des cercles de plusieurs diamètres, indiquez celui à percer.
+1. **Trou à percer** : choisissez dans la liste le contour qui porte les cercles, puis le type de trou d'un clic sur sa vignette. S'il y a des cercles de plusieurs diamètres, indiquez celui à percer.
 2. **Outil** : l'outil proposé peut être remplacé par un autre de la liste.
 3. **Perçage** : l'épaisseur du brut rappelée, la profondeur totale (**Tout le brut**, ou 0,2 mm de plus pour déboucher), le départ, puis la façon de faire le trou selon l'outil.
 4. **Fraisure, outil 2** : seulement pour un trou fraisé au foret. Donnez le diamètre en surface et choisissez la fraise conique : 6,5 mm avec une fraise à 90° font un cône de 3,25 mm. Le calcul suppose une pointe vive. Si la vôtre a un méplat, le trou sera plus large ; essayez sur une chute.
 5. **Valeurs de coupe** : l'ébauche, la finition quand la fraise tourne dans le trou, et les valeurs de la fraise conique s'il y en a une.
 
 Un trou fraisé au foret donne **deux parcours liés**, la fraisure puis le perçage. Un double-clic sur l'un ou l'autre rouvre l'assistant pour les deux à la fois ; repasser en trou simple retire la fraisure.
+
+Un **trou étagé** a plusieurs diamètres dans le même axe. Une seule fraise droite peut tout faire en tournant ; sinon chaque étage prend une fraise à son diamètre, dans un parcours à part.
+
+À la création, l'étape **Perçage** propose de **pointer les trous avant**, pour que le foret ne dévie pas en entrant, et d'**ébavurer l'entrée après**, avec un petit chanfrein. Ce sont des parcours comme les autres, rangés autour du perçage.
+
+Quand le trou est profond, à partir de trois fois le diamètre du foret, MakerCraft règle le débourrage et raccourcit les plongées. Il prévient au-delà de sept fois, ou si la partie coupante est plus courte que le trou.
+
+À la dernière étape, **Garder ces réglages** en fait un profil, « Trou fraisé M3 » par exemple. L'assistant le proposera pour le même type de trou au même diamètre. Dans une autre plaque, un trou traversant reste traversant.
 
 Entre deux plongées, le foret sort du trou pour évacuer les copeaux (**débourrage**), ou recule un peu sur place (**brise-copeaux**). Les plongées peuvent raccourcir au fil du trou. **Pointe débouchante** ajoute la hauteur du cône, pour qu'un trou traversant ait son diamètre jusqu'en bas.
 
@@ -122,11 +130,11 @@ Ctrl+Z annule le dernier changement de parcours, suppression comprise.
 
 À la dernière passe d'une découpe, la pièce n'est plus tenue : elle vibre, se soulève ou se coince contre la fraise. Un pont est un petit bout de matière laissé au fond de la saignée. La pièce reste en place jusqu'au bout, et on la détache ensuite à la scie fine ou au ciseau.
 
-Cochez **Laisser des ponts** dans les réglages du parcours, ou utilisez **Ponts d'attache** dans le ruban. Ce choix n'existe que pour les découpes : contour extérieur, contour intérieur, sur le trait. Un contour extérieur en a d'office.
+Cochez **Laisser des ponts** dans les réglages du parcours, ou utilisez **Ponts d'attache** dans le ruban. Ce choix n'existe que pour les découpes : contour extérieur, contour intérieur, sur le trait. Un contour extérieur en a d'office, à la taille conseillée pour votre plaque et votre fraise ; dès que vous changez une valeur, MakerCraft garde la vôtre.
 
-La largeur est celle de la matière qui reste vraiment : la fraise se relève plus tôt pour tenir compte de son rayon. La hauteur se mesure depuis le dessous du brut. Une largeur de 4 mm et une hauteur de 2 mm conviennent au contreplaqué et au MDF ; pour une petite pièce en plastique, descendez à 1 mm de haut.
+La largeur est celle de la matière qui reste vraiment : la fraise se relève plus tôt pour tenir compte de son rayon. La hauteur se mesure depuis le dessous du brut. Pour une plaque de 3 mm et une fraise de 2 mm, le conseil est de 3 mm de large et 0,5 mm de haut.
 
-MakerCraft place quatre ponts par contour, au milieu des côtés. Le nombre se règle : mettez-en davantage dans une matière dure ou avec des passes profondes, moins si un double face retient aussi la pièce. Vous pouvez aussi donner un espacement. Pour les choisir vous-même, travaillez dans la vue 2D :
+MakerCraft place quatre ponts par contour, au milieu des côtés. Au-delà de quatre, les ponts en plus vont d'abord sur les grands côtés. L'assistant conseille un nombre et une taille d'après la matière, l'épaisseur, la fraise, la passe et la grandeur de la pièce, et dit pourquoi. Dites-lui si un double face retient aussi la pièce : il en faut alors moitié moins. Le nombre se règle toujours à la main. Vous pouvez aussi donner un espacement. Pour les choisir vous-même, travaillez dans la vue 2D :
 
 - un clic sur le contour ajoute un pont ;
 - un pont se déplace en le faisant glisser ;
@@ -144,8 +152,18 @@ Par défaut, chaque parcours est fait sur toutes les pièces avant de passer au 
 
 Quand deux pièces sont proches, la fraise de l'une passe au ras des ponts de l'autre. MakerCraft la relève à cet endroit : les ponts de la voisine sont épargnés.
 
+## Quand la cote n'y est pas
+
+Une fraise marquée 3 mm en fait souvent 2,95. **Corriger la cote...** demande ce que vous vouliez et ce que vous mesurez au pied à coulisse, puis en déduit le diamètre réel. Il est gardé avec la fraise et sert à tous les parcours suivants. Il est oublié quand vous changez de fraise.
+
+Pour une pièce qui doit être juste, faites d'abord l'ébauche, mesurez, corrigez, puis lancez la finition.
+
+## Garder un parcours pour plus tard
+
+**Enregistrer comme modèle** garde les réglages sans les contours. **Depuis un modèle** les recharge dans un autre projet ; il reste à choisir les contours.
+
 ## Avant de lancer
 
-L'étape **Simulation** liste les problèmes trouvés : passage dans une bride, profondeur plus grande que le brut, copie hors du brut. Si un trajet passe dans une zone de bridage, le G-code n'est pas écrit.
+Les contours où la fraise n'entre pas sont dessinés en rouge : ils resteront pleins. L'étape **Usinage** liste les autres problèmes, et n'écrit pas le programme si un trajet passe dans une bride ou sort de la course.
 
 Pour un premier essai, prenez une chute, peu de copies, et gardez la main près de l'arrêt d'urgence.

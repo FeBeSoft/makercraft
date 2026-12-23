@@ -5,6 +5,20 @@
 //!
 //! Le contrôleur Grbl ([`crate::Controller`]) implémente ce trait ; le contrôleur Isel suivra.
 
+/// Un geste d'une suite de palpage ou de calibrage. Longueurs en mm, avances en mm/min.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Geste {
+    /// Déplacement relatif.
+    Relatif { d: [f64; 3], feed: f64 },
+    /// Déplacement relatif arrêté par le contact de la sonde ; sans contact, la machine se met en
+    /// alarme et la suite est abandonnée.
+    Palper { d: [f64; 3], feed: f64 },
+    /// Arrêt sur place, le temps que la broche prenne sa vitesse (s).
+    Attendre(f64),
+    /// Déplacement en coordonnées machine ; `None` : axe inchangé.
+    Machine { x: Option<f64>, y: Option<f64>, z: Option<f64>, feed: f64 },
+}
+
 /// Gestes de pilotage manuel. Longueurs en mm, avances en mm/min.
 pub trait Pilote {
     /// Déplacement relatif ; un axe à 0 ne bouge pas.
@@ -27,10 +41,49 @@ pub trait Pilote {
     fn read_position(&self);
     /// Broche en marche (`rpm` tr/min, ignoré par une machine sans réglage de vitesse) ou arrêtée.
     fn spindle(&self, on: bool, rpm: f64);
+    /// Enchaîne des gestes, dans l'ordre. Chaque contact donne un [`crate::Event::Probe`].
+    fn enchainer(&self, gestes: &[Geste]);
+    /// Place le zéro pièce en coordonnées machine ; `None` : axe inchangé.
+    fn set_work_origin(&self, x: Option<f64>, y: Option<f64>, z: Option<f64>);
 }
 
 /// Écriture Grbl 1.1 des gestes (ASCII strict).
 pub mod grbl {
+    use super::Geste;
+
+    fn axes(v: [Option<f64>; 3]) -> String {
+        v.into_iter().zip(['X', 'Y', 'Z']).filter_map(|(v, a)| v.filter(|v| v.is_finite()).map(|v| format!("{a}{}", num(v)))).collect()
+    }
+
+    /// `G38.2` et `G1` plutôt que `$J` : Grbl refuse le G-code tant qu'un jog n'est pas fini. La
+    /// dernière ligne remet les coordonnées absolues.
+    pub fn enchainer(gestes: &[Geste]) -> Vec<String> {
+        let mut out = Vec::new();
+        for g in gestes {
+            let (tete, mots, feed) = match *g {
+                Geste::Relatif { d, feed } => ("G91G21G1", axes(d.map(|v| (v != 0.0).then_some(v))), feed),
+                Geste::Palper { d, feed } => ("G91G21G38.2", axes(d.map(|v| (v != 0.0).then_some(v))), feed),
+                Geste::Attendre(s) => {
+                    out.push(format!("G4P{}", num(s)));
+                    continue;
+                }
+                Geste::Machine { x, y, z, feed } => ("G53G90G21G1", axes([x, y, z]), feed),
+            };
+            if !mots.is_empty() && feed > 0.0 {
+                out.push(format!("{tete}{mots}F{}", num(feed)));
+            }
+        }
+        if !out.is_empty() {
+            out.push("G90".to_owned());
+        }
+        out
+    }
+
+    pub fn set_work_origin(x: Option<f64>, y: Option<f64>, z: Option<f64>) -> Option<String> {
+        let mots = axes([x, y, z]);
+        (!mots.is_empty()).then(|| format!("G10L2P1{mots}"))
+    }
+
     fn num(v: f64) -> String {
         let s = format!("{v:.3}");
         let s = s.trim_end_matches('0').trim_end_matches('.');
@@ -80,6 +133,15 @@ pub mod grbl {
             assert_eq!(set_work_z(19.0), "G10L20P1Z19");
             assert_eq!(spindle(true, 12000.4), "M3S12000");
             assert_eq!(spindle(false, 0.0), "M5");
+            let suite = [
+                Geste::Palper { d: [0.0, 0.0, -20.0], feed: 60.0 },
+                Geste::Relatif { d: [0.0, 0.0, 2.0], feed: 300.0 },
+                Geste::Machine { x: Some(10.0), y: None, z: None, feed: 600.0 },
+            ];
+            assert_eq!(enchainer(&suite), ["G91G21G38.2Z-20F60", "G91G21G1Z2F300", "G53G90G21G1X10F600", "G90"]);
+            assert!(enchainer(&[Geste::Relatif { d: [0.0; 3], feed: 60.0 }]).is_empty());
+            assert_eq!(set_work_origin(None, None, Some(-12.5)).as_deref(), Some("G10L2P1Z-12.5"));
+            assert_eq!(set_work_origin(None, None, None), None);
             assert!(jog_to_machine(Some(1.0), None, Some(2.0), 100.0).iter().all(|l| l.is_ascii()));
         }
     }

@@ -115,6 +115,10 @@ pub enum Icon {
     Text,
     /// Panneau à tenons droits.
     FingerBox,
+    /// Motif incrusté dans une plaque.
+    Inlay,
+    /// Touche à frettes.
+    Frets,
     /// Pièces rangées sur une plaque.
     Nest,
     Rotate,
@@ -581,6 +585,18 @@ pub fn paint(p: &Painter, r: Rect, icon: Icon, c: Color32) {
         Icon::FingerBox => {
             let pts = [(0.1, 0.3), (0.3, 0.3), (0.3, 0.12), (0.5, 0.12), (0.5, 0.3), (0.7, 0.3), (0.7, 0.12), (0.9, 0.12), (0.9, 0.88), (0.1, 0.88), (0.1, 0.3)];
             line(p, r, &pts, s);
+        }
+        Icon::Inlay => {
+            p.rect_stroke(Rect::from_min_max(at(r, 0.08, 0.08), at(r, 0.92, 0.92)), CornerRadius::ZERO, s, StrokeKind::Middle);
+            line(p, r, &[(0.5, 0.24), (0.76, 0.5), (0.5, 0.76), (0.24, 0.5), (0.5, 0.24)], s);
+            line(p, r, &[(0.5, 0.38), (0.62, 0.5), (0.5, 0.62), (0.38, 0.5), (0.5, 0.38)], s);
+        }
+        Icon::Frets => {
+            line(p, r, &[(0.06, 0.32), (0.94, 0.22), (0.94, 0.78), (0.06, 0.68), (0.06, 0.32)], s);
+            for x in [0.3, 0.5, 0.66, 0.8] {
+                let h = 0.18 + 0.1 * (x - 0.06) / 0.88;
+                line(p, r, &[(x, 0.5 - h), (x, 0.5 + h)], s);
+            }
         }
         Icon::Nest => {
             p.rect_stroke(Rect::from_min_max(at(r, 0.06, 0.12), at(r, 0.94, 0.88)), CornerRadius::ZERO, s, StrokeKind::Middle);

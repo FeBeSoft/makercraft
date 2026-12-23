@@ -43,6 +43,14 @@ Les formes et leurs cotes viennent du fichier `formes.toml` de l'assistant. Elle
 
 Chaque forme peut porter des règles (par exemple L2 plus petite que L1) : le bouton *Suivant* reste grisé et le message s'affiche tant qu'une règle n'est pas respectée.
 
+## Importer une bibliothèque {#bibliotheque}
+
+**Importer une bibliothèque**, dans le ruban de l'atelier Outils, lit les outils préparés dans un autre logiciel : une bibliothèque Fusion (`.tools` ou `.json`) ou Vectric (`.vtdb`). Les groupes sont gardés, et le nom du groupe s'ajoute à celui de l'outil. Le fichier d'origine n'est jamais modifié.
+
+Vous cochez les outils à prendre. Ils rejoignent vos outils personnels ; si vous les avez dans l'atelier, une case leur ouvre une fiche au magasin avec un exemplaire neuf. Les outils de tournage et les palpeurs sont laissés de côté.
+
+L'étape *Valeurs de coupe* est facultative. Un fichier préparé pour une grosse machine donne des avances beaucoup trop fortes pour une 3018 : sans ces valeurs, MakerCraft fait son propre calcul.
+
 ## La fiche PDF
 
 La fiche est produite par un modèle qu'on peut adapter : voir [Fiche outil et étiquette](outils-fiche.md#adapter-les-modèles). Le format du papier, l'enregistrement automatique à la réception, le nom du fichier et le QR code se règlent dans **Options > Assistants et documents > Fiches et documents**.

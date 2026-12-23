@@ -12,15 +12,18 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, DragValue, RichText, Ui, Vec2, vec2};
+use makercraft_assistant_parcours::poser_ponts_conseilles;
 use makercraft_assistant_ui::{Aide, Assistant, Etape, Style, champs};
 use makercraft_dao::text::Stroke;
 use makercraft_geom::Vec2 as P2;
-use makercraft_mkc::{Grid, Placed};
+use makercraft_cam::gcode::num;
+use makercraft_mkc::{Grid, Placed, Toolpath};
 use makercraft_nest::{MAX_PIECES, Options, Part, Plan, Progress, Turn, in_rows, nest};
 
 use super::fenetres::Ouverte;
 use super::texte::apercu;
 use super::toolpaths::{self, Place};
+use super::outillage;
 use super::{Cnc, Request};
 use crate::aide;
 use crate::icons::Icon;
@@ -252,6 +255,12 @@ fn normal(a: f64) -> f64 {
 }
 
 impl Cnc {
+    /// Pièces proposées : celles de la plaque, ou une par ligne d'un texte par copie.
+    fn pieces_voulues(&self) -> u32 {
+        let noms = self.project.grid.series.iter().map(|s| s.rows.len().saturating_sub(s.first)).max().unwrap_or(0);
+        self.project.grid.count().max(u32::try_from(noms).unwrap_or(0))
+    }
+
     pub(super) fn ouvrir_imbrication(&mut self, req: &mut Vec<Request>) {
         let contour = toolpaths::silhouette(&self.project, &self.sketch);
         if contour.len() < 3 {
@@ -259,7 +268,7 @@ impl Cnc {
             return;
         }
         let outil = toolpaths::layout(&self.project, &self.sketch).margin;
-        let i = Imbrication::new(contour, self.stock_rect(), outil, self.project.grid.count());
+        let i = Imbrication::new(contour, self.stock_rect(), outil, self.pieces_voulues());
         self.ouvrir(Ouverte::Imbrication(Box::new(i)), "cnc-imbrication");
     }
 
@@ -319,11 +328,11 @@ impl Cnc {
 
     /// Déplace tout le dessin, et avec lui les points posés à la main des parcours.
     fn deplacer_dessin(&mut self, t: P2, req: &mut Vec<Request>) {
-        let handles: Vec<_> = self.sketch.layers().iter().filter(|l| !makercraft_dao::sketch::is_reference_layer(&l.name)).flat_map(|l| self.sketch.objects_on(&l.name)).collect();
-        if let Err(e) = self.sketch.place("Imbrication", &[(handles, vec![(0.0, t)])]) {
-            req.push(Request::Status(e));
+        if !self.bouger_dessin(t, req) {
             return;
         }
+        let k = &mut self.historique.decale;
+        *k = [k[0] + t.x, k[1] + t.y];
         let d = |p: &mut [f64; 2]| {
             p[0] += t.x;
             p[1] += t.y;
@@ -333,6 +342,53 @@ impl Cnc {
             tp.lead.starts.iter_mut().for_each(d);
             tp.relief.corners.iter_mut().for_each(|c| d(&mut c.0));
         }
+    }
+
+    /// Coin avant gauche du dessin, hors calques de repère.
+    pub(super) fn coin_dessin(&self) -> Option<P2> {
+        let v = self.sketch.all_contours(0.5);
+        let pts = v.iter().filter(|c| !makercraft_dao::sketch::is_reference_layer(&c.layer)).flat_map(|c| &c.points);
+        pts.copied().reduce(|a, b| P2::new(a.x.min(b.x), a.y.min(b.y)))
+    }
+
+    /// Déplace les objets du dessin, sans toucher aux parcours.
+    pub(super) fn bouger_dessin(&mut self, t: P2, req: &mut Vec<Request>) -> bool {
+        let handles: Vec<_> = self.sketch.layers().iter().filter(|l| !makercraft_dao::sketch::is_reference_layer(&l.name)).flat_map(|l| self.sketch.objects_on(&l.name)).collect();
+        if let Err(e) = self.sketch.place("Imbrication", &[(handles, vec![(0.0, t)])]) {
+            req.push(Request::Status(e));
+            return false;
+        }
+        true
+    }
+
+    /// Met l'ensemble des pièces au milieu du brut, sans changer leur disposition.
+    pub(super) fn recentrer_pieces(&mut self, req: &mut Vec<Request>) {
+        let piece = toolpaths::silhouette(&self.project, &self.sketch);
+        let places = toolpaths::layout(&self.project, &self.sketch).offsets;
+        let mut b = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+        for p in places.iter().flat_map(|o| piece.iter().map(|p| o.apply(*p))) {
+            b = [b[0].min(p.x), b[1].min(p.y), b[2].max(p.x), b[3].max(p.y)];
+        }
+        if b[0] > b[2] {
+            req.push(Request::Status("Aucune pièce à recentrer : ajouter un parcours".into()));
+            return;
+        }
+        let s = self.stock_rect();
+        let t = P2::new((s[0] + s[2] - b[0] - b[2]) / 2.0, (s[1] + s[3] - b[1] - b[3]) / 2.0);
+        if t.length() < 1e-6 {
+            req.push(Request::Status("Les pièces sont déjà au milieu du brut".into()));
+            return;
+        }
+        self.retenir("recentrage des pièces");
+        self.deplacer_dessin(t, req);
+        // une copie tournée suit le dessin : son écart se corrige pour qu'elle se déplace pareil
+        for c in &mut self.project.grid.placed {
+            let r = Placed { x: 0.0, y: 0.0, angle: c.angle }.apply([t.x, t.y]);
+            c.x += t.x - r[0];
+            c.y += t.y - r[1];
+        }
+        let deborde = if b[2] - b[0] > s[2] - s[0] + 1e-6 || b[3] - b[1] > s[3] - s[1] + 1e-6 { " ; l'ensemble est plus grand que le brut" } else { "" };
+        req.push(Request::Status(format!("{} pièce(s) recentrée(s), décalage {:.2} ; {:.2} mm{deborde}", places.len(), t.x, t.y)));
     }
 
     /// Copies de la grille changées en copies posées, pour en tourner ou en déplacer une.
@@ -429,7 +485,7 @@ impl Cnc {
         }
         let poignees = self.poignees();
         let grille = self.project.grid.placed.is_empty() && n > 1;
-        widgets::card(ui, pal, Some("Copies sur la plaque"), |ui| {
+        super::onglets::carte(ui, pal, "Copies", "Copies sur la plaque", |ui| {
             if n < 2 {
                 ui.label(RichText::new("Une seule pièce : le dessin. « Imbriquer », « Grille » ou « Remplir la plaque » ajoutent des copies.").size(12.5).color(pal.weak));
                 return;
@@ -441,9 +497,12 @@ impl Cnc {
             ui.add_space(4.0);
             egui::ScrollArea::vertical().id_salt("cnc-copies-liste").max_height(220.0).auto_shrink([false, true]).show(ui, |ui| {
                 ui.label(RichText::new("Dessin : copie 1, fixe ici (le déplacer à l'étape Dessin)").size(12.5).color(pal.dim));
+                let series = self.project.grid.series.clone();
                 for (k, c) in poignees.iter().enumerate() {
                     let angle = self.project.grid.placed.get(k).map_or(0.0, |q| q.angle);
-                    let texte = format!("Copie {} : {:.1} ; {:.1}, {:.0}°", k + 2, c.x, c.y, angle);
+                    let nom: Vec<String> = series.iter().filter_map(|s| s.rows.get(s.first + k + 1)).map(|l| l.join(" ")).collect();
+                    let nom = if nom.is_empty() { String::new() } else { format!(" - {}", nom.join(", ")) };
+                    let texte = format!("Copie {} : {:.1} ; {:.1}, {:.0}°{nom}", k + 2, c.x, c.y, angle);
                     if ui.selectable_label(self.copie == Some(k), texte).clicked() {
                         self.copie = if self.copie == Some(k) { None } else { Some(k) };
                     }
@@ -454,7 +513,7 @@ impl Cnc {
             && let Some(c) = poignees.get(k).copied()
         {
             let angle = self.project.grid.placed.get(k).map_or(0.0, |q| q.angle);
-            widgets::card(ui, pal, Some(&format!("Copie {}", k + 2)), |ui| {
+            super::onglets::carte(ui, pal, "Copie", &format!("Copie {}", k + 2), |ui| {
                 let (mut x, mut y, mut a) = (c.x, c.y, angle);
                 let ligne = |ui: &mut Ui, libelle: &str, v: &mut f64, suffixe: &str| {
                     ui.horizontal(|ui| {
@@ -469,8 +528,8 @@ impl Cnc {
                 if ligne(ui, "Angle", &mut a, "°") {
                     self.angle_copie(k, a);
                 }
-                ui.horizontal(|ui| {
-                    ui.add_sized(vec2(110.0, 20.0), egui::Label::new(RichText::new("Positions").size(13.0).color(pal.weak)));
+                ui.label(RichText::new("Positions").size(13.0).color(pal.weak));
+                ui.horizontal_wrapped(|ui| {
                     for v in ANGLES {
                         if ui.selectable_label((normal(angle) - v).abs() < 1e-6, format!("{v:.0}°")).clicked() {
                             self.angle_copie(k, v);
@@ -483,6 +542,7 @@ impl Cnc {
                 }
             });
         }
+        self.carte_ponts(ui, pal, req);
         widgets::card(ui, pal, None, |ui| {
             ui.label(RichText::new("Dans la vue : clic sur le point d'une copie pour la choisir, glisser ce point pour la déplacer, Suppr pour la retirer. Les angles se comptent dans le sens trigonométrique, autour du centre de la copie.").size(12.0).color(pal.weak));
         });
@@ -490,6 +550,77 @@ impl Cnc {
         for w in alertes.iter().filter(|w| w.contains("copies") || w.contains("Copies")) {
             widgets::status_line(ui, pal, Icon::Warn, pal.warn, w);
         }
+    }
+
+    /// Donne aux ponts d'un parcours la taille conseillée pour la plaque, l'outil et la pièce.
+    pub(super) fn conseiller_ponts(&self, tp: &mut Toolpath) {
+        let piece = outillage::calques(&self.sketch).iter().filter(|c| tp.layers.contains(&c.nom)).filter_map(|c| c.longueur_max).max_by(f64::total_cmp);
+        poser_ponts_conseilles(tp, &self.project.stock.material, self.project.stock.size[2], piece);
+    }
+
+    /// Ponts de toutes les découpes actives, sur le dessin et sur chaque copie.
+    pub(super) fn ponts_partout(&mut self) -> Vec<P2> {
+        let a = self.apercu();
+        let dessin: Vec<P2> = a.paths.iter().flat_map(|p| p.tabs.iter().copied()).collect();
+        let copies = a.layout.on_copies(&dessin);
+        dessin.into_iter().chain(copies).collect()
+    }
+
+    /// Ponts des découpes, réglés pour toutes les pièces à la fois (t337).
+    fn carte_ponts(&mut self, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>) {
+        let decoupes: Vec<usize> = (0..self.project.toolpaths.len()).filter(|i| self.project.toolpaths[*i].enabled && self.project.toolpaths[*i].kind.is_cutout()).collect();
+        if decoupes.is_empty() {
+            return;
+        }
+        let pieces = self.project.grid.count();
+        let titre = if pieces > 1 { format!("Ponts d'attache, sur les {pieces} pièces") } else { "Ponts d'attache".to_owned() };
+        super::onglets::carte(ui, pal, "Ponts", &titre, |ui| {
+            for i in decoupes {
+                let avant = self.project.toolpaths[i].clone();
+                let mut tp = avant.clone();
+                let poses = self.apercu().paths.iter().find(|p| p.index == i).map_or(0, |p| p.tabs.len());
+                ui.push_id(("ponts", i), |ui| {
+                    ui.checkbox(&mut tp.tabs.enabled, RichText::new(&avant.name).size(13.0));
+                    if !tp.tabs.enabled {
+                        return;
+                    }
+                    let manuels = tp.tabs.points.is_some();
+                    let ligne = |ui: &mut Ui, libelle: &str, champ: DragValue| {
+                        ui.horizontal(|ui| {
+                            ui.add_sized(vec2(110.0, 20.0), egui::Label::new(RichText::new(libelle).size(13.0).color(pal.weak)));
+                            ui.add(champ).changed()
+                        })
+                        .inner
+                    };
+                    if manuels {
+                        ui.label(RichText::new(format!("{poses} pont(s) par pièce, placés à la main")).size(12.5).color(pal.weak));
+                    } else {
+                        let mut n = tp.tabs.count.unwrap_or(u32::try_from(poses).unwrap_or(4).max(1));
+                        if ligne(ui, "Par contour", DragValue::new(&mut n).range(1..=50).speed(0.1)) {
+                            tp.tabs.count = Some(n);
+                        }
+                    }
+                    let mm = |v, max| DragValue::new(v).custom_parser(champs::lire_nombre).range(0.1..=max).speed(0.05).max_decimals(2).suffix(" mm");
+                    ligne(ui, "Largeur", mm(&mut tp.tabs.width, 50.0));
+                    ligne(ui, "Hauteur", mm(&mut tp.tabs.height, 50.0));
+                    ui.horizontal(|ui| {
+                        if widgets::button(ui, pal, None, "Taille conseillée", Kind::Plain, true).clicked() {
+                            // des ponts placés à la main gardent leur place
+                            self.conseiller_ponts(&mut tp);
+                            req.push(Request::Status(format!("Ponts conseillés : {} mm de large, {} mm de haut", num(tp.tabs.width), num(tp.tabs.height))));
+                        }
+                        if manuels && widgets::button(ui, pal, None, "Replacer tout seuls", Kind::Plain, true).clicked() {
+                            tp.tabs.points = None;
+                        }
+                    });
+                });
+                if tp != avant {
+                    self.retenir_suivi("ponts");
+                    self.project.toolpaths[i] = tp;
+                }
+            }
+            ui.label(RichText::new("Les points orange de la vue sont les ponts. Pour en déplacer un, choisissez son parcours à l'étape Parcours : toutes les pièces suivent.").size(12.0).color(pal.weak));
+        });
     }
 
     /// Geste sur la poignée d'une copie, dans la vue.

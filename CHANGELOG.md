@@ -9,7 +9,97 @@ short English summary.*
 
 Rubriques : **Ajouté**, **Modifié**, **Corrigé**, **Retiré**, **Amont** (projets greffés ou portés).
 
-## Non publié
+## v0.3.0 bêta 20261223
+
+Rien de cette liste n'a encore servi sur une vraie machine, sauf mention contraire.
+
+### Ajouté
+
+- Avant l'envoi : contrôles du programme contre la machine, le brut, les brides et la banque d'outils ;
+  passage à vide, essai dans une mousse, un parcours à la fois, un fichier par outil, liste à cocher.
+- Brut : brides et zones fixes de la table, martyr, cales, plusieurs montages avec retournement,
+  brut mesuré en quatre points.
+- Outils : diamètre réel des fraises, usure par durée de coupe, amincissement du copeau. Outil de
+  forme dessiné dans le projet, pour les parcours et la simulation.
+- Perçage : trou étagé, perçage profond, pointage, ébavurage, profils de perçage enregistrés.
+- Simulation : passes dans le vide repérées, arbre des durées, code sous la vue 2D. Reprise d'un
+  programme à une ligne choisie.
+- Import et export avec aperçu, pièces STL, réparation des tracés, bibliothèques d'outils de Fusion
+  et de Vectric.
+- Texte : cinq polices de gravure et quatre pochoirs, texte différent par copie. Incrustation en V ou
+  à la fraise droite, touche de guitare.
+- Machines : zéro à la sonde, procédures de calibrage guidées, équerrage et pente de la table corrigés
+  à l'envoi. Caméra du réseau ou caméra USB à côté de la vue 3D.
+- En classe : mode élève protégé par un mot de passe, liste d'élèves et journal chiffrés, dépôt des
+  travaux, file de passage, projets rangés dans le Nuage (WebDAV), modèles.
+- Fraiseuse Isel à carte IMC4 pilotée depuis l'atelier Machines. Programme ISO réglable et NCP Isel.
+- Charly Robot : avec l'Interface Charly 0.2 installée, import des `.cao`, `.fao` et `.pcb`, et sortie
+  `.pcb`. MakerCraft ne contient pas ces formats ; sans l'Interface, les commandes sont grisées.
+- Vue 3D : table, martyr, brut, brides et dessin se masquent un par un.
+- Relief : formes, image, couleurs ou pièce 3D, avec ébauche, finition et export STL.
+- Pièce 3D (STEP, STL, SolidCraft) : tour, poches, trous et chanfreins reconnus, à valider un par un.
+- Matières Bicouche et Dibond en tuiles ; danger des poussières et classe d'aspirateur au choix de la
+  matière.
+- Aide : une page par nouvelle fonction, et une section par commande de dessin qui suit la commande
+  en cours.
+
+- Écran d'ouverture : nouveau projet, modèle, ateliers et fichiers récents avec leur vignette.
+- Dessin : double clic sur un outil pour le répéter jusqu'à Échap ; diamètre d'un cercle lié à son rayon.
+- Imbrication : bouton « Recentrer ». Vis de bridage fraisée, lamée ou dépassante, placée par sa distance
+  aux bords.
+- Dessin : coins d'un rectangle modifiables dans Propriétés (rayon, chanfrein X / Y ou X / angle).
+- Mises à jour : la recherche porte aussi sur l'Interface Charly, si elle est installée.
+
+### Modifié
+
+- Simulation 3D : matière affichée à la finesse du calcul ; trajectoires cachées au départ, un bouton les
+  montre avec une teinte par profondeur.
+- Table et martyr définis machine par machine, la 3018 d'abord ; plateau uni pour les autres.
+- Double clic : répète aussi les points de construction et les commandes à fenêtre.
+- Trou fraisé : angle choisi dans une liste. Machines et Outils : aide sous le titre de la page.
+
+- Table de la 3018 dessinée d'après la vraie, rainures en X ; table et martyr se masquent séparément. Zone
+  de bride en rouge.
+- Texte posé sur le contour sélectionné, avec le choix d'un nouveau contour.
+- Calibrage sur une à trois colonnes selon la largeur ; l'ampoule d'aide suit le titre de la page dans les
+  ateliers Machines et Outils.
+- Ponts d'attache : un contour extérieur neuf prend la taille conseillée pour la plaque et la fraise.
+  Une petite pièce détourée sans pont est « à corriger », copies comptées. L'étape Imbrication montre
+  les ponts de chaque pièce et les règle toutes à la fois.
+- Étape Coût revue ; la fiche de gamme peut porter le coût.
+- Atelier CNC : la ligne « Étape » reste visible en haut du panneau de gauche, et des onglets verticaux
+  mènent à chaque carte de réglages.
+- L'Interface Charly est un programme séparé, facultatif, installé depuis Options > Machines.
+- Projets : `parcours.json` jusqu'à la version 9 et `brut.json` version 2, seulement si le projet
+  utilise les nouveautés. Une version plus ancienne garde ces parties sans les ouvrir.
+
+### Corrigé
+
+- La fiche de gamme fermait l'exe d'essai quand la simulation avait déjà commencé.
+- Rectangles à coins arrondis et chanfreinés : ils restaient droits si l'on cliquait avant de répondre.
+- Pilotage : l'onglet Caméra restait grisé tant que la caméra n'était pas cochée dans la fiche ; il propose
+  maintenant les caméras du poste.
+- Caméra USB : essaie d'autres formats quand le premier est refusé, et dit en français quand une autre
+  application la tient.
+- Annuler un « Recentrer » ou un « Placer » remet aussi le dessin en place.
+- Vis M6 du martyr de la 3018 : placées dans l'axe des rainures (15 et 22,5 mm des bords).
+- Vue en coupe : la matière est vraiment ouverte en 3D, et le profil d'une plaque mince se lit.
+- Aide : plus de page introuvable quand le livre livré est plus ancien que le logiciel. Options : la barre
+  de gauche défile.
+- Interface Charly, Options > Machines : le bouton cherche la version publiée et passe sur « À jour », grisé,
+  si elle est déjà installée ; il ne propose plus de réinstaller la même.
+- Interface Charly : sa fenêtre se déplace, se replie et se ferme par une croix, au lieu de rester au milieu
+  de l'écran ; MakerCraft n'attend plus le lancement du programme.
+- Défauts d'affichage relevés sur les captures de la 0.2.1.
+- La version de SolidCraft inscrite dans les projets était restée à 0.61.0.
+
+### Amont
+
+- Ajout de `solidcraft-design-preview` (v0.68.0) et de `nokhwa` 0.10.11 (Apache-2.0, Windows).
+
+*English summary: safety checks before sending, fixtures and multiple setups, probing and guided calibration,
+network and USB cameras, classroom mode, Isel IMC4 and NCP, Charly Robot files (through the separate
+Charly Interface), relief carving, features recognised in a 3D part. None of it has cut a real part yet.*
 
 ## v0.2.1 bêta 20261220
 

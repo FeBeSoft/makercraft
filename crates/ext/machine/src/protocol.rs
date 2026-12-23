@@ -293,6 +293,13 @@ pub fn parse_opt(feedback: &str) -> Option<(u32, u32)> {
     Some((f.next()?.trim().parse().ok()?, f.next()?.trim().parse().ok()?))
 }
 
+/// `[PRB:10.000,5.000,-12.340:1]` (contenu sans crochets) → position machine du contact, contact eu.
+pub fn parse_probe(feedback: &str) -> Option<(Vec3, bool)> {
+    let (pos, ok) = feedback.strip_prefix("PRB:")?.split_once(':')?;
+    let mut v = pos.split(',').map(|s| s.trim().parse::<f64>().ok().filter(|v| v.is_finite()));
+    Some((Vec3::new(v.next()??, v.next()??, v.next()??), ok.trim() == "1"))
+}
+
 /// Prépare une ligne à envoyer : retire commentaires `( … )` et `; …`, met en majuscules et
 /// supprime les espaces. Les commandes système `$…` sont envoyées telles quelles (la casse peut
 /// compter : mot de passe Wi-Fi…). Renvoie `None` pour une ligne vide ou un délimiteur `%`.
@@ -351,6 +358,9 @@ mod tests {
         assert_eq!(r.overrides, Some((100, 50, 110)));
         assert_eq!(r.wco, Some(Vec3::new(1.0, 0.0, 0.0)));
         assert_eq!(r.pins.as_deref(), Some("XZ"));
+        assert_eq!(parse_probe("PRB:1.000,-2.500,-3.250:1"), Some((Vec3::new(1.0, -2.5, -3.25), true)));
+        assert_eq!(parse_probe("PRB:0,0,0:0"), Some((Vec3::ZERO, false)));
+        assert_eq!(parse_probe("PRB:1,2:1"), None);
     }
 
     #[test]

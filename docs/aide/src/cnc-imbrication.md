@@ -28,6 +28,8 @@ Avec **Rangement : en rangées imposées**, vous choisissez le nombre de rangée
 
 **Placer** déplace le dessin sur une des pièces rangées, et les autres deviennent des copies. Les ponts, les départs et les dégagements posés à la main suivent le dessin et valent sur chaque copie. Ctrl+Z remet tout comme avant.
 
+**Recentrer** amène l'ensemble des pièces au milieu du brut, sans changer leur disposition. Les formes et les cotes restent les mêmes ; le dessin de départ se déplace avec ses copies, et Ctrl+Z le remet en place.
+
 ## Retoucher une copie à la main
 
 Chaque copie porte une poignée en son centre. Un clic sur la poignée (ou sur la copie dans la liste du panneau de gauche) la choisit ; un cadre orange l'entoure. Ensuite :
@@ -38,10 +40,20 @@ Chaque copie porte une poignée en son centre. Un clic sur la poignée (ou sur l
 
 Des copies en grille se changent en copies posées dès qu'on en tourne, déplace ou retire une. **Grille...** et **Remplir la plaque** reviennent à une grille régulière, **Une seule pièce** enlève toutes les copies.
 
-Le panneau signale une copie qui dépasse du brut. Deux copies qui se chevauchent ne sont pas contrôlées : vérifiez dans la simulation.
+Le panneau signale une copie qui dépasse du brut, et deux copies trop proches pour que la fraise passe entre elles, avec leurs numéros. Il compare le tour des pièces sans leurs creux : une pièce en L peut être signalée alors que sa voisine tient dans son angle.
+
+## Régler les ponts de toutes les pièces
+
+Les points orange de la vue montrent les ponts d'attache du dessin et de chaque copie. La carte **Ponts d'attache** du panneau de gauche règle leur nombre, leur largeur et leur hauteur pour toutes les pièces à la fois, parcours par parcours. **Taille conseillée** reprend les valeurs proposées pour la matière, l'épaisseur et la fraise.
+
+Pour déplacer un pont, choisissez le parcours à l'étape Parcours et faites-le glisser sur le dessin : les copies suivent.
+
+## Un prénom différent par copie
+
+Le bouton **Texte** de l'étape Dessin sait écrire un texte différent sur chaque copie. Voir [Texte et boîte à tenons](cnc-texte.md#un-texte-différent-par-copie). La fenêtre **Imbriquer** propose alors autant de pièces que la liste a de lignes, et la liste des copies montre le nom que chacune portera. Si vous retirez une copie, les noms suivants se décalent d'une place.
 
 ## Limites
 
-Les pièces ne sont pas rangées dans les trous des autres, et une pièce n'est jamais retournée en miroir. Un texte différent par copie (un prénom sur chaque plaquette, par exemple) viendra plus tard.
+Les pièces ne sont pas rangées dans les trous des autres, et une pièce n'est jamais retournée en miroir.
 
 Le calcul est fait par [Sparrow](https://github.com/JeroenGar/sparrow) (Jeroen Gardeyn, licence MIT). MakerCraft contrôle ensuite lui-même l'écart et les bords, et refuse un rangement qui ne les respecte pas.

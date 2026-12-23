@@ -17,6 +17,9 @@ use makercraft_geom::{Bounds2, Vec2};
 
 use crate::Path2;
 
+/// Pages proposées à l'export PDF : nom, petit et grand côté (mm).
+pub const PAGES: &[(&str, f64, f64)] = &[("A4", 210.0, 297.0), ("A3", 297.0, 420.0), ("A2", 420.0, 594.0)];
+
 /// Calque du dessin, vu par MakerCraft.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LayerInfo {
@@ -74,6 +77,12 @@ impl Sketch {
     /// Le dessin en PDF vectoriel, et la phrase qui dit comment il a été mis en page : à l'échelle
     /// 1 sur A4 ou A3 s'il y tient (gabarit à coller sur la matière), sinon réduit sur A4.
     pub fn to_pdf(&self, title: &str) -> Result<(Vec<u8>, String), String> {
+        self.to_pdf_on(title, None, None)
+    }
+
+    /// Le dessin en PDF sur la page `page` (« A4 », « A3 »... : la plus petite qui convient sinon),
+    /// à l'échelle `echelle` (1 si ça tient, sinon réduit).
+    pub fn to_pdf_on(&self, title: &str, page: Option<&str>, echelle: Option<f64>) -> Result<(Vec<u8>, String), String> {
         const MARGIN: f64 = 10.0;
         let d = self.session.doc().map_err(|e| e.to_string())?;
         let b = self.display(0.05).bounds;
@@ -83,12 +92,21 @@ impl Sketch {
         }
         let landscape = w > h;
         let fits = |short: f64, long: f64| w.min(h) <= short - 2.0 * MARGIN && w.max(h) <= long - 2.0 * MARGIN;
-        let real = [("A4", 210.0, 297.0), ("A3", 297.0, 420.0)].into_iter().find(|(_, s, l)| fits(*s, *l)).map(|(n, ..)| n);
+        let k = echelle.unwrap_or(1.0);
+        if !(k > 0.0 && k.is_finite()) {
+            return Err("échelle positive attendue".to_owned());
+        }
+        let tient = |s: &f64, l: &f64| fits((s - 2.0 * MARGIN) / k + 2.0 * MARGIN, (l - 2.0 * MARGIN) / k + 2.0 * MARGIN);
+        let real = PAGES.iter().filter(|(n, ..)| page.is_none_or(|p| p == *n)).find(|(_, s, l)| tient(s, l)).map(|(n, ..)| *n);
+        if let (None, Some(k)) = (real, echelle) {
+            let ou = page.unwrap_or("une page A2");
+            return Err(format!("à l'échelle {k}, le dessin ({w:.0} x {h:.0} mm) ne tient pas sur {ou}"));
+        }
         let o = cadcraft_io::pdf::PdfOptions {
-            paper: Some(real.unwrap_or("A4").to_owned()),
+            paper: Some(real.or(page).unwrap_or("A4").to_owned()),
             landscape: Some(landscape),
             fit: Some(real.is_none()),
-            scale: real.map(|_| 1.0),
+            scale: real.map(|_| k),
             center: Some(true),
             margins: Some([MARGIN; 4]),
             compress: true,
@@ -96,7 +114,162 @@ impl Sketch {
             ..cadcraft_io::pdf::PdfOptions::default()
         };
         let bytes = cadcraft_io::pdf::pdf(d, &doc::Space::Model, &o).map_err(|e| e.to_string())?;
-        Ok((bytes, real.map_or_else(|| "réduit pour tenir sur une page A4".to_owned(), |n| format!("échelle 1 sur {n}"))))
+        Ok((bytes, real.map_or_else(|| format!("réduit pour tenir sur une page {}", page.unwrap_or("A4")), |n| format!("échelle {k} sur {n}"))))
+    }
+
+    /// Millimètres par unité du dessin, d'après le fichier ; `None` s'il ne le dit pas.
+    pub fn mm_par_unite(&self) -> Option<f64> {
+        match self.drawing()?.header.i64("INSUNITS", 0) {
+            1 => Some(25.4),
+            2 => Some(304.8),
+            4 => Some(1.0),
+            5 => Some(10.0),
+            6 => Some(1000.0),
+            _ => None,
+        }
+    }
+
+    /// Met tout le dessin à l'échelle `k` autour de l'origine puis le déplace de `d` (mm).
+    pub fn poser(&mut self, k: f64, d: Vec2) -> Result<(), String> {
+        if !(k > 0.0 && k.is_finite() && d.is_finite()) {
+            return Err("échelle ou position invalide".into());
+        }
+        let m = cgeom::Mat3::translate(cgeom::Vec2::new(d.x, d.y)).then_before(cgeom::Mat3::scale(k, k));
+        let doc = self.session.doc_mut().map_err(|e| e.to_string())?;
+        for h in doc.model.handles() {
+            doc.model.modify(h, |e| e.kind.transform(&m));
+        }
+        Ok(())
+    }
+
+    /// Ne garde que les objets des calques `noms`.
+    pub fn garder(&mut self, noms: &[String]) -> Result<(), String> {
+        let doc = self.session.doc_mut().map_err(|e| e.to_string())?;
+        let hors: Vec<doc::Handle> = doc.model.iter().filter(|e| !noms.contains(&e.common.layer)).map(|e| e.handle).collect();
+        for h in hors {
+            doc.model.remove(h);
+        }
+        Ok(())
+    }
+
+    /// Blocs éclatés en objets simples (blocs imbriqués compris) : un autre dessin n'a pas leurs
+    /// définitions.
+    pub fn eclater_blocs(&mut self) {
+        for _ in 0..8 {
+            let blocs: Vec<String> = self
+                .drawing()
+                .map(|d| d.model.iter().filter(|e| matches!(e.kind, doc::EntityKind::Insert(_))).map(|e| e.handle.hex()).collect())
+                .unwrap_or_default();
+            if blocs.is_empty() || self.session.execute("explode", &makercraft_ext_api::json!({ "handles": blocs })).is_err() {
+                return;
+            }
+        }
+    }
+
+    /// Ajoute les objets de `autre`, en une seule étape d'annulation. Un calque qui existe déjà
+    /// ici reçoit un autre nom. Renvoie les objets posés.
+    pub fn absorber(&mut self, autre: &Self, label: &str) -> Result<Vec<doc::Handle>, String> {
+        let src = autre.drawing().ok_or("pas de dessin")?;
+        let mut noms: Vec<(String, String)> = Vec::new();
+        for e in src.model.iter() {
+            if !noms.iter().any(|(a, _)| *a == e.common.layer) {
+                let voulu = if e.common.layer == "0" { "Import" } else { &e.common.layer };
+                noms.push((e.common.layer.clone(), self.free_layer_name(voulu)));
+            }
+        }
+        let selection = self.session.selection();
+        let common = self.session.current_common();
+        let st = self.session.state_mut().map_err(|e| e.to_string())?;
+        let snap = cadcraft_engine::Snapshot { label: label.into(), doc: st.doc.clone(), selection };
+        for (_, n) in &noms {
+            self.add_layer(n);
+        }
+        let st = self.session.state_mut().map_err(|e| e.to_string())?;
+        let d = std::sync::Arc::make_mut(&mut st.doc);
+        let mut out = Vec::new();
+        for e in src.model.iter() {
+            let layer = noms.iter().find(|(a, _)| *a == e.common.layer).map_or_else(|| e.common.layer.clone(), |(_, b)| b.clone());
+            out.push(d.add(&doc::Space::Model, doc::Common { layer, ..common.clone() }, e.kind.clone()).map_err(|e| e.to_string())?);
+        }
+        st.push_undo(snap);
+        st.revision += 1;
+        Ok(out)
+    }
+
+    /// Retire des objets en une seule étape d'annulation.
+    pub fn retirer(&mut self, label: &str, hs: &[doc::Handle]) -> Result<(), String> {
+        let selection = self.session.selection();
+        let st = self.session.state_mut().map_err(|e| e.to_string())?;
+        let snap = cadcraft_engine::Snapshot { label: label.into(), doc: st.doc.clone(), selection };
+        let d = std::sync::Arc::make_mut(&mut st.doc);
+        for h in hs {
+            d.model.remove(*h);
+        }
+        st.push_undo(snap);
+        st.revision += 1;
+        self.session.set_selection(Vec::new());
+        Ok(())
+    }
+
+    /// Nettoie des polylignes (t278) : sommets confondus retirés, celles qui n'ont plus de
+    /// longueur supprimées. Renvoie le nombre de sommets et d'objets retirés.
+    pub fn nettoyer(&mut self, hs: &[doc::Handle]) -> Result<usize, String> {
+        let mut n = 0;
+        let mut vides = Vec::new();
+        self.edit_entities("Nettoyer", hs, |k| {
+            if let doc::EntityKind::LwPolyline(p) = k {
+                let avant = p.vertices.len();
+                let proche = |a: &cgeom::PolyVertex, b: &cgeom::PolyVertex| (a.p.x - b.p.x).hypot(a.p.y - b.p.y) < 1e-4;
+                p.vertices.dedup_by(|b, a| {
+                    let meme = proche(a, b);
+                    if meme {
+                        a.bulge = b.bulge; // l'arc qui part du point gardé
+                    }
+                    meme
+                });
+                if p.closed && p.vertices.len() > 2 && p.vertices.first().zip(p.vertices.last()).is_some_and(|(a, b)| proche(a, b)) {
+                    p.vertices.pop();
+                }
+                n += avant - p.vertices.len();
+            }
+        })?;
+        if let Some(d) = self.drawing() {
+            vides = hs
+                .iter()
+                .copied()
+                .filter(|h| {
+                    d.model.get(*h).is_some_and(|e| match &e.kind {
+                        doc::EntityKind::LwPolyline(p) => p.vertices.len() < 2,
+                        doc::EntityKind::Line(l) => (l.a.x - l.b.x).hypot(l.a.y - l.b.y) < 1e-4,
+                        _ => false,
+                    })
+                })
+                .collect();
+        }
+        if !vides.is_empty() {
+            n += vides.len();
+            self.retirer("Nettoyer", &vides)?;
+        }
+        Ok(n)
+    }
+
+    /// Objet d'un calque qui passe au plus près de `p` (à moins de `max` mm).
+    pub fn objet_pres(&self, layer: &str, p: Vec2, max: f64) -> Option<doc::Handle> {
+        let distance = |h: doc::Handle| {
+            self.paths_of(h, 0.05)
+                .iter()
+                .flat_map(|t| {
+                    let ferme = t.closed.then(|| t.points.last().copied().zip(t.points.first().copied())).flatten();
+                    t.points.windows(2).map(|w| (w[0], w[1])).chain(ferme).collect::<Vec<_>>()
+                })
+                .map(|(a, b)| {
+                    let d = b - a;
+                    let k = if d.length() < 1e-12 { 0.0 } else { ((p - a).dot(d) / d.dot(d)).clamp(0.0, 1.0) };
+                    (p - (a + d * k)).length()
+                })
+                .fold(f64::INFINITY, f64::min)
+        };
+        self.objects_on(layer).into_iter().map(|h| (h, distance(h))).filter(|(_, d)| *d <= max).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(h, _)| h)
     }
 
     pub(crate) fn drawing(&self) -> Option<&doc::Drawing> {
@@ -369,6 +542,32 @@ impl Sketch {
         match &e.kind {
             doc::EntityKind::Circle(c) => Some(c.radius),
             doc::EntityKind::Arc(a) => Some(a.radius),
+            _ => None,
+        }
+    }
+
+    /// Coins réglables de `h` : rectangle, ou forme fermée à coins arrondis pareils.
+    pub fn coins_de(&self, h: doc::Handle) -> Option<crate::coins::Coins> {
+        match &self.drawing()?.model.iter().find(|e| e.handle == h)?.kind {
+            doc::EntityKind::LwPolyline(p) if p.closed => crate::coins::lire(&p.vertices),
+            _ => None,
+        }
+    }
+
+    /// Refait les coins de `h` (une étape d'annulation).
+    pub fn changer_coins(&mut self, h: doc::Handle, t: crate::coins::Taille) -> Result<(), String> {
+        let v = self.coins_de(h).ok_or("cette forme n'a pas de coins réglables")?.sommets(t)?;
+        self.edit_entities("Coins", &[h], |k| {
+            if let doc::EntityKind::LwPolyline(p) = k {
+                p.vertices.clone_from(&v);
+            }
+        })
+    }
+
+    /// Centre et rayon exacts de `h`, si c'est un cercle entier.
+    pub fn circle_of(&self, h: doc::Handle) -> Option<(Vec2, f64)> {
+        match &self.drawing()?.model.iter().find(|e| e.handle == h)?.kind {
+            doc::EntityKind::Circle(c) => Some((Vec2::new(c.center.x, c.center.y), c.radius)),
             _ => None,
         }
     }

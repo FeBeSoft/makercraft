@@ -32,8 +32,9 @@ pub struct Equipment {
     pub laser_offset_mm: [f64; 2],
     /// Module laser 12 V PWM à la place de la broche.
     pub laser_module: bool,
-    /// Caméra de surveillance (caméra système vue par Windows).
+    /// Caméra de surveillance, et son adresse sur le réseau (image JPEG ou flux MJPEG).
     pub camera: bool,
+    pub camera_url: String,
     /// Ce qui est prévu pour chaque équipement absent (dans l'ordre de `Item::ALL`).
     pub plans: [Plan; 6],
     /// Photo de la machine (fichier de l'utilisateur).
@@ -47,6 +48,10 @@ pub struct Equipment {
     pub spoilboard_mm: f64,
     /// Corrections de calibrage (équerrage, planéité) appliquées d'office.
     pub corrections: bool,
+    /// Défaut d'équerrage mesuré : dérive vers X par mm parcouru en Y.
+    pub skew: f64,
+    /// Pente du martyr mesurée, par mm en X et en Y.
+    pub slope: [f64; 2],
     /// Derniers résultats des procédures de calibrage (une entrée par procédure faite).
     pub calibration: BTreeMap<Procedure, CalResult>,
 }
@@ -63,6 +68,7 @@ impl Default for Equipment {
             laser_offset_mm: [0.0, 0.0],
             laser_module: false,
             camera: false,
+            camera_url: String::new(),
             plans: [Plan::Non; 6],
             photo: None,
             logo: None,
@@ -70,6 +76,8 @@ impl Default for Equipment {
             page_url: String::new(),
             spoilboard_mm: 8.0,
             corrections: true,
+            skew: 0.0,
+            slope: [0.0; 2],
             calibration: BTreeMap::new(),
         }
     }
@@ -99,7 +107,17 @@ pub enum Procedure {
 }
 
 impl Procedure {
-    pub const ALL: [Self; 9] = [Self::Inputs, Self::LaserOffset, Self::TableZero, Self::StepsPerMm, Self::Squareness, Self::Flatness, Self::SpindleSquare, Self::ProbeHeight, Self::Backlash];
+    pub const ALL: [Self; 9] = [
+        Self::Inputs,
+        Self::LaserOffset,
+        Self::TableZero,
+        Self::StepsPerMm,
+        Self::Squareness,
+        Self::Flatness,
+        Self::SpindleSquare,
+        Self::ProbeHeight,
+        Self::Backlash,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -112,6 +130,21 @@ impl Procedure {
             Self::SpindleSquare => "Perpendicularité de la broche",
             Self::ProbeHeight => "Épaisseur de la sonde",
             Self::Backlash => "Jeu à l'inversion",
+        }
+    }
+
+    /// À quoi sert la procédure, en une phrase.
+    pub fn purpose(self) -> &'static str {
+        match self {
+            Self::Inputs => "Vérifier que chaque contact est vu par la carte.",
+            Self::LaserOffset => "Mesurer l'écart entre le laser croix et la broche.",
+            Self::TableZero => "Situer la broche par rapport au martyr, à chaque séance.",
+            Self::StepsPerMm => "Comparer la distance demandée et la distance parcourue.",
+            Self::Squareness => "Percer un rectangle et comparer ses diagonales.",
+            Self::Flatness => "Relever cinq hauteurs et suivre la pente du martyr.",
+            Self::SpindleSquare => "Noter au comparateur si la broche est droite.",
+            Self::ProbeHeight => "Mesurer la hauteur vraie de la sonde.",
+            Self::Backlash => "Mesurer le jeu des vis au changement de sens.",
         }
     }
 }
@@ -304,14 +337,6 @@ pub enum Reference {
 }
 
 impl Reference {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::None => "non référencé",
-            Self::TableZero => "zéro table",
-            Self::Homed => "référencé",
-        }
-    }
-
     pub fn valid(self) -> bool {
         self != Self::None
     }
@@ -351,7 +376,7 @@ pub struct Rights {
     pub unlock: bool,
     /// Saisie libre dans la console.
     pub console_input: bool,
-    /// Démarrer un programme (en mode élève : après validation du prof, à venir).
+    /// Démarrer un programme (en mode élève : seulement après le mot de passe du prof).
     pub run_program: bool,
 }
 
@@ -462,7 +487,10 @@ mod tests {
         e.record(Procedure::TableZero, CalResult::today("cale de 0,10 mm"));
         assert!(e.result(Procedure::TableZero).is_some());
         assert!(!e.corrections_available(), "le zéro table ne corrige rien");
-        e.record(Procedure::Squareness, CalResult { date: "2026-12-05".into(), measure: "0,3 mm sur 200".into(), correction: Some("équerrage".into()) });
+        e.record(
+            Procedure::Squareness,
+            CalResult { date: "2026-12-05".into(), measure: "0,3 mm sur 200".into(), correction: Some("équerrage".into()) },
+        );
         assert!(e.corrections_available());
         // aller-retour par preferences.json
         let json = serde_json::to_string(&e).unwrap_or_default();

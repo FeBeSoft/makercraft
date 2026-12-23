@@ -26,7 +26,8 @@ pub fn ligne<R>(ui: &mut Ui, st: &Style, libelle: &str, add: impl FnOnce(&mut Ui
     ui.horizontal(|ui| {
         let (r, _) = ui.allocate_exact_size(vec2(LIBELLE, 24.0), Sense::hover());
         ui.painter().text(r.left_center(), Align2::LEFT_CENTER, libelle, egui::FontId::new(13.5, egui::FontFamily::Proportional), st.faible);
-        add(ui)
+        // les réglages trop larges passent à la ligne, au lieu de sortir de la carte
+        ui.horizontal_wrapped(add).inner
     })
     .inner
 }

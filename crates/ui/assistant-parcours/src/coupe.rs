@@ -3,7 +3,7 @@
 
 use eframe::egui::{self, Align2, Color32, CornerRadius, FontFamily, FontId, Painter, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
 use makercraft_assistant_ui::Style;
-use makercraft_mkc::{PathKind, Toolpath};
+use makercraft_mkc::{HoleKind, METRIC_THREADS, PathKind, Toolpath};
 
 use crate::outils::cote;
 
@@ -44,9 +44,26 @@ pub(crate) fn profil(tp: &Toolpath, haut: f64, fond: f64) -> Vec<(f64, f64)> {
             let bord = v.last().map_or(r, |p| p.0);
             v.push((bord, haut));
         }
+        (None, "form") if !tp.tool.profile.is_empty() => {
+            for [x, h] in &tp.tool.profile {
+                let z = fond - h;
+                if z < haut {
+                    // la partie qui dépasse du brut ne coupe pas
+                    let (x0, z0) = v.last().copied().unwrap_or((0.0, fond));
+                    v.push((if z0 - z > 1e-9 { x0 + (x - x0) * (z0 - haut) / (z0 - z) } else { x0 }, haut));
+                    return v;
+                }
+                v.push((*x, z));
+            }
+            v.push((r, haut));
+        }
         _ => v.extend([(r, fond), (r, haut)]),
     }
     v
+}
+
+fn tool_radius(tp: &Toolpath) -> f64 {
+    tp.tool.diameter / 2.0
 }
 
 /// Demi-largeur d'un profil à la profondeur `z`.
@@ -110,7 +127,7 @@ pub(crate) fn apercu(ui: &mut Ui, st: &Style, tp: &Toolpath, epaisseur: f64, fra
     let p = ui.painter().with_clip_rect(r.intersect(ui.clip_rect()));
     p.rect_filled(r, CornerRadius::ZERO, st.carte);
 
-    let large = matches!(tp.kind, PathKind::Poche | PathKind::Surfacage | PathKind::Texture);
+    let large = matches!(tp.kind, PathKind::Poche | PathKind::Surfacage | PathKind::Texture | PathKind::Relief3d);
     let rayon = tp.tool.diameter / 2.0;
     let demi = [if large { rayon * 2.5 } else { rayon }, fraisure.map_or(0.0, |f| f.tool.diameter / 2.0)].into_iter().fold(0.1, f64::max);
     let plus_bas = fraisure.map_or(fond, |f| f.depth.max(fond)).max(epaisseur);
@@ -141,7 +158,11 @@ pub(crate) fn apercu(ui: &mut Ui, st: &Style, tp: &Toolpath, epaisseur: f64, fra
         bord = v.last().map_or(rayon, |q| q.0);
         if tp.start_depth > 0.0 {
             // déjà creusé par un autre parcours
-            p.rect_filled(Rect::from_min_max(plan.at(-bord, 0.0), plan.at(bord, tp.start_depth)), CornerRadius::ZERO, Style::melange(st.carte, brut, 0.4));
+            p.rect_filled(
+                Rect::from_min_max(plan.at(-bord, 0.0), plan.at(bord, tp.start_depth)),
+                CornerRadius::ZERO,
+                Style::melange(st.carte, brut, 0.4),
+            );
         }
         p.add(vide(plan.forme(&v)));
         if let Some(f) = fraisure {
@@ -187,7 +208,13 @@ pub(crate) fn apercu(ui: &mut Ui, st: &Style, tp: &Toolpath, epaisseur: f64, fra
     }
     p.text(pos2(x - 7.0, (a.y + b.y) / 2.0), Align2::RIGHT_CENTER, format!("{} mm", cote(fond)), petit.clone(), st.bleu);
     if let Some(f) = fraisure {
-        p.text(plan.at(f.tool.diameter / 2.0, 0.0) + vec2(8.0, -4.0), Align2::LEFT_BOTTOM, format!("Ø {} mm en surface", cote(bord * 2.0)), petit.clone(), st.bleu);
+        p.text(
+            plan.at(f.tool.diameter / 2.0, 0.0) + vec2(8.0, -4.0),
+            Align2::LEFT_BOTTOM,
+            format!("Ø {} mm en surface", cote(bord * 2.0)),
+            petit.clone(),
+            st.bleu,
+        );
     }
     let droite = r.right() - 8.0;
     p.text(pos2(droite, plan.y(epaisseur) - 3.0), Align2::RIGHT_BOTTOM, format!("brut, {} mm", cote(epaisseur)), petit.clone(), st.texte);
@@ -217,11 +244,25 @@ impl Trou<'_> {
     fn forme(&self) -> Vec<(f64, f64)> {
         let tp = self.tp;
         let fond = (tp.depth + tp.tip()).max(tp.start_depth);
+        if tp.drill.hole == HoleKind::Serrure {
+            // schéma : le col au tiers du diamètre de la fraise en T, sa tête au quart
+            let r = tp.tool.diameter / 2.0;
+            let gorge = (fond - r * 0.5).max(tp.start_depth + (fond - tp.start_depth) * 0.4);
+            return vec![(0.0, fond), (r, fond), (r, gorge), (r * 0.4, gorge), (r * 0.4, tp.start_depth)];
+        }
         if !tp.interpolated() {
-            return profil(tp, tp.start_depth, fond);
+            // un outil par étage : la forme finale, étages compris
+            let mut v = profil(tp, tp.start_depth, fond);
+            self.monter(&mut v, tool_radius(tp), fond);
+            return v;
         }
         let rh = self.rayon();
         let mut v = vec![(0.0, fond), (rh, fond)];
+        if !tp.drill.steps.is_empty() {
+            v.push((rh, tp.start_depth));
+            self.monter(&mut v, rh, fond);
+            return v;
+        }
         if let Some(c) = tp.drill.counterbore.filter(|c| c.diameter / 2.0 > rh + 1e-6) {
             let bas = (tp.start_depth + c.depth).min(fond);
             v.push((rh, bas));
@@ -242,12 +283,45 @@ impl Trou<'_> {
         v
     }
 
-    /// Morceaux convexes du profil, pour le remplir : un lamage fait une marche.
-    fn morceaux(&self, forme: &[(f64, f64)]) -> Vec<Vec<(f64, f64)>> {
-        match forme {
-            [_, a, b, c, d] if (a.0 - b.0).abs() < 1e-9 && (b.1 - c.1).abs() < 1e-9 && (c.0 - d.0).abs() < 1e-9 && c.0 > b.0 => vec![vec![*a, *b], vec![*c, *d]],
-            _ => vec![forme.to_vec()],
+    /// Ajoute les étages au-dessus du trou de rayon `r`, dont le profil s'arrête en surface.
+    fn monter(&self, v: &mut Vec<(f64, f64)>, r: f64, fond: f64) {
+        let tp = self.tp;
+        if tp.drill.hole != HoleKind::Etage {
+            return;
         }
+        let mut etages: Vec<(f64, f64)> =
+            tp.drill.steps.iter().map(|e| (e.diameter / 2.0, (tp.start_depth + e.depth).min(fond))).filter(|e| e.0 > r + 1e-6).collect();
+        etages.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let mut rayon = r;
+        for (re, z) in etages.into_iter().filter(|e| e.1 > tp.start_depth + 1e-6) {
+            if re > rayon + 1e-6
+                && let Some(haut) = v.last_mut()
+            {
+                haut.1 = z;
+                v.push((re, z));
+                v.push((re, tp.start_depth));
+                rayon = re;
+            }
+        }
+    }
+
+    /// Vue en relief du trou obtenu, second outil compris (t330).
+    pub(crate) fn relief(&self, ui: &mut Ui, st: &Style, hauteur: f32) {
+        let forme = self.forme();
+        let fond = forme.first().map_or(self.tp.depth, |p| p.1);
+        let second = self.fraisure.map(|f| (profil(f, f.start_depth, f.depth), f.depth));
+        let bas = second.as_ref().map_or(fond, |s| s.1.max(fond));
+        let rayon = |z: f64| {
+            let a = if z <= fond + 1e-9 { largeur_a(&forme, z) } else { 0.0 };
+            second.as_ref().filter(|s| z <= s.1 + 1e-9).map_or(a, |s| a.max(largeur_a(&s.0, z)))
+        };
+        crate::relief::relief(ui, st, rayon, bas, self.epaisseur, hauteur);
+    }
+
+    /// Morceaux convexes du profil, pour le remplir : un tronçon par changement de pente (un
+    /// lamage fait une marche, une fraisure s'évase au-dessus du trou droit).
+    fn morceaux(&self, forme: &[(f64, f64)]) -> Vec<Vec<(f64, f64)>> {
+        forme.windows(2).filter(|w| (w[0].1 - w[1].1).abs() > 1e-9).map(<[_]>::to_vec).collect()
     }
 
     /// Fin de chaque passe d'ébauche.
@@ -294,7 +368,11 @@ pub(crate) fn coupe_trou(ui: &mut Ui, st: &Style, t: &Trou, hauteur: f32) {
     let brut = Style::melange(st.carte, st.texte, 0.22);
     plan.bande(&p, 0.0, t.epaisseur, brut);
     zero(&p, pos2(r.left() + 14.0, plan.y(0.0)), st);
-    p.rect_filled(Rect::from_min_max(pos2(r.left(), plan.y(t.epaisseur)), pos2(r.right(), plan.y(t.epaisseur + martyr))), CornerRadius::ZERO, Style::melange(st.carte, st.accent, 0.30));
+    p.rect_filled(
+        Rect::from_min_max(pos2(r.left(), plan.y(t.epaisseur)), pos2(r.right(), plan.y(t.epaisseur + martyr))),
+        CornerRadius::ZERO,
+        Style::melange(st.carte, st.accent, 0.30),
+    );
 
     let trait_trou = Stroke::new(1.6, st.accent);
     let petit = FontId::new(12.0, FontFamily::Proportional);
@@ -310,6 +388,27 @@ pub(crate) fn coupe_trou(ui: &mut Ui, st: &Style, t: &Trou, hauteur: f32) {
         p.add(Shape::convex_polygon(plan.forme(c), st.carte, trait_trou));
         // le trou droit passe sous le cône : son tracé reste visible
         p.add(Shape::closed_line(plan.forme(&forme), trait_trou));
+    }
+    // filet : usiné par la fraise à fileter, ou à faire au taraud dans l'avant-trou
+    if tp.drill.hole == HoleKind::Taraude {
+        let (r0, major, pas, long) = match tp.drill.thread {
+            Some(f) => ((f.major - f.pitch) / 2.0, f.major, f.pitch, f.length),
+            None => {
+                let d = tp.drill.diameter.unwrap_or(tp.tool.diameter);
+                let f = METRIC_THREADS.iter().find(|f| (f.2 - d).abs() < 0.06);
+                (d / 2.0, f.map_or(d, |f| f.0), f.map_or(1.0, |f| f.1), tp.depth - tp.start_depth)
+            }
+        };
+        let couleur = if tp.drill.thread.is_some() { st.accent } else { st.faible };
+        let (n, r1) = ((long / pas.max(0.2)).ceil().min(60.0) as usize, major / 2.0);
+        for i in 0..n {
+            let z = tp.start_depth + i as f64 * pas;
+            for s in [-1.0, 1.0] {
+                p.add(Shape::line(vec![plan.at(s * r0, z), plan.at(s * r1, z + pas / 2.0), plan.at(s * r0, z + pas)], Stroke::new(1.0, couleur)));
+            }
+        }
+        let texte = if tp.drill.thread.is_some() { format!("filet M{}", cote(major)) } else { format!("taraud M{}", cote(major)) };
+        p.text(plan.at(r1, t.epaisseur * 0.5) + vec2(8.0, 0.0), Align2::LEFT_CENTER, texte, petit.clone(), couleur);
     }
     // niveaux de l'ébauche
     let passes = t.passes();
@@ -396,7 +495,10 @@ mod tests {
 
     #[test]
     fn the_section_follows_the_tool() {
-        let v = |kind: &str, d: f64, angle: f64| Toolpath { tool: PathTool { kind: kind.into(), diameter: d, angle, ..PathTool::default() }, ..Toolpath::default() };
+        let v = |kind: &str, d: f64, angle: f64| Toolpath {
+            tool: PathTool { kind: kind.into(), diameter: d, angle, ..PathTool::default() },
+            ..Toolpath::default()
+        };
         assert_eq!(profil(&v("flat", 3.0, 0.0), 0.0, 3.2), [(1.5, 3.2), (1.5, 0.0)]);
         // cône à 90° : 3,25 mm de profondeur ouvrent 6,5 mm en surface
         let c = profil(&v("vbit", 10.0, 90.0), 0.0, 3.25);

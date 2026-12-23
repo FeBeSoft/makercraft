@@ -12,6 +12,7 @@ makercraft-c2d.workspace = true
 makercraft-ext-api.workspace = true
 geo.workspace = true
 boostvoronoi.workspace = true
+serde.workspace = true
 
 [lints]
 workspace = true

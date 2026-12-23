@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 use eframe::egui::{self, Align2, CornerRadius, DragValue, Rect, RichText, Sense, Stroke, StrokeKind, Ui, vec2};
 use makercraft_dao::Sketch;
+use makercraft_dao::coins::{Coins, Taille};
 use makercraft_dao::sketch::{cgeom, doc};
 use serde_json::json;
 
@@ -43,6 +44,10 @@ enum Field {
     W,
     H,
     Radius,
+    Diameter,
+    CoinX,
+    CoinY,
+    CoinAngle,
     Turn,
     Cols,
     Rows,
@@ -55,17 +60,19 @@ enum Field {
 /// État des champs entre deux images.
 #[derive(Debug, Clone, Copy)]
 pub struct PropsState {
-    /// Point de référence, 0 à 8 de gauche à droite et de haut en bas (6 : bas gauche).
+    /// Point de référence, 0 à 8 de gauche à droite et de haut en bas (4 : milieu).
     pub anchor: u8,
     /// Valeur en cours de saisie (pas encore appliquée).
     edit: Option<(Field, f64)>,
     /// Proportions liées : largeur et hauteur changent ensemble (échelle uniforme).
     pub linked: bool,
+    /// Chanfrein aux deux cotes libres, même quand elles sont égales.
+    chanfrein_libre: bool,
 }
 
 impl Default for PropsState {
     fn default() -> Self {
-        Self { anchor: 6, edit: None, linked: true }
+        Self { anchor: 4, edit: None, linked: true, chanfrein_libre: false }
     }
 }
 
@@ -111,6 +118,11 @@ pub fn editor(ui: &mut Ui, pal: &Palette, st: &mut PropsState, sketch: &mut Sket
     layers.dedup();
     ui.label(RichText::new(format!("{} objet(s) sur {}", sel.len(), layers.join(", "))).font(theme::bold(13.0)));
 
+    if let [one] = sel
+        && let Some((c, r)) = sketch.circle_of(*one)
+    {
+        return circle_fields(ui, pal, st, sketch, *one, WVec::new(c.x, c.y), r).or(msg);
+    }
     ui.horizontal(|ui| {
         anchor_grid(ui, pal, &mut st.anchor);
         ui.label(RichText::new("Point de référence des cotes X, Y et de la mise à l'échelle.").size(12.0).color(pal.weak));
@@ -159,6 +171,13 @@ pub fn editor(ui: &mut Ui, pal: &Palette, st: &mut PropsState, sketch: &mut Sket
     {
         msg = Some(e.to_string());
     }
+    if let [one] = sel
+        && let Some(c) = sketch.coins_de(*one)
+        && let Some(t) = corner_fields(ui, st, &c)
+        && let Err(e) = sketch.changer_coins(*one, t)
+    {
+        msg = Some(e);
+    }
     if let Some(v) = field(ui, st, Field::Turn, "Tourner de", 0.0, -360.0, "°", true) {
         todo = Some(Xform::Rotate { base: a, deg: v });
     }
@@ -166,6 +185,92 @@ pub fn editor(ui: &mut Ui, pal: &Palette, st: &mut PropsState, sketch: &mut Sket
         && let Err(e) = x.execute(sketch, sel)
     {
         msg = Some(e);
+    }
+    ui.label(RichText::new("Entrée ou sortie du champ : appliqué (annulable).").size(12.0).color(pal.weak));
+    msg
+}
+
+/// Coins d'un rectangle (droits, arrondis, chanfreinés) ou rayon des coins d'une autre forme.
+fn corner_fields(ui: &mut Ui, st: &mut PropsState, c: &Coins) -> Option<Taille> {
+    let mut vers = None;
+    if c.rectangle {
+        let genre = |t: Taille| match t {
+            Taille::Droit => 0,
+            Taille::Arrondi(_) => 1,
+            Taille::Chanfrein(..) => 2,
+        };
+        let noms = ["Droits", "Arrondis", "Chanfreinés"];
+        ui.horizontal(|ui| {
+            let (r, _) = ui.allocate_exact_size(vec2(90.0, 20.0), Sense::hover());
+            ui.painter().text(r.left_center(), Align2::LEFT_CENTER, "Coins", theme::regular(13.0), ui.visuals().weak_text_color());
+            egui::ComboBox::from_id_salt("props-coins").selected_text(noms[genre(c.taille)]).show_ui(ui, |ui| {
+                // la cote en place sert de départ à l'autre genre
+                let k = match c.taille {
+                    Taille::Droit => (c.petit_cote() / 4.0).min(5.0),
+                    Taille::Arrondi(r) => r,
+                    Taille::Chanfrein(x, y) => x.min(y),
+                };
+                for t in [Taille::Droit, Taille::Arrondi(k), Taille::Chanfrein(k, k)] {
+                    if ui.selectable_label(genre(t) == genre(c.taille), noms[genre(t)]).clicked() && genre(t) != genre(c.taille) {
+                        vers = Some(t);
+                    }
+                }
+            });
+        });
+    }
+    match c.taille {
+        Taille::Droit => {}
+        Taille::Arrondi(r) => {
+            if let Some(v) = field(ui, st, Field::Radius, "Rayon coins", r, 1e-2, " mm", true) {
+                vers = Some(Taille::Arrondi(v));
+            }
+        }
+        Taille::Chanfrein(x, y) => {
+            let egaux = (x - y).abs() < 1e-3;
+            let mut sym = egaux && !st.chanfrein_libre;
+            if let Some(v) = field(ui, st, Field::CoinX, "Chanfrein X", x, 1e-2, " mm", true) {
+                vers = Some(Taille::Chanfrein(v, if sym { v } else { y }));
+            }
+            if let Some(v) = field(ui, st, Field::CoinY, "Chanfrein Y", y, 1e-2, " mm", true) {
+                vers = Some(Taille::Chanfrein(if sym { v } else { x }, v));
+            }
+            if let Some(a) = field(ui, st, Field::CoinAngle, "Angle", y.atan2(x).to_degrees(), 1.0, "°", !sym) {
+                vers = Some(Taille::Chanfrein(x, x * a.clamp(1.0, 89.0).to_radians().tan()));
+            }
+            if ui.checkbox(&mut sym, "Symétrique (X = Y, 45°)").on_hover_text("Décoché : X et Y séparés, ou X et l'angle. Les quatre coins restent en miroir.").changed() {
+                st.chanfrein_libre = !sym;
+                if sym && !egaux {
+                    vers = Some(Taille::Chanfrein(x, x));
+                }
+            }
+        }
+    }
+    vers
+}
+
+/// Un cercle seul : son centre, son rayon et son diamètre (l'un entraîne l'autre).
+fn circle_fields(ui: &mut Ui, pal: &Palette, st: &mut PropsState, sketch: &mut Sketch, h: doc::Handle, c: WVec, r: f64) -> Option<String> {
+    let mut msg = None;
+    let mut vers = None;
+    if let Some(v) = field(ui, st, Field::X, "Centre X", c.x, -1e6, " mm", true) {
+        vers = Some(WVec::new(v - c.x, 0.0));
+    }
+    if let Some(v) = field(ui, st, Field::Y, "Centre Y", c.y, -1e6, " mm", true) {
+        vers = Some(WVec::new(0.0, v - c.y));
+    }
+    let mut rayon = field(ui, st, Field::Radius, "Rayon", r, 1e-3, " mm", true);
+    if let Some(d) = field(ui, st, Field::Diameter, "Diamètre", 2.0 * r, 2e-3, " mm", true) {
+        rayon = Some(d / 2.0);
+    }
+    if let Some(d) = vers
+        && let Err(e) = Xform::Move(d).execute(sketch, &[h])
+    {
+        msg = Some(e);
+    }
+    if let Some(v) = rayon
+        && let Err(e) = sketch.session.execute("properties.set", &json!({ "handles": [h.hex()], "radius": v }))
+    {
+        msg = Some(e.to_string());
     }
     ui.label(RichText::new("Entrée ou sortie du champ : appliqué (annulable).").size(12.0).color(pal.weak));
     msg

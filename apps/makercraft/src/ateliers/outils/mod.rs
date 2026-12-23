@@ -288,6 +288,9 @@ impl Outils {
                                 let mut v = vec![
                                     Item::large("outils.reception", "Nouvel outil", Icon::New).tone(Tone::Component).enabled(on).tip("Assistant de réception d'un outil acheté"),
                                     Item::large("outils.accessoire", "Nouvel accessoire", Icon::Stock).tone(Tone::Component).enabled(on),
+                                    Item::large("outils.import_biblio", "Importer une bibliothèque", Icon::Open)
+                                        .enabled(on)
+                                        .tip("Outils d'une bibliothèque Fusion (.tools, .json) ou Vectric (.vtdb), avec leurs groupes et leurs valeurs de coupe"),
                                 ];
                                 if self.import_restant > 0 {
                                     v.push(
@@ -382,6 +385,7 @@ impl Outils {
                 }
             }
             "outils.import_atelier" => self.import_workshop(req),
+            "outils.import_biblio" => self.ouvrir_import(req),
             "outils.bilan" => self.export_report(req),
             p if PERIOD_IDS.contains(&p) => {
                 let i = PERIOD_IDS.iter().position(|x| *x == p).unwrap_or(0);
@@ -461,6 +465,7 @@ impl Outils {
             widgets::status_line(ui, pal, Icon::Error, pal.bad, &format!("Banque d'outils illisible : {e}"));
             return;
         }
+        widgets::titre_page(ui, pal, Icon::Library, self.page.label(), &format!("outils.{}", self.page.label().to_lowercase()), |_| {});
         match self.page {
             Page::Accueil | Page::Outils => self.tools_page(ui, pal, req, prefs.fiche_compacte),
             Page::Accessoires => self.accessories_page(ui, pal, req),

@@ -7,6 +7,7 @@
 //! - [`job`] : construction d'un travail complet depuis un projet Carbide Create (`.c2d`) ;
 //! - [`arcs`] : arcs retrouvés dans les trajets, écrits en G2 / G3 ;
 //! - [`gcode`] : écriture du G-code Grbl (ASCII strict, un fichier par outil ou un seul fichier) ;
+//! - [`maillage`] : pièce en triangles (STL), coupe à une hauteur, relevé des hauteurs ;
 //! - [`preview`] : aperçu SVG des trajectoires.
 //!
 //! Conventions : mm, Z0 = dessus du brut, profondeurs positives vers le bas (Z négatif),
@@ -15,12 +16,17 @@
 pub mod arcs;
 pub mod bore;
 pub mod ext;
+pub mod carte;
 pub mod gcode;
 pub mod job;
 pub mod leads;
+pub mod maillage;
+pub mod ncp;
 pub mod ops;
-pub mod reliefs;
 pub mod preview;
+pub mod reconnaitre;
+pub mod reliefs;
+pub mod sculpture;
 pub mod sim;
 pub mod tabs;
 pub mod texture;
@@ -63,6 +69,11 @@ pub struct Operation {
     pub rpm: f64,
     pub steps: Vec<Step>,
     pub warnings: Vec<String>,
+    /// Rang du parcours d'origine dans le projet.
+    pub path: usize,
+    /// Arrêt avant l'opération (t250) : la broche s'arrête, l'outil se dégage, et cette consigne
+    /// s'affiche ; le programme attend la reprise.
+    pub stop: Option<String>,
 }
 
 impl Operation {

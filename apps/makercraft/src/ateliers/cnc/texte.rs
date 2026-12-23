@@ -7,6 +7,9 @@ use makercraft_dao::fingers::{self, BoxSpec, Fingers, Lid};
 use makercraft_dao::text::{self, Align, Font, Stroke, Support, TextSpec};
 use makercraft_geom::Vec2 as P2;
 
+use makercraft_mkc::SerieTexte;
+
+use super::serie;
 use crate::aide;
 
 /// Aperçu de tracés dans un cadre de hauteur `h`, à l'échelle.
@@ -53,9 +56,85 @@ pub(super) struct Texte {
     polices: Vec<String>,
     resultat: Result<(Vec<Stroke>, String), String>,
     calcule: Option<TextSpec>,
+    /// Un texte différent sur chaque copie (t151) : liste, et rang de celui que porte le dessin.
+    pub par_copie: bool,
+    pub liste: String,
+    pub debut: u32,
+    /// Série rouverte : son calque reçoit le nouveau texte.
+    pub remplace: Option<String>,
+    /// Contour existant qui reçoit le texte ; `None` : un nouveau contour à son nom.
+    pub contour: Option<String>,
+    /// Contours proposés dans la liste.
+    pub contours: Vec<String>,
+    lecture: Option<String>,
 }
 
 impl Texte {
+    /// Rouvre un texte par copie déjà posé.
+    pub(super) fn rouvrir(mut self, s: &SerieTexte) -> Self {
+        let guillemets = |c: &String| if c.contains([';', '"']) { format!("\"{}\"", c.replace('"', "\"\"")) } else { c.clone() };
+        let ligne = |l: &Vec<String>| l.iter().map(guillemets).collect::<Vec<_>>().join(";");
+        self.par_copie = true;
+        self.liste = std::iter::once(&s.fields).chain(&s.rows).map(ligne).collect::<Vec<_>>().join("\n");
+        self.debut = u32::try_from(s.first + 1).unwrap_or(1);
+        self.remplace = Some(s.layer.clone());
+        self
+    }
+
+    /// Champs et lignes de la liste.
+    pub(super) fn table(&self) -> (Vec<String>, Vec<Vec<String>>) {
+        serie::lire_liste(&self.liste, &self.spec.text)
+    }
+
+    /// Texte que porte le dessin : le modèle, ou le modèle rempli.
+    pub(super) fn pose(&self) -> TextSpec {
+        let mut s = self.spec.clone();
+        if self.par_copie {
+            let (champs, lignes) = self.table();
+            s.text = lignes.get(self.debut.saturating_sub(1) as usize).map_or_else(String::new, |l| serie::remplir(&s.text, &champs, l));
+        }
+        s
+    }
+
+    fn page_liste(&mut self, ui: &mut Ui, st: &Style) {
+        champs::note(ui, st, "Une ligne par pièce. Plusieurs champs : une colonne par champ, séparées par un point-virgule, avec ou sans ligne de titres.");
+        ui.horizontal(|ui| {
+            if champs::bouton(ui, st, "Lire un fichier...", false, true).clicked()
+                && let Some(f) = rfd::FileDialog::new().add_filter("Liste (texte ou CSV)", &["csv", "txt"]).pick_file()
+            {
+                self.lecture = match std::fs::read(&f) {
+                    Ok(b) => {
+                        self.liste = serie::texte_de(&b);
+                        None
+                    }
+                    Err(e) => Some(format!("Liste illisible : {e}")),
+                };
+            }
+        });
+        if let Some(e) = &self.lecture {
+            champs::alerte(ui, st, e);
+        }
+        egui::ScrollArea::vertical().id_salt("texte-liste").max_height(230.0).show(ui, |ui| {
+            ui.add(egui::TextEdit::multiline(&mut self.liste).hint_text("Zoé\nLéo\nInès").desired_rows(10).desired_width(f32::INFINITY));
+        });
+        let (noms, lignes) = self.table();
+        let n = lignes.len();
+        champs::ligne(ui, st, "Commencer à la ligne", |ui| champs::entier(ui, &mut self.debut, 1, serie::MAX_LIGNES as u32, "de la liste"));
+        champs::note(ui, st, &format!("{n} ligne(s), champs : {}. La plaque prend une ligne par copie ; pour la suivante, commencez plus loin.", if noms.is_empty() { "aucun".to_owned() } else { noms.join(", ") }));
+        let inconnus: Vec<String> = serie::champs_du(&self.spec.text).into_iter().filter(|c| !noms.contains(c)).collect();
+        if !inconnus.is_empty() {
+            champs::alerte(ui, st, &format!("Champ absent de la liste : {}", inconnus.join(", ")));
+        }
+        self.calculer();
+        // les textes les plus longs débordent les premiers : autant les voir ici
+        let t = self.pose().text;
+        champs::ligne(ui, st, "Texte du dessin", |ui| ui.label(t.replace('\n', " / ")));
+        if let Ok((v, _)) = &self.resultat {
+            apercu(ui, st, 120.0, v, None);
+        }
+        champs::note(ui, st, "Les noms sont enregistrés dans le projet .mkc.");
+    }
+
     pub(super) fn new(avant: Option<TextSpec>, centre: P2, trace: Option<(Vec<P2>, bool)>) -> Self {
         let spec = avant.unwrap_or(TextSpec { text: String::new(), font: Font::Stroke(1), height: 15.0, spacing: 0.0, align: Align::Center, support: Support::Line(0.0), center: centre, lift: 0.0 });
         let (mut angle, mut rayon, mut bas, mut genre) = (0.0, 40.0, false, Genre::Droit);
@@ -67,7 +146,7 @@ impl Texte {
         if trace.is_some() {
             genre = Genre::Trace;
         }
-        Self { spec, angle, rayon, bas, genre, trace, autre_sens: false, polices: text::system_fonts(), resultat: Err(String::new()), calcule: None }
+        Self { spec, angle, rayon, bas, genre, trace, autre_sens: false, polices: text::system_fonts(), resultat: Err(String::new()), calcule: None, par_copie: false, liste: String::new(), debut: 1, remplace: None, contour: None, contours: Vec::new(), lecture: None }
     }
 
     fn calculer(&mut self) {
@@ -77,9 +156,10 @@ impl Texte {
             (Genre::Trace, None) => Support::Path { points: Vec::new(), closed: false, flip: false },
             (Genre::Droit, _) => Support::Line(self.angle),
         };
-        if self.calcule.as_ref() != Some(&self.spec) {
-            self.resultat = text::trace(&self.spec);
-            self.calcule = Some(self.spec.clone());
+        let s = self.pose();
+        if self.calcule.as_ref() != Some(&s) {
+            self.resultat = text::trace(&s);
+            self.calcule = Some(s);
         }
     }
 
@@ -88,17 +168,29 @@ impl Texte {
     }
 
     fn police(&mut self, ui: &mut Ui, st: &Style) {
-        let mut trait_unique = matches!(self.spec.font, Font::Stroke(_));
         champs::ligne(ui, st, "Genre de police", |ui| {
-            if champs::coche(ui, st, &mut trait_unique, "Trait unique", "Police du poste").changed() {
-                let arial = self.polices.iter().find(|n| n.eq_ignore_ascii_case("arial.ttf")).or(self.polices.first());
-                self.spec.font = if trait_unique { Font::Stroke(1) } else { arial.map_or(Font::Stroke(1), |n| Font::System(n.clone())) };
+            let genre = std::mem::discriminant(&self.spec.font);
+            let arial = self.polices.iter().find(|n| n.eq_ignore_ascii_case("arial.ttf")).or(self.polices.first());
+            let choix = [(Some(Font::Stroke(1)), "Trait unique"), (Some(Font::Stencil(0)), "Pochoir"), (arial.map(|n| Font::System(n.clone())), "Police du poste")];
+            for (f, nom) in choix {
+                let Some(f) = f else { continue };
+                let actuel = std::mem::discriminant(&f) == genre;
+                if ui.selectable_label(actuel, nom).clicked() && !actuel {
+                    self.spec.font = f;
+                }
             }
         });
         champs::ligne(ui, st, "Police", |ui| match &mut self.spec.font {
             Font::Stroke(i) => {
                 egui::ComboBox::from_id_salt("texte-trait").width(260.0).selected_text(text::stroke_fonts().nth(*i).unwrap_or_default()).show_ui(ui, |ui| {
                     for (k, n) in text::stroke_fonts().enumerate() {
+                        ui.selectable_value(i, k, n);
+                    }
+                });
+            }
+            Font::Stencil(i) => {
+                egui::ComboBox::from_id_salt("texte-pochoir").width(260.0).selected_text(text::stencil_fonts().nth(*i).unwrap_or_default()).show_ui(ui, |ui| {
+                    for (k, n) in text::stencil_fonts().enumerate() {
                         ui.selectable_value(i, k, n);
                     }
                 });
@@ -111,7 +203,15 @@ impl Texte {
                 });
             }
         });
-        champs::note(ui, st, if trait_unique { "Un seul passage de l'outil par trait : à graver." } else { "Contours fermés : à vider en poche, à graver en V ou à détourer." });
+        champs::note(
+            ui,
+            st,
+            match self.spec.font {
+                Font::Stroke(_) => "Un seul passage de l'outil par trait : à graver.",
+                Font::Stencil(_) => "À découper de part en part : l'intérieur des lettres reste attaché.",
+                Font::System(_) => "Contours fermés : à vider en poche, à graver en V ou à détourer.",
+            },
+        );
     }
 }
 
@@ -121,15 +221,40 @@ impl Assistant for Texte {
     }
 
     fn etapes(&self) -> Vec<Etape> {
-        vec![Etape::new("texte", "Texte", true)]
+        vec![Etape::new("texte", "Texte", true), Etape::new("liste", "Liste", self.par_copie)]
     }
 
-    fn consigne(&self, _etape: &str) -> String {
-        "Le texte devient des tracés ordinaires, sur un contour à son nom.".to_owned()
+    fn consigne(&self, etape: &str) -> String {
+        if etape == "liste" {
+            return "Chaque copie de la plaque reçoit la ligne suivante de la liste.".to_owned();
+        }
+        "Le texte devient des tracés ordinaires, sur le contour choisi.".to_owned()
     }
 
-    fn contenu(&mut self, ui: &mut Ui, _etape: &str, st: &Style) {
+    fn contenu(&mut self, ui: &mut Ui, etape: &str, st: &Style) {
+        if etape == "liste" {
+            self.page_liste(ui, st);
+            return;
+        }
         ui.add(egui::TextEdit::multiline(&mut self.spec.text).hint_text("Texte, une ou plusieurs lignes").desired_rows(2).desired_width(f32::INFINITY));
+        champs::ligne(ui, st, "Sur les copies", |ui| {
+            if champs::coche(ui, st, &mut self.par_copie, "Un texte différent par copie", "Le même texte partout").changed() && self.par_copie && serie::champs_du(&self.spec.text).is_empty() {
+                self.spec.text = "!!nom!!".to_owned();
+            }
+        });
+        if self.par_copie {
+            champs::note(ui, st, "!!nom!! sera remplacé par chaque ligne de la liste, à l'étape suivante.");
+        } else if self.remplace.is_none() {
+            champs::ligne(ui, st, "Contour", |ui| {
+                let nouveau = "Nouveau, au nom du texte";
+                egui::ComboBox::from_id_salt("texte-contour").width(220.0).selected_text(self.contour.as_deref().unwrap_or(nouveau)).show_ui(ui, |ui| {
+                    for c in &self.contours {
+                        ui.selectable_value(&mut self.contour, Some(c.clone()), c.as_str());
+                    }
+                    ui.selectable_value(&mut self.contour, None, nouveau);
+                });
+            });
+        }
         self.police(ui, st);
         champs::ligne(ui, st, "Hauteur des capitales", |ui| champs::nombre(ui, &mut self.spec.height, 0.5, 2000.0, "mm"));
         champs::ligne(ui, st, "Espace en plus", |ui| champs::nombre(ui, &mut self.spec.spacing, -50.0, 200.0, "mm"));
@@ -175,12 +300,24 @@ impl Assistant for Texte {
                     champs::alerte(ui, st, &format!("Absents de cette police : {absents}"));
                 }
             }
-            Err(e) if !self.spec.text.trim().is_empty() => champs::alerte(ui, st, e),
+            Err(e) if !self.spec.text.trim().is_empty() && !self.par_copie => champs::alerte(ui, st, e),
             Err(_) => {}
         }
     }
 
-    fn bloque(&self, _etape: &str) -> Option<String> {
+    fn bloque(&self, etape: &str) -> Option<String> {
+        if self.par_copie {
+            if serie::champs_du(&self.spec.text).is_empty() {
+                return Some("Mettre un champ dans le texte, comme !!nom!!".to_owned());
+            }
+            // la liste vient à l'étape suivante
+            if etape == "texte" {
+                return None;
+            }
+            if self.table().1.len() < self.debut as usize {
+                return Some("Remplir la liste".to_owned());
+            }
+        }
         self.resultat.as_ref().err().map(|e| if self.spec.text.trim().is_empty() { "Écrire un texte".to_owned() } else { e.clone() })
     }
 
@@ -194,11 +331,14 @@ impl Assistant for Texte {
 
     fn terminer(&mut self) -> Result<(), String> {
         self.calculer();
+        if self.par_copie && self.pose().text.trim().is_empty() {
+            return Err("la ligne de départ de la liste est vide".to_owned());
+        }
         self.resultat.as_ref().map(|_| ()).map_err(Clone::clone)
     }
 
     fn taille(&self) -> Vec2 {
-        vec2(700.0, 690.0)
+        vec2(700.0, 730.0)
     }
 }
 

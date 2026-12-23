@@ -10,6 +10,8 @@ use crate::theme::{self, Palette};
 #[derive(Default)]
 pub struct View3d {
     pub orbit: Orbit,
+    /// On tourne ou on zoome : la scène peut se simplifier le temps du geste.
+    pub bouge: bool,
     last: Option<(Scene3, Orbit, [usize; 2], bool)>,
     tex: Option<TextureHandle>,
 }
@@ -26,9 +28,11 @@ impl View3d {
             self.orbit.yaw -= f64::from(d.x) * 0.01;
             self.orbit.pitch = (self.orbit.pitch + f64::from(d.y) * 0.01).clamp(-1.5, 1.5);
         }
+        let mut molette = false;
         if resp.hovered() {
             let s = ui.input(|i| i.smooth_scroll_delta.y);
             if s != 0.0 {
+                molette = true;
                 self.orbit.zoom = (self.orbit.zoom * (f64::from(s) / 300.0).exp()).clamp(0.2, 20.0);
             }
         }
@@ -37,7 +41,12 @@ impl View3d {
         }
         let ppp = ui.ctx().pixels_per_point();
         // pendant qu'on tourne, image à demi-résolution pour rester fluide
-        let moving = resp.dragged();
+        let moving = resp.dragged() || molette;
+        if moving || self.bouge {
+            // une image de plus pour revenir à la finesse normale
+            ui.ctx().request_repaint();
+        }
+        self.bouge = moving;
         let k = if moving { 0.5 } else { 1.0 };
         let size = [(rect.width() * ppp * k).max(1.0) as usize, (rect.height() * ppp * k).max(1.0) as usize];
         let key = (scene.clone(), self.orbit, size, pal.dark);

@@ -41,6 +41,9 @@ pub struct VCut {
     pub plunge: f64,
     /// Vider aussi le fond plat des parties larges.
     pub floor: bool,
+    /// La matière est encore là au-dessus de `start_depth` (tampon d'une incrustation) : elle est
+    /// enlevée d'abord, par passes.
+    pub solid: bool,
 }
 
 impl VCut {
@@ -248,6 +251,24 @@ pub fn vcarve(h: Heights, regions: &[MultiPolygon<f64>], v: &VCut, warnings: &mu
         let paths = if paths.is_empty() { widest.map(|w| vec![w, w]).into_iter().collect() } else { paths };
         let flat = widest.is_some_and(|w| w.1 > reach + 1e-3);
         wide += usize::from(flat && !v.floor);
+        if v.solid && v.start_depth > 0.0 {
+            // la fraise relevée reste dans la matière que la dernière passe enlève
+            let mut top = 0.0;
+            for d in depth_levels(0.0, v.start_depth, v.stepdown) {
+                let here = pen.position().map_or(Vec2::ZERO, |p| p.xy());
+                for p in nearest_order(paths.clone(), here, |p| p[0].0) {
+                    pen.approach(p[0].0);
+                    pen.plunge(-d, v.plunge);
+                    for n in &p[1..] {
+                        pen.feed(Vec3::new(n.0.x, n.0.y, -d), v.feed);
+                    }
+                }
+                pen.lift();
+                let cut = Cut { tool_radius: 0.01, start_depth: top, end_depth: d, stepdown: v.stepdown, feed: v.feed, plunge: v.plunge, climb: false, leave: 0.0 };
+                pen.steps.extend(pocket(h, std::slice::from_ref(region), &cut, v.stepover, Clearing::Rings, Some(&Lead::default()), &mut Vec::new()));
+                top = d;
+            }
+        }
         let mut above = v.start_depth;
         for d in &levels {
             let (lo, hi) = ((above - v.start_depth) * tan, (d - v.start_depth) * tan);
@@ -340,7 +361,7 @@ mod tests {
     use crate::ops::regions;
 
     const H: Heights = Heights { safe_z: 10.0, clear_z: 1.0, travel_z: 10.0 };
-    const V: VCut = VCut { angle: 90.0, radius: 6.0, start_depth: 0.0, max_depth: 5.0, stepdown: 10.0, stepover: 0.5, feed: 800.0, plunge: 300.0, floor: true };
+    const V: VCut = VCut { angle: 90.0, radius: 6.0, start_depth: 0.0, max_depth: 5.0, stepdown: 10.0, stepover: 0.5, feed: 800.0, plunge: 300.0, floor: true, solid: false };
 
     fn poly(p: &[(f64, f64)]) -> Contour {
         Contour { points: p.iter().map(|p| Vec2::new(p.0, p.1)).collect(), closed: true }
@@ -391,6 +412,45 @@ mod tests {
             let rapid = s.iter().any(|s| matches!(s, Step::Move(m) if (m.target().xy() - Vec2::new(x, y)).length() < 0.01));
             assert!(up || rapid, "coin {x},{y} pas atteint");
         }
+    }
+
+    /// Coupe dans la largeur d'une bande : le creux et le tampon retourné se touchent sur les
+    /// flancs, avec le jeu voulu au fond.
+    #[test]
+    fn a_plug_fits_its_pocket() {
+        let motif = rect(0.0, 0.0, 40.0, 12.0);
+        let cadre = rect(-8.0, -8.0, 56.0, 28.0);
+        // hauteur restante sous la pointe conique, au milieu de la longueur
+        let releve = |steps: &[Step], y: f64| {
+            let mut z = 0.0_f64;
+            let mut last: Option<Vec3> = None;
+            for s in steps {
+                let Step::Move(m) = s else { continue };
+                let p = m.target();
+                if let (Some(q), Move::Feed(..)) = (last, m) {
+                    for i in 0..=40 {
+                        let c = q + (p - q) * (f64::from(i) / 40.0);
+                        z = z.min(c.z + (c.xy() - Vec2::new(20.0, y)).length());
+                    }
+                }
+                last = Some(p);
+            }
+            -z
+        };
+        let mut w = Vec::new();
+        let creux = vcarve(H, &regions(&[&motif]), &VCut { max_depth: 3.0, stepover: 0.2, stepdown: 1.0, ..V }, &mut w);
+        let tampon = vcarve(H, &regions(&[&motif, &cadre]), &VCut { start_depth: 2.7, max_depth: 4.2, stepover: 0.2, stepdown: 1.0, solid: true, ..V }, &mut w);
+        assert!(w.is_empty(), "{w:?}");
+        for y in [0.5, 1.0, 2.0, 2.6, 4.0, 6.0] {
+            let (c, t) = (releve(&creux, y), 2.7 - releve(&tampon, y));
+            let jeu = (c - t).max(0.0);
+            let voulu = if y < 2.7 { 0.0 } else { y.min(3.0) - 2.7 };
+            assert!((c - t - voulu).abs() < 0.12, "{y} : creux {c}, tampon {t}, jeu {jeu}");
+        }
+        assert!(releve(&tampon, -4.0) > 4.0);
+        // chaque passe n'enlève pas plus qu'une passe
+        let z: Vec<f64> = cut(&tampon).iter().map(|p| p.z).collect();
+        assert!((z.first().copied().unwrap_or(0.0)) > -1.001);
     }
 
     #[test]

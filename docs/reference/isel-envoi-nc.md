@@ -48,7 +48,14 @@ profil (CPM : X 0 à 200, Y -172 à 0 car inversé, Z -90 à 0 mm).
 - pause demandée : à la fin du pas en cours, jamais au milieu d'un mouvement ;
 - journal : chaque octet émis (`S>`) ou reçu (`R<`), daté depuis l'ouverture du port.
 
-## Usage en attendant l'atelier Machines (`makercraft-send isel`)
+## Depuis l'atelier Machines
+
+La fenêtre « Fraiseuse Isel (carte IMC4) » (`apps/makercraft/src/ateliers/machines/isel.rs`) enchaîne
+initialisation, zéro machine, zéro pièce, contrôle du programme et envoi, avec un émulateur. Elle garde
+les trames échangées et les écrit à côté du `.nc`. Le zéro pièce est relevé par `@0P` : `Isel Jog`
+n'est plus nécessaire avant l'envoi. Essayée sur l'émulateur seulement.
+
+## En ligne de commande (`makercraft-send isel`)
 
 1. Isel Jog : Connecter, Initialiser, Zéro machine, amener l'outil sur l'origine pièce, « XYZ 0 »
    (le compteur de la carte repart de zéro sur l'origine pièce), noter la ligne MACHINE de chaque
@@ -60,7 +67,7 @@ profil (CPM : X 0 à 200, Y -172 à 0 car inversé, Z -90 à 0 mm).
 4. Le journal des trames est écrit à côté du .nc (`piece.trames-AAAA-MM-JJ_HHhMMmSS.txt`, heure
    UTC), avec l'adaptateur (fabricant, produit, VID:PID) en en-tête.
 
-## À vérifier sur la machine (premiers essais à petits pas, vitesse réduite, avec Manu)
+## À vérifier sur la machine (premiers essais à petits pas, vitesse réduite)
 
 - la vitesse donnée à chaque axe dans `@0A` est-elle la vitesse de trajectoire (interpolation) ?
 - l'IMC4 interpole-t-il XY+Z (mode 3D) ? Si oui, la coupe des rampes pourra être levée ;

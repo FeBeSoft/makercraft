@@ -144,7 +144,7 @@ pub enum RunEvent {
 pub struct IselRun {
     tx: Sender<RunRequest>,
     events: Receiver<RunEvent>,
-    thread: Option<JoinHandle<()>>,
+    thread: Option<JoinHandle<Box<dyn IselPort>>>,
 }
 
 impl IselRun {
@@ -157,6 +157,23 @@ impl IselRun {
             .spawn(move || {
                 let mut link = Link::new(port, etx, Some(rx));
                 link.run(&steps, &opts);
+                link.port
+            })
+            .ok();
+        Self { tx, events, thread }
+    }
+
+    /// Exécute ces commandes l'une après l'autre, arrêtables comme un programme, puis relit la
+    /// position (initialisation, prise d'origine, déplacement manuel).
+    pub fn commandes(port: Box<dyn IselPort>, commandes: Vec<Command>, opts: RunOptions, delai: Duration) -> Self {
+        let (tx, rx) = channel();
+        let (etx, events) = channel();
+        let thread = std::thread::Builder::new()
+            .name("commande-imc4".to_owned())
+            .spawn(move || {
+                let mut link = Link::new(port, etx, Some(rx));
+                link.enchainer(&commandes, &opts, delai);
+                link.port
             })
             .ok();
         Self { tx, events, thread }
@@ -174,11 +191,9 @@ impl IselRun {
         &self.events
     }
 
-    /// Attend la fin du fil (après `Finished` ou `Aborted`).
-    pub fn join(mut self) {
-        if let Some(t) = self.thread.take() {
-            let _ = t.join();
-        }
+    /// Attend la fin du fil (après `Finished` ou `Aborted`) et rend le port.
+    pub fn join(mut self) -> Option<Box<dyn IselPort>> {
+        self.thread.take().and_then(|t| t.join().ok())
     }
 }
 
@@ -424,6 +439,23 @@ impl Link {
         self.log(Dir::Info, "reprise");
         self.emit(RunEvent::Resumed);
         true
+    }
+
+    fn enchainer(&mut self, commandes: &[Command], opts: &RunOptions, delai: Duration) {
+        let debut = Instant::now();
+        for c in commandes {
+            match self.exchange(c, if c.is_motion() { delai } else { opts.ack_timeout }) {
+                Ok(_) => {}
+                Err(IselError::Stopped) => return self.wind_down(opts, "arrêt demandé".to_owned()),
+                Err(e) => return self.wind_down(opts, format!("{} : {e}", c.label())),
+            }
+        }
+        match self.exchange(&Command::ReadPosition, Duration::from_secs(3)) {
+            Ok(Reply::Position(p)) => self.emit(RunEvent::Position(p)),
+            Ok(_) => return self.emit(RunEvent::Aborted { reason: "position illisible".to_owned() }),
+            Err(e) => return self.emit(RunEvent::Aborted { reason: format!("lecture de la position : {e}") }),
+        }
+        self.emit(RunEvent::Finished { elapsed: debut.elapsed() });
     }
 
     fn run(&mut self, steps: &[Step], opts: &RunOptions) {

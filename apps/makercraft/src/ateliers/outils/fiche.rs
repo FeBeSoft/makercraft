@@ -12,8 +12,8 @@ use std::path::PathBuf;
 
 use eframe::egui::{self, Align2, CornerRadius, RichText, Sense, Stroke, Ui, vec2};
 use makercraft_assistant_reception::dessin;
-use makercraft_assistant_reception::magasin::longueur_totale;
 use makercraft_assistant_reception::formes::Formes;
+use makercraft_assistant_reception::magasin::longueur_totale;
 use makercraft_assistant_ui::Style;
 use makercraft_tooldb::{CutParams, Move, State, StockItem, Tool};
 
@@ -80,7 +80,11 @@ fn onglet(ui: &mut Ui, pal: &Palette, t: &str, on: bool) -> bool {
     }
     p.galley(egui::pos2(r.left() + 12.0, r.center().y - g.size().y / 2.0), g, pal.text);
     if on {
-        p.rect_filled(egui::Rect::from_min_max(egui::pos2(r.left() + 4.0, r.bottom() - 2.0), egui::pos2(r.right() - 4.0, r.bottom())), CornerRadius::same(1), pal.orange);
+        p.rect_filled(
+            egui::Rect::from_min_max(egui::pos2(r.left() + 4.0, r.bottom() - 2.0), egui::pos2(r.right() - 4.0, r.bottom())),
+            CornerRadius::same(1),
+            pal.orange,
+        );
     }
     resp.clicked()
 }
@@ -165,7 +169,22 @@ impl Outils {
         });
         ui.add_space(6.0);
         wear_bar(ui, pal, it.wear(), ui.available_width(), 9.0);
-        ui.label(RichText::new(format!("Usure probable de l'exemplaire en service : {:.0} % ({} sur {} estimées) · {} de coupe en tout", it.wear() * 100.0, hours(it.service_min), hours(it.life_min), hours(it.total_min))).size(12.0).color(pal.weak));
+        ui.label(
+            RichText::new(format!(
+                "Usure probable de l'exemplaire en service : {:.0} % ({} sur {} estimées) · {} de coupe en tout",
+                it.wear() * 100.0,
+                hours(it.service_min),
+                hours(it.life()),
+                hours(it.total_min)
+            ))
+            .size(12.0)
+            .color(pal.weak),
+        );
+        ui.label(
+            RichText::new(format!("Reste environ {} à la vitesse conseillée ; couper 20 % plus vite use deux fois plus.", hours(it.left())))
+                .size(12.0)
+                .color(pal.weak),
+        );
     }
 
     fn historique(&self, ui: &mut Ui, pal: &Palette, n: u32) {
@@ -201,14 +220,21 @@ impl Outils {
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
-                if widgets::button(ui, pal, Some(Icon::Export), "Étiquette", Kind::Plain, true).on_hover_text("Étiquette de 50 x 25 mm, à imprimer ou enregistrer en PDF").clicked() {
+                if widgets::button(ui, pal, Some(Icon::Export), "Étiquette", Kind::Plain, true)
+                    .on_hover_text("Étiquette de 50 x 25 mm, à imprimer ou enregistrer en PDF")
+                    .clicked()
+                {
                     self.doc_voulu = Some(Voulu::Etiquette(it.number));
                 }
-                if widgets::button(ui, pal, Some(Icon::Export), "Fiche PDF", Kind::Plain, true).on_hover_text("Aperçu de la fiche, à imprimer ou enregistrer").clicked() {
+                if widgets::button(ui, pal, Some(Icon::Export), "Fiche PDF", Kind::Plain, true)
+                    .on_hover_text("Aperçu de la fiche, à imprimer ou enregistrer")
+                    .clicked()
+                {
                     self.doc_voulu = Some(Voulu::Fiche(it.number));
                 }
                 let vivants = it.count(State::Service) + it.count(State::Use) + it.count(State::Neuf);
-                if widgets::button(ui, pal, Some(Icon::Warn), "Casse...", Kind::Danger, vivants > 0).on_hover_text("Casse ou remplacement").clicked() {
+                if widgets::button(ui, pal, Some(Icon::Warn), "Casse...", Kind::Danger, vivants > 0).on_hover_text("Casse ou remplacement").clicked()
+                {
                     self.ouvrir_casse(it.number);
                 }
                 if widgets::button(ui, pal, Some(Icon::IdCard), "Modifier", Kind::Plain, true).clicked() {
@@ -219,7 +245,8 @@ impl Outils {
                 if widgets::switch(ui, pal, &mut on, "Accessible aux élèves").on_hover_text(PUPILS_TIP).changed() {
                     self.set_pupils(req, it.number, on);
                 }
-                ui.label(RichText::new(if it.pupils { "Accessible" } else { "Réservé" }).color(if it.pupils { pal.text } else { pal.weak })).on_hover_text(PUPILS_TIP);
+                ui.label(RichText::new(if it.pupils { "Accessible" } else { "Réservé" }).color(if it.pupils { pal.text } else { pal.weak }))
+                    .on_hover_text(PUPILS_TIP);
             });
         });
         let r = ui.available_rect_before_wrap();
@@ -247,7 +274,15 @@ impl Outils {
             tuile(ui, pal, "Stock", &format!("{} / {}", it.count(State::Neuf), it.usable()), "neufs / utilisables", it.below_threshold(), tw);
             tuile(ui, pal, "Usure", &format!("{:.0} %", it.wear() * 100.0), "exemplaire en service", it.wear() > 0.85, tw);
             tuile(ui, pal, "Coupe", &hours(it.total_min), "en tout", false, tw);
-            tuile(ui, pal, "Seuil", &it.threshold.to_string(), if it.below_threshold() { "à commander" } else { "neufs minimum" }, it.below_threshold(), tw);
+            tuile(
+                ui,
+                pal,
+                "Seuil",
+                &it.threshold.to_string(),
+                if it.below_threshold() { "à commander" } else { "neufs minimum" },
+                it.below_threshold(),
+                tw,
+            );
             tuile(ui, pal, "Prix", &format!("{} €", mm(it.price_eur)), "unitaire TTC", false, tw);
         });
         ui.add_space(10.0);
@@ -317,7 +352,12 @@ impl Outils {
         }
         let a_jour = self.params.as_ref().is_some_and(|p| p.numero == it.number && p.machine == self.fiche_machine);
         if !a_jour {
-            let lignes = db.materials().unwrap_or_default().into_iter().map(|(cle, nom)| (nom, db.suggest(&it.tool_id, &cle, &self.fiche_machine).ok().flatten())).collect();
+            let lignes = db
+                .materials()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(cle, nom)| (nom, db.suggest(&it.tool_id, &cle, &self.fiche_machine).ok().flatten()))
+                .collect();
             self.params = Some(Params { numero: it.number, machine: self.fiche_machine.clone(), lignes });
         }
         widgets::card(ui, pal, Some("Paramètres d'usinage"), |ui| {
@@ -353,7 +393,11 @@ impl Outils {
                 }
             });
             ui.add_space(4.0);
-            ui.label(RichText::new("Valeurs proposées par la banque (vos valeurs éprouvées d'abord, sinon le calcul). À ajuster au premier essai.").size(12.0).color(pal.weak));
+            ui.label(
+                RichText::new("Valeurs proposées par la banque (vos valeurs éprouvées d'abord, sinon le calcul). À ajuster au premier essai.")
+                    .size(12.0)
+                    .color(pal.weak),
+            );
         });
     }
 }

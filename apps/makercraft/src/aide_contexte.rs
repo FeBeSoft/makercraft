@@ -19,7 +19,20 @@ use eframe::egui::{self, Color32, FontId, RichText, text::LayoutJob};
 
 /// Pages du livre compilées dans l'exe : nom HTML (comme `aide::TOPICS`), source Markdown.
 const PAGES: &[(&str, &str)] = &[
+    ("cnc-machine.html", include_str!("../../../docs/aide/src/cnc-machine.md")),
+    ("cnc-brut.html", include_str!("../../../docs/aide/src/cnc-brut.md")),
+    ("cnc-dessin.html", include_str!("../../../docs/aide/src/cnc-dessin.md")),
+    ("cnc-usinage.html", include_str!("../../../docs/aide/src/cnc-usinage.md")),
+    ("machines-pilotage.html", include_str!("../../../docs/aide/src/machines-pilotage.md")),
+    ("machines-fiche.html", include_str!("../../../docs/aide/src/machines-fiche.md")),
+    ("machines-calibrage.html", include_str!("../../../docs/aide/src/machines-calibrage.md")),
+    ("classe-webdav.html", include_str!("../../../docs/aide/src/classe-webdav.md")),
     ("cnc-texte.html", include_str!("../../../docs/aide/src/cnc-texte.md")),
+    ("cnc-piece.html", include_str!("../../../docs/aide/src/cnc-piece.md")),
+    ("cnc-formats.html", include_str!("../../../docs/aide/src/cnc-formats.md")),
+    ("cnc-relief.html", include_str!("../../../docs/aide/src/cnc-relief.md")),
+    ("cnc-forme.html", include_str!("../../../docs/aide/src/cnc-forme.md")),
+    ("cnc-gadgets.html", include_str!("../../../docs/aide/src/cnc-gadgets.md")),
     ("cnc-imbrication.html", include_str!("../../../docs/aide/src/cnc-imbrication.md")),
     ("cnc-parcours.html", include_str!("../../../docs/aide/src/cnc-parcours.md")),
     ("cnc-simulation.html", include_str!("../../../docs/aide/src/cnc-simulation.md")),
@@ -94,7 +107,24 @@ pub fn titre(topic: &str) -> String {
 /// Source Markdown de la page d'une rubrique, si elle a une page à elle (pas l'accueil).
 pub fn markdown(topic: &str) -> Option<&'static str> {
     let page = crate::aide::page(topic);
-    PAGES.iter().find(|(p, _)| *p == page).map(|(_, md)| *md)
+    let md = PAGES.iter().find(|(p, _)| *p == page).map(|(_, md)| *md)?;
+    match crate::aide::ancre(topic) {
+        Some(a) => section(md, a),
+        None => Some(md),
+    }
+}
+
+/// Section d'une page, de son titre `## ... {#ancre}` au titre suivant du même niveau.
+fn section(md: &'static str, ancre: &str) -> Option<&'static str> {
+    let marque = md.find(&format!("{{#{ancre}}}"))?;
+    let debut = md[..marque].rfind("\n## ")? + 1;
+    let fin = md[marque..].find("\n## ").map_or(md.len(), |f| marque + f);
+    Some(md[debut..fin].trim_end())
+}
+
+/// Titre sans son ancre `{#...}`.
+fn sans_ancre(t: &str) -> String {
+    t.split(" {#").next().unwrap_or(t).to_owned()
 }
 
 /// Bloc d'une page.
@@ -134,13 +164,13 @@ fn blocs(md: &str) -> Vec<Bloc> {
             fin_para(&mut para, &mut out);
         } else if let Some(t) = l.strip_prefix("### ") {
             fin_para(&mut para, &mut out);
-            out.push(Bloc::Titre(3, t.to_owned()));
+            out.push(Bloc::Titre(3, sans_ancre(t)));
         } else if let Some(t) = l.strip_prefix("## ") {
             fin_para(&mut para, &mut out);
-            out.push(Bloc::Titre(2, t.to_owned()));
+            out.push(Bloc::Titre(2, sans_ancre(t)));
         } else if let Some(t) = l.strip_prefix("# ") {
             fin_para(&mut para, &mut out);
-            out.push(Bloc::Titre(1, t.to_owned()));
+            out.push(Bloc::Titre(1, sans_ancre(t)));
         } else if let Some(t) = l.strip_prefix("- ").or_else(|| l.strip_prefix("* ")) {
             fin_para(&mut para, &mut out);
             out.push(Bloc::Puce(t.to_owned()));
@@ -203,7 +233,10 @@ fn en_ligne(texte: &str, taille: f32, couleur: Color32, fort: Color32) -> Layout
             pousser(&mut job, &mut morceau, gras, italique, false);
             italique = !italique;
             reste = &reste[1..];
-        } else if c == '[' && let Some(fin) = reste.find("](") && let Some(par) = reste[fin..].find(')') {
+        } else if c == '['
+            && let Some(fin) = reste.find("](")
+            && let Some(par) = reste[fin..].find(')')
+        {
             morceau.push_str(&reste[1..fin]);
             reste = &reste[fin + par + 1..];
         } else {
@@ -238,7 +271,11 @@ pub fn icone(ui: &mut egui::Ui, topic: &str) {
         return;
     }
     let masquee = e.maitrisees.contains(topic);
-    let bulle = if masquee { "Aide masquée : cliquer pour la réafficher" } else { "Je maîtrise : masquer l'aide de cet écran (Maj+F1 la montre quand même)" };
+    let bulle = if masquee {
+        "Aide masquée : cliquer pour la réafficher"
+    } else {
+        "Je maîtrise : masquer l'aide de cet écran (Maj+F1 la montre quand même)"
+    };
     if ampoule(ui, e.accent, !masquee).on_hover_text(bulle).clicked() {
         if masquee {
             e.maitrisees.remove(topic);
@@ -255,6 +292,7 @@ fn extrait(md: &str) -> String {
     for b in blocs(md) {
         match b {
             Bloc::Titre(1, _) => {}
+            Bloc::Titre(..) if out.is_empty() => {}
             Bloc::Paragraphe(t) => out.push(t),
             Bloc::Puce(t) => out.push(format!("• {t}")),
             _ if !out.is_empty() => break,
@@ -299,7 +337,8 @@ pub fn zone(ui: &mut egui::Ui, topic: &str) {
     }
     let mut job = en_ligne(&extrait(md), 12.5, v.text_color(), v.strong_text_color());
     job.wrap.max_width = (largeur - 10.0).max(40.0);
-    job.wrap.max_rows = 4;
+    // la dernière ligne de la zone est réservée au lien « Lire la suite »
+    job.wrap.max_rows = 3;
     job.wrap.break_anywhere = false;
     job.wrap.overflow_character = Some('…');
     let galley = ui.painter().layout_job(job);
@@ -384,7 +423,13 @@ fn colonnes(ui: &egui::Ui, lignes: &[Vec<String>], total: f32) -> Vec<f32> {
         lignes
             .iter()
             .filter_map(|l| l.get(j))
-            .map(|c| ui.painter().layout_no_wrap(en_ligne(c, 13.0, Color32::WHITE, Color32::WHITE).text, FontId::proportional(13.5), Color32::WHITE).size().x + 4.0)
+            .map(|c| {
+                ui.painter()
+                    .layout_no_wrap(en_ligne(c, 13.0, Color32::WHITE, Color32::WHITE).text, FontId::proportional(13.5), Color32::WHITE)
+                    .size()
+                    .x
+                    + 4.0
+            })
             .fold(0.0_f32, f32::max)
     };
     largeurs(&(0..n).map(naturelle).collect::<Vec<_>>(), dispo)
@@ -428,7 +473,8 @@ pub fn fenetre(ctx: &egui::Context) {
         .default_pos(ctx.content_rect().center())
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
-                ui.checkbox(&mut maitrise, "Je maîtrise, masquer cette aide").on_hover_text("La zone d'aide de cet écran disparaît ; l'ampoule ou les Options la font revenir");
+                ui.checkbox(&mut maitrise, "Je maîtrise, masquer cette aide")
+                    .on_hover_text("La zone d'aide de cet écran disparaît ; l'ampoule ou les Options la font revenir");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.button("Fermer").clicked() {
                         fermer = true;
@@ -439,7 +485,10 @@ pub fn fenetre(ctx: &egui::Context) {
                 });
             });
             ui.separator();
-            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| page(ui, md, e.accent));
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                // marges de lecture : le texte ne touche ni le bord ni l'ascenseur
+                egui::Frame::new().inner_margin(egui::Margin { left: 18, right: 22, top: 6, bottom: 12 }).show(ui, |ui| page(ui, md, e.accent));
+            });
         });
     if maitrise != masquee {
         if maitrise {
@@ -486,6 +535,24 @@ mod tests {
         assert!((w.iter().sum::<f32>() - 600.0).abs() < 0.01);
         assert!(w[2] >= 180.0 - 0.01);
         assert_eq!(largeurs(&[50.0], 300.0), vec![300.0]);
+    }
+
+    /// Chaque commande du ruban de dessin a sa section, courte et sans tableau.
+    #[test]
+    fn une_section_par_commande_de_dessin() {
+        let source = include_str!("ateliers/cnc/mod.rs");
+        let mut vues = 0;
+        for bout in source.split("\"cnc.cmd.").skip(1) {
+            let Some(id) = bout.split('"').next().filter(|i| !i.is_empty() && !i.contains('{')) else { continue };
+            let topic = format!("cnc.cmd.{id}");
+            let md = markdown(&topic).unwrap_or_else(|| panic!("{topic} : pas de section dans cnc-dessin.md"));
+            assert!(md.starts_with("## ") && !titre(&topic).contains('{'), "{topic} : {md}");
+            assert!(!extrait(md).is_empty(), "{topic} : rien à montrer");
+            vues += 1;
+        }
+        assert!(vues > 40, "{vues} commandes trouvées");
+        assert_eq!(titre("cnc.cmd.dimradius"), "Cote");
+        assert!(markdown("cnc.cmd.inconnue").is_none());
     }
 
     #[test]

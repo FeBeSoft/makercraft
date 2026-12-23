@@ -7,12 +7,17 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod about;
+mod accueil;
 mod aide;
 mod aide_contexte;
 mod app;
 mod ateliers;
+mod classe;
+mod espace;
 mod hote;
 mod icons;
+mod fichiers_charly;
+mod interface_charly;
 mod options;
 mod prefs;
 mod reprise;

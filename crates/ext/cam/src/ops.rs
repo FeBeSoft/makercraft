@@ -119,6 +119,14 @@ pub fn inset(region: &MultiPolygon<f64>, d: f64) -> MultiPolygon<f64> {
     region.difference(&band)
 }
 
+/// Morceaux d'une forme plus étroits que la fraise de rayon `r` : elle ne peut pas y entrer. Les
+/// arrondis qu'elle laisse dans les angles droits sont trop petits pour compter.
+pub fn too_narrow(region: &Region, r: f64) -> Vec<Vec<Vec2>> {
+    let kept = inset(region, r);
+    let reached = if kept.0.is_empty() { kept } else { kept.buffer(r * 1.001) };
+    region.difference(&reached).0.iter().map(|p| from_ls(p.exterior())).filter(|c| ring_area(c).abs() > 0.6 * r * r).collect()
+}
+
 /// Ce qu'une fraise de rayon `big` n'a pas pu atteindre, élargi pour qu'une fraise de rayon `small`
 /// le vide sans laisser de bord : la reprise d'une poche.
 pub fn rest(region: &Region, big: f64, small: f64) -> Region {
@@ -134,11 +142,68 @@ pub fn rest(region: &Region, big: f64, small: f64) -> Region {
     region.intersection(&left.buffer(2.0 * small + 0.1))
 }
 
+/// Empreinte d'une plaque `size` (coin en 0, 0) avec `play` de jeu tout autour, dégagée aux quatre
+/// coins pour une fraise de rayon `r` : une plaque à angles vifs y entre (t268).
+pub fn nest(size: [f64; 2], play: f64, r: f64) -> Region {
+    let (a, b) = (Vec2::new(-play, -play), Vec2::new(size[0] + play, size[1] + play));
+    let k = r * std::f64::consts::FRAC_1_SQRT_2;
+    let mut out = rectangle(a, b);
+    for c in [Vec2::new(a.x + k, a.y + k), Vec2::new(b.x - k, a.y + k), Vec2::new(b.x - k, b.y - k), Vec2::new(a.x + k, b.y - k)] {
+        let disc =
+            (0..48).map(|i| std::f64::consts::TAU * f64::from(i) / 48.0).map(|t| c + Vec2::new(t.cos(), t.sin()) * (r * 1.01)).collect::<Vec<_>>();
+        out = out.union(&MultiPolygon::new(vec![Polygon::new(to_ls(&disc), vec![])]));
+    }
+    out
+}
+
 /// Élargit un contour fermé de `d`.
 pub fn outset(ring: &[Vec2], d: f64) -> Vec<Vec<Vec2>> {
     let poly = Polygon::new(to_ls(ring), vec![]);
     let grown = poly.buffer(d);
     grown.0.iter().map(|p| from_ls(p.exterior())).filter(|r| r.len() >= 3).collect()
+}
+
+/// Incrustation à la fraise droite (t279) : deux pièces du même dessin qui s'emboîtent.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Emboitage {
+    /// Bords de l'empreinte, îlots compris.
+    pub empreinte: Vec<Contour>,
+    /// Tour de la pièce et ses ajours.
+    pub piece: Vec<Contour>,
+    pub ajours: Vec<Contour>,
+    /// Tour élargi de l'épaulement.
+    pub epaulement: Vec<Contour>,
+    /// Morceaux du motif trop étroits pour la fraise, perdus dans les deux pièces.
+    pub perdu: Vec<Contour>,
+}
+
+/// Arrondit tous les angles du motif au rayon `r` de la fraise, dedans comme dehors : les deux
+/// pièces ont alors les mêmes coins. `jeu` se partage selon `sur_piece` ; `epaule` élargit le pied
+/// de la pièce.
+pub fn emboiter(motif: &[Contour], r: f64, jeu: f64, sur_piece: bool, epaule: f64) -> Emboitage {
+    let mut e = Emboitage::default();
+    let contour = |points: Vec<Vec2>| Contour { points, closed: true };
+    // un cheveu de plus que la fraise : le calcul de son passage reste au large de l'angle
+    let r = r * 1.01;
+    for reg in regions(&motif.iter().collect::<Vec<_>>()) {
+        let ouvert = inset(&reg, r);
+        e.perdu.extend(too_narrow(&reg, r).into_iter().map(contour));
+        if ouvert.0.is_empty() {
+            continue;
+        }
+        let forme = inset(&ouvert.buffer(2.0 * r), r);
+        let (creux, piece) = if sur_piece { (forme.clone(), inset(&forme, jeu)) } else { (forme.buffer(jeu.max(1e-6)), forme) };
+        e.empreinte.extend(rings(&creux).into_iter().map(contour));
+        for p in &piece.0 {
+            let tour = from_ls(p.exterior());
+            if epaule > 0.0 {
+                e.epaulement.extend(outset(&tour, epaule).into_iter().map(contour));
+            }
+            e.piece.push(contour(tour));
+            e.ajours.extend(p.interiors().iter().map(from_ls).filter(|r| ring_area(r).abs() > 1e-6).map(contour));
+        }
+    }
+    e
 }
 
 /// Regroupe des contours fermés en régions (règle pair-impair : un contour dans un autre est
@@ -296,7 +361,14 @@ impl ProfilePlan {
             let ccw = matches!(side, Side::Outside | Side::OnLine) != cut.climb;
             let first = tracks.len();
             for path in paths {
-                tracks.push(Track::Closed { contour: contour.clone(), ring: Ring::new(oriented(path, ccw)), places: Vec::new(), own: 0, waste: *side != Side::OnLine, way: Way::default() });
+                tracks.push(Track::Closed {
+                    contour: contour.clone(),
+                    ring: Ring::new(oriented(path, ccw)),
+                    places: Vec::new(),
+                    own: 0,
+                    waste: *side != Side::OnLine,
+                    way: Way::default(),
+                });
             }
             let Some(t) = tabs else { continue };
             let half = t.half(cut.tool_radius);
@@ -322,7 +394,12 @@ impl ProfilePlan {
                 if *side == Side::Inside && inset(&ring_region(&ring.pts), cut.tool_radius).0.is_empty() {
                     continue;
                 }
-                *places = t.count.map_or_else(|| auto_places(ring, half, t.spacing), |n| counted_places(ring, half, n)).into_iter().map(|s| (s, half)).collect();
+                *places = t
+                    .count
+                    .map_or_else(|| auto_places(ring, half, t.spacing), |n| counted_places(ring, half, n))
+                    .into_iter()
+                    .map(|s| (s, half))
+                    .collect();
                 *own = places.len();
                 if places.is_empty() {
                     small += 1;
@@ -400,17 +477,27 @@ impl ProfilePlan {
             .iter()
             .filter(|c| c.closed && c.points.len() >= 3)
             .map(|c| {
-                let (lo, hi) = c.points.iter().fold((c.points[0], c.points[0]), |(a, b), p| (Vec2::new(a.x.min(p.x), a.y.min(p.y)), Vec2::new(b.x.max(p.x), b.y.max(p.y))));
+                let (lo, hi) = c
+                    .points
+                    .iter()
+                    .fold((c.points[0], c.points[0]), |(a, b), p| (Vec2::new(a.x.min(p.x), a.y.min(p.y)), Vec2::new(b.x.max(p.x), b.y.max(p.y))));
                 (lo, hi, Ring::new(c.points.clone()))
             })
             .collect();
         let room = |p: Vec2| {
-            keep.iter().all(|(lo, hi, r)| p.x < lo.x - reach || p.y < lo.y - reach || p.x > hi.x + reach || p.y > hi.y + reach || r.nearest(p).1 >= reach)
+            keep.iter()
+                .all(|(lo, hi, r)| p.x < lo.x - reach || p.y < lo.y - reach || p.x > hi.x + reach || p.y > hi.y + reach || r.nearest(p).1 >= reach)
         };
         let mut tight = 0usize;
         for t in &mut self.tracks {
             let Track::Closed { contour, ring, places, waste, way, .. } = t else { continue };
-            let wanted = lead.starts.iter().map(|p| (*p, contour.nearest(*p).1)).filter(|(_, d)| *d <= MANUAL_REACH).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(p, _)| ring.nearest(p).0);
+            let wanted = lead
+                .starts
+                .iter()
+                .map(|p| (*p, contour.nearest(*p).1))
+                .filter(|(_, d)| *d <= MANUAL_REACH)
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .map(|(p, _)| ring.nearest(p).0);
             let (s, w) = choose(ring, lead, &cut, wanted, places, *waste, &room);
             tight += usize::from(*waste && w.entry != lead.entry);
             start_at(ring, places, s);
@@ -466,7 +553,10 @@ impl ProfilePlan {
 
     /// Points de départ des contours fermés, ramenés sur le dessin.
     pub fn starts(&self) -> Vec<Vec2> {
-        self.tracks.iter().filter_map(|t| if let Track::Closed { contour, ring, .. } = t { Some(contour.point(contour.nearest(ring.point(0.0)).0)) } else { None }).collect()
+        self.tracks
+            .iter()
+            .filter_map(|t| if let Track::Closed { contour, ring, .. } = t { Some(contour.point(contour.nearest(ring.point(0.0)).0)) } else { None })
+            .collect()
     }
 
     /// Mouvements de la découpe.
@@ -651,7 +741,13 @@ pub fn pocket_walls(h: Heights, regions: &[MultiPolygon<f64>], cut: &Cut, lead: 
                 continue;
             }
             let ring = Ring::new(r);
-            let wanted = lead.starts.iter().map(|p| ring.nearest(*p)).filter(|(_, d)| *d <= MANUAL_REACH + cut.tool_radius).min_by(|a, b| a.1.total_cmp(&b.1)).map(|x| x.0);
+            let wanted = lead
+                .starts
+                .iter()
+                .map(|p| ring.nearest(*p))
+                .filter(|(_, d)| *d <= MANUAL_REACH + cut.tool_radius)
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .map(|x| x.0);
             let (s, way) = choose(&ring, &lead, cut, wanted, &[], true, &|p| contains(&edges, p));
             follow_levels(&mut pen, &Tabbed::plain(&ring.from(s)), &levels, f64::NEG_INFINITY, cut, &lead, way);
         }
@@ -702,7 +798,15 @@ impl Clear<'_> {
 /// contre le bord. `lead` : façon de descendre ; sans lui, l'outil se relève et plonge droit à
 /// chaque tour.
 #[allow(clippy::too_many_arguments)]
-pub fn pocket(h: Heights, regions: &[MultiPolygon<f64>], cut: &Cut, stepover: f64, clearing: Clearing, lead: Option<&Lead>, warnings: &mut Vec<String>) -> Vec<Step> {
+pub fn pocket(
+    h: Heights,
+    regions: &[MultiPolygon<f64>],
+    cut: &Cut,
+    stepover: f64,
+    clearing: Clearing,
+    lead: Option<&Lead>,
+    warnings: &mut Vec<String>,
+) -> Vec<Step> {
     let mut pen = Pen::new(h);
     let levels = depth_levels(cut.start_depth, cut.end_depth, cut.stepdown);
     let step = if stepover > 1e-3 { stepover.min(cut.tool_radius * 2.0) } else { cut.tool_radius };
@@ -1001,10 +1105,24 @@ mod tests {
             // chacune des 18 lignes et plus
             let lifts = steps.iter().filter(|s| matches!(s, Step::Move(Move::Rapid(p)) if p.z == 10.0)).count();
             assert!(lifts <= 20, "{lifts} remontées à {angle} degrés");
-            for p in [Vec2::new(0.1, 15.0), Vec2::new(15.0, 29.9), Vec2::new(11.9, 15.0), Vec2::new(5.0, 5.0), Vec2::new(25.0, 13.0), Vec2::new(15.0, 18.1)] {
+            for p in [
+                Vec2::new(0.1, 15.0),
+                Vec2::new(15.0, 29.9),
+                Vec2::new(11.9, 15.0),
+                Vec2::new(5.0, 5.0),
+                Vec2::new(25.0, 13.0),
+                Vec2::new(15.0, 18.1),
+            ] {
                 assert!(cuts_at(&steps, p, 1.5, 0.0), "matière restée en {p:?} à {angle} degrés");
             }
-            for p in [Vec2::new(-0.02, 15.0), Vec2::new(15.0, 30.02), Vec2::new(12.02, 15.0), Vec2::new(17.98, 15.0), Vec2::new(15.0, 12.02), Vec2::new(15.0, 15.0)] {
+            for p in [
+                Vec2::new(-0.02, 15.0),
+                Vec2::new(15.0, 30.02),
+                Vec2::new(12.02, 15.0),
+                Vec2::new(17.98, 15.0),
+                Vec2::new(15.0, 12.02),
+                Vec2::new(15.0, 15.0),
+            ] {
                 assert!(!cuts_at(&steps, p, 1.5, 0.0), "bord entamé en {p:?} à {angle} degrés");
             }
         }
@@ -1048,6 +1166,37 @@ mod tests {
         assert!(rest(&regions(&[&circle(Vec2::ZERO, 20.0)])[0], 5.0, 1.0).0.is_empty());
         let slot = regions(&[&square(0.0, 0.0, 6.0)]);
         assert_eq!(rest(&slot[0], 5.0, 1.0), slot[0]);
+    }
+
+    #[test]
+    fn a_plug_and_its_socket_share_their_corners() {
+        // un L et son ajour : angles rentrants et sortants des deux côtés
+        let l = [(0.0, 0.0), (40.0, 0.0), (40.0, 20.0), (20.0, 20.0), (20.0, 40.0), (0.0, 40.0)];
+        let l = Contour { points: l.iter().map(|p| Vec2::new(p.0, p.1)).collect(), closed: true };
+        let e = emboiter(&[l, square(5.0, 5.0, 8.0)], 1.5, 0.1, true, 1.0);
+        assert_eq!((e.empreinte.len(), e.piece.len(), e.ajours.len(), e.epaulement.len(), e.perdu.len()), (2, 1, 1, 1, 0));
+        // le coin est arrondi au rayon de la fraise, le creux de l'angle rentrant aussi
+        let pres = |c: &Contour, x: f64, y: f64| c.points.iter().map(|p| (*p - Vec2::new(x, y)).length()).fold(f64::MAX, f64::min);
+        let attendu = 1.515 * (std::f64::consts::SQRT_2 - 1.0);
+        for (x, y) in [(0.0, 0.0), (20.0, 20.0)] {
+            assert!((pres(&e.empreinte[0], x, y) - attendu).abs() < 0.03, "{} {attendu}", pres(&e.empreinte[0], x, y));
+        }
+        // jeu régulier de 0,1 mm entre les deux bords
+        let bord = |p: Vec2| {
+            let v = &e.empreinte[0].points;
+            (0..v.len())
+                .map(|i| {
+                    let (a, b) = (v[i], v[(i + 1) % v.len()]);
+                    let t = ((p - a).dot(b - a) / (b - a).dot(b - a).max(1e-12)).clamp(0.0, 1.0);
+                    (p - (a + (b - a) * t)).length()
+                })
+                .fold(f64::MAX, f64::min)
+        };
+        assert!(e.piece[0].points.iter().all(|p| (bord(*p) - 0.1).abs() < 0.01));
+        // un trait de 2 mm ne passe pas avec une fraise de 3
+        let fin = Contour { points: [(0.0, 0.0), (30.0, 0.0), (30.0, 2.0), (0.0, 2.0)].iter().map(|p| Vec2::new(p.0, p.1)).collect(), closed: true };
+        let e = emboiter(&[fin], 1.5, 0.1, true, 0.0);
+        assert!(e.piece.is_empty() && e.perdu.len() == 1);
     }
 
     #[test]
@@ -1224,7 +1373,12 @@ mod tests {
     #[test]
     fn chips_are_broken_without_leaving_the_hole() {
         let levels = [3.0, 5.0, 6.0];
-        let rapids = |r: Retreat| drill_levels(H, &[Vec2::new(5.0, 5.0)], &levels, r, 300.0).iter().filter_map(|s| if let Step::Move(Move::Rapid(p)) = s { Some(p.z) } else { None }).collect::<Vec<_>>();
+        let rapids = |r: Retreat| {
+            drill_levels(H, &[Vec2::new(5.0, 5.0)], &levels, r, 300.0)
+                .iter()
+                .filter_map(|s| if let Step::Move(Move::Rapid(p)) = s { Some(p.z) } else { None })
+                .collect::<Vec<_>>()
+        };
         assert_eq!(rapids(Retreat::Break { back: 0.5 }), [10.0, 1.0, -2.5, -4.5, 1.0, 10.0]);
         assert_eq!(rapids(Retreat::Clear { above: 0.5 }), [10.0, 1.0, 1.0, -2.5, 1.0, -4.5, 1.0, 10.0]);
     }
@@ -1232,7 +1386,10 @@ mod tests {
     #[test]
     fn low_travel_only_between_two_cuts_of_the_same_operation() {
         let h = Heights { travel_z: 2.0, ..H };
-        let z: Vec<f64> = drill_levels(h, &[Vec2::ZERO, Vec2::new(9.0, 0.0)], &[1.0], Retreat::Clear { above: 0.5 }, 300.0).iter().filter_map(|s| if let Step::Move(m) = s { Some(m.target().z) } else { None }).collect();
+        let z: Vec<f64> = drill_levels(h, &[Vec2::ZERO, Vec2::new(9.0, 0.0)], &[1.0], Retreat::Clear { above: 0.5 }, 300.0)
+            .iter()
+            .filter_map(|s| if let Step::Move(m) = s { Some(m.target().z) } else { None })
+            .collect();
         assert_eq!(z, [10.0, 1.0, -1.0, 1.0, 2.0, 2.0, 1.0, -1.0, 1.0, 10.0]);
     }
 

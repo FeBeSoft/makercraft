@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use makercraft_geom::Vec3;
 
-use crate::protocol::{FirmwareInfo, MachineState, Response, StatusReport, parse_opt, rt};
+use crate::protocol::{FirmwareInfo, MachineState, Response, StatusReport, parse_opt, parse_probe, rt};
 use crate::transport::{Transport, TransportConfig, TransportError};
 use stream::Streamer;
 pub use stream::{OnError, Origin, Progress, StreamMode};
@@ -60,6 +60,8 @@ pub struct MachineStatus {
     /// Avance, rapides, broche/laser (%).
     pub overrides: (u32, u32, u32),
     pub buffer: Option<(u32, u32)>,
+    /// Entrées actives (`Pn`) : `P` sonde, `X` `Y` `Z` fins de course, `D` `H` `R` `S` boutons.
+    pub pins: String,
 }
 
 /// Problèmes détectés pendant un travail (LaserGRBL `DetectedIssue`).
@@ -125,6 +127,11 @@ pub enum Event {
         result: Result<(), u16>,
     },
     Alarm(u16),
+    /// Fin d'un palpage : position machine du contact, et s'il a eu lieu.
+    Probe {
+        at: Vec3,
+        contact: bool,
+    },
     /// Toute autre ligne reçue (messages `[MSG:…]`, réglages `$n=…`, bienvenue…), pour la console.
     Line(String),
     Progress(Progress),
@@ -216,6 +223,8 @@ impl Controller {
 
     pub fn unlock(&self) {
         self.send("$X");
+        // une suite de palpage interrompue laisse Grbl en coordonnées relatives
+        self.send("G90");
     }
 
     /// Déplacement manuel relatif (mm, mm/min) ; un axe à 0 n'est pas déplacé.
@@ -296,6 +305,18 @@ impl crate::pilote::Pilote for Controller {
 
     fn spindle(&self, on: bool, rpm: f64) {
         self.send(crate::pilote::grbl::spindle(on, rpm));
+    }
+
+    fn enchainer(&self, gestes: &[crate::pilote::Geste]) {
+        for line in crate::pilote::grbl::enchainer(gestes) {
+            self.send(line);
+        }
+    }
+
+    fn set_work_origin(&self, x: Option<f64>, y: Option<f64>, z: Option<f64>) {
+        if let Some(line) = crate::pilote::grbl::set_work_origin(x, y, z) {
+            self.send(line);
+        }
     }
 }
 
@@ -497,6 +518,9 @@ impl Worker {
                 if let Some((_, rx)) = parse_opt(&f) {
                     self.streamer.set_capacity_from_opt(rx as usize);
                 }
+                if let Some((at, contact)) = parse_probe(&f) {
+                    self.emit(Event::Probe { at, contact });
+                }
                 self.emit(Event::Line(line.to_owned()));
             }
             Response::Setting { .. } | Response::Other(_) => self.emit(Event::Line(line.to_owned())),
@@ -557,6 +581,7 @@ impl Worker {
             s.overrides = ov;
         }
         s.buffer = r.buffer;
+        s.pins = r.pins.unwrap_or_default();
         if let Some((_, rx_free)) = r.buffer {
             self.streamer.observe_free_rx(rx_free as usize);
         }

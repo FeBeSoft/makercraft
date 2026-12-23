@@ -52,6 +52,7 @@ projet.mkc
 │  ├─ dessin.dxf | dessin.dwg  dessin natif CadCraft, inchangé
 │  └─ contours.json            ce que CadCraft ne garde pas : noms affichés, groupes, réseaux
 ├─ modele/modele.sc            modèle natif SolidCraft (facultatif)
+├─ modele/relief.bin           carte de hauteurs d'un relief (facultatif)
 ├─ modele/piece.step           pièce 3D importée, type `model/step` (facultatif)
 ├─ usinage/                    G-code produit (facultatif, voir section 7)
 ├─ medias/                     photos, images de fond, PDF joints (facultatif)
@@ -120,6 +121,21 @@ dégagements d'angle (`relief` : `kind` parmi `Aucun`, `Diagonal`, `Horizontal` 
 La version 5 sert quand des copies sont retirées de la grille : `grid.removed` liste les cases
 vides, `[colonne, rangée]` à partir de 0 (la case `[0, 0]`, le dessin, n'y figure jamais). Une
 version plus ancienne usinerait ces cases.
+
+Les versions suivantes de `parcours.json`, toujours écrites seulement quand le projet s'en sert :
+
+| Version | Ce qu'elle ajoute |
+|---|---|
+| 6 | copies posées une à une (`grid.placed` : position et angle) |
+| 7 | arrêt entre deux parcours, plusieurs montages de la même pièce |
+| 8 | texte différent par copie, tampon d'incrustation |
+| 9 | parcours de relief (`Relief3d`), outil de forme avec son profil dessiné |
+
+`projet/brut.json` passe en version 2 avec des cales, un retournement, plusieurs montages ou des
+zones rondes. `projet/machine.json` décrit le martyr, les zones fixes de la table et le sabot.
+
+`modele/relief.bin` garde la carte de hauteurs d'un relief. Le G-code rangé dans le projet est
+signalé périmé dès que cette carte, le brut, la machine, le dessin ou les parcours ont changé.
 
 ## 5. Règles de lecture et d'écriture
 

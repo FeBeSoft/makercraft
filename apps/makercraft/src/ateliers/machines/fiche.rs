@@ -3,7 +3,9 @@
 
 use std::path::PathBuf;
 
-use eframe::egui::{self, Align2, Color32, CornerRadius, DragValue, Rect, Response, RichText, ScrollArea, Sense, Stroke, StrokeKind, TextureHandle, Ui, pos2, vec2};
+use eframe::egui::{
+    self, Align2, Color32, CornerRadius, DragValue, Rect, Response, RichText, ScrollArea, Sense, Stroke, StrokeKind, TextureHandle, Ui, pos2, vec2,
+};
 
 use super::equip::{Item, Plan};
 use super::{Machines, Page, Request};
@@ -210,66 +212,133 @@ impl Machines {
             });
         });
         if self.equipment != before {
-            req.push(Request::Equipment(p.id.clone(), self.equipment.clone()));
+            req.push(Request::Equipment(p.id.clone(), Box::new(self.equipment.clone())));
         }
     }
 
     fn equipment_table(&mut self, ui: &mut Ui, pal: &Palette) {
         let names = ["Arrêt d'urgence (STOP)", "Fins de course X / Y / Z", "Sonde Z", "Laser croix", "Caméra", "Module laser 12V PWM"];
         let icon = [Icon::Stop, Icon::Home, Icon::Down, Icon::Zero, Icon::Info, Icon::Laser];
-        egui::Frame::new().stroke(Stroke::new(1.0, pal.card_line)).corner_radius(CornerRadius::same(6)).inner_margin(egui::Margin::symmetric(10, 6)).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            let w = ui.available_width();
-            egui::Grid::new("mach-equip").num_columns(3).min_col_width(70.0).spacing(vec2(12.0, 8.0)).striped(true).show(ui, |ui| {
-                ui.label(RichText::new("Équipement").strong());
-                ui.label(RichText::new("Présent").strong());
-                ui.label(RichText::new("État").strong());
-                ui.end_row();
-                for item in Item::ALL {
-                    let i = item.index();
-                    let name = if item == Item::Probe { format!("Sonde Z (Ø {} mm, h {} mm)", mm(self.equipment.probe_diameter_mm), mm(self.equipment.probe_height_mm)) } else { names[i].to_owned() };
-                    ui.horizontal(|ui| {
-                        ui.set_min_width((w * 0.55).max(200.0));
-                        let (r, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
-                        icons::paint(ui.painter(), r, icon[i], pal.weak);
-                        ui.label(RichText::new(name).size(13.5));
-                    });
-                    let mut on = self.equipment.present(item);
-                    if ui.checkbox(&mut on, "").changed() {
-                        self.equipment.set_present(item, on);
-                    }
-                    if on {
-                        let t = if item == Item::Camera { "caméra Windows" } else { "installé" };
-                        badge(ui, t, pal.ok, Color32::BLACK, false);
-                    } else {
-                        let plan = self.equipment.plans[i];
-                        let (bg, fg) = match plan {
-                            Plan::ATester | Plan::AImprimer => (pal.orange, pal.on_orange),
-                            Plan::Non | Plan::AVenir => (pal.line2, pal.text),
-                        };
-                        if badge(ui, plan.label(), bg, fg, true).on_hover_text("Cliquer pour changer ce qui est prévu").clicked() {
-                            self.equipment.plans[i] = plan.next();
-                        }
-                    }
+        egui::Frame::new()
+            .stroke(Stroke::new(1.0, pal.card_line))
+            .corner_radius(CornerRadius::same(6))
+            .inner_margin(egui::Margin::symmetric(10, 6))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                let w = ui.available_width();
+                egui::Grid::new("mach-equip").num_columns(3).min_col_width(70.0).spacing(vec2(12.0, 8.0)).striped(true).show(ui, |ui| {
+                    ui.label(RichText::new("Équipement").strong());
+                    ui.label(RichText::new("Présent").strong());
+                    ui.label(RichText::new("État").strong());
                     ui.end_row();
-                }
+                    for item in Item::ALL {
+                        let i = item.index();
+                        let name = if item == Item::Probe {
+                            format!("Sonde Z (Ø {} mm, h {} mm)", mm(self.equipment.probe_diameter_mm), mm(self.equipment.probe_height_mm))
+                        } else {
+                            names[i].to_owned()
+                        };
+                        ui.horizontal(|ui| {
+                            ui.set_min_width((w * 0.55).max(200.0));
+                            let (r, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
+                            icons::paint(ui.painter(), r, icon[i], pal.weak);
+                            ui.label(RichText::new(name).size(13.5));
+                        });
+                        let mut on = self.equipment.present(item);
+                        if ui.checkbox(&mut on, "").changed() {
+                            self.equipment.set_present(item, on);
+                        }
+                        if on {
+                            let t = match item {
+                                Item::Camera if self.equipment.camera_url.starts_with(super::camera_usb::PREFIXE) => "caméra USB",
+                                Item::Camera if !self.equipment.camera_url.trim().is_empty() => "caméra réseau",
+                                Item::Camera => "à choisir",
+                                _ => "installé",
+                            };
+                            badge(ui, t, pal.ok, Color32::BLACK, false);
+                        } else {
+                            let plan = self.equipment.plans[i];
+                            let (bg, fg) = match plan {
+                                Plan::ATester | Plan::AImprimer => (pal.orange, pal.on_orange),
+                                Plan::Non | Plan::AVenir => (pal.line2, pal.text),
+                            };
+                            if badge(ui, plan.label(), bg, fg, true).on_hover_text("Cliquer pour changer ce qui est prévu").clicked() {
+                                self.equipment.plans[i] = plan.next();
+                            }
+                        }
+                        ui.end_row();
+                    }
+                });
             });
-        });
         let e = &mut self.equipment;
         if e.probe {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Sonde : hauteur").size(13.0));
-                ui.add(DragValue::new(&mut e.probe_height_mm).custom_parser(makercraft_assistant_ui::champs::lire_nombre).range(0.0..=60.0).speed(0.05).suffix(" mm"));
+                ui.add(
+                    DragValue::new(&mut e.probe_height_mm)
+                        .custom_parser(makercraft_assistant_ui::champs::lire_nombre)
+                        .range(0.0..=60.0)
+                        .speed(0.05)
+                        .suffix(" mm"),
+                );
                 ui.label(RichText::new("diamètre").size(13.0));
-                ui.add(DragValue::new(&mut e.probe_diameter_mm).custom_parser(makercraft_assistant_ui::champs::lire_nombre).range(0.0..=100.0).speed(0.1).suffix(" mm"));
+                ui.add(
+                    DragValue::new(&mut e.probe_diameter_mm)
+                        .custom_parser(makercraft_assistant_ui::champs::lire_nombre)
+                        .range(0.0..=100.0)
+                        .speed(0.1)
+                        .suffix(" mm"),
+                );
+            });
+        }
+        if e.camera {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Caméra : adresse").size(13.0));
+                ui.add(egui::TextEdit::singleline(&mut e.camera_url).hint_text("http://192.168.1.20:8080/video").desired_width(260.0)).on_hover_text(
+                    "Flux MJPEG ou image JPEG d'une caméra du réseau : ESP32-CAM, vieux téléphone avec une application de caméra IP, OctoPrint...",
+                );
+                ui.menu_button("Caméra USB", |ui| {
+                    // la liste se lit à l'ouverture du menu, pas à chaque image
+                    let id = ui.scope_id().with("usb");
+                    let v = ui.data_mut(|d| d.get_temp::<Result<Vec<String>, String>>(id)).unwrap_or_else(super::camera_usb::noms);
+                    match &v {
+                        Ok(v) if v.is_empty() => drop(ui.label("Aucune caméra branchée")),
+                        Ok(v) => {
+                            for n in v {
+                                if ui.button(n).clicked() {
+                                    e.camera_url = format!("{}{n}", super::camera_usb::PREFIXE);
+                                    ui.close();
+                                }
+                            }
+                        }
+                        Err(m) => drop(ui.label(m)),
+                    }
+                    let relire = ui.button("Relire la liste").on_hover_text("Après avoir branché une caméra").clicked();
+                    let v = if relire { super::camera_usb::noms() } else { v };
+                    ui.data_mut(|d| {
+                        d.insert_temp(id, v);
+                    });
+                });
             });
         }
         if e.laser_cross {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Laser croix : décalage X").size(13.0));
-                ui.add(DragValue::new(&mut e.laser_offset_mm[0]).custom_parser(makercraft_assistant_ui::champs::lire_nombre).range(-100.0..=100.0).speed(0.05).suffix(" mm"));
+                ui.add(
+                    DragValue::new(&mut e.laser_offset_mm[0])
+                        .custom_parser(makercraft_assistant_ui::champs::lire_nombre)
+                        .range(-100.0..=100.0)
+                        .speed(0.05)
+                        .suffix(" mm"),
+                );
                 ui.label(RichText::new("Y").size(13.0));
-                ui.add(DragValue::new(&mut e.laser_offset_mm[1]).custom_parser(makercraft_assistant_ui::champs::lire_nombre).range(-100.0..=100.0).speed(0.05).suffix(" mm"));
+                ui.add(
+                    DragValue::new(&mut e.laser_offset_mm[1])
+                        .custom_parser(makercraft_assistant_ui::champs::lire_nombre)
+                        .range(-100.0..=100.0)
+                        .speed(0.05)
+                        .suffix(" mm"),
+                );
             });
         }
     }
@@ -291,9 +360,7 @@ impl Machines {
                 });
             }
             ui.add_space(6.0);
-            // Aucune correction n'est encore mesurée (assistants d'équerrage et de planéité à
-            // venir) : l'interrupteur reste grisé et affiché éteint, le choix enregistré est gardé
-            // pour le jour où il y aura quelque chose à appliquer.
+            // sans mesure, l'interrupteur reste grisé et éteint ; le choix enregistré est gardé
             let available = self.equipment.corrections_available();
             ui.add_enabled_ui(edit && available, |ui| {
                 ui.horizontal(|ui| {
@@ -306,7 +373,9 @@ impl Machines {
                     ui.label(RichText::new("Corrections appliquées d'office").size(13.5).color(c));
                 })
                 .response
-                .on_disabled_hover_text("Rien à corriger pour l'instant : l'équerrage X / Y et la planéité du martyr n'ont pas encore été mesurés (assistants à venir).");
+                .on_disabled_hover_text(
+                    "Rien à corriger pour l'instant : l'équerrage X / Y et la planéité du martyr n'ont pas encore été mesurés, voir l'onglet Calibrage.",
+                );
             });
             ui.add_space(6.0);
             let w = ui.available_width();

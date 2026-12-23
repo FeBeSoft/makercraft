@@ -15,7 +15,7 @@ use super::{Cnc, doc_key, empty_built, outillage};
 use crate::theme::Palette;
 
 /// Ce dont dépend un calcul : le projet, le dessin, la banque d'outils.
-type Cle = (Project, usize, usize);
+pub(super) type Cle = (Project, usize, usize);
 
 /// Temps laissé à un calcul rapide avant de rendre la main à la fenêtre.
 const ATTENTE: Duration = if cfg!(test) { Duration::from_secs(60) } else { Duration::from_millis(40) };
@@ -66,7 +66,7 @@ impl Calcul {
 }
 
 impl Cnc {
-    fn cle(&self) -> Cle {
+    pub(super) fn cle(&self) -> Cle {
         (self.project.clone(), doc_key(&self.sketch), self.calcul.outils)
     }
 
@@ -164,26 +164,30 @@ impl Cnc {
         if etat.is_none() && !arrete {
             return;
         }
-        egui::Area::new(egui::Id::unique("cnc-calcul")).fixed_pos(vue.center_top() + egui::vec2(0.0, 10.0)).pivot(egui::Align2::CENTER_TOP).order(egui::Order::Middle).show(ctx, |ui| {
-            egui::Frame::popup(ui.style()).show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    if let Some((fait, total)) = etat {
-                        ui.spinner();
-                        ui.label(RichText::new(format!("Calcul des parcours : {fait} sur {total}")).size(13.0));
-                        if ui.button("Arrêter").clicked()
-                            && let Some(c) = &self.calcul.en_cours
-                        {
-                            c.avancement.arreter();
-                            self.calcul.arrete = Some(cle.clone());
+        egui::Area::new(egui::Id::unique("cnc-calcul"))
+            .fixed_pos(vue.center_top() + egui::vec2(0.0, 10.0))
+            .pivot(egui::Align2::CENTER_TOP)
+            .order(egui::Order::Middle)
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        if let Some((fait, total)) = etat {
+                            ui.spinner();
+                            ui.label(RichText::new(format!("Calcul des parcours : {fait} sur {total}")).size(13.0));
+                            if ui.button("Arrêter").clicked()
+                                && let Some(c) = &self.calcul.en_cours
+                            {
+                                c.avancement.arreter();
+                                self.calcul.arrete = Some(cle.clone());
+                            }
+                        } else {
+                            ui.label(RichText::new("Calcul arrêté : les trajets affichés ne sont pas à jour").size(13.0).color(pal.warn));
+                            if ui.button("Calculer").clicked() {
+                                self.calcul.arrete = None;
+                            }
                         }
-                    } else {
-                        ui.label(RichText::new("Calcul arrêté : les trajets affichés ne sont pas à jour").size(13.0).color(pal.warn));
-                        if ui.button("Calculer").clicked() {
-                            self.calcul.arrete = None;
-                        }
-                    }
+                    });
                 });
             });
-        });
     }
 }

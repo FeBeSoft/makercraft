@@ -10,13 +10,14 @@ use makercraft_cam::job::{Job, ToolGroup};
 use makercraft_cam::leads::{Entry, Lead};
 use makercraft_cam::ops::{self, Clearing, Cut, ProfilePlan, Side};
 use makercraft_cam::reliefs::{self, Into};
+use makercraft_cam::tabs::{Ring, Tabs};
 use makercraft_cam::texture::Texture;
 use makercraft_cam::vcarve::{self, Chamfer, VCut};
-use makercraft_cam::tabs::{Ring, Tabs};
 use makercraft_cam::{Heights, Move, Operation, Step, equal_step};
 use makercraft_dao::Sketch;
 use makercraft_geom::{Bounds2, Vec2, Vec3};
-use makercraft_mkc::{EdgeSide, EntryKind, FinishSettings, OVERHANG, PathKind, PathTool, Project, ReliefKind, Toolpath};
+use super::serie::Variantes;
+use makercraft_mkc::{EdgeSide, EntryKind, FinishSettings, Flip, OVERHANG, PathKind, PathTool, Project, ReliefKind, Toolpath};
 
 /// Finesse du découpage des arcs du dessin pour l'usinage (mm).
 pub const TOLERANCE: f64 = 0.01;
@@ -34,7 +35,7 @@ impl Drawing {
         Self(sketch.layers().into_iter().map(|l| (l.name.clone(), contours_of(sketch, &[l.name]))).collect())
     }
 
-    fn contours(&self, layers: &[String]) -> Vec<Contour> {
+    pub fn contours(&self, layers: &[String]) -> Vec<Contour> {
         layers.iter().flat_map(|l| self.0.iter().filter(move |(n, _)| n == l)).flat_map(|(_, c)| c).cloned().collect()
     }
 
@@ -75,6 +76,7 @@ fn tool_of(tp: &Toolpath, number: i64) -> Tool {
     let kind = match tp.tool.kind.as_str() {
         "ballnose" => ToolKind::Ball,
         "vbit" | "engraver" => ToolKind::VBit,
+        "form" => makercraft_c2d::Profil::new(&tp.tool.profile).map_or(ToolKind::Flat, ToolKind::Forme),
         _ => ToolKind::Flat,
     };
     Tool { number, name: tp.tool.name.clone(), kind, diameter: tp.tool.diameter, angle: tp.tool.angle }
@@ -236,11 +238,61 @@ fn facing_zone(project: &Project, tp: &Toolpath) -> ops::Region {
     ops::rectangle(Vec2::new(x - e, y - e), Vec2::new(x + project.stock.size[0] + e, y + project.stock.size[1] + e))
 }
 
-fn prepare(project: &Project, cs: &[Contour], tp: &Toolpath, warnings: &mut Vec<String>) -> Prepared {
+/// Contours suivis par un parcours ; un relief pris en entier compte pour son rectangle, dont
+/// l'imbrication a besoin.
+fn suivis(project: &Project, drawing: &Drawing, tp: &Toolpath) -> Vec<Contour> {
+    match &project.relief {
+        Some(r) if tp.kind == PathKind::Relief3d && tp.layers.is_empty() => {
+            let ([x, y], [l, p]) = (r.origin, r.size());
+            let points = [(x, y), (x + l, y), (x + l, y + p), (x, y + p)].map(|(x, y)| Vec2::new(x, y)).to_vec();
+            vec![Contour { points, closed: true }]
+        }
+        _ => drawing.contours(&tp.layers),
+    }
+}
+
+/// Ébauche ou finition du relief du projet (t200).
+fn relief(project: &Project, cs: &[Contour], tp: &Toolpath, warnings: &mut Vec<String>, suivi: &Avancement) -> Vec<Step> {
+    let Some(r) = &project.relief else {
+        warnings.push("pas de relief dans ce projet : en créer un à l'étape Dessin".to_owned());
+        return Vec::new();
+    };
+    let (x, y) = stock_offset(project);
+    let carte = makercraft_cam::carte::Carte {
+        origine: Vec2::new(r.origin[0], r.origin[1]),
+        pas: r.step,
+        nx: r.nx,
+        ny: r.ny,
+        z: &r.z.0,
+        brut: [x, y, x + project.stock.size[0], y + project.stock.size[1]],
+    };
+    let f = tp.carve.finish;
+    let reglage = makercraft_cam::carte::Reglage {
+        ecart: tp.stepover.max(0.05),
+        passe: tp.stepdown.abs().max(0.05),
+        profondeur: tp.depth.abs(),
+        angle: tp.raster.unwrap_or(0.0),
+        avance: tp.feed,
+        plongee: tp.plunge,
+        reste: if f { 0.0 } else { tp.carve.stock.max(0.0) },
+        finition: f,
+    };
+    let zone = if tp.layers.is_empty() { &[] } else { cs };
+    if !tp.layers.is_empty() && !cs.iter().any(|c| c.closed) {
+        warnings.push("aucun contour fermé dans les calques choisis : rien n'est usiné".to_owned());
+        return Vec::new();
+    }
+    if tp.depth.abs() + 0.01 < r.depth() {
+        warnings.push(format!("le relief descend à {} mm, plus bas que ce parcours", makercraft_cam::gcode::num(r.depth())));
+    }
+    makercraft_cam::carte::usiner(heights_of(project, tp), &carte, zone, &tool_of(tp, 0), &reglage, &|| suivi.arrete())
+}
+
+fn prepare(project: &Project, cs: &[Contour], tp: &Toolpath, warnings: &mut Vec<String>, suivi: &Avancement) -> Prepared {
     let h = heights_of(project, tp);
     let refs: Vec<&Contour> = cs.iter().collect();
     let cut = Cut {
-        tool_radius: tp.tool.diameter / 2.0,
+        tool_radius: tp.tool.cut_radius(),
         start_depth: tp.start_depth.clamp(0.0, tp.depth.abs()),
         end_depth: tp.depth.abs(),
         stepdown: tp.stepdown.abs().max(0.05),
@@ -253,6 +305,9 @@ fn prepare(project: &Project, cs: &[Contour], tp: &Toolpath, warnings: &mut Vec<
     if tp.kind == PathKind::Surfacage {
         let cut = Cut { stepdown: equal_step(cut.start_depth, cut.end_depth, cut.stepdown), ..cut };
         return Prepared::Steps(ops::surface(h, &facing_zone(project, tp), &cut, tp.stepover, tp.raster.unwrap_or(0.0)));
+    }
+    if tp.kind == PathKind::Relief3d {
+        return Prepared::Steps(relief(project, cs, tp, warnings, suivi));
     }
     if tp.kind.needs_angle() && tp.half_angle_tan().is_none() {
         warnings.push("il faut une fraise en V, avec son angle : rien n'est usiné".to_owned());
@@ -330,7 +385,7 @@ fn prepare(project: &Project, cs: &[Contour], tp: &Toolpath, warnings: &mut Vec<
             }
             if let Some(th) = d.thread.filter(|_| tp.threaded()) {
                 let t = bore::Thread {
-                    tool_radius: tp.tool.diameter / 2.0,
+                    tool_radius: tp.tool.cut_radius(),
                     major: th.major,
                     pitch: th.pitch,
                     start_depth: cut.start_depth,
@@ -351,7 +406,7 @@ fn prepare(project: &Project, cs: &[Contour], tp: &Toolpath, warnings: &mut Vec<
         PathKind::GravureV => {
             let v = VCut {
                 angle: tp.tool.angle,
-                radius: tp.tool.diameter / 2.0,
+                radius: tp.tool.cut_radius(),
                 start_depth: cut.start_depth,
                 max_depth: cut.end_depth,
                 stepdown: cut.stepdown,
@@ -359,6 +414,7 @@ fn prepare(project: &Project, cs: &[Contour], tp: &Toolpath, warnings: &mut Vec<
                 feed: tp.feed,
                 plunge: tp.plunge,
                 floor: !tp.keep_middle,
+                solid: tp.plug,
             };
             let mut steps = if closed.is_empty() { Vec::new() } else { vcarve::vcarve(h, &ops::regions(&closed), &v, warnings) };
             // tracé ouvert : aucune largeur à suivre, la pointe reste à la profondeur demandée
@@ -380,7 +436,7 @@ fn prepare(project: &Project, cs: &[Contour], tp: &Toolpath, warnings: &mut Vec<
             };
             let mut c = Chamfer {
                 angle: tp.tool.angle,
-                radius: tp.tool.diameter / 2.0,
+                radius: tp.tool.cut_radius(),
                 width: tp.chamfer.width.max(0.01),
                 tip: tp.chamfer.tip.max(0.0),
                 start_depth: tp.start_depth.max(0.0),
@@ -393,27 +449,42 @@ fn prepare(project: &Project, cs: &[Contour], tp: &Toolpath, warnings: &mut Vec<
         }
         PathKind::Texture => {
             let s = &tp.texture;
-            let t = Texture { angle: tp.raster.unwrap_or(0.0), pitch: tp.stepover, min_length: s.min_length, max_length: s.max_length, variation: s.variation, seed: s.seed };
+            let t = Texture {
+                angle: tp.raster.unwrap_or(0.0),
+                pitch: tp.stepover,
+                min_length: s.min_length,
+                max_length: s.max_length,
+                variation: s.variation,
+                seed: s.seed,
+            };
             Prepared::Steps(makercraft_cam::texture::texture(h, &ops::regions(&closed), &cut, &t))
         }
-        // traité plus haut : il ne suit aucun calque
-        PathKind::Surfacage => Prepared::Steps(Vec::new()),
+        // traités plus haut
+        PathKind::Surfacage | PathKind::Relief3d => Prepared::Steps(Vec::new()),
     }
 }
 
 /// Perçage à la fraise droite : les cercles plus larges qu'elle, et tous ceux d'une fraisure, se
 /// font par interpolation (ébauche puis finition) ; les autres, à sa taille, en plongée.
-fn interpolate(h: Heights, cs: Vec<&Contour>, tp: &Toolpath, cut: &Cut, levels: &[f64], retreat: ops::Retreat, warnings: &mut Vec<String>) -> Prepared {
+fn interpolate(
+    h: Heights,
+    cs: Vec<&Contour>,
+    tp: &Toolpath,
+    cut: &Cut,
+    levels: &[f64],
+    retreat: ops::Retreat,
+    warnings: &mut Vec<String>,
+) -> Prepared {
     let r = cut.tool_radius;
     let cone = tp.drill.countersink.map(|c| (c.diameter / 2.0, (c.angle.clamp(10.0, 170.0) / 2.0).to_radians().tan()));
-    let counterbore = tp.drill.counterbore.map(|c| (c.diameter / 2.0, c.depth.max(0.0)));
-    let wider = cone.is_some() || counterbore.is_some();
+    let etages: Vec<(f64, f64)> = tp.drill.counterbore.iter().chain(&tp.drill.steps).map(|c| (c.diameter / 2.0, c.depth.max(0.0))).collect();
+    let wider = cone.is_some() || !etages.is_empty();
     let (mut holes, mut plunged, mut odd) = (Vec::new(), Vec::new(), 0);
     for c in cs {
         // diamètre imposé (avant-trou, alésage) à la place de celui du cercle dessiné
         let drawn = super::outillage::diametre(&c.points);
         match drawn.map(|d| tp.drill.diameter.filter(|x| *x > 0.0).unwrap_or(d)) {
-            Some(d) if d / 2.0 > r + 0.01 || wider => holes.push(Hole { center: center(c), radius: d / 2.0, cone, counterbore }),
+            Some(d) if d / 2.0 > r + 0.01 || wider => holes.push(Hole { center: center(c), radius: d / 2.0, cone, steps: etages.clone() }),
             Some(_) => plunged.push(center(c)),
             None => {
                 odd += 1;
@@ -495,7 +566,7 @@ impl Place {
 
     fn same_angle(&self, o: &Place) -> bool {
         let d = (self.angle - o.angle).rem_euclid(360.0);
-        d < 1e-6 || d > 360.0 - 1e-6
+        !(1e-6..=360.0 - 1e-6).contains(&d)
     }
 }
 
@@ -506,7 +577,12 @@ impl Layout {
             b.include(*p);
         }
         let piece = if b.is_empty() { [0.0; 4] } else { [b.min.x, b.min.y, b.max.x, b.max.y] };
-        let widest = |cut: bool| used.iter().filter(|(t, _)| if cut { t.kind.is_cutout() } else { t.kind != PathKind::Surfacage }).map(|(t, _)| t.tool.diameter).fold(0.0, f64::max);
+        let widest = |cut: bool| {
+            used.iter()
+                .filter(|(t, _)| if cut { t.kind.is_cutout() } else { t.kind != PathKind::Surfacage })
+                .map(|(t, _)| t.tool.diameter)
+                .fold(0.0, f64::max)
+        };
         // place prise autour de la pièce : tout l'outil à l'extérieur, la moitié sur le trait
         let margin = used
             .iter()
@@ -593,7 +669,10 @@ impl Layout {
         }
         let span = |n: u32| if n > 1 { vec![0.0, -1.0, 1.0] } else { vec![0.0] };
         let rows = span(project.grid.rows);
-        span(project.grid.columns).into_iter().flat_map(|i| rows.iter().map(move |j| Vec2::new(i * self.pitch[0], j * self.pitch[1])).collect::<Vec<_>>()).collect()
+        span(project.grid.columns)
+            .into_iter()
+            .flat_map(|i| rows.iter().map(move |j| Vec2::new(i * self.pitch[0], j * self.pitch[1])).collect::<Vec<_>>())
+            .collect()
     }
 
     fn checks(&self, project: &Project) -> Vec<String> {
@@ -602,13 +681,20 @@ impl Layout {
             return out;
         }
         if self.gap < self.margin - 0.01 {
-            out.push(format!("Copies trop serrées : {:.2} mm d'écart pour un outil qui en demande {:.2}, il entamerait la pièce voisine", self.gap, self.margin));
+            out.push(format!(
+                "Copies trop serrées : {:.2} mm d'écart pour un outil qui en demande {:.2}, il entamerait la pièce voisine",
+                self.gap, self.margin
+            ));
         }
         let (ox, oy) = stock_offset(project);
         let s = project.stock.size;
         let [x0, y0, x1, y1] = self.piece;
         let coins = [Vec2::new(x0, y0), Vec2::new(x1, y0), Vec2::new(x1, y1), Vec2::new(x0, y1)];
-        let dehors = self.offsets.iter().flat_map(|o| coins.iter().map(move |c| o.apply(*c))).any(|q| q.x < ox - 1e-6 || q.y < oy - 1e-6 || q.x > ox + s[0] + 1e-6 || q.y > oy + s[1] + 1e-6);
+        let dehors = self
+            .offsets
+            .iter()
+            .flat_map(|o| coins.iter().map(move |c| o.apply(*c)))
+            .any(|q| q.x < ox - 1e-6 || q.y < oy - 1e-6 || q.x > ox + s[0] + 1e-6 || q.y > oy + s[1] + 1e-6);
         if dehors {
             out.push("Des copies dépassent du brut".to_owned());
         }
@@ -658,9 +744,42 @@ impl Built {
             warnings: Vec::new(),
             park: makercraft_cam::Park::default(),
             arcs: true,
+            approach: 0.0,
             z0_under: p.stock.z_origin == makercraft_mkc::ZOrigin::Dessous,
+            trial: makercraft_cam::job::Trial::default(),
+            material: String::new(),
         };
         Self { job, paths: Vec::new(), layout: Layout::new(&p, &[]), copies: Vec::new() }
+    }
+}
+
+/// Pose les entrées, les sorties et les dégagements d'une découpe.
+fn entrer(plans: &mut [(Pass, ProfilePlan)], tp: &Toolpath, corners: &[Vec2], pieces: &[Contour], warnings: &mut Vec<String>) {
+    let Some(((pass, first), others)) = plans.split_first_mut() else { return };
+    let mut lead = Lead { corners: reliefs_of(tp, corners), ..lead_of(tp) };
+    // flancs finis sans ébauche ici : l'arc plongerait sur toute la hauteur
+    if matches!(pass, Pass::Side) && lead.entry == Entry::Arc {
+        lead.entry = Entry::Helix;
+    }
+    first.lead(&lead, pieces, warnings);
+    for (pass, plan) in others {
+        plan.lead_like(first, matches!(pass, Pass::Side));
+    }
+}
+
+/// Mouvements d'un parcours sur les contours d'une seule copie (texte différent par copie).
+fn mouvements(project: &Project, cs: &[Contour], tp: &Toolpath, warnings: &mut Vec<String>, suivi: &Avancement) -> Vec<Step> {
+    if cs.is_empty() {
+        return Vec::new();
+    }
+    match prepare(project, cs, tp, warnings, suivi) {
+        Prepared::Steps(s) => s,
+        Prepared::Cutout(mut plans) => {
+            let pieces: Vec<Contour> = cs.iter().filter(|c| c.closed).cloned().collect();
+            entrer(&mut plans, tp, &tight_corners(tp, cs), &pieces, warnings);
+            let h = heights_of(project, tp);
+            plans.iter().flat_map(|(pass, plan)| pass.comment().into_iter().chain(plan.steps(h, warnings))).collect()
+        }
     }
 }
 
@@ -698,7 +817,10 @@ impl Repeated {
                     let same = |v: &Vec<Vec2>| v.len() == done.len() && done.iter().all(|d| v.iter().any(|e| (*d - *e).length() < 1e-6));
                     let i = variants.iter().position(|(v, _)| same(v)).unwrap_or_else(|| {
                         // les remarques sont celles de la première copie, déjà notées
-                        let steps = plans.iter().flat_map(|(pass, plan)| pass.comment().into_iter().chain(plan.steps_beside(h, &done, &mut Vec::new()))).collect();
+                        let steps = plans
+                            .iter()
+                            .flat_map(|(pass, plan)| pass.comment().into_iter().chain(plan.steps_beside(h, &done, &mut Vec::new())))
+                            .collect();
                         variants.push((done, steps));
                         variants.len() - 1
                     });
@@ -734,6 +856,7 @@ fn repeat(ops: &[Repeated], offsets: &[Place], piece_by_piece: bool) -> Vec<Oper
                     name: if r.once { r.op.name.clone() } else { format!("{} - pièce {}/{n}", r.op.name, k + 1) },
                     steps: r.copy(k, *o).collect(),
                     warnings: if k == 0 { r.op.warnings.clone() } else { Vec::new() },
+                    stop: r.op.stop.clone().filter(|_| k == 0),
                     ..r.op.clone()
                 })
             })
@@ -765,7 +888,10 @@ fn numbers(used: &[&Toolpath], reserved: &[u32]) -> Vec<i64> {
         } else if let Some((_, n)) = given.iter().find(|(o, _)| o.same(&t.tool)) {
             *n
         } else {
-            let taken = |n: i64| reserved.iter().copied().chain(used.iter().filter_map(|t| t.tool.number)).any(|r| i64::from(r) == n) || given.iter().any(|(_, g)| *g == n);
+            let taken = |n: i64| {
+                reserved.iter().copied().chain(used.iter().filter_map(|t| t.tool.number)).any(|r| i64::from(r) == n)
+                    || given.iter().any(|(_, g)| *g == n)
+            };
             let n = (1..).find(|n| !taken(*n)).unwrap_or(0);
             given.push((&t.tool, n));
             n
@@ -783,17 +909,48 @@ pub fn build(project: &Project, sketch: &Sketch, title: &str) -> Built {
 
 /// Grille de copies seule, sans calculer les trajets.
 pub fn layout(project: &Project, sketch: &Sketch) -> Layout {
-    let used: Vec<(&Toolpath, Vec<Contour>)> = project.toolpaths.iter().filter(|t| t.enabled).map(|t| (t, contours_of(sketch, &t.layers))).collect();
-    Layout::new(project, &used)
+    let used: Vec<(&Toolpath, Vec<Contour>)> =
+        project.toolpaths.iter().filter(|t| t.enabled && t.setup == project.setup).map(|t| (t, contours_of(sketch, &t.layers))).collect();
+    Layout::new(&Montage::de(project).projet(project), &used)
 }
 
 /// Silhouette de la pièce à imbriquer : l'enveloppe convexe des contours découpés (sinon de tous
 /// les contours usinés), dans le repère du dessin. Vide sans parcours.
 pub fn silhouette(project: &Project, sketch: &Sketch) -> Vec<Vec2> {
-    let used: Vec<(&Toolpath, Vec<Contour>)> = project.toolpaths.iter().filter(|t| t.enabled && t.kind != PathKind::Surfacage).map(|t| (t, contours_of(sketch, &t.layers))).collect();
+    let used: Vec<(&Toolpath, Vec<Contour>)> =
+        project.toolpaths.iter().filter(|t| t.enabled && t.kind != PathKind::Surfacage).map(|t| (t, contours_of(sketch, &t.layers))).collect();
     let cut: Vec<Vec2> = used.iter().filter(|(t, _)| t.kind.is_cutout()).flat_map(|(_, cs)| cs).flat_map(|c| c.points.iter().copied()).collect();
     let points = if cut.len() >= 3 { cut } else { used.iter().flat_map(|(_, cs)| cs).flat_map(|c| c.points.iter().copied()).collect() };
     hull(points)
+}
+
+/// Paires de pièces qui se touchent, dessin compris (rang 0) : leurs enveloppes convexes à moins de
+/// `ecart` l'une de l'autre. Une pièce creuse peut donc être signalée à tort.
+fn trop_proches(piece: &[Vec2], places: &[Place], ecart: f64) -> Vec<(usize, usize)> {
+    if piece.len() < 3 {
+        return Vec::new();
+    }
+    let formes: Vec<Vec<Vec2>> = places.iter().map(|o| piece.iter().map(|p| o.apply(*p)).collect()).collect();
+    // écart selon les normales des côtés de `a` : le plus grand vide que l'une d'elles montre
+    let vide = |a: &[Vec2], b: &[Vec2]| {
+        (0..a.len())
+            .filter_map(|i| {
+                let d = a[(i + 1) % a.len()] - a[i];
+                let l = d.length();
+                // enveloppe dans le sens trigonométrique : la normale sortante est à droite
+                (l > 1e-9).then(|| b.iter().map(|p| ((p.x - a[i].x) * d.y - (p.y - a[i].y) * d.x) / l).fold(f64::INFINITY, f64::min))
+            })
+            .fold(f64::NEG_INFINITY, f64::max)
+    };
+    let mut v = Vec::new();
+    for i in 0..formes.len() {
+        for j in i + 1..formes.len() {
+            if vide(&formes[i], &formes[j]).max(vide(&formes[j], &formes[i])) < ecart {
+                v.push((i, j));
+            }
+        }
+    }
+    v
 }
 
 /// Enveloppe convexe (chaîne monotone), dans le sens trigonométrique.
@@ -828,18 +985,30 @@ pub fn build_with(project: &Project, sketch: &Sketch, title: &str, reserved: &[u
 
 /// Le même calcul sur un dessin déjà lu ; `None` s'il a été arrêté en route.
 pub fn build_from(project: &Project, drawing: &Drawing, title: &str, reserved: &[u32], suivi: &Avancement) -> Option<Built> {
+    // tout se calcule dans le repère du dessin ; les trajets sont posés sur le montage à la fin
+    let vue = Montage::de(project);
+    let montage = project;
+    let dans_le_dessin = vue.projet(project);
+    let project = &dans_le_dessin;
     let h = heights(project);
-    let active: Vec<(usize, &Toolpath)> = project.toolpaths.iter().enumerate().filter(|(_, t)| t.enabled).collect();
-    let used: Vec<(&Toolpath, Vec<Contour>)> = active.iter().map(|(_, t)| (*t, drawing.contours(&t.layers))).collect();
+    let active: Vec<(usize, &Toolpath)> = project.toolpaths.iter().enumerate().filter(|(_, t)| t.enabled && t.setup == project.setup).collect();
+    let used: Vec<(&Toolpath, Vec<Contour>)> = active.iter().map(|(_, t)| (*t, suivis(project, drawing, t))).collect();
     suivi.total.store(used.len(), Ordering::Relaxed);
     let layout = Layout::new(project, &used);
+    let contact = {
+        let decoupes = || used.iter().filter(|(t, _)| t.kind.is_cutout());
+        let points = decoupes().flat_map(|(_, cs)| cs).flat_map(|c| c.points.iter().copied()).collect();
+        let fraise = decoupes().map(|(t, _)| t.tool.diameter).fold(0.0, f64::max);
+        // placées par MakerCraft, les copies peuvent partager un trait de fraise, pas moins
+        if project.grid.placed.is_empty() { Vec::new() } else { trop_proches(&hull(points), &layout.offsets, fraise - 0.02) }
+    };
     let mut paths: Vec<PathInfo> = active.iter().map(|(i, _)| PathInfo { index: *i, ..PathInfo::default() }).collect();
     let mut prepared: Vec<Prepared> = Vec::with_capacity(used.len());
     for ((t, cs), info) in used.iter().zip(&mut paths) {
         if suivi.arrete() {
             return None;
         }
-        prepared.push(prepare(project, cs, t, &mut info.warnings));
+        prepared.push(prepare(project, cs, t, &mut info.warnings, suivi));
         suivi.fait.fetch_add(1, Ordering::Relaxed);
     }
 
@@ -882,17 +1051,18 @@ pub fn build_from(project: &Project, drawing: &Drawing, title: &str, reserved: &
     for ((p, (tp, cs)), info) in prepared.iter_mut().zip(&used).zip(&mut paths) {
         info.corners = tight_corners(tp, cs);
         let Prepared::Cutout(plans) = p else { continue };
-        let Some(((pass, first), others)) = plans.split_first_mut() else { continue };
-        let mut lead = Lead { corners: reliefs_of(tp, &info.corners), ..lead_of(tp) };
-        // flancs finis sans ébauche ici : l'arc plongerait sur toute la hauteur
-        if matches!(pass, Pass::Side) && lead.entry == Entry::Arc {
-            lead.entry = Entry::Helix;
-        }
-        first.lead(&lead, &pieces, &mut info.warnings);
-        for (pass, plan) in others {
-            plan.lead_like(first, matches!(pass, Pass::Side));
-        }
-        info.starts = first.starts();
+        entrer(plans, tp, &info.corners, &pieces, &mut info.warnings);
+        info.starts = plans.first().map(|(_, p)| p.starts()).unwrap_or_default();
+    }
+
+    let (variantes, mut textes) = Variantes::calculer(&project.grid.series, drawing, layout.offsets.len());
+    let sorties = {
+        let fixes = used.iter().filter(|(t, _)| t.kind.is_cutout() && !variantes.touche(&t.layers));
+        variantes.debordent(&hull(fixes.flat_map(|(_, cs)| cs).flat_map(|c| c.points.iter().copied()).collect()))
+    };
+    if !sorties.is_empty() {
+        let v: Vec<String> = sorties.iter().take(6).map(|k| (k + 1).to_string()).collect();
+        textes.push(format!("Texte plus large que la pièce : copie(s) {}{}", v.join(", "), if sorties.len() > 6 { "..." } else { "" }));
     }
 
     let mut groups: Vec<(ToolGroup, Vec<Repeated>)> = Vec::new();
@@ -907,11 +1077,42 @@ pub fn build_from(project: &Project, drawing: &Drawing, title: &str, reserved: &
         {
             plan.steps(heights_of(project, tp), &mut info.warnings);
         }
-        let op = Operation { name: tp.name.clone(), kind: tp.kind.label().to_owned(), rpm: tp.rpm, steps: Vec::new(), warnings: info.warnings.clone() };
-        let op = Repeated { once: tp.kind == PathKind::Surfacage, ..Repeated::new(op, p, &layout, heights_of(project, tp)) };
+        // un texte par copie : ces parcours se calculent copie par copie
+        let mut propres: Vec<Vec<Step>> = Vec::new();
+        if tp.kind != PathKind::Surfacage && variantes.touche(&tp.layers) {
+            if tp.kind.is_cutout() && !variantes.seulement(&tp.layers) {
+                info.warnings.push("le texte qui change d'une copie à l'autre doit avoir son propre parcours : ici, les ponts des pièces voisines ne sont pas contournés".to_owned());
+            }
+            for k in 1..layout.offsets.len() {
+                if suivi.arrete() {
+                    return None;
+                }
+                let mut w = Vec::new();
+                propres.push(mouvements(project, &variantes.contours(drawing, &tp.layers, k), tp, &mut w, suivi));
+                w.retain(|m| !info.warnings.contains(m));
+                info.warnings.extend(w);
+            }
+        }
+        let op = Operation {
+            name: tp.name.clone(),
+            kind: tp.kind.label().to_owned(),
+            rpm: tp.rpm,
+            steps: Vec::new(),
+            warnings: info.warnings.clone(),
+            path: info.index,
+            stop: tp.stop.as_ref().map(consigne),
+        };
+        let mut op = Repeated { once: tp.kind == PathKind::Surfacage, ..Repeated::new(op, p, &layout, heights_of(project, tp)) };
+        for (k, s) in propres.into_iter().enumerate() {
+            op.which[k + 1] = op.steps.len();
+            op.steps.push(s);
+        }
         match groups.last_mut() {
             Some(g) if mounted.is_some_and(|m| m.same(&tp.tool)) => g.1.push(op),
-            _ => groups.push((ToolGroup { collet_mm: tp.tool.collet, shank_mm: tp.tool.shank, ..ToolGroup::new(tool_of(tp, number), Vec::new()) }, vec![op])),
+            _ => groups.push((
+                ToolGroup { collet_mm: tp.tool.collet, shank_mm: tp.tool.shank, ..ToolGroup::new(tool_of(tp, number), Vec::new()) },
+                vec![op],
+            )),
         }
         mounted = Some(&tp.tool);
     }
@@ -924,8 +1125,8 @@ pub fn build_from(project: &Project, drawing: &Drawing, title: &str, reserved: &
             continue;
         }
         seen.push(l);
-        for c in drawing.contours(std::slice::from_ref(l)) {
-            for o in layout.offsets.iter().skip(1) {
+        for (k, o) in layout.offsets.iter().enumerate().skip(1) {
+            for c in variantes.contours(drawing, std::slice::from_ref(l), k) {
                 copies.push(Contour { points: c.points.iter().map(|p| o.apply(*p)).collect(), closed: c.closed });
             }
         }
@@ -933,26 +1134,45 @@ pub fn build_from(project: &Project, drawing: &Drawing, title: &str, reserved: &
     let s = project.stock.size;
     let mut design = drawing.all();
     design.extend(copies.iter().cloned());
-    let job = Job {
+    // dégagement derrière le brut, sans dépasser la course de la machine
+    let travel = montage.machine.travel;
+    let behind = travel[1] - montage.stock.on_table(travel)[1] - s[1];
+    let mut job = Job {
         title: title.to_owned(),
         stock_size: (s[0], s[1], s[2]),
-        stock_corner: stock_offset(project),
+        stock_corner: stock_offset(montage),
         machine: project.machine.name.clone(),
         heights: h,
         groups,
         design,
         warnings: layout.checks(project),
-        park: makercraft_cam::Park::default(),
+        park: makercraft_cam::Park::Stock { margin: behind.clamp(0.0, 10.0) },
         arcs: true,
+        approach: 0.0,
         z0_under: project.stock.z_origin == makercraft_mkc::ZOrigin::Dessous,
+        trial: makercraft_cam::job::Trial::default(),
+        material: project.stock.material.clone(),
     };
+    if !contact.is_empty() {
+        let paires: Vec<String> = contact.iter().take(4).map(|(a, b)| format!("{} et {}", a + 1, b + 1)).collect();
+        let suite = if contact.len() > 4 { "..." } else { "" };
+        job.warnings.push(format!("Copies trop proches, la fraise entamerait la voisine : {}{suite}", paires.join(", ")));
+    }
+    job.warnings.extend(textes);
+    vue.poser(&mut job);
     Some(Built { job, paths, layout, copies })
 }
 
 /// Rang du contour fermé d'un parcours le plus proche de `p`.
 pub fn contour_at(sketch: &Sketch, tp: &Toolpath, p: Vec2) -> Option<usize> {
     let d = |c: &Contour| makercraft_cam::tabs::Ring::new(c.points.clone()).nearest(p).1;
-    contours_of(sketch, &tp.layers).iter().filter(|c| c.closed && c.points.len() >= 3).map(d).enumerate().min_by(|a, b| a.1.total_cmp(&b.1)).map(|x| x.0)
+    contours_of(sketch, &tp.layers)
+        .iter()
+        .filter(|c| c.closed && c.points.len() >= 3)
+        .map(d)
+        .enumerate()
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|x| x.0)
 }
 
 /// Point le plus proche de `p` sur les contours fermés d'un parcours, et sa distance.
@@ -994,6 +1214,112 @@ pub fn stock_offset(project: &Project) -> (f64, f64) {
     (x, y)
 }
 
+/// Passage du repère du dessin à celui du montage affiché (t192) : le dessin est tracé dans le
+/// repère du premier montage ; les suivants peuvent retourner la pièce ou changer de zéro.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Montage {
+    /// Coin avant gauche du brut vu du zéro : celui du dessin, celui du montage.
+    dessin: (f64, f64),
+    ici: (f64, f64),
+    taille: [f64; 2],
+    flip: Flip,
+}
+
+impl Montage {
+    pub fn de(p: &Project) -> Self {
+        let premier = if p.setup == 0 { &p.stock } else { p.setups.first().map_or(&p.stock, |s| &s.stock) };
+        let coin = |s: &makercraft_mkc::Stock| {
+            let [x, y] = s.corner_from_zero();
+            (x, y)
+        };
+        Self { dessin: coin(premier), ici: coin(&p.stock), taille: [p.stock.size[0], p.stock.size[1]], flip: p.stock.flip }
+    }
+
+    pub fn neutre(&self) -> bool {
+        self.flip == Flip::Aucun && self.dessin == self.ici
+    }
+
+    /// Coin du brut dans le repère du dessin.
+    pub fn coin_dessin(&self) -> (f64, f64) {
+        self.dessin
+    }
+
+    fn miroir(&self, u: f64, v: f64) -> (f64, f64) {
+        match self.flip {
+            Flip::Aucun => (u, v),
+            Flip::X => (u, self.taille[1] - v),
+            Flip::Y => (self.taille[0] - u, v),
+        }
+    }
+
+    pub fn vers_machine(&self, p: Vec2) -> Vec2 {
+        let (u, v) = self.miroir(p.x - self.dessin.0, p.y - self.dessin.1);
+        Vec2::new(u + self.ici.0, v + self.ici.1)
+    }
+
+    pub fn vers_dessin(&self, p: Vec2) -> Vec2 {
+        let (u, v) = self.miroir(p.x - self.ici.0, p.y - self.ici.1);
+        Vec2::new(u + self.dessin.0, v + self.dessin.1)
+    }
+
+    /// Le projet vu dans le repère du dessin. En miroir, avaler devient opposition : le sens est
+    /// inversé d'avance pour que la pièce soit bien usinée dans le sens choisi.
+    fn projet(&self, p: &Project) -> Project {
+        let mut q = p.clone();
+        if p.setup != 0
+            && let Some(s) = p.setups.first()
+        {
+            q.stock.xy_origin = s.stock.xy_origin;
+        }
+        q.stock.flip = Flip::Aucun;
+        if self.flip != Flip::Aucun {
+            for t in &mut q.toolpaths {
+                t.climb = !t.climb;
+            }
+        }
+        q
+    }
+
+    fn poser(&self, job: &mut Job) {
+        if self.neutre() {
+            return;
+        }
+        let at = |p: Vec3| {
+            let q = self.vers_machine(Vec2::new(p.x, p.y));
+            Vec3::new(q.x, q.y, p.z)
+        };
+        for o in job.groups.iter_mut().flat_map(|g| &mut g.ops) {
+            for s in &mut o.steps {
+                if let Step::Move(m) = s {
+                    *m = match *m {
+                        Move::Rapid(p) => Move::Rapid(at(p)),
+                        Move::Feed(p, f) => Move::Feed(at(p), f),
+                    };
+                }
+            }
+        }
+        for p in job.design.iter_mut().flat_map(|c| &mut c.points) {
+            *p = self.vers_machine(*p);
+        }
+    }
+}
+
+/// Consigne d'un arrêt : la note, puis les brides à poser et à retirer (dans cet ordre, pour que
+/// la pièce reste toujours tenue).
+fn consigne(s: &makercraft_mkc::Stop) -> String {
+    let mut v = Vec::new();
+    if !s.note.trim().is_empty() {
+        v.push(s.note.trim().to_owned());
+    }
+    if !s.add.is_empty() {
+        v.push(format!("poser {}", s.add.join(", ")));
+    }
+    if !s.remove.is_empty() {
+        v.push(format!("puis retirer {}", s.remove.join(", ")));
+    }
+    if v.is_empty() { "verifier avant de continuer".to_owned() } else { v.join(" ; ") }
+}
+
 /// Le segment `a`-`b` passe-t-il au-dessus du rectangle (x0, y0, x1, y1) plus bas que `height` ?
 fn crosses(a: Vec3, b: Vec3, r: [f64; 4], height: f64) -> bool {
     let d = b - a;
@@ -1012,22 +1338,47 @@ fn crosses(a: Vec3, b: Vec3, r: [f64; 4], height: f64) -> bool {
     t0 < t1 + 1e-12 && (a.z + d.z * t0).min(a.z + d.z * t1) < height
 }
 
+/// Le segment `a`-`b` passe-t-il à moins de `d` du point `c` (vu de dessus), plus bas que `height` ?
+fn near_disc(a: Vec3, b: Vec3, c: Vec2, d: f64, height: f64) -> bool {
+    let (ab, ac) = (Vec2::new(b.x - a.x, b.y - a.y), Vec2::new(c.x - a.x, c.y - a.y));
+    let l2 = ab.x * ab.x + ab.y * ab.y;
+    if l2 < 1e-12 {
+        return ac.length() < d && a.z.min(b.z) < height;
+    }
+    // portion du segment dans le disque
+    let t = (ac.x * ab.x + ac.y * ab.y) / l2;
+    let h2 = d * d - (ac - ab * t).length().powi(2);
+    if h2 <= 0.0 {
+        return false;
+    }
+    let k = (h2 / l2).sqrt();
+    let (t0, t1) = ((t - k).max(0.0), (t + k).min(1.0));
+    t0 < t1 && (a.z + (b.z - a.z) * t0).min(a.z + (b.z - a.z) * t1) < height
+}
+
+/// Le trajet passe-t-il à moins de `r` de la zone `c`, plus bas que `height` ? `off` : origine de
+/// la zone dans le repère du trajet. Tout le trajet compte, pas seulement ses sommets.
+pub fn path_hits(op: &Operation, c: &makercraft_mkc::Clamp, off: (f64, f64), r: f64, height: f64) -> bool {
+    let r = r + c.margin.max(0.0);
+    let zone = [c.x + off.0 - r, c.y + off.1 - r, c.x + off.0 + c.w + r, c.y + off.1 + c.h + r];
+    let [cx, cy] = c.center();
+    let mut last: Option<Vec3> = None;
+    op.moves().any(|m| {
+        let p = m.target();
+        let a = last.replace(p).unwrap_or(p);
+        crosses(a, p, zone, height) && (!c.round || near_disc(a, p, Vec2::new(cx + off.0, cy + off.1), r + c.w.min(c.h) / 2.0, height))
+    })
+}
+
 /// Usinages qui passent dans une zone de bridage (sous le dessus de la bride) : (parcours, bride).
-/// Tout le trajet compte, pas seulement ses sommets.
+/// C'est le bord de la fraise qui compte, et seulement les brides en place à ce moment-là.
 pub fn clamp_hits(project: &Project, job: &Job) -> Vec<(String, String)> {
     let mut hits = Vec::new();
     let off = stock_offset(project);
     for g in &job.groups {
-        let r = g.tool.diameter / 2.0;
         for op in &g.ops {
-            for c in &project.clamps {
-                let zone = [c.x + off.0 - r, c.y + off.1 - r, c.x + off.0 + c.w + r, c.y + off.1 + c.h + r];
-                let mut last: Option<Vec3> = None;
-                let inside = op.moves().any(|m| {
-                    let p = m.target();
-                    crosses(last.replace(p).unwrap_or(p), p, zone, c.height)
-                });
-                if inside {
+            for c in project.clamps_at(op.path) {
+                if path_hits(op, c, off, g.tool.diameter / 2.0, c.height) {
                     hits.push((op.name.clone(), c.name.clone()));
                 }
             }
@@ -1045,6 +1396,33 @@ mod tests {
         build(p, s, title).job
     }
 
+    /// Pièce retournée (t192) : chaque montage n'usine que ses parcours, en miroir autour du
+    /// milieu du brut.
+    #[test]
+    fn a_flipped_setup_mirrors_its_own_paths() {
+        let s = square_sketch();
+        let mut p = cutout(false);
+        p.stock.size = [100.0, 80.0, 10.0];
+        let droit = job(&p, &s, "essai");
+        p.add_setup();
+        p.stock.flip = makercraft_mkc::Flip::Y;
+        assert!(job(&p, &s, "essai").groups.is_empty());
+        p.toolpaths[0].setup = 1;
+        let envers = job(&p, &s, "essai");
+        let bornes = |j: &Job| {
+            j.groups
+                .iter()
+                .flat_map(|g| &g.ops)
+                .flat_map(Operation::moves)
+                .filter(|m| matches!(m, Move::Feed(..)))
+                .fold((f64::MAX, f64::MIN), |(a, b), m| (a.min(m.target().x), b.max(m.target().x)))
+        };
+        let ((a, b), (c, d)) = (bornes(&droit), bornes(&envers));
+        assert!((a + d - 100.0).abs() < 0.01 && (b + c - 100.0).abs() < 0.01, "{a} {b} / {c} {d}");
+        p.show_setup(0);
+        assert!(job(&p, &s, "essai").groups.is_empty());
+    }
+
     fn square_sketch() -> Sketch {
         let mut s = Sketch::new();
         for t in ["rectang", "20,20", "60,50"] {
@@ -1053,6 +1431,16 @@ mod tests {
             }
         }
         s
+    }
+
+    #[test]
+    fn copies_too_close_are_told() {
+        let carre = [(0.0, 0.0), (20.0, 0.0), (20.0, 20.0), (0.0, 20.0)].map(|p| Vec2::new(p.0, p.1));
+        let places = [Place::default(), Place::at(Vec2::new(23.0, 0.0)), Place { shift: Vec2::new(10.0, 24.0), angle: 45.0 }];
+        // 3 mm entre les deux premières ; la troisième, tournée de 45°, est à 4 mm du dessin
+        assert_eq!(trop_proches(&carre, &places, 2.98), Vec::<(usize, usize)>::new());
+        assert_eq!(trop_proches(&carre, &places, 3.5), [(0, 1)]);
+        assert_eq!(trop_proches(&carre, &[Place::default(), Place::at(Vec2::new(15.0, 5.0))], 0.0), [(0, 1)]);
     }
 
     #[test]
@@ -1087,7 +1475,7 @@ mod tests {
         let mut p = Project::default();
         p.toolpaths.push(Toolpath { name: "Vide".into(), ..Toolpath::default() });
         p.toolpaths.push(Toolpath { name: "Découpe".into(), layers: vec!["Contour 1".into()], ..Toolpath::default() });
-        p.clamps.push(Clamp { name: "B1".into(), x: 15.0, y: 15.0, w: 10.0, h: 10.0, height: 15.0 });
+        p.clamps.push(Clamp { name: "B1".into(), x: 15.0, y: 15.0, w: 10.0, h: 10.0, height: 15.0, ..Clamp::default() });
         let job = job(&p, &s, "essai");
         assert!(job.groups[0].ops[0].warnings.iter().any(|w| w.contains("aucun calque")));
         let hits = clamp_hits(&p, &job);
@@ -1097,7 +1485,12 @@ mod tests {
     fn cutout(tabs: bool) -> Project {
         let mut p = Project::default();
         p.stock.size = [200.0, 150.0, 3.0];
-        p.toolpaths.push(Toolpath { name: "Découpe".into(), layers: vec!["Contour 1".into()], tabs: TabSettings { enabled: tabs, ..TabSettings::default() }, ..Toolpath::default() });
+        p.toolpaths.push(Toolpath {
+            name: "Découpe".into(),
+            layers: vec!["Contour 1".into()],
+            tabs: TabSettings { enabled: tabs, ..TabSettings::default() },
+            ..Toolpath::default()
+        });
         p
     }
 
@@ -1106,7 +1499,7 @@ mod tests {
         let s = square_sketch();
         let mut p = cutout(false);
         // bride au milieu du bord du bas : aucun sommet du trajet n'est dedans
-        p.clamps.push(Clamp { name: "B1".into(), x: 35.0, y: 5.0, w: 8.0, h: 14.0, height: 10.0 });
+        p.clamps.push(Clamp { name: "B1".into(), x: 35.0, y: 5.0, w: 8.0, h: 14.0, height: 10.0, ..Clamp::default() });
         assert_eq!(clamp_hits(&p, &job(&p, &s, "essai")).len(), 1);
         p.clamps[0].y = -10.0;
         assert!(clamp_hits(&p, &job(&p, &s, "essai")).is_empty());
@@ -1121,7 +1514,14 @@ mod tests {
         // dessus des ponts à 2 mm du dessous du brut : traversées à Z-1
         let feeds_at = |j: &Job, z: f64| {
             let mut last = None;
-            j.groups[0].ops[0].moves().filter(|m| { let q = m.target(); let same = last.replace(q).is_some_and(|l: Vec3| (l.z - z).abs() < 1e-9 && (q.z - z).abs() < 1e-9); same && matches!(m, Move::Feed(..)) }).count()
+            j.groups[0].ops[0]
+                .moves()
+                .filter(|m| {
+                    let q = m.target();
+                    let same = last.replace(q).is_some_and(|l: Vec3| (l.z - z).abs() < 1e-9 && (q.z - z).abs() < 1e-9);
+                    same && matches!(m, Move::Feed(..))
+                })
+                .count()
         };
         assert!(feeds_at(&b.job, -1.0) > feeds_at(&job(&cutout(false), &s, "essai"), -1.0));
         // le temps compte les ponts
@@ -1135,7 +1535,13 @@ mod tests {
     fn the_grid_repeats_every_toolpath() {
         let s = square_sketch();
         let mut p = cutout(true);
-        p.toolpaths.push(Toolpath { name: "Trait".into(), kind: PathKind::Gravure, depth: 0.5, layers: vec!["Contour 1".into()], ..Toolpath::default() });
+        p.toolpaths.push(Toolpath {
+            name: "Trait".into(),
+            kind: PathKind::Gravure,
+            depth: 0.5,
+            layers: vec!["Contour 1".into()],
+            ..Toolpath::default()
+        });
         let one = build(&p, &s, "essai");
         let lengths = |j: &Job| j.groups[0].stats(j.heights).cut_length;
         p.grid = Grid { columns: 3, rows: 2, ..Grid::default() };
@@ -1170,6 +1576,53 @@ mod tests {
         assert_eq!(bad.job.warnings.len(), 2, "{:?}", bad.job.warnings);
     }
 
+    #[test]
+    fn each_copy_has_its_own_text() {
+        use makercraft_dao::text::{Align, Font, Support, TextSpec, trace};
+        let mut s = square_sketch();
+        let spec = TextSpec { text: "!!nom!!".into(), font: Font::Stroke(0), height: 5.0, spacing: 0.0, align: Align::Center, support: Support::Line(0.0), center: Vec2::new(35.0, 35.0), lift: 0.0 };
+        // posé ailleurs que prévu : le texte a été déplacé depuis
+        let v = trace(&TextSpec { text: "I".into(), center: Vec2::new(40.0, 35.0), ..spec.clone() }).unwrap_or_else(|e| panic!("{e}")).0;
+        s.add_strokes("Texte", "Nom", &v).unwrap_or_else(|e| panic!("{e}"));
+        let mut p = cutout(true);
+        p.toolpaths.push(Toolpath { name: "Trait".into(), kind: PathKind::Gravure, depth: 0.5, layers: vec!["Nom".into()], ..Toolpath::default() });
+        let noms = ["I", "II", "IIII", "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII"];
+        let rows = noms.iter().map(|n| vec![(*n).to_owned()]).collect();
+        p.grid = Grid { columns: 3, rows: 1, series: vec![super::super::serie::garder(&spec, "Nom", vec!["nom".into()], rows, 0)], ..Grid::default() };
+        let b = build(&p, &s, "essai");
+        // une plongée par lettre, au milieu de chaque pièce
+        let plongees = |b: &Built| {
+            let mut z = 5.0;
+            let mut v = Vec::new();
+            for st in &b.job.groups[0].ops[1].steps {
+                if let Step::Move(Move::Rapid(q) | Move::Feed(q, _)) = st {
+                    if q.z < -1e-6 && z > -1e-6 {
+                        v.push(q.x);
+                    }
+                    z = q.z;
+                }
+            }
+            v
+        };
+        let x = plongees(&b);
+        assert_eq!(x.len(), 7, "{x:?}");
+        for (i, k) in [(0..1, 0.0), (1..3, 1.0), (3..7, 2.0)] {
+            let v = &x[i];
+            let m = v.iter().sum::<f64>() / v.len() as f64;
+            assert!((m - 40.0 - k * b.layout.pitch[0]).abs() < 1.0, "{k} {v:?}");
+        }
+        assert_eq!(b.copies.len(), 2 + 6);
+        assert!(b.job.warnings.iter().any(|w| w.contains("1 ligne(s)")), "{:?}", b.job.warnings);
+        // plaque suivante : le dernier nom est trop large, et il manque deux noms
+        p.grid.series[0].first = 2;
+        let v = trace(&TextSpec { text: "IIII".into(), ..spec }).unwrap_or_else(|e| panic!("{e}")).0;
+        let h = s.objects_on("Nom");
+        s.retirer("Texte", &h).unwrap_or_else(|e| panic!("{e}"));
+        s.add_strokes("Texte", "Nom", &v).unwrap_or_else(|e| panic!("{e}"));
+        let b = build(&p, &s, "essai");
+        assert!(b.job.warnings.iter().any(|w| w.contains("1 copie(s) sans texte")) && b.job.warnings.iter().any(|w| w.contains("plus large") && w.contains('2')), "{:?}", b.job.warnings);
+    }
+
     /// Ébauche à 0,3 mm des flancs et 0,5 mm du fond, puis les deux finitions à la cote.
     #[test]
     fn roughing_and_finishing_meet_the_size() {
@@ -1181,7 +1634,11 @@ mod tests {
         let r = t.tool.diameter / 2.0;
         // gauche du contour : distance du centre de l'outil au bord, par profondeur
         let lefts = |p: &Project, x: f64| {
-            let mut z: Vec<f64> = job(p, &s, "essai").groups[0].ops[0].moves().filter(|m| matches!(m, Move::Feed(q, _) if (q.x - x).abs() < 1e-3)).map(|m| m.target().z).collect();
+            let mut z: Vec<f64> = job(p, &s, "essai").groups[0].ops[0]
+                .moves()
+                .filter(|m| matches!(m, Move::Feed(q, _) if (q.x - x).abs() < 1e-3))
+                .map(|m| m.target().z)
+                .collect();
             z.sort_by(f64::total_cmp);
             z.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
             z
@@ -1203,7 +1660,8 @@ mod tests {
         assert!(lefts(&p, 20.0 - r - 0.3).is_empty() && !lefts(&p, 20.0 - r).is_empty());
         // sens : en avalant, l'extérieur se parcourt en horaire
         let turn = |p: &Project| {
-            let q: Vec<Vec2> = job(p, &s, "essai").groups[0].ops[0].moves().filter(|m| matches!(m, Move::Feed(..))).map(|m| m.target().xy()).collect();
+            let q: Vec<Vec2> =
+                job(p, &s, "essai").groups[0].ops[0].moves().filter(|m| matches!(m, Move::Feed(..))).map(|m| m.target().xy()).collect();
             q.windows(2).map(|w| (w[0] - Vec2::new(40.0, 35.0)).cross(w[1] - Vec2::new(40.0, 35.0))).sum::<f64>()
         };
         assert!(turn(&p) > 0.0);
@@ -1244,7 +1702,13 @@ mod tests {
         let mut p = cutout(true);
         p.grid = Grid { columns: 2, rows: 2, ..Grid::default() };
         // copies à un diamètre de fraise : pas de place pour une hélice, rampe ; plus loin, elle tient
-        for (entry, gap) in [(EntryKind::Arc, None), (EntryKind::Helice, None), (EntryKind::Rampe, None), (EntryKind::Arc, Some(12.0)), (EntryKind::Helice, Some(12.0))] {
+        for (entry, gap) in [
+            (EntryKind::Arc, None),
+            (EntryKind::Helice, None),
+            (EntryKind::Rampe, None),
+            (EntryKind::Arc, Some(12.0)),
+            (EntryKind::Helice, Some(12.0)),
+        ] {
             p.grid.gap = gap;
             for finish in [false, true] {
                 p.toolpaths[0].lead = makercraft_mkc::LeadSettings { entry, exit: true, overlap: 3.0, ..Default::default() };
@@ -1275,7 +1739,8 @@ mod tests {
             let r = p.toolpaths[0].tool.diameter / 2.0;
             let reach = |p: &Project, c: Vec2| {
                 let j = job(p, &s, "essai");
-                let moves: Vec<Vec2> = j.groups[0].ops[0].moves().filter(|m| matches!(m, Move::Feed(q, _) if q.z < 0.0)).map(|m| m.target().xy()).collect();
+                let moves: Vec<Vec2> =
+                    j.groups[0].ops[0].moves().filter(|m| matches!(m, Move::Feed(q, _) if q.z < 0.0)).map(|m| m.target().xy()).collect();
                 moves.iter().map(|q| (*q - c).length()).fold(f64::INFINITY, f64::min)
             };
             let b = build(&p, &s, "essai");
@@ -1378,9 +1843,17 @@ mod tests {
         let mut p = Project::default();
         // un foret plonge ; une fraise droite plus petite tournerait dans le Ø8 (interpolation)
         let drill = PathTool { kind: "drill".into(), diameter: 4.0, ..PathTool::default() };
-        p.toolpaths.push(Toolpath { kind: PathKind::Percage, tool: drill, layers: vec!["Contour 1".into()], depth: 5.0, stepdown: 2.0, ..Toolpath::default() });
+        p.toolpaths.push(Toolpath {
+            kind: PathKind::Percage,
+            tool: drill,
+            layers: vec!["Contour 1".into()],
+            depth: 5.0,
+            stepdown: 2.0,
+            ..Toolpath::default()
+        });
         let holes = |p: &Project| {
-            let mut x: Vec<i64> = job(p, &s, "essai").groups[0].ops[0].moves().filter(|m| m.target().z < 0.0).map(|m| m.target().x.round() as i64).collect();
+            let mut x: Vec<i64> =
+                job(p, &s, "essai").groups[0].ops[0].moves().filter(|m| m.target().z < 0.0).map(|m| m.target().x.round() as i64).collect();
             x.dedup();
             x
         };
@@ -1399,17 +1872,21 @@ mod tests {
         }
         let flat = PathTool { kind: "flat".into(), diameter: 2.0, flutes: 2, ..PathTool::default() };
         let mut p = Project::default();
-        let mut tp = Toolpath { kind: PathKind::Percage, tool: flat, layers: vec!["Contour 1".into()], depth: 3.2, stepdown: 1.0, ..Toolpath::default() };
+        let mut tp =
+            Toolpath { kind: PathKind::Percage, tool: flat, layers: vec!["Contour 1".into()], depth: 3.2, stepdown: 1.0, ..Toolpath::default() };
         tp.drill.countersink = Some(makercraft_mkc::Countersink { diameter: 6.5, angle: 90.0 });
         p.toolpaths.push(tp);
         let b = build(&p, &s, "essai");
         assert!(b.job.warnings.is_empty(), "{:?}", b.job.warnings);
         let c = Vec2::new(20.0, 20.0);
-        let cuts: Vec<Vec3> = b.job.groups[0].ops[0].moves().filter(|m| matches!(m, Move::Feed(..)) && m.target().z < 0.0).map(Move::target).collect();
+        let cuts: Vec<Vec3> =
+            b.job.groups[0].ops[0].moves().filter(|m| matches!(m, Move::Feed(..)) && m.target().z < 0.0).map(Move::target).collect();
         // bord de la fraise : jamais hors du cône ni du trou, et il les atteint
         let wall = |z: f64| (3.25 + z).max(1.7);
         assert!(cuts.iter().all(|q| (q.xy() - c).length() + 1.0 <= wall(q.z) + 0.02));
-        let at = |lo: f64, hi: f64| cuts.iter().filter(|q| -q.z > lo && -q.z <= hi).map(|q| (q.xy() - c).length() + 1.0 - wall(q.z)).fold(f64::MIN, f64::max);
+        let at = |lo: f64, hi: f64| {
+            cuts.iter().filter(|q| -q.z > lo && -q.z <= hi).map(|q| (q.xy() - c).length() + 1.0 - wall(q.z)).fold(f64::MIN, f64::max)
+        };
         assert!(at(0.0, 1.5).abs() < 0.02, "fraisure : {}", at(0.0, 1.5));
         assert!(at(3.1, 3.2).abs() < 0.02, "fond du trou : {}", at(3.1, 3.2));
         assert!((cuts.iter().map(|q| q.z).fold(0.0, f64::min) + 3.2).abs() < 1e-6);
@@ -1441,7 +1918,13 @@ mod tests {
                         let a = last.replace(c).unwrap_or(c);
                         let (d, v) = (c.xy() - a.xy(), q - a.xy());
                         let l = d.length();
-                        if matches!(m, Move::Feed(..)) && (a.z + 3.0).abs() < 1e-6 && (c.z + 3.0).abs() < 1e-6 && l > 1e-9 && (d.cross(v) / l).abs() < 1e-3 && (0.0..l).contains(&(d.dot(v) / l)) {
+                        if matches!(m, Move::Feed(..))
+                            && (a.z + 3.0).abs() < 1e-6
+                            && (c.z + 3.0).abs() < 1e-6
+                            && l > 1e-9
+                            && (d.cross(v) / l).abs() < 1e-3
+                            && (0.0..l).contains(&(d.dot(v) / l))
+                        {
                             n += 1;
                         }
                     }

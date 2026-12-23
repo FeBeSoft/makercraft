@@ -10,15 +10,16 @@
 | L1 | `core/ext-api` | `Extension`, `Registry`, `CommandSpec`, `Host` (ordre des dépendances) | ✅ base |
 | L2 | `core/scene` | scène neutre 2D/3D (polylignes, maillages) → rendu wgpu | à faire |
 | L2 | `core/io` | registre d'importeurs/exporteurs | à faire |
-| L3 | `ext/dao` | adaptateur CadCraft 0.21.0 : `Sketch` = moteur de dessin `cadcraft-engine` (commandes à invites, accroches, sélection, annuler), DXF/DWG par `cadcraft-io`, liste d'affichage `cadcraft-render` ; contours par calque | 🟡 dessin éditable |
-| L3 | `ext/cao` | adaptateur SolidCraft 0.41.0 : lecture STEP et mesures (`solidcraft-kernel`) ; vue 3D en lecture seule (`view3d`, rendu sur processeur de `solidcraft-viewport`) | 🟡 STEP, vue 3D |
+| L3 | `ext/dao` | adaptateur CadCraft 0.22.1 : `Sketch` = moteur de dessin `cadcraft-engine` (commandes à invites, accroches, sélection, annuler), DXF/DWG par `cadcraft-io`, liste d'affichage `cadcraft-render` ; contours par calque | 🟡 dessin éditable |
+| L3 | `ext/cao` | adaptateur SolidCraft 0.68.0 : lecture STEP et mesures (`solidcraft-kernel`), modèles `.sc` par leur aperçu 3D (`solidcraft-design-preview`), pièce en triangles pour la FAO ; vue 3D en lecture seule (`view3d`, rendu sur processeur de `solidcraft-viewport`) | 🟡 STEP, vue 3D |
 | L3 | `ext/mkc` | projet `.mkc` : archive zip (`makercraft.json` + dessin CadCraft `.dxf`/`.dwg` + modèle SolidCraft `.sc`) ; machine, brut, brides, parcours | ✅ format 1 |
 | L3 | `ext/c2d` | lecture des projets Carbide Create `.c2d` (formes, calques, outils, parcours) ; commande `c2d.info` | ✅ |
 | L3 | import Galaad | lecture des dessins de la suite Galaad, envisagée pour les ateliers de technologie qui en ont encore | ⚪ envisagé |
-| L3 | `ext/cam` | FAO 2.5D : découpe, poche, perçage, gravure ; G-code Grbl ASCII ; aperçu SVG | 🟡 v0.1 (ponts d'attache ; laser, V-carve vrai à faire) |
+| L3 | `ext/cam` | FAO 2.5D : découpe, poche, perçage, gravure ; G-code Grbl ASCII ; ISO réglable, NCP Isel, ISO pour GPilote (expérimental) ; simulation (`sim`) ; relief (`sculpture`, `carte`) ; usinages reconnus dans une pièce 3D (`reconnaitre`) | 🟡 laser à faire |
 | L3 | `ext/nest` | imbrication : appelle Sparrow 0.3.0 (MIT, sur `jagua-rs` MPL-2.0) hors de l'interface, recontrôle écart, bords et nombre de pièces en double précision ; les pièces viennent de `dao::pieces` | 🟡 en test |
 | L3 | `ext/tooldb` | banque d'outils (`banque/*.toml` compilée en SQLite) : catalogue, classes de machine, calcul Sorotec, valeurs perso ; profils de machines réelles (`banque/profils`, 3018 Pro : courses, pinces, outils 1 à 11, valeurs d'atelier) | ✅ |
 | L3 | `ext/machine` | transports (série, TCP, émulateur), protocole Grbl 1.1/grblHAL, contrôleur et streaming, codes d'erreur ; gestes de pilotage communs (`Pilote`) ; Isel IMC4 sans Grbl (`isel` : trames `@0`, .nc traduit en `@0A`, envoi et journal des trames, émulateur) | ✅ v0.1 (aperçu G-code à faire) ; Isel : noyau (lot 21) |
+| L3 | `ext/classe` | usage en classe : mot de passe du professeur, liste d'élèves et journal chiffrés, dépôts, file de passage, espace WebDAV | 🟡 jamais essayé sur un vrai Nuage |
 | L3 | `ext/fiches` | fiches imprimables : modèles Typst (`typst-as-lib`, Typst 0.14 car krilla 0.8 est remplacé par la révision de craft-libs), PDF, aperçu en images, QR code | ✅ fiche outil, étiquette, fiche accessoire |
 | L4 | `ui/assistant-ui` | fenêtre standard des assistants : étapes, aide, fond flouté (capture d'écran et flou sur processeur), champs communs ; trait `Assistant` | ✅ |
 | L4 | `ui/assistant-parcours` | fenêtres de l'atelier CNC : création et réglages d'un parcours, bibliothèque d'outils, ordre conseillé, copies, confirmation | ✅ |
@@ -50,7 +51,7 @@ surface `run(commande, json)` que celle prévue par SolidCraft (`docs/plugins.md
 Dépendances git épinglées sur leur dernière release stable, compilées telles quelles (détails et
 procédure de mise à jour : `UPSTREAM.md`). Seuls des crates **sans interface graphique** sont liés :
 `cadcraft-dxf`, `-doc`, `-geom`, `-engine`, `-io`, `-render` dans `ext/dao` ; `solidcraft-kernel`,
-`-io`, `-viewport`, `solidcore-record`, `solidcore-tess` dans `ext/cao`. Leurs crates egui ne peuvent
+`-io`, `-viewport`, `-design-preview`, `solidcore-record`, `solidcore-tess` dans `ext/cao`. Leurs crates egui ne peuvent
 pas cohabiter dans un même exécutable (chacun remplace `egui-wgpu` et `winit` par sa propre
 version) : MakerCraft dessine ses vues lui-même (la 2D peint la liste d'affichage de CadCraft, la 3D
 affiche l'image du moteur de rendu de SolidCraft).
@@ -106,6 +107,13 @@ apps/makercraft/src/
     arbre.rs       panneaux Outils et Parcours (arbre groupé par outil, glisser-déposer)
     fenetres.rs    ouverture et résultat des fenêtres de `ui/assistant-parcours`, annulation
     gamme.rs       ordre conseillé et sa raison, alertes d'ordre
+    bridage.rs, securite.rs  brides et table ; contrôles avant l'envoi, poussières, liste à cocher
+    ecriture.rs    fenêtre d'écriture du programme, formats par machine
+    importer.rs, echanges.rs  import et export avec aperçu
+    simulation.rs, cout.rs  enlèvement de matière ; durée et coût de revient
+    relief3d.rs, piece2d.rs  relief et son usinage ; usinages d'une pièce 3D
+    forme.rs, gadgets.rs, marqueterie.rs, serie.rs  outil de forme, incrustations, texte par copie
+    modeles.rs     modèles de projets et de parcours
     outillage.rs   fiches de la banque et du magasin, vitesses conseillées, écarts avec le projet
   prefs.rs       préférences JSON (%APPDATA%\FeBe\MakerCraft\preferences.json), dernier atelier,
                  options du dessin, version passée
@@ -153,7 +161,17 @@ Isel IMC4 (`isel/`) : l'IMC4 ne lit pas de G-code. `nc::translate` traduit un pr
 en pas (`@0A` relatifs depuis des cibles absolues, broche `@0B`, pauses M0, attentes G4) et refuse
 tout ce qui est propre à Grbl ; `runner::IselRun` les envoie un par un dans son fil, journalise
 chaque octet et s'arrête proprement (253, 255 aussitôt après le `F`, broche coupée, position
-relue). Règles détaillées : `docs/reference/isel-envoi-nc.md`.
+relue). La fenêtre est dans `ateliers/machines/isel.rs`. Règles détaillées :
+`docs/reference/isel-envoi-nc.md`.
+
+Caméra : `camera.rs` lit un flux du réseau, `camera_usb.rs` une caméra branchée sur le poste (nokhwa,
+Windows). Rien n'est enregistré, et la caméra USB se ferme trois secondes après le dernier regard.
+
+Charly Robot (lot 22, expérimental, sans garantie, rien d'essayé sur machine) : la FAO écrit un
+ISO pour GPilote (`cam::gcode::Dialect::Charly`, règles dans `docs/reference/gpilote-iso.md`).
+Le dialogue avec la machine appartient à l'Interface Charly, un programme séparé et facultatif :
+`apps/makercraft/src/interface_charly.rs` l'installe depuis Options > Machines (empreinte SHA-256,
+licence acceptée), le lance et lui parle en JSON. Contrat : `docs/reference/modules-machines.md`.
 
 ## Feuille de route
 

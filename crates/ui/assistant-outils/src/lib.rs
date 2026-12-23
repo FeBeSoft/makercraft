@@ -8,11 +8,13 @@
 mod accessoire;
 mod casse;
 mod fiche;
+mod importer;
 mod inventaire;
 
 pub use accessoire::FicheAccessoire;
 pub use casse::Casse;
 pub use fiche::FicheOutil;
+pub use importer::ImporterOutils;
 pub use inventaire::Inventaire;
 
 use makercraft_assistant_ui::Aide;

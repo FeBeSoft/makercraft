@@ -72,7 +72,7 @@ pub(super) fn fr(id: u16) -> Option<(&'static str, &'static str)> {
         27 => ("Dégagement de l'origine", "Recul après la prise d'origine pour libérer le contact (mm)."),
         30 => ("Vitesse de broche maximale", "Tours par minute qui correspondent au signal maximal (S maximal)."),
         31 => ("Vitesse de broche minimale", "Tours par minute du signal minimal."),
-        32 => ("Mode laser", "1 : la puissance suit l'avance (laser). 0 pour une fraiseuse : sinon la broche ne s'arrête pas entre deux mouvements."),
+        32 => ("Mode laser", "1 : la puissance suit l'avance (laser). 0 pour une fraiseuse : Grbl marque alors un arrêt à chaque changement de S, le temps que la broche suive."),
         100 => ("Pas par mm en X", "Impulsions pour 1 mm en X. À recalibrer si une cote mesurée est fausse."),
         101 => ("Pas par mm en Y", "Impulsions pour 1 mm en Y."),
         102 => ("Pas par mm en Z", "Impulsions pour 1 mm en Z."),

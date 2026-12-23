@@ -3,7 +3,8 @@
 //!
 //! Chaque écran a un identifiant de rubrique (`cnc.dessin`, `machines.calibrage`...). F1 et le
 //! menu Aide ouvrent la page de la rubrique en cours. Les pages de l'atelier
-//! Outils et celle des parcours sont écrites ; les autres rubriques mènent pour l'instant à l'accueil du livre.
+//! Outils et celle des parcours sont écrites ; une rubrique inconnue mène à
+//! l'accueil du livre. Une commande de dessin (`cnc.cmd.<commande>`) mène à sa section de la page Dessin.
 
 use std::path::{Path, PathBuf};
 
@@ -15,21 +16,31 @@ pub const HOME: &str = "accueil";
 /// Rubriques connues : identifiant, page du livre.
 pub const TOPICS: &[(&str, &str)] = &[
     (HOME, "index.html"),
-    ("cnc.machine", "index.html"),
-    ("cnc.brut", "index.html"),
-    ("cnc.dessin", "index.html"),
+    ("cnc.machine", "cnc-machine.html"),
+    ("cnc.brut", "cnc-brut.html"),
+    ("cnc.dessin", "cnc-dessin.html"),
     ("cnc.outils", "cnc-parcours.html"),
     ("cnc.parcours", "cnc-parcours.html"),
     ("cnc.texte", "cnc-texte.html"),
     ("cnc.boite", "cnc-texte.html"),
+    ("cnc.touche", "cnc-gadgets.html"),
+    ("cnc.forme", "cnc-forme.html"),
+    ("cnc.marqueterie", "cnc-gadgets.html"),
+    ("cnc.piece", "cnc-piece.html"),
+    ("cnc.formats", "cnc-formats.html"),
+    ("cnc.relief", "cnc-relief.html"),
+    ("cnc.incrustation", "cnc-gadgets.html"),
     ("cnc.imbrication", "cnc-imbrication.html"),
     ("cnc.simulation", "cnc-simulation.html"),
-    ("cnc.usinage", "index.html"),
-    ("machines.pilotage", "index.html"),
-    ("machines.fiche", "index.html"),
-    ("machines.calibrage", "index.html"),
+    ("cnc.usinage", "cnc-usinage.html"),
+    ("machines.pilotage", "machines-pilotage.html"),
+    ("machines.fiche", "machines-fiche.html"),
+    ("machines.calibrage", "machines-calibrage.html"),
     ("machines.reglages", "machines-reglages.html"),
     ("machines.entretien", "machines-reglages.html"),
+    ("classe", "classe.html"),
+    ("classe.webdav", "classe-webdav.html"),
+    ("cnc.modeles", "cnc-modeles.html"),
     ("outils.accueil", "outils-fiche.html"),
     ("outils.reception", "outils-reception.html"),
     ("outils.outils", "outils-fiche.html"),
@@ -39,8 +50,29 @@ pub const TOPICS: &[(&str, &str)] = &[
     ("outils.statistiques", "outils-statistiques.html"),
 ];
 
+/// Préfixe des rubriques des commandes de dessin.
+pub const COMMANDE: &str = "cnc.cmd.";
+
+/// Section de la page Dessin où une commande est expliquée (l'ancre `{#...}` du livre) : une même
+/// section sert à toutes les cotes, à tous les réseaux, à toutes les contraintes.
+pub fn ancre(topic: &str) -> Option<&str> {
+    let id = topic.strip_prefix(COMMANDE)?;
+    Some(match id {
+        "ray" => "xline",
+        "area" | "dist" => "dist",
+        "dimconstraint" => "constraint",
+        _ if id.starts_with("dim") => "dim",
+        _ if id.starts_with("array") => "array",
+        _ if id.contains("constrain") => "constraint",
+        _ => id.split('.').next().unwrap_or(id),
+    })
+}
+
 /// Page du livre pour une rubrique (l'accueil si la rubrique est inconnue).
 pub fn page(topic: &str) -> &'static str {
+    if topic.starts_with(COMMANDE) {
+        return "cnc-dessin.html";
+    }
     TOPICS.iter().find(|(id, _)| *id == topic).map_or("index.html", |(_, p)| p)
 }
 
@@ -51,16 +83,20 @@ pub fn local_dir() -> Option<PathBuf> {
     [beside, Some(repo)].into_iter().flatten().find(|d| d.join("index.html").is_file())
 }
 
-/// Adresse à ouvrir pour une rubrique : fichier local s'il existe, sinon le site.
+/// Adresse à ouvrir pour une rubrique : fichier local s'il existe, sinon l'accueil du livre local,
+/// sinon le site.
 pub fn url(topic: &str) -> String {
     url_in(local_dir().as_deref(), topic)
 }
 
 fn url_in(dir: Option<&Path>, topic: &str) -> String {
-    let page = page(topic);
+    let fichier = page(topic);
+    let page = ancre(topic).map_or_else(|| fichier.to_owned(), |a| format!("{fichier}#{a}"));
     match dir {
         Some(d) => {
-            let p = d.join(page).to_string_lossy().replace('\\', "/").replace(' ', "%20");
+            // livre compilé avant l'ajout de cette page : mieux vaut son sommaire qu'une erreur
+            let page = if d.join(fichier).is_file() { page } else { "index.html".to_owned() };
+            let p = d.join(&page).to_string_lossy().replace('\\', "/").replace(' ', "%20");
             if p.starts_with('/') { format!("file://{p}") } else { format!("file:///{p}") }
         }
         None => format!("{ONLINE}{page}"),
@@ -94,7 +130,10 @@ mod tests {
 
     #[test]
     fn local_book_first_then_website() {
-        assert_eq!(url_in(None, "cnc.dessin"), "https://makercraft.fe-be.fr/aide/index.html");
+        assert_eq!(url_in(None, "cnc.dessin"), "https://makercraft.fe-be.fr/aide/cnc-dessin.html");
+        assert_eq!(url_in(None, "cnc.cmd.dimradius"), "https://makercraft.fe-be.fr/aide/cnc-dessin.html#dim");
+        // une page absente du livre local mène à son accueil, jamais à un fichier introuvable
+        assert_eq!(url_in(Some(Path::new("C:\\livre")), "cnc.usinage"), "file:///C:/livre/index.html");
         assert_eq!(url_in(Some(Path::new("C:\\Mes outils\\MakerCraft\\aide")), HOME), "file:///C:/Mes%20outils/MakerCraft/aide/index.html");
     }
 }

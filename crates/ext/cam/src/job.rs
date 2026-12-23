@@ -43,11 +43,28 @@ pub struct Job {
     pub park: Park,
     /// Écrire les arcs en `G2` / `G3` (sinon en petits segments).
     pub arcs: bool,
+    /// Jeu des vis rattrapé : chaque plongée est abordée depuis l'avant gauche, de cette distance
+    /// (t257) ; 0 pour aller au plus court.
+    pub approach: f64,
     /// Zéro Z pris sous le brut, sur le martyr (t036) : chaque Z écrit remonte de l'épaisseur.
     pub z0_under: bool,
+    pub trial: Trial,
+    /// Matière du brut (clé de la banque), écrite en tête : elle sert à suivre l'usure.
+    pub material: String,
 }
 
 impl Job {
+    /// Le même travail réduit aux parcours choisis (rangs dans le projet).
+    #[must_use]
+    pub fn only(&self, keep: impl Fn(usize) -> bool) -> Self {
+        let mut j = self.clone();
+        for g in &mut j.groups {
+            g.ops.retain(|o| keep(o.path));
+        }
+        j.groups.retain(|g| !g.ops.is_empty());
+        j
+    }
+
     /// Renseigne pince et queue de chaque groupe (le plus souvent depuis la banque d'outils,
     /// `Db::profile_tools`) : `f` rend `(pince, queue)` pour un outil, `None` si inconnu.
     pub fn set_holders(&mut self, f: impl Fn(&Tool) -> (Option<f64>, Option<f64>)) {
@@ -67,6 +84,30 @@ pub enum Park {
     Work { x: f64, y: f64 },
     /// Coordonnées machine `G53` : seulement si la machine fait sa prise d'origine.
     Machine { x: f64, y: f64 },
+}
+
+/// Essai avant la vraie pièce : le même programme, relevé en Z.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum Trial {
+    #[default]
+    None,
+    /// À vide (t073) : broche arrêtée, relevé de cette hauteur.
+    Dry(f64),
+    /// Dans une mousse de cette épaisseur posée sur le brut (t264) : la broche tourne.
+    Foam(f64),
+}
+
+impl Trial {
+    pub fn lift(self) -> f64 {
+        match self {
+            Self::None => 0.0,
+            Self::Dry(h) | Self::Foam(h) => h.max(0.0),
+        }
+    }
+
+    pub fn spindle_off(self) -> bool {
+        matches!(self, Self::Dry(_))
+    }
 }
 
 impl Default for Park {
@@ -92,6 +133,7 @@ pub fn tool_label(t: &Tool) -> String {
         ToolKind::Flat => "fraise droite".to_owned(),
         ToolKind::Ball => "fraise boule".to_owned(),
         ToolKind::VBit => format!("fraise en V {:.0} deg", t.angle),
+        ToolKind::Forme(_) => "outil de forme".to_owned(),
         ToolKind::Other(k) => format!("outil type {k}"),
     };
     format!("T{} {} - {} D{:.3} mm", t.number, t.name, kind, t.diameter)
@@ -234,6 +276,9 @@ pub fn job_from_c2d(pr: &Project, title: &str, only: Option<&str>) -> Job {
         warnings,
         park: Park::default(),
         arcs: false,
+        approach: 0.0,
         z0_under: pr.stock.zero_z > 1e-6,
+        trial: Trial::default(),
+        material: String::new(),
     }
 }

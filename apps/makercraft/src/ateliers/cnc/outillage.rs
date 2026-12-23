@@ -8,7 +8,16 @@ use makercraft_mkc::{PathTool, Project};
 use makercraft_tooldb::{CutParams, Origin, ProfileTool, StockItem, Tool, ToolDb};
 
 fn copie(t: &Tool) -> PathTool {
-    PathTool { id: t.id.clone(), name: t.name.clone(), kind: t.kind.clone(), diameter: t.diameter_mm, angle: t.angle_deg.unwrap_or(0.0), flutes: t.flutes, shank: t.shank_mm, ..PathTool::default() }
+    PathTool {
+        id: t.id.clone(),
+        name: t.name.clone(),
+        kind: t.kind.clone(),
+        diameter: t.diameter_mm,
+        angle: t.angle_deg.unwrap_or(0.0),
+        flutes: t.flutes,
+        shank: t.shank_mm,
+        ..PathTool::default()
+    }
 }
 
 /// Outil d'une fiche du magasin : numéro T, nom et pince de la fiche, cotes de la banque.
@@ -33,7 +42,8 @@ pub fn coupe(db: &ToolDb, tool_id: &str, matiere: &str, machine: &str) -> Result
     if tool_id.is_empty() || matiere.is_empty() {
         return Ok(None);
     }
-    if db.profile(machine).is_ok() { db.suggest_in(tool_id, matiere, machine) } else { db.suggest(tool_id, matiere, machine) }.map_err(|e| e.to_string())
+    if db.profile(machine).is_ok() { db.suggest_in(tool_id, matiere, machine) } else { db.suggest(tool_id, matiere, machine) }
+        .map_err(|e| e.to_string())
 }
 
 fn source(o: Origin) -> &'static str {
@@ -50,7 +60,14 @@ fn arrondi(v: f64) -> f64 {
 }
 
 fn valeurs(p: &CutParams) -> Coupe {
-    Coupe { stepdown: arrondi(p.stepdown_mm), stepover: p.stepover_mm.map(arrondi), feed: p.feed_mm_min.round(), plunge: p.plunge_mm_min.round(), rpm: p.rpm.round(), source: source(p.origin).to_owned() }
+    Coupe {
+        stepdown: arrondi(p.stepdown_mm),
+        stepover: p.stepover_mm.map(arrondi),
+        feed: p.feed_mm_min.round(),
+        plunge: p.plunge_mm_min.round(),
+        rpm: p.rpm.round(),
+        source: source(p.origin).to_owned(),
+    }
 }
 
 /// Outils proposés : fiches du magasin, puis profil de la machine, puis reste de la banque, et
@@ -71,7 +88,8 @@ pub fn liste(db: &ToolDb, p: &Project, eleve: bool) -> Result<Vec<OutilDispo>, S
     for it in fiches.iter().filter(|it| !eleve || it.pupils) {
         let Some(t) = outils.iter().find(|t| t.id == it.tool_id) else { continue };
         let souci = (it.usable() == 0).then(|| "plus un seul en état".to_owned());
-        v.push(OutilDispo { outil: copie_fiche(t, it, &atelier), atelier: true, souci, ..OutilDispo::default() });
+        let measured = db.real_diameter(it.number).ok().flatten();
+        v.push(OutilDispo { outil: PathTool { measured, ..copie_fiche(t, it, &atelier) }, atelier: true, souci, ..OutilDispo::default() });
     }
     if !eleve {
         // numéros du profil : seulement tant que le magasin est vide, il fait foi ensuite
@@ -85,6 +103,9 @@ pub fn liste(db: &ToolDb, p: &Project, eleve: bool) -> Result<Vec<OutilDispo>, S
             }
         }
     }
+    for o in v.iter_mut().filter(|o| o.outil.kind == "form") {
+        o.outil.profile = db.tool_profile(&o.outil.id).unwrap_or_default();
+    }
     for t in de_la_piece(p) {
         match v.iter_mut().find(|o| o.outil.same(&t)) {
             Some(o) => o.retenu = true,
@@ -94,6 +115,7 @@ pub fn liste(db: &ToolDb, p: &Project, eleve: bool) -> Result<Vec<OutilDispo>, S
     // une pince du profil, ou une pince ER11 en stock dans les accessoires, prend la queue
     let pince = |q: f64| pinces.iter().any(|c| (c - q).abs() < 0.2) || db.collet_for(q).ok().flatten().is_some_and(|a| a.qty > 0);
     for o in &mut v {
+        o.longueur = outils.iter().find(|t| t.id == o.outil.id).and_then(|t| t.flute_length_mm);
         o.utilise = p.toolpaths.iter().any(|t| t.tool.same(&o.outil));
         if o.souci.is_none()
             && let Some(t) = taille(&o.outil, max, &pince, !pinces.is_empty())
@@ -152,7 +174,11 @@ pub fn pour_la_machine(dispo: &[OutilDispo], magasin: &[String], banque: &[Strin
     // aucun outil n'a de vitesses pour cette matière : l'atelier reste affiché, sans vitesses
     let aucune_vitesse = matiere && v.iter().all(|(_, o)| o.coupe.is_none());
     if aucune_vitesse {
-        v = dispo.iter().filter(|o| o.atelier && !o.sans_pince).map(|o| (if magasin.contains(&o.outil.id) { Rang::Magasin } else { Rang::Profil }, o.clone())).collect();
+        v = dispo
+            .iter()
+            .filter(|o| o.atelier && !o.sans_pince)
+            .map(|o| (if magasin.contains(&o.outil.id) { Rang::Magasin } else { Rang::Profil }, o.clone()))
+            .collect();
         hors_matiere = 0;
         v.sort_by_key(|(r, _)| *r);
     }
@@ -252,6 +278,7 @@ pub fn differences(projet: &PathTool, fiche: &PathTool) -> Vec<String> {
     let option = |v: Option<f64>| v.map_or_else(|| "rien".to_owned(), cote);
     dire("Nom", projet.name.clone(), fiche.name.clone());
     dire("Diamètre", cote(projet.diameter), cote(fiche.diameter));
+    dire("Diamètre réel", projet.measured.map_or_else(|| "nominal".to_owned(), cote), fiche.measured.map_or_else(|| "nominal".to_owned(), cote));
     dire("Type", projet.kind.clone(), fiche.kind.clone());
     dire("Angle", format!("{}°", projet.angle), format!("{}°", fiche.angle));
     dire("Dents", projet.flutes.to_string(), fiche.flutes.to_string());
@@ -285,10 +312,11 @@ pub fn calques(s: &Sketch) -> Vec<Calque> {
         .map(|l| {
             let v = s.contours(&l.name, super::toolpaths::TOLERANCE);
             let fermes: Vec<&[Vec2]> = v.iter().filter(|c| c.closed).map(|c| c.points.as_slice()).collect();
-            let largeur = |p: &[Vec2]| {
+            let cotes = |p: &[Vec2]| {
                 let mut b = Bounds2::default();
                 p.iter().for_each(|q| b.include(*q));
-                (b.max.x - b.min.x).min(b.max.y - b.min.y)
+                let (x, y) = (b.max.x - b.min.x, b.max.y - b.min.y);
+                (x.min(y), x.max(y))
             };
             let mut trous: Vec<(f64, usize)> = Vec::new();
             for d in fermes.iter().filter_map(|p| diametre(p)) {
@@ -299,7 +327,15 @@ pub fn calques(s: &Sketch) -> Vec<Calque> {
             }
             let cercles: Option<Vec<f64>> = fermes.iter().map(|p| diametre(p)).collect();
             let cercle = cercles.and_then(|d| d.first().copied().filter(|a| d.iter().all(|b| (a - b).abs() < 0.02)));
-            Calque { nom: l.name, fermes: fermes.len(), ouverts: v.len() - fermes.len(), largeur_min: fermes.iter().map(|p| largeur(p)).min_by(f64::total_cmp), cercle, trous }
+            Calque {
+                nom: l.name,
+                fermes: fermes.len(),
+                ouverts: v.len() - fermes.len(),
+                largeur_min: fermes.iter().map(|p| cotes(p).0).min_by(f64::total_cmp),
+                longueur_max: fermes.iter().map(|p| cotes(p).1).max_by(f64::total_cmp),
+                cercle,
+                trous,
+            }
         })
         .collect()
 }
@@ -350,8 +386,22 @@ mod tests {
 
     #[test]
     fn the_machine_table_ranks_tools_and_hides_the_big_ones() {
-        let dispo = |id: &str, atelier: bool, gros: bool| OutilDispo { outil: outil(id, None), atelier, gros, sans_pince: gros, coupe: (id != "sec").then(Coupe::default), ..OutilDispo::default() };
-        let v = [dispo("banque", false, false), dispo("profil", true, false), dispo("fiche", true, false), dispo("gros", false, true), dispo("projet", false, false), dispo("sec", true, false)];
+        let dispo = |id: &str, atelier: bool, gros: bool| OutilDispo {
+            outil: outil(id, None),
+            atelier,
+            gros,
+            sans_pince: gros,
+            coupe: (id != "sec").then(Coupe::default),
+            ..OutilDispo::default()
+        };
+        let v = [
+            dispo("banque", false, false),
+            dispo("profil", true, false),
+            dispo("fiche", true, false),
+            dispo("gros", false, true),
+            dispo("projet", false, false),
+            dispo("sec", true, false),
+        ];
         let ids = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
         let (magasin, banque) = (ids(&["fiche"]), ids(&["banque", "profil", "fiche", "gros", "sec"]));
         let t = pour_la_machine(&v, &magasin, &banque, true);
@@ -378,7 +428,13 @@ mod tests {
         assert_eq!(machine(&db, &p), premier);
         // les vitesses viennent sans que la machine ait été choisie
         for m in ["bois", "MDF", "luminium", "PVC", "ousse"] {
-            p.stock.material = db.materials().unwrap_or_else(|e| panic!("{e}")).into_iter().find(|x| x.1.to_lowercase().contains(&m.to_lowercase())).map(|x| x.0).unwrap_or_else(|| panic!("matière {m}"));
+            p.stock.material = db
+                .materials()
+                .unwrap_or_else(|e| panic!("{e}"))
+                .into_iter()
+                .find(|x| x.1.to_lowercase().contains(&m.to_lowercase()))
+                .map(|x| x.0)
+                .unwrap_or_else(|| panic!("matière {m}"));
             let v = liste(&db, &p, false).unwrap_or_else(|e| panic!("{e}"));
             assert!(v.iter().any(|o| o.atelier && o.coupe.is_some()), "{m}");
         }
@@ -402,7 +458,9 @@ mod tests {
 
     #[test]
     fn circles_are_recognised() {
-        let c: Vec<Vec2> = (0..40).map(|i| Vec2::new(10.0, 5.0) + Vec2::new((f64::from(i) * 9.0).to_radians().cos(), (f64::from(i) * 9.0).to_radians().sin()) * 1.5).collect();
+        let c: Vec<Vec2> = (0..40)
+            .map(|i| Vec2::new(10.0, 5.0) + Vec2::new((f64::from(i) * 9.0).to_radians().cos(), (f64::from(i) * 9.0).to_radians().sin()) * 1.5)
+            .collect();
         assert_eq!(diametre(&c), Some(3.0));
         assert_eq!(diametre(&[Vec2::new(0.0, 0.0), Vec2::new(3.0, 0.0), Vec2::new(3.0, 3.0), Vec2::new(0.0, 3.0)]), None);
     }
@@ -413,7 +471,8 @@ mod tests {
         let db = ToolDb::open(&dir).unwrap_or_else(|e| panic!("{e}"));
         let mut p = Project::default();
         p.machine.tooldb_id = "genmitsu-3018-pro".into();
-        p.stock.material = db.materials().unwrap_or_else(|e| panic!("{e}")).into_iter().find(|m| m.0.contains("bois")).map(|m| m.0).unwrap_or_default();
+        p.stock.material =
+            db.materials().unwrap_or_else(|e| panic!("{e}")).into_iter().find(|m| m.0.contains("bois")).map(|m| m.0).unwrap_or_default();
         let v = liste(&db, &p, false).unwrap_or_else(|e| panic!("{e}"));
         assert!(v.iter().any(|o| o.atelier) && v.iter().any(|o| o.coupe.is_some()));
         // l'outil de l'atelier apporte son numéro et sa pince au projet qui ne les avait pas
