@@ -5,6 +5,7 @@
 //! donc translittérés, et les parenthèses internes remplacées (Grbl n'imbrique pas les
 //! commentaires). Arcs en `G2` / `G3` (centre I J) si le travail le demande, sinon en segments.
 
+use makercraft_langue::{t, tf, unites};
 use makercraft_c2d::ToolKind;
 use makercraft_geom::{Vec2, Vec3};
 
@@ -18,24 +19,44 @@ pub fn ascii(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
         let r: &str = match c {
-            'à' | 'â' | 'ä' | 'á' | 'ã' | 'å' => "a",
-            'À' | 'Â' | 'Ä' | 'Á' | 'Ã' | 'Å' => "A",
-            'é' | 'è' | 'ê' | 'ë' => "e",
-            'É' | 'È' | 'Ê' | 'Ë' => "E",
-            'î' | 'ï' | 'í' | 'ì' => "i",
-            'Î' | 'Ï' | 'Í' | 'Ì' => "I",
-            'ô' | 'ö' | 'ó' | 'ò' | 'õ' => "o",
-            'Ô' | 'Ö' | 'Ó' | 'Ò' | 'Õ' => "O",
-            'ù' | 'û' | 'ü' | 'ú' => "u",
-            'Ù' | 'Û' | 'Ü' | 'Ú' => "U",
-            'ç' => "c",
-            'Ç' => "C",
+            'à' | 'â' | 'ä' | 'á' | 'ã' | 'å' | 'ā' | 'ă' | 'ą' => "a",
+            'À' | 'Â' | 'Ä' | 'Á' | 'Ã' | 'Å' | 'Ā' | 'Ă' | 'Ą' => "A",
+            'é' | 'è' | 'ê' | 'ë' | 'ē' | 'ė' | 'ę' | 'ě' => "e",
+            'É' | 'È' | 'Ê' | 'Ë' | 'Ē' | 'Ė' | 'Ę' | 'Ě' => "E",
+            'î' | 'ï' | 'í' | 'ì' | 'ī' | 'į' | 'ı' => "i",
+            'Î' | 'Ï' | 'Í' | 'Ì' | 'Ī' | 'Į' | 'İ' => "I",
+            'ô' | 'ö' | 'ó' | 'ò' | 'õ' | 'ō' | 'ő' => "o",
+            'Ô' | 'Ö' | 'Ó' | 'Ò' | 'Õ' | 'Ō' | 'Ő' => "O",
+            'ù' | 'û' | 'ü' | 'ú' | 'ū' | 'ů' | 'ű' | 'ų' => "u",
+            'Ù' | 'Û' | 'Ü' | 'Ú' | 'Ū' | 'Ů' | 'Ű' | 'Ų' => "U",
+            'ç' | 'ć' | 'č' => "c",
+            'Ç' | 'Ć' | 'Č' => "C",
             'œ' => "oe",
             'Œ' => "OE",
             'æ' => "ae",
             'ø' | 'Ø' => "D",
+            'ñ' | 'ń' | 'ň' => "n",
+            'Ñ' | 'Ń' | 'Ň' => "N",
+            'ß' => "ss",
+            'ś' | 'š' | 'ş' | 'ș' => "s",
+            'Ś' | 'Š' | 'Ş' | 'Ș' => "S",
+            'ź' | 'ż' | 'ž' => "z",
+            'Ź' | 'Ż' | 'Ž' => "Z",
+            'ł' => "l",
+            'Ł' => "L",
+            'ď' | 'đ' => "d",
+            'Ď' | 'Đ' => "D",
+            'ř' => "r",
+            'Ř' => "R",
+            'ť' | 'ţ' | 'ț' => "t",
+            'Ť' | 'Ţ' | 'Ț' => "T",
+            'ğ' => "g",
+            'Ğ' => "G",
+            'ý' | 'ÿ' => "y",
+            'Ý' => "Y",
+            '…' => "...",
             '°' => " deg",
-            '«' | '»' | '“' | '”' => "\"",
+            '«' | '»' | '“' | '”' | '„' => "\"",
             '‘' | '’' => "'",
             '–' | '—' => "-",
             '×' => "x",
@@ -59,6 +80,13 @@ pub fn num(v: f64) -> String {
     let s = format!("{v:.3}");
     let s = s.trim_end_matches('0').trim_end_matches('.');
     if s.is_empty() || s == "-0" { "0".to_owned() } else { s.to_owned() }
+}
+
+/// Nombre écrit en pouces : 5 décimales, un quart de micron.
+fn num_in(mm: f64) -> String {
+    let s = format!("{:.5}", mm / unites::POUCE);
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    if s == "-0" { "0".to_owned() } else { s.to_owned() }
 }
 
 /// Longueur d'une ligne de commentaire, parenthèses comprises.
@@ -155,9 +183,9 @@ impl Dialect {
     pub fn label(self) -> &'static str {
         match self {
             Self::Grbl => "Grbl",
-            Self::Charly { .. } => "Charly / GPilote (expérimental)",
-            Self::Iso(_) => "ISO réglable",
-            Self::Ncp => "Isel NCP (Remote, ProNC)",
+            Self::Charly { .. } => t!("Charly / GPilote (expérimental)"),
+            Self::Iso(_) => t!("ISO réglable"),
+            Self::Ncp => t!("Isel NCP (Remote, ProNC)"),
         }
     }
 
@@ -202,6 +230,8 @@ struct Writer {
     dialect: Dialect,
     /// Décalage ajouté à chaque Z écrit (épaisseur du brut si Z0 sur le martyr).
     dz: f64,
+    /// Longueurs et avances en pouces (`G20`).
+    pouces: bool,
     /// Dernier numéro de ligne écrit.
     n: usize,
 }
@@ -211,17 +241,22 @@ impl Writer {
         let martyr = job.z0_under || matches!(dialect, Dialect::Charly { z0_martyr: true });
         let martyr_up = if martyr { job.stock_size.2 } else { 0.0 };
         let dz = martyr_up + job.trial.lift();
-        Self { out: String::new(), axes: [None; 3], motion: 255, feed: None, dialect, dz, n: 0 }
+        Self { out: String::new(), axes: [None; 3], motion: 255, feed: None, dialect, dz, pouces: en_pouces(job, dialect), n: 0 }
+    }
+
+    /// Longueur (mm) ou avance (mm/min) dans l'unité du fichier.
+    fn num(&self, v: f64) -> String {
+        if self.pouces { num_in(v) } else { num(v) }
     }
 
     /// Z tel qu'écrit dans le fichier.
     fn z(&self, z: f64) -> String {
-        num(z + self.dz)
+        self.num(z + self.dz)
     }
 
     /// Monte en Z seul (aucun déplacement XY tant que l'outil peut être dans la matière).
     fn rapid_z(&mut self, z: f64) {
-        if self.axes[2].is_some_and(|o| num(o) == num(z)) {
+        if self.axes[2].is_some_and(|o| self.num(o) == self.num(z)) {
             return;
         }
         let g = if self.motion == 0 { "" } else { "G0 " };
@@ -268,8 +303,8 @@ impl Writer {
         };
         let mut words = Vec::new();
         for (i, (axis, v)) in [('X', p.x), ('Y', p.y), ('Z', p.z)].into_iter().enumerate() {
-            if self.axes[i].is_none_or(|o| num(o) != num(v)) {
-                words.push(format!("{axis}{}", if i == 2 { self.z(v) } else { num(v) }));
+            if self.axes[i].is_none_or(|o| self.num(o) != self.num(v)) {
+                words.push(format!("{axis}{}", if i == 2 { self.z(v) } else { self.num(v) }));
             }
             self.axes[i] = Some(v);
         }
@@ -279,7 +314,7 @@ impl Writer {
         if let Some(f) = f
             && self.feed.is_none_or(|o| (o - f).abs() > 1e-6)
         {
-            words.push(format!("F{}", num(f.max(1.0))));
+            words.push(format!("F{}", self.num(f.max(1.0))));
             self.feed = Some(f);
         }
         if self.motion != code {
@@ -321,13 +356,14 @@ impl Writer {
                 return;
             }
         }
-        // I et J partent de la position écrite, arrondie au micron
-        let round = |v: f64| (v * 1000.0).round() / 1000.0;
+        // I et J partent de la position écrite, arrondie au micron (à 0.00001 pouce en G20)
+        let pas = if self.pouces { unites::POUCE / 1e5 } else { 1e-3 };
+        let round = |v: f64| (v / pas).round() * pas;
         let code = if ccw { 3 } else { 2 };
         let g = if self.motion == code { String::new() } else { format!("G{code} ") };
-        let mut s = format!("{g}X{} Y{} I{} J{}", num(end.x), num(end.y), num(center.x - round(x)), num(center.y - round(y)));
+        let mut s = format!("{g}X{} Y{} I{} J{}", self.num(end.x), self.num(end.y), self.num(center.x - round(x)), self.num(center.y - round(y)));
         if self.feed.is_none_or(|o| (o - f).abs() > 1e-6) {
-            s.push_str(&format!(" F{}", num(f.max(1.0))));
+            s.push_str(&format!(" F{}", self.num(f.max(1.0))));
             self.feed = Some(f);
         }
         self.line(&s);
@@ -336,44 +372,49 @@ impl Writer {
     }
 }
 
+/// Le fichier est-il en pouces ? GPilote et NCP n'ont que le métrique.
+fn en_pouces(job: &Job, dialect: Dialect) -> bool {
+    job.pouces && matches!(dialect, Dialect::Grbl | Dialect::Iso(_))
+}
+
 fn header(w: &mut Writer, job: &Job, what: &str) {
     let (sx, sy, sz) = job.stock_size;
     w.comment(&format!("MakerCraft - {}", job.title));
     w.comment(what);
     let (x, y) = job.stock_corner;
     let zero = if x.abs() < 1e-9 && y.abs() < 1e-9 {
-        "coin avant gauche".to_owned()
+        t!("coin avant gauche").to_owned()
     } else if (x + sx / 2.0).abs() < 1e-9 && (y + sy / 2.0).abs() < 1e-9 {
-        "CENTRE du brut".to_owned()
+        t!("CENTRE du brut").to_owned()
     } else {
-        format!("a {} {} du coin avant gauche", num(-x), num(-y))
+        tf!("a {} {} du coin avant gauche", w.num(-x), w.num(-y))
     };
     let martyr = job.z0_under || matches!(w.dialect, Dialect::Charly { z0_martyr: true });
-    let z0 = if martyr { "dessus du MARTYR" } else { "dessus du brut" };
+    let z0 = if martyr { t!("dessus du MARTYR") } else { t!("dessus du brut") };
     match job.trial {
         crate::job::Trial::None => {}
-        crate::job::Trial::Dry(d) => w.comment(&format!("PASSAGE A VIDE : broche arretee, tout le programme releve de {} mm", num(d))),
-        crate::job::Trial::Foam(d) => w.comment(&format!("ESSAI DANS UNE MOUSSE de {} mm posee sur le brut : garder le zero Z du brut", num(d))),
+        crate::job::Trial::Dry(d) => w.comment(&tf!("PASSAGE A VIDE : broche arretee, tout le programme releve de {} mm", num(d))),
+        crate::job::Trial::Foam(d) => w.comment(&tf!("ESSAI DANS UNE MOUSSE de {} mm posee sur le brut : garder le zero Z du brut", num(d))),
     }
-    w.comment(&format!("Brut {} x {} x {} mm - X0 Y0 = {zero}, Z0 = {z0}", num(sx), num(sy), num(sz)));
+    w.comment(&tf!("Brut {} x {} x {} mm - X0 Y0 = {zero}, Z0 = {z0}", num(sx), num(sy), num(sz)));
     if !job.machine.is_empty() {
-        w.comment(&format!("Machine du projet : {}", job.machine));
+        w.comment(&tf!("Machine du projet : {}", job.machine));
     }
     if !job.material.is_empty() {
         w.comment(&format!("Matiere : {}", job.material));
     }
     if w.dialect.charly() {
-        w.comment("ISO pour GPilote [Charly Robot] - mode experimental, sans garantie");
+        w.comment(t!("ISO pour GPilote [Charly Robot] - mode experimental, sans garantie"));
         if martyr {
-            w.comment("Dans GPilote : saisir une epaisseur de brut de 0");
+            w.comment(t!("Dans GPilote : saisir une epaisseur de brut de 0"));
         } else {
-            w.comment(&format!("Dans GPilote : saisir une epaisseur de brut de {} mm", num(sz)));
+            w.comment(&tf!("Dans GPilote : saisir une epaisseur de brut de {} mm", num(sz)));
         }
-        w.comment("Unites : mm");
+        w.comment(t!("Unites : mm"));
         w.line("G90");
     } else {
         w.line("G90 G94 G17");
-        w.line("G21");
+        w.line(if w.pouces { "G20" } else { "G21" });
     }
 }
 
@@ -397,7 +438,7 @@ fn stop(w: &mut Writer, job: &Job, g: &ToolGroup, what: &str) {
     let margin = if let Park::Stock { margin } = job.park { margin } else { 10.0 };
     w.mv(&Move::Rapid(Vec3::new(job.stock_corner.0, job.stock_corner.1 + job.stock_size.1 + margin, safe)));
     // juste avant l'arrêt : l'atelier Machines affiche cette ligne pendant la pause
-    w.comment(&format!("Controle : {what}"));
+    w.comment(&tf!("Controle : {what}"));
     if w.dialect.charly() {
         w.line(&format!("T{} M6", g.tool.number));
         (w.axes, w.motion) = ([None; 3], 255);
@@ -428,7 +469,7 @@ fn group_body(w: &mut Writer, job: &Job, g: &ToolGroup) {
         }
         w.comment(&format!("--- {} : {} ---", op.kind, op.name));
         for warn in &op.warnings {
-            w.comment(&format!("ATTENTION : {warn}"));
+            w.comment(&tf!("ATTENTION : {warn}"));
         }
         if rpm != Some(op.rpm) && op.rpm > 0.0 && !job.trial.spindle_off() {
             w.line(&format!("M3 S{}", num(op.rpm)));
@@ -485,18 +526,23 @@ fn group_body(w: &mut Writer, job: &Job, g: &ToolGroup) {
 pub fn tool_reminder(g: &ToolGroup) -> String {
     let t = &g.tool;
     let kind = match t.kind {
-        ToolKind::Flat => "fraise plate".to_owned(),
-        ToolKind::Ball => "fraise boule".to_owned(),
-        ToolKind::VBit => format!("fraise en V {} deg", num(t.angle)),
-        ToolKind::Forme(_) => "outil de forme".to_owned(),
-        ToolKind::Other(_) => "outil".to_owned(),
+        ToolKind::Flat => t!("fraise plate").to_owned(),
+        ToolKind::Ball => t!("fraise boule").to_owned(),
+        ToolKind::VBit => tf!("fraise en V {} deg", num(t.angle)),
+        ToolKind::Forme(_) => t!("outil de forme").to_owned(),
+        ToolKind::Other(_) => t!("outil").to_owned(),
     };
     let holder = match (g.collet_mm, g.shank_mm) {
-        (Some(c), _) => format!("pince ER11 {}", num(c)),
-        (None, Some(s)) => format!("queue {} mm", num(s)),
-        (None, None) => "verifier la pince".to_owned(),
+        (Some(c), _) => tf!("pince ER11 {}", cote(c)),
+        (None, Some(s)) => tf!("queue {} mm", num(s)),
+        (None, None) => t!("verifier la pince").to_owned(),
     };
-    format!("Changer outil T{} : {kind} {} - {holder}", t.number, num(t.diameter))
+    tf!("Changer outil T{} : {kind} {} - {holder}", t.number, cote(t.diameter))
+}
+
+/// Une cote dans l'unité du texte en cours, avec le point décimal du G-code.
+fn cote(v: f64) -> String {
+    unites::nombre(v).replace(',', ".")
 }
 
 /// Fin de programme : Z de sécurité d'abord, puis dégagement XY, puis `M2`.
@@ -512,8 +558,8 @@ fn ending(w: &mut Writer, job: &Job) {
         Park::Stock { margin } => w.mv(&Move::Rapid(Vec3::new(job.stock_corner.0, job.stock_corner.1 + job.stock_size.1 + margin, safe))),
         Park::Work { x, y } => w.mv(&Move::Rapid(Vec3::new(x, y, safe))),
         Park::Machine { x, y } => {
-            w.comment("Degagement en coordonnees machine [prise d'origine faite]");
-            w.line(&format!("G53 G0 X{} Y{}", num(x), num(y)));
+            w.comment(t!("Degagement en coordonnees machine [prise d'origine faite]"));
+            w.line(&format!("G53 G0 X{} Y{}", w.num(x), w.num(y)));
             w.motion = 0;
             w.axes[0] = None;
             w.axes[1] = None;
@@ -534,14 +580,19 @@ pub fn write_bytes(job: &Job, index: Option<usize>, dialect: Dialect) -> Option<
 
 /// [`write_group`] dans la langue choisie.
 pub fn write_group_as(job: &Job, index: usize, dialect: Dialect) -> Option<String> {
+    // les commentaires suivent l'unité du fichier, pas celle de l'écran
+    unites::avec(en_pouces(job, dialect), || groupe(job, index, dialect))
+}
+
+fn groupe(job: &Job, index: usize, dialect: Dialect) -> Option<String> {
     let g = job.groups.get(index)?;
     if dialect == Dialect::Ncp {
         return Some(ncp::write(job, std::slice::from_ref(g)));
     }
     let mut w = Writer::with(dialect, job);
-    header(&mut w, job, &format!("Fichier {}/{} - outil {}", index + 1, job.groups.len(), tool_label(&g.tool)));
+    header(&mut w, job, &tf!("Fichier {}/{} - outil {}", index + 1, job.groups.len(), tool_label(&g.tool)));
     w.comment(&tool_reminder(g));
-    w.comment("Monter cet outil et faire le zero X Y Z avant de lancer");
+    w.comment(t!("Monter cet outil et faire le zero X Y Z avant de lancer"));
     if dialect.changeur() {
         w.line(&format!("T{} M6", g.tool.number));
     }
@@ -557,17 +608,21 @@ pub fn write_all(job: &Job) -> String {
 
 /// [`write_all`] dans la langue choisie : pour GPilote, `T.. M6` remplace la pause `M0`.
 pub fn write_all_as(job: &Job, dialect: Dialect) -> String {
+    unites::avec(en_pouces(job, dialect), || tout(job, dialect))
+}
+
+fn tout(job: &Job, dialect: Dialect) -> String {
     if dialect == Dialect::Ncp {
         return ncp::write(job, &job.groups);
     }
     let mut w = Writer::with(dialect, job);
     let change = if dialect.changeur() { "T M6" } else { "pause M0" };
-    header(&mut w, job, &format!("{} outil(s), {change} a chaque changement", job.groups.len()));
+    header(&mut w, job, &tf!("{} outil(s), {change} a chaque changement", job.groups.len()));
     for (i, g) in job.groups.iter().enumerate() {
         if i > 0 {
             w.rapid_z(job.heights.safe_z);
             w.mv(&Move::Rapid(Vec3::new(0.0, 0.0, job.heights.safe_z)));
-            w.comment(&format!("CHANGEMENT D'OUTIL : monter {}, refaire le zero Z, puis reprendre", tool_label(&g.tool)));
+            w.comment(&tf!("CHANGEMENT D'OUTIL : monter {}, refaire le zero Z, puis reprendre", tool_label(&g.tool)));
             // juste avant M0 : l'atelier Machines affiche ce rappel pendant la pause
             w.comment(&tool_reminder(g));
             if dialect.changeur() {
@@ -580,7 +635,7 @@ pub fn write_all_as(job: &Job, dialect: Dialect) -> String {
                 (w.axes[2], w.motion) = (None, 255);
             }
         } else {
-            w.comment(&format!("Outil : {}", tool_label(&g.tool)));
+            w.comment(&tf!("Outil : {}", tool_label(&g.tool)));
             w.comment(&tool_reminder(g));
             if dialect.changeur() {
                 w.line(&format!("T{} M6", g.tool.number));
@@ -604,6 +659,7 @@ mod tests {
         assert!(s.bytes().all(|b| b.is_ascii() && b >= 0x20), "{s}");
         assert!(!s.contains('(') && !s.contains(')'));
         assert_eq!(ascii("é—à"), "e-a");
+        assert_eq!(ascii("“Größe” łódź ñ"), "\"Grosse\" lodz n");
     }
 
     #[test]
@@ -643,6 +699,7 @@ mod tests {
             warnings: vec![],
             park: Park::default(),
             arcs: false,
+            pouces: false,
             approach: 0.0,
             z0_under: false,
             trial: crate::job::Trial::default(),
@@ -661,6 +718,56 @@ mod tests {
         assert!(t.contains("G4 P2000") && !t.contains(" G2 ") && !t.contains(" G3 "), "{t}");
         // par défaut, rien ne change pour Grbl
         assert_eq!(write_all_as(&job(), Dialect::Grbl), write_all(&job()));
+    }
+
+    /// Lit un programme : positions et avances en mm, arcs compris (centre absolu).
+    fn relu(t: &str) -> Vec<[f64; 6]> {
+        let (mut p, mut k, mut out) = ([0.0; 4], 1.0, Vec::new());
+        for l in t.lines().filter(|l| !l.starts_with('(')) {
+            let v = |a: char| l.split(' ').find_map(|m| m.strip_prefix(a)).and_then(|n| n.parse::<f64>().ok());
+            k = match v('G') {
+                Some(20.0) => 25.4,
+                Some(21.0) => 1.0,
+                _ => k,
+            };
+            let c = ['I', 'J'].map(|a| v(a).map_or(0.0, |x| x * k));
+            let c = if l.contains('I') { [p[0] + c[0], p[1] + c[1]] } else { [0.0; 2] };
+            for (i, a) in ['X', 'Y', 'Z', 'F'].into_iter().enumerate() {
+                p[i] = v(a).map_or(p[i], |x| x * k);
+            }
+            out.push([p[0], p[1], p[2], p[3], c[0], c[1]]);
+        }
+        out
+    }
+
+    /// G20 (t195) : le même trajet qu'en G21, à deux microns près ; NCP et GPilote restent en mm.
+    #[test]
+    fn inches_draw_the_same_path_as_millimetres() {
+        let rond = |i: u32| {
+            let a = f64::from(i) * 0.05;
+            Step::Move(Move::Feed(Vec3::new(60.0 + 17.3 * a.cos(), 40.0 + 17.3 * a.sin(), -2.0), 777.0))
+        };
+        let mut mm = Job { arcs: true, stock_corner: (-12.7, -5.0), ..job() };
+        mm.groups[0].ops[0].steps.push(Step::Move(Move::Rapid(Vec3::new(77.3, 40.0, 1.0))));
+        mm.groups[0].ops[0].steps.push(Step::Move(Move::Feed(Vec3::new(77.3, 40.0, -2.0), 200.0)));
+        mm.groups[0].ops[0].steps.extend((1..100).map(rond));
+        let po = Job { pouces: true, ..mm.clone() };
+        for d in [Dialect::Grbl, Dialect::Iso(Iso::default())] {
+            let (a, b) = (write_all_as(&mm, d), write_all_as(&po, d));
+            assert!(a.contains("G21") && !a.contains("G20") && b.contains("G20") && !b.contains("G21"), "{b}");
+            assert!(b.contains(" I") && b.contains("0.125") && !b.contains(" mm"), "{b}");
+            let (a, b) = (relu(&a), relu(&b));
+            assert_eq!(a.len(), b.len());
+            for (x, y) in a.iter().zip(&b) {
+                assert!(x.iter().zip(y).all(|(x, y)| (x - y).abs() < 0.002), "{x:?} {y:?}");
+            }
+        }
+        for d in [Dialect::Ncp, Dialect::Charly { z0_martyr: false }] {
+            assert_eq!(write_all_as(&mm, d), write_all_as(&po, d));
+        }
+        assert_eq!((num_in(3.175), num_in(-0.00001), num_in(1.0)), ("0.125".into(), "0".into(), "0.03937".into()));
+        // l'écran en pouces ne change pas un fichier en mm
+        assert_eq!(unites::avec(true, || write_all(&mm)), write_all(&mm));
     }
 
     /// NCP des logiciels Isel (t163) : micromètres, µm/s, outil levé avant tout déplacement.

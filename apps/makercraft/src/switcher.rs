@@ -3,6 +3,7 @@
 //! actif ; il déplie la liste des ateliers, chacun avec son icône, son état (actif, disponible,
 //! à venir), ce qu'il fait et ce qu'il contient. Ce qui n'est pas disponible est grisé.
 
+use makercraft_langue::t;
 use eframe::egui::{self, Align2, Color32, CornerRadius, Key, Margin, Order, Rect, Sense, Shape, Stroke, Ui, pos2, vec2};
 
 use crate::ateliers::Atelier;
@@ -21,7 +22,7 @@ impl Switcher {
     /// Dessine le bouton dans `rect` et, s'il est ouvert, la liste. Renvoie l'atelier choisi.
     pub fn ui(&mut self, ui: &mut Ui, rect: Rect, pal: &Palette, current: Atelier) -> Option<Atelier> {
         let resp = ui.interact(rect, ui.scope_id().with("ateliers"), Sense::click());
-        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Ateliers"));
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, t!("Ateliers")));
         let p = ui.painter();
         if self.open || resp.hovered() {
             p.rect_filled(rect, CornerRadius::same(9), pal.hover);
@@ -42,7 +43,7 @@ impl Switcher {
             let gh = g.size().y;
             p.galley(pos2(rect.center().x, tile.bottom() + 7.0), g, pal.text);
             let y = tile.bottom() + 7.0 + gh + 10.0;
-            let t = p.text(pos2(rect.center().x - 5.0, y), Align2::CENTER_CENTER, "Atelier", theme::regular(11.5), pal.weak);
+            let t = p.text(pos2(rect.center().x - 5.0, y), Align2::CENTER_CENTER, t!("Atelier"), theme::regular(11.5), pal.weak);
             chevron(pos2(t.right() + 8.0, y));
         } else {
             let tile = Rect::from_min_size(pos2(rect.left() + 6.0, rect.center().y - 12.0), vec2(24.0, 24.0));
@@ -72,7 +73,7 @@ impl Switcher {
                     ui.add_space(2.0);
                     ui.horizontal(|ui| {
                         ui.add_space(6.0);
-                        ui.label(egui::RichText::new("ATELIERS").font(theme::bold(11.0)).color(pal.dim).extra_letter_spacing(0.9));
+                        ui.label(egui::RichText::new(t!("ATELIERS")).font(theme::bold(11.0)).color(pal.dim).extra_letter_spacing(0.9));
                     });
                     ui.add_space(6.0);
                     for at in Atelier::ALL {
@@ -88,7 +89,7 @@ impl Switcher {
                         ui.add_space(6.0);
                         ui.add(
                             egui::Label::new(
-                                egui::RichText::new("Les ateliers grisés arrivent dans une prochaine version. Chaque atelier pourra aussi fonctionner seul, en application autonome.")
+                                egui::RichText::new(t!("Les ateliers grisés arrivent dans une prochaine version. Chaque atelier pourra aussi fonctionner seul, en application autonome."))
                                     .size(12.0)
                                     .color(pal.weak),
                             )
@@ -131,11 +132,11 @@ fn row(ui: &mut Ui, pal: &Palette, at: Atelier, current: bool) -> bool {
     let top = if available { r.top() + 16.0 } else { r.top() + 18.0 };
     let name = p.text(pos2(x, top), Align2::LEFT_CENTER, at.title(), theme::bold(14.5), text);
     let (badge, bg, fg) = if current {
-        ("actif", accent, if pal.dark { pal.window } else { Color32::WHITE })
+        (t!("actif"), accent, if pal.dark { pal.window } else { Color32::WHITE })
     } else if available {
-        ("disponible", soft, accent)
+        (t!("disponible"), soft, accent)
     } else {
-        ("à venir", pal.panel, pal.dim)
+        (t!("à venir"), pal.panel, pal.dim)
     };
     let g = p.layout_no_wrap(badge.to_owned(), theme::regular(11.5), fg);
     let br = Rect::from_min_size(pos2(name.right() + 9.0, top - 9.0), g.size() + vec2(14.0, 4.0));

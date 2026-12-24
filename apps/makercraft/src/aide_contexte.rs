@@ -13,6 +13,7 @@
 //! code et liens (affichés comme du texte). Les blocs HTML (schémas SVG) sont sautés : on les voit
 //! avec F1 dans le livre complet.
 
+use makercraft_langue::{t, tf};
 use std::collections::BTreeSet;
 
 use eframe::egui::{self, Color32, FontId, RichText, text::LayoutJob};
@@ -44,6 +45,35 @@ const PAGES: &[(&str, &str)] = &[
     ("outils-accessoires.html", include_str!("../../../docs/aide/src/outils-accessoires.md")),
     ("outils-stock.html", include_str!("../../../docs/aide/src/outils-stock.md")),
     ("outils-statistiques.html", include_str!("../../../docs/aide/src/outils-statistiques.md")),
+];
+
+/// Les mêmes pages en anglais.
+const PAGES_EN: &[(&str, &str)] = &[
+    ("cnc-machine.html", include_str!("../../../docs/aide-en/src/cnc-machine.md")),
+    ("cnc-brut.html", include_str!("../../../docs/aide-en/src/cnc-brut.md")),
+    ("cnc-dessin.html", include_str!("../../../docs/aide-en/src/cnc-dessin.md")),
+    ("cnc-usinage.html", include_str!("../../../docs/aide-en/src/cnc-usinage.md")),
+    ("machines-pilotage.html", include_str!("../../../docs/aide-en/src/machines-pilotage.md")),
+    ("machines-fiche.html", include_str!("../../../docs/aide-en/src/machines-fiche.md")),
+    ("machines-calibrage.html", include_str!("../../../docs/aide-en/src/machines-calibrage.md")),
+    ("classe-webdav.html", include_str!("../../../docs/aide-en/src/classe-webdav.md")),
+    ("cnc-texte.html", include_str!("../../../docs/aide-en/src/cnc-texte.md")),
+    ("cnc-piece.html", include_str!("../../../docs/aide-en/src/cnc-piece.md")),
+    ("cnc-formats.html", include_str!("../../../docs/aide-en/src/cnc-formats.md")),
+    ("cnc-relief.html", include_str!("../../../docs/aide-en/src/cnc-relief.md")),
+    ("cnc-forme.html", include_str!("../../../docs/aide-en/src/cnc-forme.md")),
+    ("cnc-gadgets.html", include_str!("../../../docs/aide-en/src/cnc-gadgets.md")),
+    ("cnc-imbrication.html", include_str!("../../../docs/aide-en/src/cnc-imbrication.md")),
+    ("cnc-parcours.html", include_str!("../../../docs/aide-en/src/cnc-parcours.md")),
+    ("cnc-simulation.html", include_str!("../../../docs/aide-en/src/cnc-simulation.md")),
+    ("cnc-correction-rayon.html", include_str!("../../../docs/aide-en/src/cnc-correction-rayon.md")),
+    ("cnc-resultat-rate.html", include_str!("../../../docs/aide-en/src/cnc-resultat-rate.md")),
+    ("machines-reglages.html", include_str!("../../../docs/aide-en/src/machines-reglages.md")),
+    ("outils-reception.html", include_str!("../../../docs/aide-en/src/outils-reception.md")),
+    ("outils-fiche.html", include_str!("../../../docs/aide-en/src/outils-fiche.md")),
+    ("outils-accessoires.html", include_str!("../../../docs/aide-en/src/outils-accessoires.md")),
+    ("outils-stock.html", include_str!("../../../docs/aide-en/src/outils-stock.md")),
+    ("outils-statistiques.html", include_str!("../../../docs/aide-en/src/outils-statistiques.md")),
 ];
 
 /// Hauteur de la zone d'aide sous le titre (4 lignes de texte).
@@ -107,7 +137,8 @@ pub fn titre(topic: &str) -> String {
 /// Source Markdown de la page d'une rubrique, si elle a une page à elle (pas l'accueil).
 pub fn markdown(topic: &str) -> Option<&'static str> {
     let page = crate::aide::page(topic);
-    let md = PAGES.iter().find(|(p, _)| *p == page).map(|(_, md)| *md)?;
+    let pages = if crate::aide::en_francais() { PAGES } else { PAGES_EN };
+    let md = pages.iter().find(|(p, _)| *p == page).map(|(_, md)| *md)?;
     match crate::aide::ancre(topic) {
         Some(a) => section(md, a),
         None => Some(md),
@@ -272,9 +303,9 @@ pub fn icone(ui: &mut egui::Ui, topic: &str) {
     }
     let masquee = e.maitrisees.contains(topic);
     let bulle = if masquee {
-        "Aide masquée : cliquer pour la réafficher"
+        t!("Aide masquée : cliquer pour la réafficher")
     } else {
-        "Je maîtrise : masquer l'aide de cet écran (Maj+F1 la montre quand même)"
+        t!("Je maîtrise : masquer l'aide de cet écran (Maj+F1 la montre quand même)")
     };
     if ampoule(ui, e.accent, !masquee).on_hover_text(bulle).clicked() {
         if masquee {
@@ -315,7 +346,7 @@ pub fn zone(ui: &mut egui::Ui, topic: &str) {
     }
     let largeur = ui.available_width();
     let (r, rep) = ui.allocate_exact_size(egui::vec2(largeur, ZONE_H), egui::Sense::click());
-    let rep = rep.on_hover_text("Cliquer pour lire toute l'aide de cet écran (Maj+F1)");
+    let rep = rep.on_hover_text(t!("Cliquer pour lire toute l'aide de cet écran (Maj+F1)"));
     let v = ui.visuals();
     let regle = egui::Stroke::new(1.0, v.widgets.noninteractive.bg_stroke.color);
     let p = ui.painter();
@@ -343,7 +374,7 @@ pub fn zone(ui: &mut egui::Ui, topic: &str) {
     job.wrap.overflow_character = Some('…');
     let galley = ui.painter().layout_job(job);
     ui.painter().galley(egui::pos2(r.left() + 5.0, r.top() + 7.0), galley, v.text_color());
-    let suite = "Lire la suite";
+    let suite = t!("Lire la suite");
     ui.painter().text(egui::pos2(r.right() - 4.0, r.bottom() - 4.0), egui::Align2::RIGHT_BOTTOM, suite, FontId::proportional(11.0), e.accent);
     if rep.clicked() {
         ouvrir(ui.ctx(), topic);
@@ -463,7 +494,7 @@ pub fn fenetre(ctx: &egui::Context) {
     let mut fermer = false;
     let masquee = e.maitrisees.contains(&topic);
     let mut maitrise = masquee;
-    egui::Window::new(format!("Aide - {}", titre(&topic)))
+    egui::Window::new(tf!("Aide - {}", titre(&topic)))
         .id(egui::Id::unique("aide-contexte-fenetre"))
         .open(&mut ouverte)
         .collapsible(false)
@@ -473,13 +504,13 @@ pub fn fenetre(ctx: &egui::Context) {
         .default_pos(ctx.content_rect().center())
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
-                ui.checkbox(&mut maitrise, "Je maîtrise, masquer cette aide")
-                    .on_hover_text("La zone d'aide de cet écran disparaît ; l'ampoule ou les Options la font revenir");
+                ui.checkbox(&mut maitrise, t!("Je maîtrise, masquer cette aide"))
+                    .on_hover_text(t!("La zone d'aide de cet écran disparaît ; l'ampoule ou les Options la font revenir"));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("Fermer").clicked() {
+                    if ui.button(t!("Fermer")).clicked() {
                         fermer = true;
                     }
-                    if ui.button("Tout le livre (F1)").clicked() {
+                    if ui.button(t!("Tout le livre (F1)")).clicked() {
                         e.livre = true;
                     }
                 });

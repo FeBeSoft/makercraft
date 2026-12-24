@@ -3,6 +3,7 @@
 //! fenêtre standard des assistants, comme la réception d'un outil (`reception.rs`).
 
 use eframe::egui;
+use makercraft_langue::{t, tf};
 use makercraft_assistant_outils::{Casse, FicheAccessoire, FicheOutil, ImporterOutils, Inventaire};
 use makercraft_assistant_ui::{Assistant, Fenetre, Issue, Reglages, Style};
 use makercraft_tooldb::imports::{self, Import};
@@ -35,12 +36,12 @@ fn montrer<A: Assistant>(ctx: &egui::Context, pal: &Palette, reglages: &Reglages
 
 impl Outils {
     pub(super) fn ouvrir_casse(&mut self, numero: u32) {
-        let nom = self.items.iter().find(|i| i.number == numero).map_or(String::new(), |i| i.name.clone());
+        let nom = self.items.iter().find(|i| i.number == numero).map_or(String::new(), |i| makercraft_langue::banque(&i.name).to_owned());
         self.dialog = Some(Dialog::Casse(Box::new((Casse::new(numero, &nom, page_aide("outils.outils")), Fenetre::new("outils-casse")))));
     }
 
     pub(super) fn ouvrir_fiche(&mut self, it: StockItem) {
-        let autres = self.items.iter().filter(|i| i.number != it.number).map(|i| (i.number, i.name.clone())).collect();
+        let autres = self.items.iter().filter(|i| i.number != it.number).map(|i| (i.number, makercraft_langue::banque(&i.name).to_owned())).collect();
         self.dialog = Some(Dialog::Edit(Box::new((FicheOutil::new(it, autres, page_aide("outils.outils")), Fenetre::new("outils-fiche")))));
     }
 
@@ -57,14 +58,14 @@ impl Outils {
 
     /// Bibliothèque d'outils Fusion ou Vectric (t124) : choix du fichier, puis l'assistant.
     pub(super) fn ouvrir_import(&mut self, req: &mut Vec<Request>) {
-        let Some(chemin) = rfd::FileDialog::new().add_filter("Bibliothèques Fusion et Vectric", &["tools", "json", "vtdb"]).pick_file() else { return };
+        let Some(chemin) = rfd::FileDialog::new().add_filter(t!("Bibliothèques Fusion et Vectric"), &["tools", "json", "vtdb"]).pick_file() else { return };
         let Some(db) = &self.db else { return };
         let nom = chemin.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let lu = imports::lire(&chemin).and_then(|b| Ok((b, db.materials()?, db.machines()?)));
         match lu {
-            Ok((b, _, _)) if b.outils.is_empty() => req.push(Request::Status(format!("{nom} : aucun outil de fraisage dans ce fichier"))),
+            Ok((b, _, _)) if b.outils.is_empty() => req.push(Request::Status(tf!("{nom} : aucun outil de fraisage dans ce fichier"))),
             Ok((b, matieres, machines)) => {
-                let machines = machines.into_iter().map(|m| (m.id, m.name)).collect();
+                let machines = machines.into_iter().map(|m| (m.id, makercraft_langue::banque(&m.name).to_owned())).collect();
                 let a = ImporterOutils::new(nom, b, matieres, machines, page_aide("outils.outils"));
                 self.dialog = Some(Dialog::Import(Box::new((a, Fenetre::new("outils-import")))));
             }
@@ -94,7 +95,7 @@ impl Outils {
                 });
                 match res {
                     Ok(()) => {
-                        req.push(Request::Status(format!("{} outil(s) ajouté(s) à tes outils personnels", choisis.len())));
+                        req.push(Request::Status(tf!("{} outil(s) ajouté(s) à tes outils personnels", choisis.len())));
                         None
                     }
                     Err(e) => {
@@ -126,8 +127,8 @@ impl Outils {
                 let (n, kind, note, cause) = (c.numero, c.kind, c.note.trim().to_owned(), c.cause_txt());
                 match self.essayer(|db| db.record_move_cause(n, kind, 1, &note, cause, &today())) {
                     Ok(()) => {
-                        let seuil = if self.items.iter().any(|i| i.number == n && i.below_threshold()) { ", sous le seuil : ajouté à la liste d'achat" } else { "" };
-                        req.push(Request::Status(format!("T{n} : {} enregistrée{seuil}", kind.label())));
+                        let seuil = if self.items.iter().any(|i| i.number == n && i.below_threshold()) { t!(", sous le seuil : ajouté à la liste d'achat") } else { "" };
+                        req.push(Request::Status(tf!("T{n} : {} enregistrée{seuil}", kind.label())));
                         None
                     }
                     Err(e) => {
@@ -147,7 +148,7 @@ impl Outils {
                 let it = b.0.resultat();
                 match self.essayer(|db| db.update_stock_item(&it)) {
                     Ok(()) => {
-                        req.push(Request::Status(format!("Fiche T{} enregistrée", it.number)));
+                        req.push(Request::Status(tf!("Fiche T{} enregistrée", it.number)));
                         None
                     }
                     Err(e) => {
@@ -169,7 +170,7 @@ impl Outils {
             match self.essayer(|db| db.save_supplier(&s).map(|_| ())) {
                 Ok(()) => {
                     b.0.fournisseur_ajoute(&nom);
-                    req.push(Request::Status(format!("Fournisseur « {nom} » ajouté")));
+                    req.push(Request::Status(tf!("Fournisseur « {nom} » ajouté")));
                 }
                 Err(e) => b.1.signaler(e),
             }
@@ -178,7 +179,7 @@ impl Outils {
             let a = b.0.resultat();
             match self.essayer(|db| db.delete_accessory(a.id)) {
                 Ok(()) => {
-                    req.push(Request::Status(format!("{} supprimé", a.name)));
+                    req.push(Request::Status(tf!("{} supprimé", a.name)));
                     return None;
                 }
                 Err(e) => b.1.signaler(e),
@@ -191,7 +192,7 @@ impl Outils {
                 let a = b.0.resultat();
                 match self.essayer(|db| db.save_accessory(&a).map(|_| ())) {
                     Ok(()) => {
-                        req.push(Request::Status(format!("{} enregistré", a.name)));
+                        req.push(Request::Status(tf!("{} enregistré", a.name)));
                         None
                     }
                     Err(e) => {
@@ -219,7 +220,7 @@ impl Outils {
                 });
                 match res {
                     Ok(()) => {
-                        req.push(Request::Status(format!("Inventaire enregistré : {n} outil(s) corrigé(s)")));
+                        req.push(Request::Status(tf!("Inventaire enregistré : {n} outil(s) corrigé(s)")));
                         None
                     }
                     Err(e) => {

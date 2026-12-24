@@ -2,6 +2,7 @@
 //! L'adresse `usb:Nom de la caméra` la distingue d'une caméra du réseau. Rien n'est enregistré :
 //! l'image ne sort pas de la fenêtre, et la caméra s'arrête dès que plus personne ne la regarde.
 
+use makercraft_langue::t;
 use eframe::egui::ColorImage;
 
 /// Début de l'adresse d'une caméra USB, suivi de son nom.
@@ -35,11 +36,11 @@ fn essais(modes: &[Mode]) -> Vec<usize> {
 fn clair(e: &str) -> String {
     let e = e.to_uppercase();
     if ["C00D3704", "C00D3EA3", "80070020", "800700AA"].iter().any(|c| e.contains(c)) {
-        "elle est prise par une autre application. Fermez l'appli Caméra de Windows, Teams ou l'onglet du navigateur qui s'en sert : l'image vient ensuite toute seule".to_owned()
+        t!("elle est prise par une autre application. Fermez l'appli Caméra de Windows, Teams ou l'onglet du navigateur qui s'en sert : l'image vient ensuite toute seule").to_owned()
     } else if e.contains("80070005") {
-        "Windows en refuse l'accès (Paramètres, Confidentialité, Caméra)".to_owned()
+        t!("Windows en refuse l'accès (Paramètres, Confidentialité, Caméra)").to_owned()
     } else {
-        "elle n'envoie pas d'image. Débranchez-la, rebranchez-la sur un autre port USB, puis attendez quelques secondes".to_owned()
+        t!("elle n'envoie pas d'image. Débranchez-la, rebranchez-la sur un autre port USB, puis attendez quelques secondes").to_owned()
     }
 }
 
@@ -100,6 +101,8 @@ mod liaison {
     use nokhwa::utils::{ApiBackend, CameraInfo, FrameFormat, RequestedFormat, RequestedFormatType};
     use nokhwa::{Camera, NokhwaError};
 
+    use makercraft_langue::t;
+
     use super::super::camera::{Image, donner, image_jpeg};
     use super::{Mode, clair, essais, nv12, yuyv};
 
@@ -114,7 +117,7 @@ mod liaison {
     fn dire(e: NokhwaError) -> String {
         match e {
             NokhwaError::OpenDeviceError(..) | NokhwaError::OpenStreamError(_) => {
-                "elle ne s'ouvre pas : une autre application l'utilise, ou Windows en refuse l'accès (Paramètres, Confidentialité, Caméra)".to_owned()
+                t!("elle ne s'ouvre pas : une autre application l'utilise, ou Windows en refuse l'accès (Paramètres, Confidentialité, Caméra)").to_owned()
             }
             e => clair(&e.to_string()),
         }
@@ -124,13 +127,13 @@ mod liaison {
     pub fn noms() -> Result<Vec<String>, String> {
         std::thread::spawn(|| liste().map(|v| v.iter().map(CameraInfo::human_name).collect()))
             .join()
-            .unwrap_or_else(|_| Err("liste illisible".to_owned()))
+            .unwrap_or_else(|_| Err(t!("liste illisible").to_owned()))
     }
 
     /// Lit des images jusqu'à ce que plus personne ne les regarde (faux).
     pub fn lire(nom: &str, tx: &SyncSender<Image>) -> Result<bool, String> {
         let infos = liste()?;
-        let i = infos.iter().find(|i| i.human_name() == nom).ok_or("elle n'est pas branchée")?;
+        let i = infos.iter().find(|i| i.human_name() == nom).ok_or(t!("elle n'est pas branchée"))?;
         let mut cam = Camera::new(i.index().clone(), RequestedFormat::with_formats(RequestedFormatType::None, &LUS)).map_err(dire)?;
         let formats: Vec<_> = cam.compatible_camera_formats().map_err(dire)?.into_iter().filter(|f| LUS.contains(&f.format())).collect();
         let modes: Vec<Mode> = formats.iter().map(|f| (f.width(), f.height(), f.frame_rate(), f.format() == FrameFormat::MJPEG)).collect();
@@ -173,7 +176,7 @@ mod liaison {
             let Some(img) = img else {
                 ratees += 1;
                 if ratees > 60 {
-                    return Err("ses images sont illisibles".to_owned());
+                    return Err(t!("ses images sont illisibles").to_owned());
                 }
                 continue;
             };
@@ -202,14 +205,16 @@ mod liaison {
 mod liaison {
     use std::sync::mpsc::SyncSender;
 
+    use makercraft_langue::t;
+
     use super::super::camera::{Image, donner};
 
     pub fn noms() -> Result<Vec<String>, String> {
-        Err("les caméras USB ne se lisent que sous Windows".to_owned())
+        Err(t!("les caméras USB ne se lisent que sous Windows").to_owned())
     }
 
     pub fn boucle(_: &str, tx: &SyncSender<Image>) {
-        donner(tx, Err("les caméras USB ne se lisent que sous Windows".to_owned()));
+        donner(tx, Err(t!("les caméras USB ne se lisent que sous Windows").to_owned()));
     }
 }
 

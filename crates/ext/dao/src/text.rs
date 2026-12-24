@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
+use makercraft_langue::{n, t, tf};
 use cadcraft_fonts::{TextFont, shape_line, ttf};
 use geo::{Area, BooleanOps, LineString, MultiPolygon, Polygon, Simplify};
 use makercraft_geom::Vec2;
@@ -21,18 +22,18 @@ pub const MAX_CHARS: usize = 400;
 
 /// Polices à trait unique fournies : nom affiché et fichier.
 const STROKE: [(&str, &str); 12] = [
-    ("Relief (bâton)", include_str!("../fonts/ReliefSingleLine-Regular.svg")),
+    (n!("Relief (bâton)"), include_str!("../fonts/ReliefSingleLine-Regular.svg")),
     ("Hershey Sans", include_str!("../fonts/HersheySans1.svg")),
     ("Hershey Script", include_str!("../fonts/HersheyScript1smooth.svg")),
-    ("EMS Allure (anglaise)", include_str!("../fonts/EMS_Allure_Smooth.svg")),
+    (n!("EMS Allure (anglaise)"), include_str!("../fonts/EMS_Allure_Smooth.svg")),
     ("EMS Readability", include_str!("../fonts/EMSReadability.svg")),
-    ("EMS Casual Hand (manuscrite)", include_str!("../fonts/EMSCasualHand.svg")),
+    (n!("EMS Casual Hand (manuscrite)"), include_str!("../fonts/EMSCasualHand.svg")),
     ("EMS Tech", include_str!("../fonts/EMSTech.svg")),
-    ("EMS Osmotron (carrée)", include_str!("../fonts/EMSOsmotron.svg")),
-    ("EMS Delight (fantaisie)", include_str!("../fonts/EMSDelight.svg")),
-    ("EMS Pancakes (ronde)", include_str!("../fonts/EMSPancakes.svg")),
-    ("Hershey Serif (deux traits)", include_str!("../fonts/HersheySerifMed.svg")),
-    ("Hershey Gothique", include_str!("../fonts/HersheyGothEnglish.svg")),
+    (n!("EMS Osmotron (carrée)"), include_str!("../fonts/EMSOsmotron.svg")),
+    (n!("EMS Delight (fantaisie)"), include_str!("../fonts/EMSDelight.svg")),
+    (n!("EMS Pancakes (ronde)"), include_str!("../fonts/EMSPancakes.svg")),
+    (n!("Hershey Serif (deux traits)"), include_str!("../fonts/HersheySerifMed.svg")),
+    (n!("Hershey Gothique"), include_str!("../fonts/HersheyGothEnglish.svg")),
 ];
 
 /// Polices pochoir fournies : l'intérieur des lettres reste attaché, rien ne tombe à la découpe.
@@ -129,29 +130,29 @@ struct Line {
 /// Le texte en tracés usinables, et les caractères que la police n'a pas.
 pub fn trace(s: &TextSpec) -> Result<(Vec<Stroke>, String), String> {
     if s.text.trim().is_empty() {
-        return Err("texte vide".into());
+        return Err(t!("texte vide").into());
     }
     if s.text.chars().count() > MAX_CHARS {
-        return Err(format!("{MAX_CHARS} caractères au plus"));
+        return Err(tf!("{MAX_CHARS} caractères au plus"));
     }
     if !(s.height >= 0.5 && s.height <= 2000.0 && s.spacing.is_finite() && s.lift.is_finite() && s.center.is_finite()) {
-        return Err("hauteur entre 0,5 et 2000 mm attendue".into());
+        return Err(t!("hauteur entre 0,5 et 2000 mm attendue").into());
     }
     let lines: Vec<&str> = s.text.lines().map(str::trim_end).collect();
     if lines.len() > 1 && !matches!(s.support, Support::Line(_)) {
-        return Err("une seule ligne de texte sur une courbe".into());
+        return Err(t!("une seule ligne de texte sur une courbe").into());
     }
     let mut missing = String::new();
     let laid: Vec<Line> = match &s.font {
         Font::Stroke(i) => {
-            let f = stroke_font(*i).ok_or("police inconnue")?;
+            let f = stroke_font(*i).ok_or(t!("police inconnue"))?;
             lines.iter().map(|l| f.lay(l, s.height, s.spacing, &mut missing)).collect()
         }
         Font::Stencil(_) | Font::System(_) => {
             let face = match &s.font {
-                Font::System(n) => ttf::find(n).ok_or_else(|| format!("police « {n} » introuvable"))?,
-                Font::Stencil(i) => STENCIL.get(*i).and_then(|f| ttf::Face::new(Arc::new(f.1.to_vec()), 0)).ok_or("police inconnue")?,
-                Font::Stroke(_) => return Err("police inconnue".into()),
+                Font::System(n) => ttf::find(n).ok_or_else(|| tf!("police « {n} » introuvable"))?,
+                Font::Stencil(i) => STENCIL.get(*i).and_then(|f| ttf::Face::new(Arc::new(f.1.to_vec()), 0)).ok_or(t!("police inconnue"))?,
+                Font::Stroke(_) => return Err(t!("police inconnue").into()),
             };
             for c in s.text.chars().filter(|c| !c.is_whitespace() && !face.has_glyph(*c)) {
                 if !missing.contains(c) {
@@ -167,7 +168,7 @@ pub fn trace(s: &TextSpec) -> Result<(Vec<Stroke>, String), String> {
     if let Some(len) = track.length()
         && widest > len + 1e-6
     {
-        return Err(format!("le texte ({widest:.1} mm) est plus long que son tracé ({len:.1} mm)"));
+        return Err(tf!("le texte ({widest:.1} mm) est plus long que son tracé ({len:.1} mm)"));
     }
     let pitch = s.height * 1.7;
     // milieu du bloc : entre le haut de la première ligne et la dernière ligne de base
@@ -215,7 +216,7 @@ pub fn trace(s: &TextSpec) -> Result<(Vec<Stroke>, String), String> {
         }
     }
     if out.is_empty() {
-        return Err("rien à tracer : la police n'a pas ces caractères".into());
+        return Err(t!("rien à tracer : la police n'a pas ces caractères").into());
     }
     Ok((out, missing))
 }
@@ -258,7 +259,7 @@ impl Track {
                 // en bas, le haut des lettres regarde le centre : la ligne de base recule
                 let r = if *bottom { radius + s.lift + s.height } else { radius + s.lift };
                 if !(r > s.height * 0.5 && r.is_finite()) {
-                    return Err("rayon trop petit pour cette hauteur de texte".into());
+                    return Err(t!("rayon trop petit pour cette hauteur de texte").into());
                 }
                 Self::Circle { center: s.center, radius: r, bottom: *bottom }
             }
@@ -273,7 +274,7 @@ impl Track {
                 }
                 let len: f64 = v.windows(2).map(|w| (w[1] - w[0]).length()).sum();
                 if v.len() < 2 || len < 1e-6 {
-                    return Err("choisir un tracé à suivre".into());
+                    return Err(t!("choisir un tracé à suivre").into());
                 }
                 Self::Path { points: v, len, align: s.align, closed: *closed, lift: s.lift }
             }

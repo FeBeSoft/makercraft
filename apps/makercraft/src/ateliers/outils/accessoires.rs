@@ -6,9 +6,11 @@
 //! Images : celle de l'accessoire, sinon le modèle SolidCraft de la bibliothèque pour sa
 //! famille (ER11.sc pour les pinces). Vue 3D = aperçu de SolidCraft, 2D = mise en plan.
 
+use makercraft_langue::unites;
 use std::path::PathBuf;
 
 use eframe::egui::{self, Align2, CornerRadius, RichText, ScrollArea, Sense, Ui, vec2};
+use makercraft_langue::{t, tf};
 use makercraft_tooldb::{ACCESSORY_FAMILIES, Accessory, StockItem, bibliotheque};
 
 use super::images::{self, est_sc};
@@ -84,7 +86,7 @@ impl Outils {
         l.add_space(10.0);
         l.horizontal(|ui| {
             ui.add_space(12.0);
-            ui.label(RichText::new(family).font(theme::bold(15.0)).color(pal.orange));
+            ui.label(RichText::new(t!(family)).font(theme::bold(15.0)).color(pal.orange));
             ui.label(RichText::new(format!("· {}", list.len())).color(pal.weak));
         });
         l.add_space(6.0);
@@ -92,7 +94,7 @@ impl Outils {
             if list.is_empty() {
                 ui.horizontal_wrapped(|ui| {
                     ui.add_space(12.0);
-                    ui.label(RichText::new("Rien dans cette famille : « Nouvel accessoire » dans le ruban.").color(pal.weak));
+                    ui.label(RichText::new(t!("Rien dans cette famille : « Nouvel accessoire » dans le ruban.")).color(pal.weak));
                 });
             }
             let mut clicked = None;
@@ -112,7 +114,7 @@ impl Outils {
                 job.wrap.break_anywhere = true;
                 p.galley(r.left_top() + vec2(10.0, 6.0), p.layout_job(job), pal.text);
                 let bas = a.threshold > 0 && a.qty < a.threshold;
-                p.text(r.left_top() + vec2(10.0, 23.0), Align2::LEFT_TOP, format!("{} en stock", a.qty), theme::regular(11.5), if bas { pal.warn } else { pal.weak });
+                p.text(r.left_top() + vec2(10.0, 23.0), Align2::LEFT_TOP, tf!("{} en stock", a.qty), theme::regular(11.5), if bas { pal.warn } else { pal.weak });
                 resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, &a.name));
                 if resp.on_hover_text(&a.name).clicked() {
                     clicked = Some(a.id);
@@ -127,7 +129,7 @@ impl Outils {
         let mut c = ui.new_child(egui::UiBuilder::new().max_rect(centre));
         ScrollArea::both().id_salt("acc-detail").auto_shrink([false, false]).show(&mut c, |ui| match &sel {
             None => {
-                ui.label(RichText::new("Aucun accessoire choisi.").color(pal.weak));
+                ui.label(RichText::new(t!("Aucun accessoire choisi.")).color(pal.weak));
             }
             Some(a) => self.detail_acc(ui, pal, req, a),
         });
@@ -140,8 +142,8 @@ impl Outils {
             let mut d = ui.new_child(egui::UiBuilder::new().max_rect(droite));
             if sc {
                 d.horizontal(|ui| {
-                    ui.selectable_value(&mut self.acc_plan, false, "Vue 3D");
-                    ui.selectable_value(&mut self.acc_plan, true, "Mise en plan");
+                    ui.selectable_value(&mut self.acc_plan, false, t!("Vue 3D"));
+                    ui.selectable_value(&mut self.acc_plan, true, t!("Mise en plan"));
                 });
                 d.add_space(4.0);
             }
@@ -150,7 +152,7 @@ impl Outils {
             let ir = egui::Rect::from_min_size(egui::pos2(droite.left(), top), vec2(ap_w, ap_w.min(droite.bottom() - top)));
             if !self.image_acc(&d, pal, ir, a, plan) && plan {
                 d.allocate_rect(ir, Sense::hover());
-                d.label(RichText::new("Mise en plan absente du fichier : SolidCraft ne l'y range pas encore en image.").size(12.0).color(pal.weak));
+                d.label(RichText::new(t!("Mise en plan absente du fichier : SolidCraft ne l'y range pas encore en image.")).size(12.0).color(pal.weak));
             }
         }
     }
@@ -158,27 +160,27 @@ impl Outils {
     fn detail_acc(&mut self, ui: &mut Ui, pal: &Palette, _req: &mut Vec<Request>, a: &Accessory) {
         widgets::card(ui, pal, None, |ui| {
             ui.label(RichText::new(&a.name).font(theme::bold(18.0)));
-            ui.label(RichText::new(&a.family).color(pal.weak));
+            ui.label(RichText::new(t!(&a.family)).color(pal.weak));
             ui.add_space(8.0);
             let bas = a.threshold > 0 && a.qty < a.threshold;
             ui.horizontal(|ui| {
                 ui.label(RichText::new(a.qty.to_string()).font(theme::bold(26.0)).color(if bas { pal.warn } else { pal.text }));
-                ui.label(RichText::new(if bas { "en stock, sous le seuil" } else { "en stock" }).color(if bas { pal.warn } else { pal.weak }));
+                ui.label(RichText::new(if bas { t!("en stock, sous le seuil") } else { t!("en stock") }).color(if bas { pal.warn } else { pal.weak }));
             });
             ui.add_space(6.0);
             egui::Grid::new(("acc-kv", a.id)).num_columns(2).spacing([16.0, 5.0]).show(ui, |ui| {
                 let tiret = |s: &str| if s.is_empty() { "-".to_owned() } else { s.to_owned() };
                 let mut rows = vec![
-                    ("Référence", tiret(&a.maker_ref)),
-                    ("Fournisseur", tiret(&a.supplier)),
-                    ("Prix", if a.price_eur > 0.0 { format!("{} €", mm(a.price_eur)) } else { "-".to_owned() }),
-                    ("Seuil", if a.threshold > 0 { format!("{} minimum", a.threshold) } else { "pas de suivi".to_owned() }),
+                    (t!("Référence"), tiret(&a.maker_ref)),
+                    (t!("Fournisseur"), tiret(&a.supplier)),
+                    (t!("Prix"), if a.price_eur > 0.0 { makercraft_langue::monnaie::prix_court(a.price_eur) } else { "-".to_owned() }),
+                    (t!("Seuil"), if a.threshold > 0 { tf!("{} minimum", a.threshold) } else { t!("pas de suivi").to_owned() }),
                 ];
                 if let Some(dm) = a.diameter_mm {
-                    rows.push(("Ø", format!("{} mm", mm(dm))));
+                    rows.push(("Ø", unites::texte(format!("{} mm", mm(dm)))));
                 }
                 if !a.note.is_empty() {
-                    rows.push(("Remarque", a.note.clone()));
+                    rows.push((t!("Remarque"), a.note.clone()));
                 }
                 for (k, v) in rows {
                     ui.label(RichText::new(k).color(pal.weak));
@@ -188,14 +190,14 @@ impl Outils {
             });
         });
         ui.add_space(10.0);
-        widgets::card(ui, pal, Some("Utilisé par"), |ui| {
+        widgets::card(ui, pal, Some(t!("Utilisé par")), |ui| {
             let outils = utilise_par(a, &self.items);
             if outils.is_empty() {
-                ui.label(RichText::new(if a.diameter_mm.is_some() { "Aucun outil du magasin." } else { "Calculé pour les pinces (Ø de queue des outils)." }).size(12.0).color(pal.weak));
+                ui.label(RichText::new(if a.diameter_mm.is_some() { t!("Aucun outil du magasin.") } else { t!("Calculé pour les pinces (Ø de queue des outils).") }).size(12.0).color(pal.weak));
             }
             let mut aller = None;
             for it in outils {
-                if ui.link(format!("T{} {}", it.number, it.name)).clicked() {
+                if ui.link(format!("T{} {}", it.number, makercraft_langue::banque(&it.name))).clicked() {
                     aller = Some(it.number);
                 }
             }
@@ -214,16 +216,16 @@ impl Outils {
                 ui.label(&l.name);
                 ui.label(format!("x {}", l.qty));
                 ui.label(RichText::new(&l.reason).color(pal.weak));
-                ui.label(if l.supplier.is_empty() { "fournisseur à choisir".to_owned() } else { l.supplier.clone() });
-                ui.label(if l.price_eur > 0.0 { format!("{} €", mm(l.price_eur * f64::from(l.qty))) } else { "prix à renseigner".to_owned() });
-                if widgets::button(ui, pal, Some(Icon::Ok), "Reçu", Kind::Component, true).on_hover_text("Ajoute la quantité au stock").clicked() {
+                ui.label(if l.supplier.is_empty() { t!("fournisseur à choisir").to_owned() } else { l.supplier.clone() });
+                ui.label(if l.price_eur > 0.0 { makercraft_langue::monnaie::prix_court(l.price_eur * f64::from(l.qty)) } else { t!("prix à renseigner").to_owned() });
+                if widgets::button(ui, pal, Some(Icon::Ok), t!("Reçu"), Kind::Component, true).on_hover_text(t!("Ajoute la quantité au stock")).clicked() {
                     recu = Some((l.id, l.qty, l.name.clone()));
                 }
                 ui.end_row();
             }
         });
         if let Some((id, q, nom)) = recu {
-            self.apply(req, format!("{nom} : {q} reçu(s), stock mis à jour"), |db| db.receive_accessory(id, q));
+            self.apply(req, tf!("{nom} : {q} reçu(s), stock mis à jour"), |db| db.receive_accessory(id, q));
         }
     }
 }

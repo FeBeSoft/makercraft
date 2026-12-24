@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 
 use eframe::egui::{Ui, Vec2, vec2};
+use makercraft_langue::{t, tf};
 use makercraft_assistant_ui::{Aide, Assistant, Etape, Style, champs};
 use makercraft_mkc::PathTool;
 
@@ -31,27 +32,27 @@ impl Bibliotheque {
 
 /// Vrai si tous les mots cherchés se trouvent dans la fiche de l'outil.
 pub(crate) fn correspond(t: &PathTool, cherche: &str) -> bool {
-    let fiche = format!("{} {} {} t{}", t.name, genre(&t.kind), crate::outils::cote(t.diameter), t.number.unwrap_or(0)).to_lowercase();
+    let fiche = format!("{} {} {} {} t{}", t.name, makercraft_langue::banque(&t.name), genre(&t.kind), crate::outils::cote(t.diameter), t.number.unwrap_or(0)).to_lowercase();
     cherche.to_lowercase().replace('.', ",").split_whitespace().all(|m| fiche.replace('.', ",").contains(m))
 }
 
 impl Assistant for Bibliotheque {
     fn titre(&self) -> String {
-        "Bibliothèque d'outils".to_owned()
+        t!("Bibliothèque d'outils").to_owned()
     }
 
     fn etapes(&self) -> Vec<Etape> {
-        vec![Etape::new("outils", "Outils retenus pour la pièce", true)]
+        vec![Etape::new("outils", t!("Outils retenus pour la pièce"), true)]
     }
 
     fn consigne(&self, _etape: &str) -> String {
-        format!("Clique sur les outils qui serviront : les parcours les proposeront en premier. {} choisi(s).", self.coches.len())
+        tf!("Clique sur les outils qui serviront : les parcours les proposeront en premier. {} choisi(s).", self.coches.len())
     }
 
     fn contenu(&mut self, ui: &mut Ui, _etape: &str, st: &Style) {
         ui.horizontal(|ui| {
-            champs::texte(ui, &mut self.cherche, "nom, diamètre, T12...", 260.0);
-            champs::coche(ui, st, &mut self.tout, "Toute la banque", "Outils de l'atelier seulement");
+            champs::texte(ui, &mut self.cherche, t!("nom, diamètre, T12..."), 260.0);
+            champs::coche(ui, st, &mut self.tout, t!("Toute la banque"), t!("Outils de l'atelier seulement"));
         });
         ui.add_space(6.0);
         let mut n = 0;
@@ -66,16 +67,16 @@ impl Assistant for Bibliotheque {
             }
         }
         if n == 0 {
-            champs::note(ui, st, "Aucun outil ne correspond.");
+            champs::note(ui, st, t!("Aucun outil ne correspond."));
         }
     }
 
     fn aide(&self, _etape: &str) -> Aide {
-        crate::aide("Les outils retenus sont copiés dans le projet : il reste lisible sur un autre poste. Les fiches se modifient dans l'atelier Outils.", &self.ctx.aide)
+        crate::aide(t!("Les outils retenus sont copiés dans le projet : il reste lisible sur un autre poste. Les fiches se modifient dans l'atelier Outils."), &self.ctx.aide)
     }
 
     fn libelle_fin(&self) -> String {
-        "Retenir ces outils".to_owned()
+        t!("Retenir ces outils").to_owned()
     }
 
     fn terminer(&mut self) -> Result<(), String> {

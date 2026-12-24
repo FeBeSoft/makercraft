@@ -5,7 +5,7 @@
 | Couche | Crate | Rôle | État |
 |---|---|---|---|
 | L0 | `core/geom` | vecteurs 2D/3D, boîtes englobantes (unifiés plus tard avec cadcraft/solidcraft-geom) | ✅ base |
-| L0 | `core/units` | mm/inch, angles | à faire |
+| L0 | `core/langue`, `core/langue-macros`, `core/langue-modele` | textes de l'interface dans la langue choisie : macros `t!`, `tf!`, `pl!`, `tc!`, `n!`, lecture des fichiers `langues/*.tsv`, relevé des textes du code | ✅ français, anglais |
 | L1 | `core/doc` | Workspace : plusieurs documents typés, sélection, undo | à faire |
 | L1 | `core/ext-api` | `Extension`, `Registry`, `CommandSpec`, `Host` (ordre des dépendances) | ✅ base |
 | L2 | `core/scene` | scène neutre 2D/3D (polylignes, maillages) → rendu wgpu | à faire |
@@ -35,6 +35,37 @@
 Règle : une couche ne dépend que des couches inférieures ; le noyau ne connaît aucune extension.
 
 Ateliers autonomes et intégrés (contrat `Atelier`, format de projet `.makercraft`) : voir `ateliers.md`.
+
+## Textes et langues
+
+Le français est écrit dans le code et sert de clé. `langues/en.tsv` est compilé dans l'exe ; les
+autres langues sont des fichiers posés dans `langues/` à côté de l'exe, ou dans
+`%APPDATA%\FeBe\MakerCraft\langues`, qui passe en dernier. Un texte absent s'affiche en anglais,
+sinon en français. Le choix se fait dans Options > Général > Interface (« Automatique » suit Windows).
+
+- Dans le code : `t!("Annuler")`, `tf!("{n} trou(s) de Ø {} mm", d)`, `pl!(n, "{n} pièce", "{n} pièces")`,
+  `tc!("verbe", "Avance")` quand un mot a deux sens, `n!("Fond")` dans une table `const`, traduit
+  à l'affichage par `t!(x)`.
+- Les unités sont des valeurs insérées : « mm » et « mm/min » écrits après une valeur dans `tf!`
+  deviennent `{unite}` et `{unite_avance}` dans le fichier, et la valeur qui les précède passe en pouces
+  avec l'affichage.
+- Tout se calcule et s'enregistre en mm. `langue::unites` convertit à l'affichage et à la saisie :
+  `.unite(" mm")` sur un champ, `unites::longueur(v)`, `unites::nombre(v)` pour une valeur sans unité,
+  `unites::texte(...)` autour d'un `format!`. Un texte enregistré ou relu passe par
+  `unites::avec(false, ...)`. Le test `core/langue/tests/unites.rs` signale les oublis les plus courants.
+- Le G-code en pouces (`G20`) est un réglage de sortie par machine (`Job::pouces`), sans lien avec
+  l'affichage. Reprise et correction de calibrage suivent les positions en mm et réécrivent dans l'unité
+  du programme.
+- `langue::monnaie` écrit les prix : symbole, place et décimales des Options, sans conversion.
+- Ce qui s'enregistre reste en français (familles d'accessoires, causes de casse, dossiers du
+  Nuage, en-tête du journal) et se traduit à l'affichage.
+- Les modèles Typst des fiches passent leurs textes par `t("...")`, avec les mêmes fichiers de langue.
+  Un modèle recopié et modifié avant ce changement garde ses propres textes.
+- Les noms de la banque fournie (outils, matières, machines) ont le contexte `banque` et passent par
+  `makercraft_langue::banque(nom)` à l'affichage, jamais à l'enregistrement.
+- `cargo xtask langues` relève les textes et met `en.tsv` et `modele.tsv` à jour, `--verifier` échoue
+  s'il manque un texte anglais, `--essai` écrit une fausse langue allongée de 40 % pour repérer
+  ce qui déborde.
 
 ## Contrat d'extension
 
@@ -148,9 +179,18 @@ Un thread contrôleur possède le transport ; l'interface envoie des `Command` e
 par canaux, sans jamais bloquer l'envoi. Le `Streamer` (logique pure, testée seule) décide quoi
 envoyer : comptage de caractères dans le tampon de la carte (127 octets par défaut, taille réelle
 lue par `$I` ou `Bf:`), modes tamponné / synchrone / répétition sur erreur, commandes manuelles
-prioritaires sur le programme. Filet de sécurité : `tests/emulator_session.rs` rejoue des sessions
+prioritaires sur le programme.
+
+Règle de sûreté : dès qu'on ne sait plus ce que la carte a reçu (silence de 5 s, « ok » manquant alors
+qu'elle se dit immobile), le `Streamer` se fige et seul un reset le libère ; aucune réponse n'est
+inventée. `Command::Stop` freine (`!`), attend `Hold:0`, puis envoie le reset : la position reste bonne.
+Fermer la liaison pendant un travail passe par le même arrêt. Avec `hold_m0`, une ligne `M0` seule n'est
+pas envoyée : un `G4` court la remplace pour attendre la fin des mouvements, et la carte reste libre de
+bouger. L'atelier Machines (`surete.rs`) décide alors du retour au coin de table et de la reprise par
+`ProgramText::resume_after_pause`. Filet de sécurité : `tests/emulator_session.rs` rejoue des sessions
 complètes contre l'émulateur (connexion, jog, 2000 lignes sans débordement, erreurs avec numéro
-de ligne, alarme, pause/reset, taille de tampon, délai de connexion).
+de ligne, alarme, pause/reset, taille de tampon, délai de connexion) et les pannes que l'émulateur sait
+provoquer (`Pannes` : carte muette, « ok » perdu, redémarrage, freinage lent).
 
 L'atelier Machines ne compose plus de commande Grbl : il demande des gestes au trait `Pilote`
 (jog, retour au zéro pièce, déplacement en coordonnées machine, zéro pièce, Z sous cale, broche,

@@ -3,11 +3,13 @@
 //! validation du prof avant d'usiner (t103).
 //!
 //! Dès qu'un mot de passe est posé sur le poste, MakerCraft s'ouvre en mode élève, quel que soit
-//! le mode écrit dans les préférences.
+//! le mode écrit dans les préférences. Le prof peut suspendre cette protection avec son mot de
+//! passe, pour revenir au mode maker sans rien effacer.
 
 use std::path::PathBuf;
 
 use eframe::egui::{self, Key, RichText, ScrollArea, Ui, vec2};
+use makercraft_langue::{t, tf};
 use makercraft_assistant_ui::{Aide, Assistant, Etape, Fenetre, Issue, Style, champs};
 use makercraft_classe::acces::{self, Acces, Cle, Essais};
 use makercraft_classe::depot::{Depot, FICHE};
@@ -63,6 +65,17 @@ pub enum Pour {
     Creer,
     Prof,
     Lancer,
+    /// Suspendre la protection du poste et revenir au mode maker.
+    Maker,
+}
+
+/// Protection du poste par le mot de passe du prof.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Protection {
+    Aucune,
+    Posee,
+    /// Posée, puis suspendue par le prof pour revenir au mode maker.
+    Suspendue,
 }
 
 /// Saisie du mot de passe.
@@ -116,7 +129,15 @@ impl Classe {
 
     /// Un mot de passe protège ce poste.
     pub fn verrou(&self) -> bool {
-        self.acces.is_some() || self.souci.is_some()
+        self.protection() == Protection::Posee
+    }
+
+    pub fn protection(&self) -> Protection {
+        match &self.acces {
+            Some(a) if a.suspendu => Protection::Suspendue,
+            None if self.souci.is_none() => Protection::Aucune,
+            _ => Protection::Posee,
+        }
     }
 
     /// Mode à appliquer, d'après le mot de passe et les préférences.
@@ -141,7 +162,8 @@ impl Classe {
     }
 
     pub fn demander(&mut self, pour: Pour) {
-        let pour = if self.verrou() || pour == Pour::Lancer { pour } else { Pour::Creer };
+        // une protection suspendue se remet avec son mot de passe : en créer un autre perdrait la clé
+        let pour = if self.protection() != Protection::Aucune || pour == Pour::Lancer { pour } else { Pour::Creer };
         self.demande =
             Some(Demande { pour, mot: String::new(), encore: String::new(), message: String::new(), tache: Tache::default(), focus: true });
     }
@@ -181,7 +203,7 @@ impl Classe {
     pub fn ui(&mut self, ctx: &egui::Context, pal: &Palette, prefs: &mut Prefs, usine: bool, programme: &str) -> Retour {
         let mut r = Retour::default();
         if self.surveiller(ctx, usine) {
-            r.dire = Some("Retour au mode élève, après un temps sans activité".into());
+            r.dire = Some(t!("Retour au mode élève, après un temps sans activité").into());
         }
         self.demande_ui(ctx, pal, programme, prefs, &mut r);
         let st = style(pal);
@@ -209,7 +231,8 @@ impl Classe {
         r
     }
 
-    fn demande_ui(&mut self, ctx: &egui::Context, pal: &Palette, programme: &str, prefs: &Prefs, r: &mut Retour) {
+    fn demande_ui(&mut self, ctx: &egui::Context, pal: &Palette, programme: &str, prefs: &mut Prefs, r: &mut Retour) {
+        let suspendue = self.protection() == Protection::Suspendue;
         let Some(d) = &mut self.demande else { return };
         let mut fini = false;
         if let Some(x) = d.tache.finie() {
@@ -222,12 +245,32 @@ impl Classe {
                         match a.ecrire(&self.fichier) {
                             Ok(()) => self.acces = Some(a),
                             Err(e) => {
-                                d.message = format!("Mot de passe non enregistré : {e}");
+                                d.message = tf!("Mot de passe non enregistré : {e}");
                                 fini = false;
                             }
                         }
                     }
-                    if fini && d.pour == Pour::Lancer {
+                    // mot de passe reconnu : suspendre la protection, ou la remettre
+                    let suspendre = d.pour == Pour::Maker;
+                    if (suspendre || (d.pour == Pour::Prof && suspendue))
+                        && let Some(a) = &self.acces
+                    {
+                        let mut a = a.clone();
+                        a.suspendu = suspendre;
+                        match a.ecrire(&self.fichier) {
+                            Ok(()) => self.acces = Some(a),
+                            Err(e) => {
+                                d.message = tf!("Changement de mode non enregistré : {e}");
+                                fini = false;
+                            }
+                        }
+                    }
+                    if fini && suspendre {
+                        (self.cle, self.prof) = (None, None);
+                        prefs.mode = Mode::Maker;
+                        r.enregistrer = true;
+                        r.dire = Some(t!("Mode maker").into());
+                    } else if fini && d.pour == Pour::Lancer {
                         let s = session();
                         let l = Ligne {
                             quand: maintenant(),
@@ -240,12 +283,12 @@ impl Classe {
                         };
                         // la session d'un élève n'écrit que dans son propre fichier, chiffré
                         if let Err(e) = Journal::new(vec![dossier_commun().join("journal")], &format!("{}-{s}", poste()), cle).noter(&l) {
-                            r.dire = Some(format!("Journal de la classe non écrit : {e}"));
+                            r.dire = Some(tf!("Journal de la classe non écrit : {e}"));
                         }
                         r.lancer = true;
                     } else if fini {
                         self.cle = Some(cle);
-                        r.dire = Some("Mode prof".into());
+                        r.dire = Some(t!("Mode prof").into());
                     }
                 }
                 Err(e) => {
@@ -269,9 +312,11 @@ impl Classe {
         egui::Modal::new(egui::Id::unique("classe-mot-de-passe")).show(ctx, |ui| {
             ui.set_width(430.0);
             let (titre, texte) = match d.pour {
-                Pour::Creer => ("Mot de passe du professeur", "Une fois posé, MakerCraft s'ouvre en mode élève sur ce poste, pour toutes les sessions Windows. Gardez-le bien : seul un administrateur du poste peut le réinitialiser, et le journal de la classe serait alors perdu."),
-                Pour::Prof => ("Passer en mode prof", "Le mode élève revient tout seul après un temps sans activité."),
-                Pour::Lancer => ("Validation du professeur", "Le mot de passe autorise ce lancement, une seule fois. Le poste reste en mode élève."),
+                Pour::Creer => (t!("Mot de passe du professeur"), t!("Une fois posé, MakerCraft s'ouvre en mode élève sur ce poste, pour toutes les sessions Windows. Gardez-le bien : seul un administrateur du poste peut le réinitialiser, et le journal de la classe serait alors perdu.")),
+                Pour::Prof if suspendue => (t!("Remettre la protection"), t!("Le mot de passe déjà posé sur ce poste sert à nouveau : MakerCraft s'ouvrira en mode élève, avec la liste et le journal gardés.")),
+                Pour::Maker => (t!("Revenir en mode maker"), t!("La protection est suspendue sur ce poste, pour toutes les sessions Windows, jusqu'à ce que vous la remettiez dans Options > Mode d'utilisation. La liste des élèves et le journal sont gardés.")),
+                Pour::Prof => (t!("Passer en mode prof"), t!("Le mode élève revient tout seul après un temps sans activité.")),
+                Pour::Lancer => (t!("Validation du professeur"), t!("Le mot de passe autorise ce lancement, une seule fois. Le poste reste en mode élève.")),
             };
             ui.label(RichText::new(titre).font(theme::bold(15.0)));
             ui.add_space(4.0);
@@ -286,39 +331,39 @@ impl Classe {
             let calcul = d.tache.en_cours();
             let mut entree = false;
             ui.add_enabled_ui(!calcul && attente == 0, |ui| {
-                let c = ui.add(egui::TextEdit::singleline(&mut d.mot).password(true).hint_text("mot de passe").desired_width(260.0));
+                let c = ui.add(egui::TextEdit::singleline(&mut d.mot).password(true).hint_text(t!("mot de passe")).desired_width(260.0));
                 if std::mem::take(&mut d.focus) {
                     c.request_focus();
                 }
                 entree = c.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
                 if d.pour == Pour::Creer {
-                    let c = ui.add(egui::TextEdit::singleline(&mut d.encore).password(true).hint_text("le même, une seconde fois").desired_width(260.0));
+                    let c = ui.add(egui::TextEdit::singleline(&mut d.encore).password(true).hint_text(t!("le même, une seconde fois")).desired_width(260.0));
                     entree = c.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
                 }
             });
             if attente > 0 {
-                ui.colored_label(pal.orange, format!("Trop d'essais : nouvel essai dans {attente} s."));
+                ui.colored_label(pal.orange, tf!("Trop d'essais : nouvel essai dans {attente} s."));
             } else if !d.message.is_empty() {
                 ui.colored_label(pal.orange, &d.message);
             }
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 let pret = !calcul && attente == 0 && !d.mot.is_empty();
-                let clic = ui.add_enabled(pret, egui::Button::new(if calcul { "Vérification..." } else { "Valider" })).clicked();
-                if ui.button("Annuler").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                let clic = ui.add_enabled(pret, egui::Button::new(if calcul { t!("Vérification...") } else { t!("Valider") })).clicked();
+                if ui.button(t!("Annuler")).clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
                     fini = true;
                 }
                 if d.pour == Pour::Creer
-                    && ui.button("Reprendre d'un autre poste...").on_hover_text("Fichier classe.json enregistré depuis la fenêtre Classe : même mot de passe, mêmes réglages").clicked()
+                    && ui.button(t!("Reprendre d'un autre poste...")).on_hover_text(t!("Fichier classe.json enregistré depuis la fenêtre Ma classe : même mot de passe, mêmes réglages")).clicked()
                 {
-                    reprendre = rfd::FileDialog::new().add_filter("Réglages de la classe", &["json"]).pick_file();
+                    reprendre = rfd::FileDialog::new().add_filter(t!("Réglages de la classe"), &["json"]).pick_file();
                 }
                 if pret && (clic || entree) {
                     d.message.clear();
                     let mot = std::mem::take(&mut d.mot);
                     match (d.pour, &self.acces) {
                         (Pour::Creer, _) if mot != d.encore => {
-                            d.message = "les deux saisies sont différentes".into();
+                            d.message = t!("les deux saisies sont différentes").into();
                             d.encore.clear();
                         }
                         (Pour::Creer, _) => match acces::verifier_mot(&mot) {
@@ -327,18 +372,21 @@ impl Classe {
                         },
                         (_, Some(a)) => {
                             let a = a.clone();
-                            d.tache.lancer(ctx, move || a.ouvrir(&mot).map(|c| (None, c)).ok_or_else(|| "mot de passe refusé".to_owned()));
+                            d.tache.lancer(ctx, move || a.ouvrir(&mot).map(|c| (None, c)).ok_or_else(|| t!("mot de passe refusé").to_owned()));
                         }
-                        (_, None) => d.message = "le fichier de la classe est illisible : voir l'administrateur du poste".into(),
+                        (_, None) => d.message = t!("le fichier de la classe est illisible : voir l'administrateur du poste").into(),
                     }
                 }
             });
         });
         if let Some(f) = reprendre {
-            match Acces::lire(&f).and_then(|a| a.ok_or_else(|| "fichier introuvable".to_owned())).and_then(|a| a.ecrire(&self.fichier).map(|()| a)) {
+            match Acces::lire(&f).and_then(|a| a.ok_or_else(|| t!("fichier introuvable").to_owned())).and_then(|mut a| {
+                a.suspendu = false;
+                a.ecrire(&self.fichier).map(|()| a)
+            }) {
                 Ok(a) => {
                     self.acces = Some(a);
-                    r.dire = Some("Réglages de la classe repris : le poste est en mode élève".into());
+                    r.dire = Some(t!("Réglages de la classe repris : le poste est en mode élève").into());
                     fini = true;
                 }
                 Err(e) => d.message = e,
@@ -374,7 +422,7 @@ fn relever(r: &ReglagesEspace, connus: &[String]) -> Releve {
             v.push(Depot {
                 fichier: n.clone(),
                 projet: n.trim_end_matches(".mkc").to_owned(),
-                nom: "sans nom".into(),
+                nom: t!("sans nom").into(),
                 quand: maintenant(),
                 ..Depot::default()
             });
@@ -478,7 +526,7 @@ impl Prof {
 
     fn garder_acces(&mut self) {
         if let Err(e) = self.acces.ecrire(&self.fichier) {
-            self.message = Some(Err(format!("Réglages non enregistrés : {e}")));
+            self.message = Some(Err(tf!("Réglages non enregistrés : {e}")));
         }
     }
 
@@ -509,9 +557,9 @@ impl Prof {
                 self.garder();
                 if self.message.is_none() {
                     self.message = Some(if soucis.is_empty() {
-                        Ok(if n == 0 { "Aucun nouveau dépôt.".into() } else { format!("{n} nouveau(x) dépôt(s).") })
+                        Ok(if n == 0 { t!("Aucun nouveau dépôt.").into() } else { tf!("{n} nouveau(x) dépôt(s).") })
                     } else {
-                        Err(format!("{n} dépôt(s) reçu(s) ; écartés : {}.", soucis.join(" ; ")))
+                        Err(tf!("{n} dépôt(s) reçu(s) ; écartés : {}.", soucis.join(" ; ")))
                     });
                 }
             }
@@ -538,30 +586,30 @@ impl Prof {
         let regle = self.connexion.r.regle();
         let libre = regle && !self.tache.en_cours();
         ui.horizontal(|ui| {
-            if champs::bouton(ui, st, if self.tache.en_cours() { "Échange..." } else { "Relever les dépôts" }, true, libre).clicked() {
+            if champs::bouton(ui, st, if self.tache.en_cours() { t!("Échange...") } else { t!("Relever les dépôts") }, true, libre).clicked() {
                 self.message = None;
                 let (r, connus) = (self.connexion.r.clone(), self.file.passages.iter().map(|p| p.depot.fichier.clone()).collect::<Vec<_>>());
                 self.tache.lancer(&ctx, move || Fait::Releve(relever(&r, &connus)));
             }
             let avant = (self.file.seance_min, self.file.changement_min);
-            ui.label("Séance");
+            ui.label(t!("Séance"));
             champs::nombre(ui, &mut self.file.seance_min, 5.0, 480.0, "min");
-            ui.label("Entre deux pièces");
+            ui.label(t!("Entre deux pièces"));
             champs::nombre(ui, &mut self.file.changement_min, 0.0, 60.0, "min");
             if avant != (self.file.seance_min, self.file.changement_min) {
                 self.garder();
             }
         });
         if !regle {
-            champs::alerte(ui, st, "Réglez d'abord l'espace de rangement, à l'étape Dépôts.");
+            champs::alerte(ui, st, t!("Réglez d'abord l'espace de rangement, à l'étape Dépôts."));
         }
         if self.file.passages.is_empty() {
-            champs::note(ui, st, "La file est vide.");
+            champs::note(ui, st, t!("La file est vide."));
             return;
         }
         let (total, tiennent) = self.file.bilan();
         let restants = self.file.passages.iter().filter(|p| p.etat != Etat::Usine).count();
-        let bilan = format!("{total:.0} min pour {restants} passage(s), dont {tiennent} dans la séance de {:.0} min.", self.file.seance_min);
+        let bilan = tf!("{total:.0} min pour {restants} passage(s), dont {tiennent} dans la séance de {:.0} min.", self.file.seance_min);
         if tiennent < restants {
             champs::alerte(ui, st, &bilan)
         } else {
@@ -575,19 +623,19 @@ impl Prof {
                 let q = p.depot.qui(&self.liste);
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
-                        if ui.small_button("Monter").clicked() {
+                        if ui.small_button(t!("Monter")).clicked() {
                             deplacer = Some((i, true));
                         }
-                        if ui.small_button("Descendre").clicked() {
+                        if ui.small_button(t!("Descendre")).clicked() {
                             deplacer = Some((i, false));
                         }
                     });
                     ui.vertical(|ui| {
                         ui.set_width((ui.available_width() - 330.0).max(180.0));
                         ui.label(RichText::new(format!("{}. {}", i + 1, q.noms)).strong());
-                        let quand = fin.map_or_else(String::new, |f| format!(", fin vers {f:.0} min"));
+                        let quand = fin.map_or_else(String::new, |f| tf!(", fin vers {f:.0} min"));
                         let duree =
-                            if p.depot.duree_s > 0.0 { format!("{:.0} min", (p.depot.duree_s / 60.0).ceil()) } else { "durée inconnue".into() };
+                            if p.depot.duree_s > 0.0 { format!("{:.0} min", (p.depot.duree_s / 60.0).ceil()) } else { t!("durée inconnue").into() };
                         ui.label(
                             RichText::new(format!("{}  -  {}  -  {duree}{quand}  -  {}", q.classe, p.depot.projet, p.etat.label()))
                                 .size(12.5)
@@ -595,28 +643,28 @@ impl Prof {
                         )
                         .on_hover_text(format!("{}\n{}\n{}", p.depot.machine, p.depot.matiere, p.depot.outils.join("\n")));
                     });
-                    if champs::bouton(ui, st, "Ouvrir", false, libre).clicked() {
+                    if champs::bouton(ui, st, t!("Ouvrir"), false, libre).clicked() {
                         action = Some((i, None));
                     }
                     match p.etat {
                         Etat::Attente => {
-                            if champs::bouton(ui, st, "Valider", false, libre).clicked() {
+                            if champs::bouton(ui, st, t!("Valider"), false, libre).clicked() {
                                 action = Some((i, Some(Action::Valide)));
                             }
-                            if champs::bouton(ui, st, "À reprendre", false, libre)
-                                .on_hover_text("Le projet quitte la file ; il est gardé dans Classe/A_reprendre")
+                            if champs::bouton(ui, st, t!("À reprendre"), false, libre)
+                                .on_hover_text(t!("Le projet quitte la file ; il est gardé dans Classe/A_reprendre"))
                                 .clicked()
                             {
                                 action = Some((i, Some(Action::Refuse)));
                             }
                         }
                         Etat::Valide => {
-                            if champs::bouton(ui, st, "Usiné", false, true).clicked() {
+                            if champs::bouton(ui, st, t!("Usiné"), false, true).clicked() {
                                 action = Some((i, Some(Action::Usine)));
                             }
                         }
                         Etat::Usine => {
-                            if champs::bouton(ui, st, "Retirer", false, true).clicked() {
+                            if champs::bouton(ui, st, t!("Retirer"), false, true).clicked() {
                                 action = Some((i, Some(Action::Depot)));
                             }
                         }
@@ -665,15 +713,15 @@ impl Prof {
         champs::note(
             ui,
             st,
-            "Un fichier CSV avec les colonnes session, nom, prénom et classe. Le nom de session Windows suffit ensuite à reconnaître l'élève.",
+            t!("Un fichier CSV avec les colonnes session, nom, prénom et classe. Le nom de session Windows suffit ensuite à reconnaître l'élève."),
         );
         ui.horizontal(|ui| {
-            if champs::bouton(ui, st, "Importer une liste...", true, true).clicked()
-                && let Some(f) = rfd::FileDialog::new().add_filter("Liste d'élèves", &["csv", "txt"]).pick_file()
+            if champs::bouton(ui, st, t!("Importer une liste..."), true, true).clicked()
+                && let Some(f) = rfd::FileDialog::new().add_filter(t!("Liste d'élèves"), &["csv", "txt"]).pick_file()
             {
                 self.importer(&f);
             }
-            if champs::bouton(ui, st, "Effacer la liste", false, !self.liste.0.is_empty() && self.sur).clicked() {
+            if champs::bouton(ui, st, t!("Effacer la liste"), false, !self.liste.0.is_empty() && self.sur).clicked() {
                 self.liste.0.clear();
                 self.acces.liste.0.clear();
                 self.sur = false;
@@ -681,12 +729,12 @@ impl Prof {
                 self.garder_acces();
             }
             if !self.liste.0.is_empty() {
-                champs::coche(ui, st, &mut self.sur, "Oui, effacer la liste", "Garder la liste");
+                champs::coche(ui, st, &mut self.sur, t!("Oui, effacer la liste"), t!("Garder la liste"));
             }
         });
         ScrollArea::vertical().max_height(250.0).auto_shrink([false, true]).show(ui, |ui| {
             for c in self.liste.classes() {
-                ui.collapsing(format!("{c}  -  {} élève(s)", self.liste.de_la_classe(&c).count()), |ui| {
+                ui.collapsing(tf!("{c}  -  {} élève(s)", self.liste.de_la_classe(&c).count()), |ui| {
                     for e in self.liste.de_la_classe(&c) {
                         ui.label(format!("{}  ({})", e.complet(), e.session));
                     }
@@ -694,14 +742,14 @@ impl Prof {
             }
         });
         let mut montrer = !self.acces.liste.0.is_empty();
-        champs::groupe(ui, st, "Sur les postes des élèves", |ui| {
-            champs::ligne(ui, st, "Session Windows", |ui| {
-                if champs::coche(ui, st, &mut self.acces.session_commune, "Commune à la classe", "Une par élève").changed() {
+        champs::groupe(ui, st, t!("Sur les postes des élèves"), |ui| {
+            champs::ligne(ui, st, t!("Session Windows"), |ui| {
+                if champs::coche(ui, st, &mut self.acces.session_commune, t!("Commune à la classe"), t!("Une par élève")).changed() {
                     self.garder_acces();
                 }
             });
-            champs::ligne(ui, st, "Choix des coéquipiers", |ui| {
-                if champs::coche(ui, st, &mut montrer, "Dans la liste de la classe", "Saisi au clavier").changed() {
+            champs::ligne(ui, st, t!("Choix des coéquipiers"), |ui| {
+                if champs::coche(ui, st, &mut montrer, t!("Dans la liste de la classe"), t!("Saisi au clavier")).changed() {
                     self.acces.liste = if montrer { self.liste.clone() } else { Liste::default() };
                     self.garder_acces();
                 }
@@ -709,7 +757,7 @@ impl Prof {
             champs::note(
                 ui,
                 st,
-                "Dans la liste : les noms et les classes sont alors lisibles par toutes les sessions de ce poste, en dehors de votre mot de passe.",
+                t!("Dans la liste : les noms et les classes sont alors lisibles par toutes les sessions de ce poste, en dehors de votre mot de passe."),
             );
         });
     }
@@ -719,9 +767,9 @@ impl Prof {
             let n = l.0.len();
             self.liste.fusionner(l);
             if ecartes == 0 {
-                format!("{n} élève(s) importé(s).")
+                tf!("{n} élève(s) importé(s).")
             } else {
-                format!("{n} élève(s) importé(s), {ecartes} ligne(s) incomplète(s) écartée(s).")
+                tf!("{n} élève(s) importé(s), {ecartes} ligne(s) incomplète(s) écartée(s).")
             }
         }));
         if !self.acces.liste.0.is_empty() {
@@ -735,19 +783,19 @@ impl Prof {
     fn page_depots(&mut self, ui: &mut Ui, st: &Style) {
         self.connexion.ui(ui, st);
         let avant = self.acces.clone();
-        champs::groupe(ui, st, "Ce que voient les élèves", |ui| {
-            champs::ligne(ui, st, "Lien de dépôt", |ui| {
+        champs::groupe(ui, st, t!("Ce que voient les élèves"), |ui| {
+            champs::ligne(ui, st, t!("Lien de dépôt"), |ui| {
                 champs::texte(ui, &mut self.acces.lien_depot, "https://nuageXX.apps.education.fr/s/...", 420.0)
             });
             champs::note(
                 ui,
                 st,
-                "Dans le Nuage, partagez le dossier Classe/Depots par un lien « dépôt de fichiers » : les élèves y déposent sans compte et ne voient pas ce qui s'y trouve.",
+                t!("Dans le Nuage, partagez le dossier Classe/Depots par un lien « dépôt de fichiers » : les élèves y déposent sans compte et ne voient pas ce qui s'y trouve."),
             );
-            for (l, v) in [("ou dossier commun", &mut self.acces.dossier_depot), ("Dossier des modèles", &mut self.acces.dossier_modeles)] {
+            for (l, v) in [(t!("ou dossier commun"), &mut self.acces.dossier_depot), (t!("Dossier des modèles"), &mut self.acces.dossier_modeles)] {
                 champs::ligne(ui, st, l, |ui| {
-                    champs::texte(ui, v, "aucun", 340.0);
-                    if champs::bouton(ui, st, "Choisir...", false, true).clicked()
+                    champs::texte(ui, v, t!("aucun"), 340.0);
+                    if champs::bouton(ui, st, t!("Choisir..."), false, true).clicked()
                         && let Some(d) = rfd::FileDialog::new().pick_folder()
                     {
                         *v = d.display().to_string();
@@ -758,7 +806,7 @@ impl Prof {
         if !self.acces.lien_depot.trim().is_empty()
             && let Err(e) = Remise::Lien(self.acces.lien_depot.clone()).verifier()
         {
-            champs::alerte(ui, st, &format!("Lien de dépôt : {e}."));
+            champs::alerte(ui, st, &tf!("Lien de dépôt : {e}."));
         }
         if avant != self.acces {
             self.garder_acces();
@@ -766,8 +814,8 @@ impl Prof {
     }
 
     fn page_journal(&mut self, ui: &mut Ui, st: &Style) {
-        champs::ligne(ui, st, "Conservation", |ui| {
-            if champs::entier(ui, &mut self.annees, 1, 4, "an(s), glissants").changed() {
+        champs::ligne(ui, st, t!("Conservation"), |ui| {
+            if champs::entier(ui, &mut self.annees, 1, 4, t!("an(s), glissants")).changed() {
                 self.relire_journal();
             }
         });
@@ -775,12 +823,12 @@ impl Prof {
             champs::alerte(
                 ui,
                 st,
-                &format!("{} ligne(s) écrite(s) avec un ancien mot de passe réinitialisé : elles ne se lisent plus.", self.perdues),
+                &tf!("{} ligne(s) écrite(s) avec un ancien mot de passe réinitialisé : elles ne se lisent plus.", self.perdues),
             );
         }
         let vieux = self.lignes.iter().filter(|l| l.quand + 30 * 86_400 < maintenant()).count();
         if vieux > 0 && vieux == self.lignes.len() {
-            champs::alerte(ui, st, "Rien de nouveau depuis plus de 30 jours : si la séquence est finie, pensez à effacer les données de la classe.");
+            champs::alerte(ui, st, t!("Rien de nouveau depuis plus de 30 jours : si la séquence est finie, pensez à effacer les données de la classe."));
         }
         ScrollArea::vertical().max_height(230.0).auto_shrink([false, true]).show(ui, |ui| {
             egui::Grid::new("classe-journal").num_columns(5).striped(true).spacing(vec2(14.0, 4.0)).show(ui, |ui| {
@@ -792,16 +840,16 @@ impl Prof {
                 }
             });
         });
-        if champs::bouton(ui, st, "Exporter en CSV...", false, !self.lignes.is_empty()).clicked()
-            && let Some(f) = rfd::FileDialog::new().set_file_name("journal-classe.csv").add_filter("Tableur", &["csv"]).save_file()
+        if champs::bouton(ui, st, t!("Exporter en CSV..."), false, !self.lignes.is_empty()).clicked()
+            && let Some(f) = rfd::FileDialog::new().set_file_name("journal-classe.csv").add_filter(t!("Tableur"), &["csv"]).save_file()
         {
             self.message = Some(
-                std::fs::write(&f, journal::csv(&self.lignes)).map(|()| format!("Journal exporté : {}", f.display())).map_err(|e| e.to_string()),
+                std::fs::write(&f, journal::csv(&self.lignes)).map(|()| tf!("Journal exporté : {}", f.display())).map_err(|e| e.to_string()),
             );
         }
-        champs::groupe(ui, st, "Fin de séquence", |ui| {
-            champs::ligne(ui, st, "Effacer les données", |ui| {
-                let nom = |c: &str| if c.is_empty() { "de toutes les classes".to_owned() } else { format!("de la classe {c}") };
+        champs::groupe(ui, st, t!("Fin de séquence"), |ui| {
+            champs::ligne(ui, st, t!("Effacer les données"), |ui| {
+                let nom = |c: &str| if c.is_empty() { t!("de toutes les classes").to_owned() } else { tf!("de la classe {c}") };
                 egui::ComboBox::from_id_salt("classe-effacer").width(200.0).selected_text(nom(&self.efface)).show_ui(ui, |ui| {
                     let mut l = self.liste.classes();
                     l.extend(self.lignes.iter().map(|l| l.classe.clone()).filter(|c| !c.is_empty()));
@@ -812,15 +860,15 @@ impl Prof {
                         ui.selectable_value(&mut self.efface, c.clone(), nom(&c));
                     }
                 });
-                champs::coche(ui, st, &mut self.sur, "Oui, effacer", "Garder");
-                if champs::bouton(ui, st, "Effacer", false, self.sur).clicked() {
+                champs::coche(ui, st, &mut self.sur, t!("Oui, effacer"), t!("Garder"));
+                if champs::bouton(ui, st, t!("Effacer"), false, self.sur).clicked() {
                     self.effacer();
                 }
             });
             champs::note(
                 ui,
                 st,
-                "Efface le journal, la file d'attente et la liste des élèves sur ce poste. Les projets de l'espace de rangement restent en place : supprimez-les dans le Nuage.",
+                t!("Efface le journal, la file d'attente et la liste des élèves sur ce poste. Les projets de l'espace de rangement restent en place : supprimez-les dans le Nuage."),
             );
         });
     }
@@ -847,8 +895,8 @@ impl Prof {
         }
         self.garder();
         self.message = Some(match r {
-            Ok(n) => Ok(format!("Données effacées, dont {n} ligne(s) du journal.")),
-            Err(e) => Err(format!(
+            Ok(n) => Ok(tf!("Données effacées, dont {n} ligne(s) du journal.")),
+            Err(e) => Err(tf!(
                 "Une partie du journal appartient à d'autres sessions du poste et n'a pas pu être effacée ({e}) : demandez à l'administrateur."
             )),
         });
@@ -861,26 +909,26 @@ impl Prof {
                 // seuls le sel et la clé changent : le reste a pu bouger pendant le calcul
                 a.ecrire(&self.fichier).map(|()| {
                     self.acces = a;
-                    "Mot de passe changé ; le journal et la liste sont gardés.".to_owned()
+                    t!("Mot de passe changé ; le journal et la liste sont gardés.").to_owned()
                 })
             }));
         }
-        champs::groupe(ui, st, "Retour au mode élève", |ui| {
-            champs::ligne(ui, st, "Sans activité pendant", |ui| {
+        champs::groupe(ui, st, t!("Retour au mode élève"), |ui| {
+            champs::ligne(ui, st, t!("Sans activité pendant"), |ui| {
                 if champs::entier(ui, &mut self.acces.inactivite_min, 0, 120, "min").changed() {
                     self.garder_acces();
                 }
             });
-            champs::note(ui, st, "0 : jamais. Un usinage en cours suspend ce retour.");
+            champs::note(ui, st, t!("0 : jamais. Un usinage en cours suspend ce retour."));
         });
-        champs::groupe(ui, st, "Changer le mot de passe", |ui| {
-            for (l, m) in ["Nouveau", "Une seconde fois"].into_iter().zip(&mut self.mots) {
+        champs::groupe(ui, st, t!("Changer le mot de passe"), |ui| {
+            for (l, m) in [t!("Nouveau"), t!("Une seconde fois")].into_iter().zip(&mut self.mots) {
                 champs::ligne(ui, st, l, |ui| ui.add(egui::TextEdit::singleline(m).password(true).desired_width(220.0)));
             }
             let libre = !self.mots[0].is_empty() && !self.changement.en_cours();
-            if champs::bouton(ui, st, if self.changement.en_cours() { "Calcul..." } else { "Changer" }, false, libre).clicked() {
+            if champs::bouton(ui, st, if self.changement.en_cours() { t!("Calcul...") } else { t!("Changer") }, false, libre).clicked() {
                 let [mot, encore] = std::mem::take(&mut self.mots);
-                let ok = if mot == encore { acces::verifier_mot(&mot) } else { Err("les deux saisies sont différentes".into()) };
+                let ok = if mot == encore { acces::verifier_mot(&mot) } else { Err(t!("les deux saisies sont différentes").into()) };
                 match ok {
                     Ok(()) => {
                         let (mut a, c) = (self.acces.clone(), self.cle.clone());
@@ -890,17 +938,17 @@ impl Prof {
                 }
             }
         });
-        champs::groupe(ui, st, "Autres postes de la salle", |ui| {
-            if champs::bouton(ui, st, "Enregistrer pour un autre poste...", false, true).clicked()
-                && let Some(f) = rfd::FileDialog::new().set_file_name(acces::FICHIER).add_filter("Réglages de la classe", &["json"]).save_file()
+        champs::groupe(ui, st, t!("Autres postes de la salle"), |ui| {
+            if champs::bouton(ui, st, t!("Enregistrer pour un autre poste..."), false, true).clicked()
+                && let Some(f) = rfd::FileDialog::new().set_file_name(acces::FICHIER).add_filter(t!("Réglages de la classe"), &["json"]).save_file()
             {
-                self.message = Some(self.acces.ecrire(&f).map(|()| format!("Enregistré : {}", f.display())));
+                self.message = Some(self.acces.ecrire(&f).map(|()| tf!("Enregistré : {}", f.display())));
             }
             champs::note(
                 ui,
                 st,
-                &format!(
-                    "À copier dans {}, ou à reprendre depuis Options > Classe sur l'autre poste. Le fichier ne contient pas le mot de passe, mais gardez-le hors de portée des élèves.",
+                &tf!(
+                    "À copier dans {}, ou à reprendre depuis Options > Mode d'utilisation sur l'autre poste. Le fichier ne contient pas le mot de passe, mais gardez-le hors de portée des élèves.",
                     self.fichier.parent().map(|d| d.display().to_string()).unwrap_or_default()
                 ),
             );
@@ -910,11 +958,11 @@ impl Prof {
 
 impl Assistant for Prof {
     fn titre(&self) -> String {
-        "Ma classe".into()
+        t!("Ma classe").into()
     }
 
     fn etapes(&self) -> Vec<Etape> {
-        [("file", "File d'attente"), ("eleves", "Élèves"), ("depots", "Dépôts"), ("journal", "Journal"), ("acces", "Mot de passe")]
+        [("file", t!("File d'attente")), ("eleves", t!("Élèves")), ("depots", t!("Dépôts")), ("journal", t!("Journal")), ("acces", t!("Mot de passe"))]
             .into_iter()
             .map(|(i, n)| Etape::new(i, n, true))
             .collect()
@@ -926,11 +974,11 @@ impl Assistant for Prof {
 
     fn consigne(&self, etape: &str) -> String {
         match etape {
-            "file" => "Les travaux remis, dans l'ordre de passage à la machine.",
-            "eleves" => "La liste reste sur ce poste, chiffrée avec votre mot de passe.",
-            "depots" => "L'endroit où les élèves remettent leur travail, et où vous le relevez.",
-            "journal" => "Qui a remis, fait valider ou usiné quoi. MakerCraft n'envoie rien à son auteur.",
-            _ => "Le mot de passe protège le mode prof et les données de la classe.",
+            "file" => t!("Les travaux remis, dans l'ordre de passage à la machine."),
+            "eleves" => t!("La liste reste sur ce poste, chiffrée avec votre mot de passe."),
+            "depots" => t!("L'endroit où les élèves remettent leur travail, et où vous le relevez."),
+            "journal" => t!("Qui a remis, fait valider ou usiné quoi. MakerCraft n'envoie rien à son auteur."),
+            _ => t!("Le mot de passe protège le mode prof et les données de la classe."),
         }
         .into()
     }
@@ -950,9 +998,9 @@ impl Assistant for Prof {
     fn aide(&self, etape: &str) -> Aide {
         Aide {
             texte: match etape {
-                "file" => "Relevez les dépôts, ouvrez un projet pour le vérifier, validez-le puis usinez dans l'ordre. Le total est comparé à la durée de la séance.",
-                "depots" => "Un lien « dépôt de fichiers » suffit aux élèves : pas de compte, et personne ne voit le travail des autres.",
-                _ => "Tout reste chez vous : sur ce poste et dans votre espace de rangement.",
+                "file" => t!("Relevez les dépôts, ouvrez un projet pour le vérifier, validez-le puis usinez dans l'ordre. Le total est comparé à la durée de la séance."),
+                "depots" => t!("Un lien « dépôt de fichiers » suffit aux élèves : pas de compte, et personne ne voit le travail des autres."),
+                _ => t!("Tout reste chez vous : sur ce poste et dans votre espace de rangement."),
             }
             .into(),
             page: Some(crate::aide::url("classe")),
@@ -960,7 +1008,7 @@ impl Assistant for Prof {
     }
 
     fn libelle_fin(&self) -> String {
-        "Fermer".into()
+        t!("Fermer").into()
     }
 
     fn terminer(&mut self) -> Result<(), String> {
@@ -1019,35 +1067,35 @@ impl Envoi {
 
 impl Assistant for Envoi {
     fn titre(&self) -> String {
-        "Remettre mon travail".into()
+        t!("Remettre mon travail").into()
     }
 
     fn etapes(&self) -> Vec<Etape> {
-        vec![Etape::new("remise", "Remise", true)]
+        vec![Etape::new("remise", t!("Remise"), true)]
     }
 
     fn consigne(&self, _etape: &str) -> String {
-        "Le professeur reçoit le projet, le vérifie et le met dans la file de la machine.".into()
+        t!("Le professeur reçoit le projet, le vérifie et le met dans la file de la machine.").into()
     }
 
     fn contenu(&mut self, ui: &mut Ui, _etape: &str, st: &Style) {
         if let Some(r) = self.tache.finie() {
             self.fait = r.is_ok();
             self.message =
-                Some(r.map(|()| "Travail remis. Tu peux fermer cette fenêtre.".to_owned()).map_err(|e| format!("Travail non remis : {e}.")));
+                Some(r.map(|()| t!("Travail remis. Tu peux fermer cette fenêtre.").to_owned()).map_err(|e| tf!("Travail non remis : {e}.")));
         }
         let d = &mut self.travail.depot;
-        champs::ligne(ui, st, "Projet", |ui| champs::texte(ui, &mut d.projet, "nom du projet", 260.0));
-        champs::ligne(ui, st, "Temps d'usinage", |ui| {
-            ui.label(if d.duree_s > 0.0 { format!("{:.0} min environ", (d.duree_s / 60.0).ceil()) } else { "aucun parcours".into() })
+        champs::ligne(ui, st, t!("Projet"), |ui| champs::texte(ui, &mut d.projet, t!("nom du projet"), 260.0));
+        champs::ligne(ui, st, t!("Temps d'usinage"), |ui| {
+            ui.label(if d.duree_s > 0.0 { tf!("{:.0} min environ", (d.duree_s / 60.0).ceil()) } else { t!("aucun parcours").into() })
         });
         if self.commune {
-            champs::ligne(ui, st, "Ma classe", |ui| champs::texte(ui, &mut d.classe, "5A", 100.0));
-            champs::ligne(ui, st, "Mon nom", |ui| {
+            champs::ligne(ui, st, t!("Ma classe"), |ui| champs::texte(ui, &mut d.classe, "5A", 100.0));
+            champs::ligne(ui, st, t!("Mon nom"), |ui| {
                 if self.liste.0.is_empty() {
-                    champs::texte(ui, &mut d.nom, "nom et prénom", 260.0);
+                    champs::texte(ui, &mut d.nom, t!("nom et prénom"), 260.0);
                 } else {
-                    let montre = self.liste.de_la_session(&d.session).map_or_else(|| "choisir".to_owned(), |e| e.complet());
+                    let montre = self.liste.de_la_session(&d.session).map_or_else(|| t!("choisir").to_owned(), |e| e.complet());
                     egui::ComboBox::from_id_salt("remise-nom").width(240.0).selected_text(montre).show_ui(ui, |ui| {
                         let classe = d.classe.trim().to_owned();
                         for e in self.liste.0.iter().filter(|e| classe.is_empty() || e.classe.eq_ignore_ascii_case(&classe)) {
@@ -1061,11 +1109,11 @@ impl Assistant for Envoi {
                 }
             });
         } else {
-            champs::ligne(ui, st, "Ma session", |ui| ui.label(&d.session));
+            champs::ligne(ui, st, t!("Ma session"), |ui| ui.label(&d.session));
         }
-        champs::groupe(ui, st, "Travail en équipe", |ui| {
+        champs::groupe(ui, st, t!("Travail en équipe"), |ui| {
             if self.liste.0.is_empty() {
-                champs::ligne(ui, st, "Avec", |ui| champs::texte(ui, &mut self.autres, "noms séparés par une virgule", 340.0));
+                champs::ligne(ui, st, t!("Avec"), |ui| champs::texte(ui, &mut self.autres, t!("noms séparés par une virgule"), 340.0));
                 if !d.equipe.is_empty() {
                     champs::note(ui, st, &d.equipe.join(", "));
                 }
@@ -1086,7 +1134,7 @@ impl Assistant for Envoi {
         });
         let nomme = !(d.session.is_empty() && d.nom.trim().is_empty());
         let pret = nomme && !d.projet.trim().is_empty() && !self.fait && !self.tache.en_cours();
-        if champs::bouton(ui, st, if self.tache.en_cours() { "Envoi..." } else { "Remettre" }, true, pret).clicked() {
+        if champs::bouton(ui, st, if self.tache.en_cours() { t!("Envoi...") } else { t!("Remettre") }, true, pret).clicked() {
             self.envoyer(&ui.ctx().clone());
         }
         dire(ui, st, self.message.as_ref());
@@ -1094,17 +1142,17 @@ impl Assistant for Envoi {
 
     fn aide(&self, _etape: &str) -> Aide {
         Aide {
-            texte: "Seul le professeur voit les travaux remis. Pour corriger, remets une nouvelle version : l'ancienne reste.".into(),
+            texte: t!("Seul le professeur voit les travaux remis. Pour corriger, remets une nouvelle version : l'ancienne reste.").into(),
             page: Some(crate::aide::url("classe")),
         }
     }
 
     fn libelle_fin(&self) -> String {
-        "Fermer".into()
+        t!("Fermer").into()
     }
 
     fn terminer(&mut self) -> Result<(), String> {
-        if self.tache.en_cours() { Err("l'envoi n'est pas fini".into()) } else { Ok(()) }
+        if self.tache.en_cours() { Err(t!("l'envoi n'est pas fini").into()) } else { Ok(()) }
     }
 
     fn taille(&self) -> egui::Vec2 {
@@ -1161,6 +1209,44 @@ mod tests {
         // un fichier abîmé ne libère pas le poste
         std::fs::write(d.join(acces::FICHIER), "{").unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(Classe::du_dossier(d.clone()).mode(&maker), Mode::Eleve);
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn the_teacher_goes_back_to_maker_mode_and_keeps_the_class() {
+        let d = std::env::temp_dir().join(format!("mc-app-maker-{}", std::process::id()));
+        let (_, cle) = acces_ecrit(&d);
+        let ctx = egui::Context::default();
+        theme::setup_fonts(&ctx);
+        let mut c = Classe::du_dossier(d.clone());
+        let mut p = Prefs { mode: Mode::Prof, ..Prefs::default() };
+        // réponse à la demande du mot de passe, comme si le calcul venait de finir
+        let repondre = |c: &mut Classe, p: &mut Prefs, pour: Pour, x: Result<Cle, String>| {
+            c.demander(pour);
+            let Some(q) = &mut c.demande else { panic!("pas de demande") };
+            assert_eq!(q.pour, pour);
+            q.tache.lancer(&ctx, move || x.map(|k| (None, k)));
+            let (mut garde, fin) = (false, Instant::now() + Duration::from_secs(5));
+            while c.demande.as_ref().is_some_and(|q| q.message.is_empty()) && Instant::now() < fin {
+                image(&ctx, 0.0, |ui| garde |= c.ui(ui.ctx(), &theme::DARK, p, false, "").enregistrer);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            garde
+        };
+        // un mot de passe refusé ne libère pas le poste
+        assert!(!repondre(&mut c, &mut p, Pour::Maker, Err("refusé".into())));
+        assert_eq!((c.verrou(), c.mode(&p)), (true, Mode::Eleve));
+        // le bon rend le poste au mode maker, encore après un redémarrage
+        assert!(repondre(&mut c, &mut p, Pour::Maker, Ok(cle.clone())), "préférences à enregistrer");
+        assert_eq!((c.protection(), c.mode(&p)), (Protection::Suspendue, Mode::Maker));
+        c = Classe::du_dossier(d.clone());
+        assert_eq!((c.protection(), c.mode(&p)), (Protection::Suspendue, Mode::Maker));
+        // la protection se remet avec le même mot de passe, sans créer d'autre clé
+        repondre(&mut c, &mut p, Pour::Prof, Ok(cle.clone()));
+        assert_eq!((c.protection(), c.mode(&p)), (Protection::Posee, Mode::Prof));
+        c = Classe::du_dossier(d.clone());
+        assert_eq!(c.mode(&p), Mode::Eleve);
+        assert_eq!(c.acces.as_ref().and_then(|a| a.ouvrir("copeaux-2026")), Some(cle), "même clé, donc liste et journal lisibles");
         let _ = std::fs::remove_dir_all(d);
     }
 

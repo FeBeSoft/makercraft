@@ -1,5 +1,6 @@
 //! File d'attente de la machine : ordre de passage, et ce qui tient dans la séance.
 
+use makercraft_langue::t;
 use serde::{Deserialize, Serialize};
 
 use crate::depot::Depot;
@@ -15,9 +16,9 @@ pub enum Etat {
 impl Etat {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Attente => "à valider",
-            Self::Valide => "prêt",
-            Self::Usine => "usiné",
+            Self::Attente => t!("à valider"),
+            Self::Valide => t!("prêt"),
+            Self::Usine => t!("usiné"),
         }
     }
 }

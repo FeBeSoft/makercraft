@@ -15,6 +15,7 @@ pub use archive::{FORMAT_VERSION, MIMETYPE, Manifest, ManifestPart, Part, is_v2,
 use std::io::{Cursor, Read};
 use std::path::Path;
 
+use makercraft_langue::{t, tf};
 use makercraft_ext_api::{CommandSpec, ExtError, Extension, Registry, Value, json};
 use serde::{Deserialize, Serialize};
 
@@ -100,9 +101,9 @@ impl Default for MachineSetup {
     fn default() -> Self {
         Self {
             tooldb_id: String::new(),
-            name: "CNC 3018 Pro".into(),
+            name: t!("CNC 3018 Pro").into(),
             travel: [300.0, 180.0, 45.0],
-            controller: "Grbl 1.1".into(),
+            controller: t!("Grbl 1.1").into(),
             martyr: None,
             zones: Vec::new(),
             sabot: None,
@@ -141,7 +142,7 @@ impl Martyr {
         [(mx, my), (w - mx, my), (w - mx, h - my), (mx, h - my)]
             .iter()
             .enumerate()
-            .map(|(i, (dx, dy))| Clamp::screw(&format!("Vis M6 du martyr {}", i + 1), x + dx, y + dy, 13.5, 0.0))
+            .map(|(i, (dx, dy))| Clamp::screw(&tf!("Vis M6 du martyr {}", i + 1), x + dx, y + dy, 13.5, 0.0))
             .collect()
     }
 }
@@ -178,15 +179,15 @@ impl XyOrigin {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::ArriereGauche => "coin arrière gauche",
-            Self::ArriereMilieu => "milieu du bord arrière",
-            Self::ArriereDroit => "coin arrière droit",
-            Self::MilieuGauche => "milieu du bord gauche",
-            Self::Centre => "centre",
-            Self::MilieuDroit => "milieu du bord droit",
-            Self::AvantGauche => "coin avant gauche",
-            Self::AvantMilieu => "milieu du bord avant",
-            Self::AvantDroit => "coin avant droit",
+            Self::ArriereGauche => t!("coin arrière gauche"),
+            Self::ArriereMilieu => t!("milieu du bord arrière"),
+            Self::ArriereDroit => t!("coin arrière droit"),
+            Self::MilieuGauche => t!("milieu du bord gauche"),
+            Self::Centre => t!("centre"),
+            Self::MilieuDroit => t!("milieu du bord droit"),
+            Self::AvantGauche => t!("coin avant gauche"),
+            Self::AvantMilieu => t!("milieu du bord avant"),
+            Self::AvantDroit => t!("coin avant droit"),
         }
     }
 
@@ -212,9 +213,9 @@ impl Grain {
     pub const ALL: [Self; 3] = [Self::Aucun, Self::X, Self::Y];
     pub fn label(self) -> &'static str {
         match self {
-            Self::Aucun => "pas de fil (panneau, plastique, métal)",
-            Self::X => "fil le long de X",
-            Self::Y => "fil le long de Y",
+            Self::Aucun => t!("pas de fil (panneau, plastique, métal)"),
+            Self::X => t!("fil le long de X"),
+            Self::Y => t!("fil le long de Y"),
         }
     }
 }
@@ -231,8 +232,8 @@ impl ZOrigin {
     pub const ALL: [Self; 2] = [Self::Dessus, Self::Dessous];
     pub fn label(self) -> &'static str {
         match self {
-            Self::Dessus => "dessus du brut",
-            Self::Dessous => "dessous du brut (martyr)",
+            Self::Dessus => t!("dessus du brut"),
+            Self::Dessous => t!("dessous du brut (martyr)"),
         }
     }
 }
@@ -279,9 +280,9 @@ impl Flip {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Aucun => "Pièce non retournée",
-            Self::X => "Retournée d'avant en arrière (axe X)",
-            Self::Y => "Retournée de gauche à droite (axe Y)",
+            Self::Aucun => t!("Pièce non retournée"),
+            Self::X => t!("Retournée d'avant en arrière (axe X)"),
+            Self::Y => t!("Retournée de gauche à droite (axe Y)"),
         }
     }
 
@@ -344,12 +345,12 @@ impl ClampKind {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Bride => "Bride plate",
-            Self::BrideT => "Bride en T",
-            Self::Vis => "Vis dans le martyr",
-            Self::Mors => "Mors d'étau",
-            Self::Butee => "Butée",
-            Self::Zone => "Zone interdite",
+            Self::Bride => t!("Bride plate"),
+            Self::BrideT => t!("Bride en T"),
+            Self::Vis => t!("Vis dans le martyr"),
+            Self::Mors => t!("Mors d'étau"),
+            Self::Butee => t!("Butée"),
+            Self::Zone => t!("Zone interdite"),
         }
     }
 }
@@ -371,9 +372,9 @@ impl ScrewHead {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Depasse => "Tête apparente",
-            Self::Lamee => "Lamée (CHC)",
-            Self::Fraisee => "Fraisée (FHC)",
+            Self::Depasse => t!("Tête apparente"),
+            Self::Lamee => t!("Lamée (CHC)"),
+            Self::Fraisee => t!("Fraisée (FHC)"),
         }
     }
 
@@ -424,7 +425,7 @@ pub struct Clamp {
 
 impl Default for Clamp {
     fn default() -> Self {
-        Self { name: "Bride".into(), kind: ClampKind::Bride, head: ScrewHead::Depasse, round: false, margin: 0.0, x: 0.0, y: 0.0, w: 20.0, h: 20.0, height: 15.0 }
+        Self { name: t!("Bride").into(), kind: ClampKind::Bride, head: ScrewHead::Depasse, round: false, margin: 0.0, x: 0.0, y: 0.0, w: 20.0, h: 20.0, height: 15.0 }
     }
 }
 
@@ -514,17 +515,17 @@ impl PathKind {
     ];
     pub fn label(self) -> &'static str {
         match self {
-            Self::ContourExterieur => "Contour extérieur",
-            Self::ContourInterieur => "Contour intérieur",
-            Self::SurLeTrait => "Sur le trait",
-            Self::Poche => "Poche",
-            Self::Percage => "Perçage",
-            Self::Gravure => "Gravure",
-            Self::Surfacage => "Surfaçage",
-            Self::GravureV => "Gravure en V",
-            Self::Chanfrein => "Chanfrein",
-            Self::Texture => "Texture",
-            Self::Relief3d => "Relief 3D",
+            Self::ContourExterieur => t!("Contour extérieur"),
+            Self::ContourInterieur => t!("Contour intérieur"),
+            Self::SurLeTrait => t!("Sur le trait"),
+            Self::Poche => t!("Poche"),
+            Self::Percage => t!("Perçage"),
+            Self::Gravure => t!("Gravure"),
+            Self::Surfacage => t!("Surfaçage"),
+            Self::GravureV => t!("Gravure en V"),
+            Self::Chanfrein => t!("Chanfrein"),
+            Self::Texture => t!("Texture"),
+            Self::Relief3d => t!("Relief 3D"),
         }
     }
 
@@ -595,7 +596,7 @@ impl Carte {
     }
 
     pub fn lire(b: &[u8]) -> Result<Self, String> {
-        let abime = || "relief abîmé".to_owned();
+        let abime = || t!("relief abîmé").to_owned();
         let n = |i: usize| b.get(i..i + 4).and_then(|s| s.try_into().ok()).map(|s| u32::from_le_bytes(s) as usize).ok_or_else(abime);
         let f = |i: usize| b.get(i..i + 8).and_then(|s| s.try_into().ok()).map(f64::from_le_bytes).filter(|v| v.is_finite()).ok_or_else(abime);
         let (nx, ny, step) = (n(4)?, n(8)?, f(12)?);
@@ -699,7 +700,8 @@ impl Default for PathTool {
     fn default() -> Self {
         Self {
             id: String::new(),
-            name: "Fraise droite 3,175 mm".into(),
+            // un nom enregistré reste en mm
+            name: makercraft_langue::unites::avec(false, || t!("Fraise droite 3,175 mm")).into(),
             kind: "flat".into(),
             diameter: 3.175,
             angle: 0.0,
@@ -955,10 +957,10 @@ pub enum EntryKind {
 impl EntryKind {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Plongee => "Plongée droite",
-            Self::Arc => "Arc tangent",
-            Self::Helice => "Hélice",
-            Self::Rampe => "Rampe",
+            Self::Plongee => t!("Plongée droite"),
+            Self::Arc => t!("Arc tangent"),
+            Self::Helice => t!("Hélice"),
+            Self::Rampe => t!("Rampe"),
         }
     }
 
@@ -1022,9 +1024,9 @@ impl EdgeSide {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Auto => "Pièce dehors, trous dedans",
-            Self::Piece => "Tour d'une pièce",
-            Self::Trou => "Bord d'un trou",
+            Self::Auto => t!("Pièce dehors, trous dedans"),
+            Self::Piece => t!("Tour d'une pièce"),
+            Self::Trou => t!("Bord d'un trou"),
         }
     }
 }
@@ -1096,10 +1098,10 @@ impl ReliefKind {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Aucun => "Aucun",
+            Self::Aucun => t!("Aucun"),
             Self::Diagonal => "À 45°",
-            Self::Horizontal => "Horizontal",
-            Self::Vertical => "Vertical",
+            Self::Horizontal => t!("Horizontal"),
+            Self::Vertical => t!("Vertical"),
         }
     }
 }
@@ -1450,7 +1452,7 @@ fn is_zero(v: &f64) -> bool {
 impl Default for Toolpath {
     fn default() -> Self {
         Self {
-            name: "Parcours".into(),
+            name: t!("Parcours").into(),
             enabled: true,
             kind: PathKind::ContourExterieur,
             layers: Vec::new(),
@@ -1556,7 +1558,7 @@ impl Project {
     /// Range le montage affiché avec les autres ; crée le premier s'il n'y en avait pas.
     pub fn keep_setup(&mut self) {
         if self.setups.is_empty() {
-            self.setups.push(Setup { name: "Montage 1".into(), ..Setup::default() });
+            self.setups.push(Setup { name: t!("Montage 1").into(), ..Setup::default() });
             self.setup = 0;
         }
         self.setup = self.setup.min(self.setups.len() - 1);
@@ -1580,7 +1582,7 @@ impl Project {
     pub fn add_setup(&mut self) {
         self.keep_setup();
         let n = self.setups.len() + 1;
-        self.setups.push(Setup { name: format!("Montage {n}"), note: String::new(), stock: self.stock.clone(), clamps: Vec::new() });
+        self.setups.push(Setup { name: tf!("Montage {n}"), note: String::new(), stock: self.stock.clone(), clamps: Vec::new() });
         self.show_setup(n - 1);
     }
 
@@ -1644,7 +1646,7 @@ pub struct MkcFile {
 }
 
 fn zerr(e: impl std::fmt::Display) -> String {
-    format!("archive .mkc : {e}")
+    tf!("archive .mkc : {e}")
 }
 
 /// G-code gardé dans le projet.
@@ -1888,13 +1890,13 @@ impl MkcFile {
     fn from_v2(bytes: &[u8]) -> Result<Self, String> {
         let entries = archive::read_entries(bytes)?;
         let get = |name: &str| entries.iter().find(|(n, _)| n == name).map(|(_, b)| b.as_slice());
-        let man = get(archive::MANIFEST_ENTRY).ok_or("manifest.json absent : projet abîmé")?;
+        let man = get(archive::MANIFEST_ENTRY).ok_or(t!("manifest.json absent : projet abîmé"))?;
         let man: Manifest = serde_json::from_slice(man).map_err(|e| format!("manifest.json : {e}"))?;
         if man.format != "makercraft" {
-            return Err(format!("manifest.json : format « {} » inconnu", man.format));
+            return Err(tf!("manifest.json : format « {} » inconnu", man.format));
         }
         if man.format_version > FORMAT_VERSION {
-            return Err(format!("projet écrit par une version plus récente de MakerCraft (format {})", man.format_version));
+            return Err(tf!("projet écrit par une version plus récente de MakerCraft (format {})", man.format_version));
         }
         let mut f = Self { source_format: 2, ..Self::default() };
         let mut known = BTreeSetLike::default();
@@ -1905,29 +1907,29 @@ impl MkcFile {
             known.0.push(e.path.clone());
             let Some(b) = get(&e.path) else {
                 if e.path == PROJET_PART {
-                    return Err(format!("{PROJET_PART} absent : ce n'est pas un projet MakerCraft complet"));
+                    return Err(tf!("{PROJET_PART} absent : ce n'est pas un projet MakerCraft complet"));
                 }
-                f.warnings.push(format!("partie manquante : {}", e.path));
+                f.warnings.push(tf!("partie manquante : {}", e.path));
                 continue;
             };
             if sha256_hex(b) != e.sha256 || b.len() as u64 != e.size {
                 if e.path == PROJET_PART {
-                    return Err(format!("{PROJET_PART} abîmé (empreinte fausse) : ouverture impossible"));
+                    return Err(tf!("{PROJET_PART} abîmé (empreinte fausse) : ouverture impossible"));
                 }
-                f.warnings.push(format!("partie abîmée, ignorée : {}", e.path));
+                f.warnings.push(tf!("partie abîmée, ignorée : {}", e.path));
                 continue;
             }
             let part = Part { entry: e.clone(), bytes: b.to_vec() };
             let ours = e.kind.starts_with("mkc.");
             if ours && part.int_version() > known_version(&e.kind) {
-                f.warnings.push(format!("{} : enregistré avec une version plus récente de MakerCraft, gardé tel quel", e.path));
+                f.warnings.push(tf!("{} : enregistré avec une version plus récente de MakerCraft, gardé tel quel", e.path));
                 f.extra.push(part);
                 continue;
             }
             if e.kind == "mkc.usinage" {
                 match serde_json::from_slice::<UsinagePart>(&part.bytes) {
                     Ok(u) => usinage = Some(u),
-                    Err(err) => f.warnings.push(format!("{} : {err}, G-code du projet ignoré", e.path)),
+                    Err(err) => f.warnings.push(tf!("{} : {err}, G-code du projet ignoré", e.path)),
                 }
                 continue;
             }
@@ -1939,7 +1941,7 @@ impl MkcFile {
                 if e.path == PROJET_PART {
                     return Err(err);
                 }
-                f.warnings.push(format!("{err} : partie gardée telle quelle"));
+                f.warnings.push(tf!("{err} : partie gardée telle quelle"));
                 f.extra.push(part);
             }
         }
@@ -1951,7 +1953,7 @@ impl MkcFile {
         }
         for (n, _) in &entries {
             if n != archive::MIMETYPE_ENTRY && n != archive::MANIFEST_ENTRY && !known.0.contains(n) {
-                f.warnings.push(format!("entrée hors manifeste, ignorée : {n}"));
+                f.warnings.push(tf!("entrée hors manifeste, ignorée : {n}"));
             }
         }
         Ok(f)
@@ -2010,7 +2012,7 @@ impl MkcFile {
                     let mut v = Vec::new();
                     let n = f.take(archive::MAX_PART + 1).read_to_end(&mut v).map_err(zerr)? as u64;
                     if n > archive::MAX_PART {
-                        return Err(format!("archive .mkc : partie trop grosse « {name} »"));
+                        return Err(tf!("archive .mkc : partie trop grosse « {name} »"));
                     }
                     Ok(Some(v))
                 }
@@ -2018,10 +2020,10 @@ impl MkcFile {
                 Err(e) => Err(zerr(e)),
             }
         };
-        let json = read(&mut a, PROJECT_ENTRY)?.ok_or_else(|| format!("{PROJECT_ENTRY} absent : ce n'est pas un projet MakerCraft"))?;
+        let json = read(&mut a, PROJECT_ENTRY)?.ok_or_else(|| tf!("{PROJECT_ENTRY} absent : ce n'est pas un projet MakerCraft"))?;
         let mut project: Project = serde_json::from_slice(&json).map_err(|e| format!("{PROJECT_ENTRY} : {e}"))?;
         if project.format > FORMAT {
-            return Err(format!("projet écrit par une version plus récente de MakerCraft (format {})", project.format));
+            return Err(tf!("projet écrit par une version plus récente de MakerCraft (format {})", project.format));
         }
         project.toolpaths = regroup(&project.toolpaths);
         let mut drawing = None;
@@ -2050,7 +2052,7 @@ impl MkcFile {
         if let Some(backup) = v1_backup_path(path)
             && !backup.exists()
         {
-            std::fs::copy(path, &backup).map_err(|e| format!("copie de l'ancien projet {} : {e}", backup.display()))?;
+            std::fs::copy(path, &backup).map_err(|e| tf!("copie de l'ancien projet {} : {e}", backup.display()))?;
         }
         let tmp = path.with_extension("mkc.tmp");
         std::fs::write(&tmp, &bytes).map_err(|e| format!("{} : {e}", tmp.display()))?;
@@ -2059,11 +2061,11 @@ impl MkcFile {
             Ok(back) if back.warnings.is_empty() => {}
             Ok(back) => {
                 let _ = std::fs::remove_file(&tmp);
-                return Err(format!("relecture du projet : {}", back.warnings.join(" ; ")));
+                return Err(tf!("relecture du projet : {}", back.warnings.join(" ; ")));
             }
             Err(e) => {
                 let _ = std::fs::remove_file(&tmp);
-                return Err(format!("relecture du projet : {e}"));
+                return Err(tf!("relecture du projet : {e}"));
             }
         }
         std::fs::rename(&tmp, path).map_err(|e| format!("{} : {e}", path.display()))
@@ -2096,11 +2098,11 @@ impl Extension for MkcExtension {
     }
 
     fn label(&self) -> &'static str {
-        "Projets MakerCraft (.mkc)"
+        t!("Projets MakerCraft (.mkc)")
     }
 
     fn register(&self, r: &mut Registry) -> Result<(), ExtError> {
-        r.add_command(CommandSpec { id: "mkc.info", label: "Contenu d'un projet MakerCraft", menu: "Projet", run: info })
+        r.add_command(CommandSpec { id: "mkc.info", label: t!("Contenu d'un projet MakerCraft"), menu: t!("Projet"), run: info })
     }
 }
 

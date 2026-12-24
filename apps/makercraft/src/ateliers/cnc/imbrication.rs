@@ -7,11 +7,13 @@
 //! quart de tour, déplacer, retirer. Le dessin est la première copie ; il ne bouge que si le
 //! rangement le demande, d'un seul déplacement que Ctrl+Z annule.
 
+use makercraft_assistant_ui::champs::Unite as _;
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, DragValue, RichText, Ui, Vec2, vec2};
+use makercraft_langue::{t, tc, tf, unites};
 use makercraft_assistant_parcours::poser_ponts_conseilles;
 use makercraft_assistant_ui::{Aide, Assistant, Etape, Style, champs};
 use makercraft_dao::text::Stroke;
@@ -102,7 +104,7 @@ impl Imbrication {
             return;
         }
         let Some(c) = self.calcul.take() else { return };
-        let r = c.tache.join().unwrap_or_else(|_| Err("le moteur d'imbrication s'est arrêté sur une erreur interne".to_owned()));
+        let r = c.tache.join().unwrap_or_else(|_| Err(t!("le moteur d'imbrication s'est arrêté sur une erreur interne").to_owned()));
         if let Some(v) = &mut self.resultat {
             v.1 = r;
         }
@@ -139,61 +141,61 @@ impl Imbrication {
 
 impl Assistant for Imbrication {
     fn titre(&self) -> String {
-        "Imbriquer les copies".to_owned()
+        t!("Imbriquer les copies").to_owned()
     }
 
     fn etapes(&self) -> Vec<Etape> {
-        vec![Etape::new("imbrication", "Copies", true)]
+        vec![Etape::new("imbrication", t!("Copies"), true)]
     }
 
     fn consigne(&self, _etape: &str) -> String {
-        "Range des copies de la pièce sur la plaque. Le dessin n'est pas recopié : les parcours sont rejoués sur chaque copie.".to_owned()
+        t!("Range des copies de la pièce sur la plaque. Le dessin n'est pas recopié : les parcours sont rejoués sur chaque copie.").to_owned()
     }
 
     fn contenu(&mut self, ui: &mut Ui, _etape: &str, st: &Style) {
         self.relever();
         let actif = !self.en_calcul();
         ui.add_enabled_ui(actif, |ui| {
-            champs::ligne(ui, st, "Pièces sur la plaque", |ui| champs::entier(ui, &mut self.quantite, 2, MAX_PIECES, "dessin compris"));
-            champs::ligne(ui, st, "Rangement", |ui| {
+            champs::ligne(ui, st, t!("Pièces sur la plaque"), |ui| champs::entier(ui, &mut self.quantite, 2, MAX_PIECES, t!("dessin compris")));
+            champs::ligne(ui, st, t!("Rangement"), |ui| {
                 let mut rangs = self.rangees.is_some();
-                ui.selectable_value(&mut rangs, false, "au plus serré");
-                ui.selectable_value(&mut rangs, true, "en rangées imposées");
+                ui.selectable_value(&mut rangs, false, t!("au plus serré"));
+                ui.selectable_value(&mut rangs, true, t!("en rangées imposées"));
                 if rangs != self.rangees.is_some() {
                     self.rangees = rangs.then_some(2);
                 }
                 if let Some(n) = &mut self.rangees {
-                    champs::entier(ui, n, 1, MAX_PIECES, "rangée(s)");
+                    champs::entier(ui, n, 1, MAX_PIECES, t!("rangée(s)"));
                 }
             });
             if self.rangees.is_none() {
-                champs::ligne(ui, st, "Rotations", |ui| {
-                    for (t, n) in [(Turn::None, "aucune"), (Turn::Half, "demi-tour"), (Turn::Quarter, "quarts de tour"), (Turn::Free, "libres")] {
+                champs::ligne(ui, st, t!("Rotations"), |ui| {
+                    for (t, n) in [(Turn::None, t!("aucune")), (Turn::Half, t!("demi-tour")), (Turn::Quarter, t!("quarts de tour")), (Turn::Free, t!("libres"))] {
                         ui.selectable_value(&mut self.rotations, t, n);
                     }
                 });
             }
-            champs::ligne(ui, st, "Écart entre pièces", |ui| champs::nombre(ui, &mut self.ecart, 0.0, 200.0, "mm"));
-            champs::ligne(ui, st, "Marge au bord", |ui| champs::nombre(ui, &mut self.bord, 0.0, 200.0, "mm"));
+            champs::ligne(ui, st, t!("Écart entre pièces"), |ui| champs::nombre(ui, &mut self.ecart, 0.0, 200.0, "mm"));
+            champs::ligne(ui, st, t!("Marge au bord"), |ui| champs::nombre(ui, &mut self.bord, 0.0, 200.0, "mm"));
             if self.rangees.is_none() {
-                champs::ligne(ui, st, "Durée du calcul", |ui| champs::entier(ui, &mut self.duree, 2, 600, "s"));
+                champs::ligne(ui, st, t!("Durée du calcul"), |ui| champs::entier(ui, &mut self.duree, 2, 600, "s"));
             } else {
-                champs::note(ui, st, "Pièces gardées dans leur sens, une par case, de gauche à droite puis vers le fond.");
+                champs::note(ui, st, t!("Pièces gardées dans leur sens, une par case, de gauche à droite puis vers le fond."));
             }
         });
         if self.ecart < self.outil - 1e-6 || self.bord < self.outil - 1e-6 {
-            champs::alerte(ui, st, &format!("La fraise du contour extérieur demande {:.2} mm : en dessous, elle entame la pièce voisine ou sort de la plaque.", self.outil));
+            champs::alerte(ui, st, &tf!("La fraise du contour extérieur demande {:.2} mm : en dessous, elle entame la pièce voisine ou sort de la plaque.", self.outil));
         }
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             if let Some(c) = &self.calcul {
-                if champs::bouton(ui, st, "Arrêter", false, true).clicked() {
+                if champs::bouton(ui, st, t!("Arrêter"), false, true).clicked() {
                     c.progres.stop();
                 }
                 ui.spinner();
                 ui.label(format!("{} s", c.debut.elapsed().as_secs()));
                 ui.ctx().request_repaint_after(Duration::from_millis(200));
-            } else if champs::bouton(ui, st, "Calculer", true, true).clicked() {
+            } else if champs::bouton(ui, st, t!("Calculer"), true, true).clicked() {
                 self.lancer();
             }
         });
@@ -204,35 +206,35 @@ impl Assistant for Imbrication {
             _ => None,
         });
         match (&fini, plan) {
-            (Some(Err(e)), _) => champs::alerte(ui, st, &format!("Pas de rangement : {e}")),
-            (_, Some(p)) if p.fits => champs::note(ui, st, &format!("{} pièce(s) sur {:.0} mm de plaque, {:.0} % de cette longueur occupés.", p.placements.len(), p.length, p.density * 100.0)),
-            (_, Some(p)) => champs::alerte(ui, st, &format!("Ne tient pas : il faudrait {:.0} mm de longueur, la plaque en fait {:.0}.", p.length, self.brut[2] - self.brut[0])),
+            (Some(Err(e)), _) => champs::alerte(ui, st, &tf!("Pas de rangement : {e}")),
+            (_, Some(p)) if p.fits => champs::note(ui, st, &tf!("{} pièce(s) sur {:.0} mm de plaque, {:.0} % de cette longueur occupés.", p.placements.len(), p.length, p.density * 100.0)),
+            (_, Some(p)) => champs::alerte(ui, st, &tf!("Ne tient pas : il faudrait {:.0} mm de longueur, la plaque en fait {}.", p.length, unites::pres(self.brut[2] - self.brut[0], 0))),
             _ => {}
         }
         let [x0, y0, x1, y1] = self.brut;
         let plaque = Stroke { points: vec![P2::new(x0, y0), P2::new(x1, y0), P2::new(x1, y1), P2::new(x0, y1)], closed: true };
         apercu(ui, st, 230.0, &self.traces(plan), Some(&plaque));
-        champs::note(ui, st, "Ensuite, dans l'onglet Imbrication, une copie se choisit d'un clic sur sa poignée : la tourner, la déplacer ou la retirer.");
+        champs::note(ui, st, t!("Ensuite, dans l'onglet Imbrication, une copie se choisit d'un clic sur sa poignée : la tourner, la déplacer ou la retirer."));
     }
 
     fn bloque(&self, _etape: &str) -> Option<String> {
         if self.en_calcul() {
-            return Some("Calcul en cours".to_owned());
+            return Some(t!("Calcul en cours").to_owned());
         }
         match self.plan() {
-            None => Some("Lancer le calcul".to_owned()),
+            None => Some(t!("Lancer le calcul").to_owned()),
             Some(Err(e)) => Some(e.clone()),
-            Some(Ok(p)) if !p.fits => Some("Les pièces ne tiennent pas sur la plaque".to_owned()),
+            Some(Ok(p)) if !p.fits => Some(t!("Les pièces ne tiennent pas sur la plaque").to_owned()),
             Some(Ok(_)) => None,
         }
     }
 
     fn aide(&self, _etape: &str) -> Aide {
-        Aide { texte: "« Aucune » rotation garde le sens des gravures et du fil du bois. Un calcul plus long range souvent mieux.".to_owned(), page: Some(aide::url("cnc.imbrication")) }
+        Aide { texte: t!("« Aucune » rotation garde le sens des gravures et du fil du bois. Un calcul plus long range souvent mieux.").to_owned(), page: Some(aide::url("cnc.imbrication")) }
     }
 
     fn libelle_fin(&self) -> String {
-        "Placer".to_owned()
+        t!("Placer").to_owned()
     }
 
     fn terminer(&mut self) -> Result<(), String> {
@@ -264,7 +266,7 @@ impl Cnc {
     pub(super) fn ouvrir_imbrication(&mut self, req: &mut Vec<Request>) {
         let contour = toolpaths::silhouette(&self.project, &self.sketch);
         if contour.len() < 3 {
-            req.push(Request::Status("Imbrication : il faut d'abord un parcours sur un contour fermé".into()));
+            req.push(Request::Status(t!("Imbrication : il faut d'abord un parcours sur un contour fermé").into()));
             return;
         }
         let outil = toolpaths::layout(&self.project, &self.sketch).margin;
@@ -284,13 +286,13 @@ impl Cnc {
         let droit = |p: &&Place| normal(p.angle) < 1e-6;
         let reference = places.iter().filter(droit).min_by(|a, b| a.shift.length().total_cmp(&b.shift.length())).copied();
         self.retenir("imbrication");
-        let mut msg = format!("{} pièce(s) rangées : le dessin n'est pas recopié, les parcours sont rejoués sur chaque copie", places.len());
+        let mut msg = tf!("{} pièce(s) rangées : le dessin n'est pas recopié, les parcours sont rejoués sur chaque copie", places.len());
         let placed: Vec<Placed> = match reference {
             Some(r) => {
                 let t = r.shift;
                 if t.length() > 1e-6 {
                     self.deplacer_dessin(t, req);
-                    msg.push_str(&format!(" ; dessin déplacé de {:.1} ; {:.1} mm", t.x, t.y));
+                    msg.push_str(&tf!(" ; dessin déplacé de {:.1} ; {:.1} mm", t.x, t.y));
                 }
                 let mut first = true;
                 places
@@ -311,7 +313,7 @@ impl Cnc {
                 // toutes tournées : la première devient le dessin, les autres sont comptées depuis elle
                 let r = places[0];
                 let inverse = Place { angle: -r.angle, ..Place::default() };
-                msg.push_str(" ; aucune pièce droite : le dessin garde sa place, vérifier le brut");
+                msg.push_str(t!(" ; aucune pièce droite : le dessin garde sa place, vérifier le brut"));
                 places[1..]
                     .iter()
                     .map(|p| {
@@ -354,7 +356,7 @@ impl Cnc {
     /// Déplace les objets du dessin, sans toucher aux parcours.
     pub(super) fn bouger_dessin(&mut self, t: P2, req: &mut Vec<Request>) -> bool {
         let handles: Vec<_> = self.sketch.layers().iter().filter(|l| !makercraft_dao::sketch::is_reference_layer(&l.name)).flat_map(|l| self.sketch.objects_on(&l.name)).collect();
-        if let Err(e) = self.sketch.place("Imbrication", &[(handles, vec![(0.0, t)])]) {
+        if let Err(e) = self.sketch.place(t!("Imbrication"), &[(handles, vec![(0.0, t)])]) {
             req.push(Request::Status(e));
             return false;
         }
@@ -370,16 +372,16 @@ impl Cnc {
             b = [b[0].min(p.x), b[1].min(p.y), b[2].max(p.x), b[3].max(p.y)];
         }
         if b[0] > b[2] {
-            req.push(Request::Status("Aucune pièce à recentrer : ajouter un parcours".into()));
+            req.push(Request::Status(t!("Aucune pièce à recentrer : ajouter un parcours").into()));
             return;
         }
         let s = self.stock_rect();
         let t = P2::new((s[0] + s[2] - b[0] - b[2]) / 2.0, (s[1] + s[3] - b[1] - b[3]) / 2.0);
         if t.length() < 1e-6 {
-            req.push(Request::Status("Les pièces sont déjà au milieu du brut".into()));
+            req.push(Request::Status(t!("Les pièces sont déjà au milieu du brut").into()));
             return;
         }
-        self.retenir("recentrage des pièces");
+        self.retenir(t!("recentrage des pièces"));
         self.deplacer_dessin(t, req);
         // une copie tournée suit le dessin : son écart se corrige pour qu'elle se déplace pareil
         for c in &mut self.project.grid.placed {
@@ -387,8 +389,8 @@ impl Cnc {
             c.x += t.x - r[0];
             c.y += t.y - r[1];
         }
-        let deborde = if b[2] - b[0] > s[2] - s[0] + 1e-6 || b[3] - b[1] > s[3] - s[1] + 1e-6 { " ; l'ensemble est plus grand que le brut" } else { "" };
-        req.push(Request::Status(format!("{} pièce(s) recentrée(s), décalage {:.2} ; {:.2} mm{deborde}", places.len(), t.x, t.y)));
+        let deborde = if b[2] - b[0] > s[2] - s[0] + 1e-6 || b[3] - b[1] > s[3] - s[1] + 1e-6 { t!(" ; l'ensemble est plus grand que le brut") } else { "" };
+        req.push(Request::Status(tf!("{} pièce(s) recentrée(s), décalage {:.2} ; {:.2} mm{deborde}", places.len(), t.x, t.y)));
     }
 
     /// Copies de la grille changées en copies posées, pour en tourner ou en déplacer une.
@@ -424,7 +426,7 @@ impl Cnc {
         let c = self.centre_piece();
         let Some(p) = self.place_de(k) else { return };
         let centre = p.apply(c);
-        self.retenir_suivi("rotation d'une copie");
+        self.retenir_suivi(t!("rotation d'une copie"));
         if let Some(q) = self.project.grid.placed.get_mut(k) {
             *q = q.turned(delta, [centre.x, centre.y]);
         }
@@ -446,7 +448,7 @@ impl Cnc {
         let c = self.centre_piece();
         let Some(p) = self.place_de(k) else { return };
         let d = centre - p.apply(c);
-        self.retenir_suivi("déplacement d'une copie");
+        self.retenir_suivi(t!("déplacement d'une copie"));
         if let Some(q) = self.project.grid.placed.get_mut(k) {
             q.x += d.x;
             q.y += d.y;
@@ -458,10 +460,10 @@ impl Cnc {
         if k >= self.project.grid.placed.len() {
             return;
         }
-        self.retenir("copie retirée");
+        self.retenir(t!("copie retirée"));
         self.project.grid.placed.remove(k);
         self.copie = None;
-        req.push(Request::Status(format!("Copie retirée : {} pièce(s) sur la plaque (Ctrl+Z pour la remettre)", self.project.grid.count())));
+        req.push(Request::Status(tf!("Copie retirée : {} pièce(s) sur la plaque (Ctrl+Z pour la remettre)", self.project.grid.count())));
     }
 
     /// Copie dont l'encombrement contient le point `p` (clic dans la vue).
@@ -485,24 +487,24 @@ impl Cnc {
         }
         let poignees = self.poignees();
         let grille = self.project.grid.placed.is_empty() && n > 1;
-        super::onglets::carte(ui, pal, "Copies", "Copies sur la plaque", |ui| {
+        super::onglets::carte(ui, pal, t!("Copies"), t!("Copies sur la plaque"), |ui| {
             if n < 2 {
-                ui.label(RichText::new("Une seule pièce : le dessin. « Imbriquer », « Grille » ou « Remplir la plaque » ajoutent des copies.").size(12.5).color(pal.weak));
+                ui.label(RichText::new(t!("Une seule pièce : le dessin. « Imbriquer », « Grille » ou « Remplir la plaque » ajoutent des copies.")).size(12.5).color(pal.weak));
                 return;
             }
-            ui.label(RichText::new(format!("{n} pièces : le dessin et {} copie(s). Le dessin n'est pas recopié, les parcours sont rejoués sur chaque copie.", n - 1)).size(12.5).color(pal.weak));
+            ui.label(RichText::new(tf!("{n} pièces : le dessin et {} copie(s). Le dessin n'est pas recopié, les parcours sont rejoués sur chaque copie.", n - 1)).size(12.5).color(pal.weak));
             if grille {
-                ui.label(RichText::new(format!("Copies en grille, {} x {}. Tourner ou déplacer une copie les rend libres.", self.project.grid.columns.max(1), self.project.grid.rows.max(1))).size(12.5).color(pal.weak));
+                ui.label(RichText::new(tf!("Copies en grille, {} x {}. Tourner ou déplacer une copie les rend libres.", self.project.grid.columns.max(1), self.project.grid.rows.max(1))).size(12.5).color(pal.weak));
             }
             ui.add_space(4.0);
             egui::ScrollArea::vertical().id_salt("cnc-copies-liste").max_height(220.0).auto_shrink([false, true]).show(ui, |ui| {
-                ui.label(RichText::new("Dessin : copie 1, fixe ici (le déplacer à l'étape Dessin)").size(12.5).color(pal.dim));
+                ui.label(RichText::new(t!("Dessin : copie 1, fixe ici (le déplacer à l'étape Dessin)")).size(12.5).color(pal.dim));
                 let series = self.project.grid.series.clone();
                 for (k, c) in poignees.iter().enumerate() {
                     let angle = self.project.grid.placed.get(k).map_or(0.0, |q| q.angle);
                     let nom: Vec<String> = series.iter().filter_map(|s| s.rows.get(s.first + k + 1)).map(|l| l.join(" ")).collect();
                     let nom = if nom.is_empty() { String::new() } else { format!(" - {}", nom.join(", ")) };
-                    let texte = format!("Copie {} : {:.1} ; {:.1}, {:.0}°{nom}", k + 2, c.x, c.y, angle);
+                    let texte = tf!("Copie {} : {} ; {}, {:.0}°{nom}", k + 2, unites::pres(c.x, 1), unites::pres(c.y, 1), angle);
                     if ui.selectable_label(self.copie == Some(k), texte).clicked() {
                         self.copie = if self.copie == Some(k) { None } else { Some(k) };
                     }
@@ -513,22 +515,22 @@ impl Cnc {
             && let Some(c) = poignees.get(k).copied()
         {
             let angle = self.project.grid.placed.get(k).map_or(0.0, |q| q.angle);
-            super::onglets::carte(ui, pal, "Copie", &format!("Copie {}", k + 2), |ui| {
+            super::onglets::carte(ui, pal, t!("Copie"), &tf!("Copie {}", k + 2), |ui| {
                 let (mut x, mut y, mut a) = (c.x, c.y, angle);
                 let ligne = |ui: &mut Ui, libelle: &str, v: &mut f64, suffixe: &str| {
                     ui.horizontal(|ui| {
                         ui.add_sized(vec2(110.0, 20.0), egui::Label::new(RichText::new(libelle).size(13.0).color(pal.weak)));
-                        ui.add(DragValue::new(v).custom_parser(makercraft_assistant_ui::champs::lire_nombre).speed(0.5).max_decimals(3).suffix(suffixe)).changed()
+                        ui.add(DragValue::new(v).custom_parser(makercraft_assistant_ui::champs::lire_nombre).speed(0.5).max_decimals(3).unite(suffixe)).changed()
                     })
                     .inner
                 };
-                if ligne(ui, "Centre X", &mut x, " mm") | ligne(ui, "Centre Y", &mut y, " mm") {
+                if ligne(ui, t!("Centre X"), &mut x, " mm") | ligne(ui, t!("Centre Y"), &mut y, " mm") {
                     self.deplacer_copie(k, P2::new(x, y));
                 }
-                if ligne(ui, "Angle", &mut a, "°") {
+                if ligne(ui, t!("Angle"), &mut a, "°") {
                     self.angle_copie(k, a);
                 }
-                ui.label(RichText::new("Positions").size(13.0).color(pal.weak));
+                ui.label(RichText::new(t!("Positions")).size(13.0).color(pal.weak));
                 ui.horizontal_wrapped(|ui| {
                     for v in ANGLES {
                         if ui.selectable_label((normal(angle) - v).abs() < 1e-6, format!("{v:.0}°")).clicked() {
@@ -537,17 +539,19 @@ impl Cnc {
                     }
                 });
                 ui.add_space(4.0);
-                if widgets::button(ui, pal, Some(Icon::Trash), "Retirer cette copie", Kind::Plain, true).clicked() {
+                if widgets::button(ui, pal, Some(Icon::Trash), t!("Retirer cette copie"), Kind::Plain, true).clicked() {
                     self.retirer_copie(k, req);
                 }
             });
         }
         self.carte_ponts(ui, pal, req);
         widgets::card(ui, pal, None, |ui| {
-            ui.label(RichText::new("Dans la vue : clic sur le point d'une copie pour la choisir, glisser ce point pour la déplacer, Suppr pour la retirer. Les angles se comptent dans le sens trigonométrique, autour du centre de la copie.").size(12.0).color(pal.weak));
+            ui.label(RichText::new(t!("Dans la vue : clic sur le point d'une copie pour la choisir, glisser ce point pour la déplacer, Suppr pour la retirer. Les angles se comptent dans le sens trigonométrique, autour du centre de la copie.")).size(12.0).color(pal.weak));
         });
         let alertes = self.apercu().job.warnings.clone();
-        for w in alertes.iter().filter(|w| w.contains("copies") || w.contains("Copies")) {
+        // le mot qui repère, dans la langue choisie, les alertes parlant des copies
+        let mot = tc!("mot repris dans les alertes", "copies");
+        for w in alertes.iter().filter(|w| w.to_lowercase().contains(mot)) {
             widgets::status_line(ui, pal, Icon::Warn, pal.warn, w);
         }
     }
@@ -573,8 +577,8 @@ impl Cnc {
             return;
         }
         let pieces = self.project.grid.count();
-        let titre = if pieces > 1 { format!("Ponts d'attache, sur les {pieces} pièces") } else { "Ponts d'attache".to_owned() };
-        super::onglets::carte(ui, pal, "Ponts", &titre, |ui| {
+        let titre = if pieces > 1 { tf!("Ponts d'attache, sur les {pieces} pièces") } else { t!("Ponts d'attache").to_owned() };
+        super::onglets::carte(ui, pal, t!("Ponts"), &titre, |ui| {
             for i in decoupes {
                 let avant = self.project.toolpaths[i].clone();
                 let mut tp = avant.clone();
@@ -593,23 +597,23 @@ impl Cnc {
                         .inner
                     };
                     if manuels {
-                        ui.label(RichText::new(format!("{poses} pont(s) par pièce, placés à la main")).size(12.5).color(pal.weak));
+                        ui.label(RichText::new(tf!("{poses} pont(s) par pièce, placés à la main")).size(12.5).color(pal.weak));
                     } else {
                         let mut n = tp.tabs.count.unwrap_or(u32::try_from(poses).unwrap_or(4).max(1));
-                        if ligne(ui, "Par contour", DragValue::new(&mut n).range(1..=50).speed(0.1)) {
+                        if ligne(ui, t!("Par contour"), DragValue::new(&mut n).range(1..=50).speed(0.1)) {
                             tp.tabs.count = Some(n);
                         }
                     }
-                    let mm = |v, max| DragValue::new(v).custom_parser(champs::lire_nombre).range(0.1..=max).speed(0.05).max_decimals(2).suffix(" mm");
-                    ligne(ui, "Largeur", mm(&mut tp.tabs.width, 50.0));
-                    ligne(ui, "Hauteur", mm(&mut tp.tabs.height, 50.0));
+                    let mm = |v, max| DragValue::new(v).custom_parser(champs::lire_nombre).range(0.1..=max).speed(0.05).max_decimals(2).unite(" mm");
+                    ligne(ui, t!("Largeur"), mm(&mut tp.tabs.width, 50.0));
+                    ligne(ui, t!("Hauteur"), mm(&mut tp.tabs.height, 50.0));
                     ui.horizontal(|ui| {
-                        if widgets::button(ui, pal, None, "Taille conseillée", Kind::Plain, true).clicked() {
+                        if widgets::button(ui, pal, None, t!("Taille conseillée"), Kind::Plain, true).clicked() {
                             // des ponts placés à la main gardent leur place
                             self.conseiller_ponts(&mut tp);
-                            req.push(Request::Status(format!("Ponts conseillés : {} mm de large, {} mm de haut", num(tp.tabs.width), num(tp.tabs.height))));
+                            req.push(Request::Status(tf!("Ponts conseillés : {} mm de large, {} mm de haut", num(tp.tabs.width), num(tp.tabs.height))));
                         }
-                        if manuels && widgets::button(ui, pal, None, "Replacer tout seuls", Kind::Plain, true).clicked() {
+                        if manuels && widgets::button(ui, pal, None, t!("Replacer tout seuls"), Kind::Plain, true).clicked() {
                             tp.tabs.points = None;
                         }
                     });
@@ -619,7 +623,7 @@ impl Cnc {
                     self.project.toolpaths[i] = tp;
                 }
             }
-            ui.label(RichText::new("Les points orange de la vue sont les ponts. Pour en déplacer un, choisissez son parcours à l'étape Parcours : toutes les pièces suivent.").size(12.0).color(pal.weak));
+            ui.label(RichText::new(t!("Les points orange de la vue sont les ponts. Pour en déplacer un, choisissez son parcours à l'étape Parcours : toutes les pièces suivent.")).size(12.0).color(pal.weak));
         });
     }
 

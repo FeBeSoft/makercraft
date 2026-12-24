@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 
 use eframe::egui::{self, RichText, ScrollArea, TextEdit, vec2};
+use makercraft_langue::{t, tf};
 use makercraft_ext_api::{CommandSpec, Extension, Host, Value};
 
 use crate::theme::{self, Palette};
@@ -61,11 +62,11 @@ impl CommandDialog {
             .show(ctx, |ui| {
                 ui.label(RichText::new(self.id).font(theme::mono(13.0)).color(pal.blue));
                 ui.add_space(4.0);
-                ui.label("Paramètres (JSON)");
+                ui.label(t!("Paramètres (JSON)"));
                 ui.add(TextEdit::multiline(&mut self.params).font(theme::mono(13.0)).desired_rows(4).desired_width(f32::INFINITY));
-                if ui.button("Exécuter").clicked() {
+                if ui.button(t!("Exécuter")).clicked() {
                     self.result = Some(match serde_json::from_str::<Value>(&self.params) {
-                        Err(e) => Err(format!("JSON invalide : {e}")),
+                        Err(e) => Err(tf!("JSON invalide : {e}")),
                         Ok(p) => host.run(self.id, &p).map(|v| serde_json::to_string_pretty(&v).unwrap_or_default()).map_err(|e| e.to_string()),
                     });
                 }

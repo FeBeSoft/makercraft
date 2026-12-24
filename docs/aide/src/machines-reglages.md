@@ -2,7 +2,7 @@
 
 ## Réglages Grbl
 
-L'onglet **Réglages** de l'atelier Machines lit les réglages de la carte (la commande `$$`) et les affiche avec leur nom en français et une courte explication : pas par mm, vitesses et accélérations maximales, courses, sens des moteurs, fins de course...
+L'onglet **Réglages** de l'atelier Machines lit les réglages de la carte (la commande `$$`) et les affiche avec un nom clair et une courte explication : pas par mm, vitesses et accélérations maximales, courses, sens des moteurs, fins de course...
 
 - **Lire** relit la carte.
 - Un clic sur une valeur permet de la modifier ; elle est envoyée à la carte (`$n=valeur`) et notée au journal.

@@ -363,6 +363,7 @@ mod tests {
             warnings: vec![],
             park: Park::default(),
             arcs: false,
+            pouces: false,
             approach: 0.0,
             z0_under: false,
             trial: Trial::default(),

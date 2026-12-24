@@ -8,6 +8,7 @@
 //!
 //! États : union de LaserGRBL `MacStatus` et UGS 2.1.27 `ControllerState`.
 
+use makercraft_langue::t;
 use makercraft_geom::Vec3;
 
 /// Octets temps réel : traités par Grbl dès réception, hors du tampon de lignes.
@@ -81,19 +82,19 @@ impl MachineState {
     /// Libellé français.
     pub fn label(self) -> &'static str {
         match self {
-            Self::Disconnected => "Déconnectée",
-            Self::Connecting => "Connexion…",
-            Self::Idle => "Prête",
-            Self::Run => "En cours",
-            Self::Hold => "En pause",
-            Self::Jog => "Déplacement manuel",
-            Self::Alarm => "Alarme",
-            Self::Door => "Porte ouverte",
-            Self::Check => "Mode vérification",
-            Self::Home => "Prise d'origine",
-            Self::Sleep => "En veille",
-            Self::Tool => "Changement d'outil",
-            Self::Unknown => "Inconnu",
+            Self::Disconnected => t!("Déconnectée"),
+            Self::Connecting => t!("Connexion…"),
+            Self::Idle => t!("Prête"),
+            Self::Run => t!("En cours"),
+            Self::Hold => t!("En pause"),
+            Self::Jog => t!("Déplacement manuel"),
+            Self::Alarm => t!("Alarme"),
+            Self::Door => t!("Porte ouverte"),
+            Self::Check => t!("Mode vérification"),
+            Self::Home => t!("Prise d'origine"),
+            Self::Sleep => t!("En veille"),
+            Self::Tool => t!("Changement d'outil"),
+            Self::Unknown => t!("Inconnu"),
         }
     }
 }

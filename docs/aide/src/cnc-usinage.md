@@ -8,7 +8,7 @@ Dernière étape avant la machine : relire les contrôles, puis écrire le progr
 
 Un parcours décoché reste dans le projet, il n'est simplement pas usiné cette fois. C'est pratique pour refaire une seule opération.
 
-Avec plusieurs outils, deux possibilités. **Un fichier par outil** laisse refaire le zéro Z après chaque changement. **Un seul fichier, avec une pause M0** ne convient que si toutes les fraises sortent de la même longueur, car Grbl refuse de bouger pendant la pause.
+Avec plusieurs outils, deux possibilités. **Un fichier par outil** laisse refaire le zéro Z après chaque changement. **Un seul fichier, avec une pause M0** convient si c'est MakerCraft qui envoie le programme : il laisse bouger la machine et refaire le Z pendant la pause. Avec un autre logiciel d'envoi, Grbl refuse de bouger, et toutes les fraises doivent alors sortir de la même longueur.
 
 **Passes dans le vide** accélère la fraise là où tout est déjà enlevé. Laissez l'avance de coupe si un doute existe sur la taille réelle du brut.
 

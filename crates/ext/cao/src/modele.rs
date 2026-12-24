@@ -3,12 +3,13 @@
 
 use std::path::Path;
 
+use makercraft_langue::t;
 use makercraft_cam::maillage::{Maillage, Point};
 
 /// Triangles du modèle, posés comme une pièce STEP (dessus à Z0, centrés).
 pub fn lire_sc(chemin: &Path) -> Result<Maillage, String> {
     let m = solidcraft_design_preview::model(chemin)
-        .ok_or("ce modèle n'a pas d'aperçu 3D enregistré : l'ouvrir et l'enregistrer de nouveau dans SolidCraft, ou l'exporter en STEP")?;
+        .ok_or(t!("ce modèle n'a pas d'aperçu 3D enregistré : l'ouvrir et l'enregistrer de nouveau dans SolidCraft, ou l'exporter en STEP"))?;
     let p = |v: &solidcraft_design_preview::Vertex| {
         let [x, y, z] = v.position.map(f64::from);
         Point::new(x, y, z)

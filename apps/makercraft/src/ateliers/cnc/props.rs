@@ -2,9 +2,12 @@
 //! rotation, point de référence), vue 3D et Commentaires du contour. Les mêmes champs servent
 //! à la boîte des cotes ouverte par Entrée, à la manière de Galaad.
 
+use makercraft_langue::unites;
+use makercraft_assistant_ui::champs::Unite as _;
 use std::collections::BTreeMap;
 
 use eframe::egui::{self, Align2, CornerRadius, DragValue, Rect, RichText, Sense, Stroke, StrokeKind, Ui, vec2};
+use makercraft_langue::{t, tf};
 use makercraft_dao::Sketch;
 use makercraft_dao::coins::{Coins, Taille};
 use makercraft_dao::sketch::{cgeom, doc};
@@ -29,9 +32,9 @@ impl SideTab {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Props => "Propriétés",
+            Self::Props => t!("Propriétés"),
             Self::View3d => "3D",
-            Self::Comments => "Commentaires",
+            Self::Comments => t!("Commentaires"),
         }
     }
 }
@@ -90,8 +93,8 @@ pub fn editor(ui: &mut Ui, pal: &Palette, st: &mut PropsState, sketch: &mut Sket
     let mut msg = None;
     if sketch.array_editing() {
         // forme d'origine d'un réseau sortie pour modification : la rentrer met le réseau à jour
-        ui.label(RichText::new("Forme d'origine du réseau en cours de modification : modifiez-la, puis terminez pour mettre à jour tous les exemplaires.").size(12.5).color(pal.orange));
-        if ui.button("Terminer la modification de la forme").clicked()
+        ui.label(RichText::new(t!("Forme d'origine du réseau en cours de modification : modifiez-la, puis terminez pour mettre à jour tous les exemplaires.")).size(12.5).color(pal.orange));
+        if ui.button(t!("Terminer la modification de la forme")).clicked()
             && let Err(e) = sketch.session.execute("arrayclose", &json!({ "save": true }))
         {
             msg = Some(e.to_string());
@@ -99,7 +102,7 @@ pub fn editor(ui: &mut Ui, pal: &Palette, st: &mut PropsState, sketch: &mut Sket
         ui.separator();
     }
     let Some(b) = b.filter(|_| !sel.is_empty()) else {
-        ui.label(RichText::new("Aucune sélection. Cliquer un objet, ou glisser un rectangle dans la vue (vers la droite : objets entièrement dedans ; vers la gauche : objets touchés).").size(12.5).color(pal.weak));
+        ui.label(RichText::new(t!("Aucune sélection. Cliquer un objet, ou glisser un rectangle dans la vue (vers la droite : objets entièrement dedans ; vers la gauche : objets touchés).")).size(12.5).color(pal.weak));
         return msg;
     };
     // un réseau choisi seul : ses paramètres seulement ; la forme se modifie par « Modifier la
@@ -110,13 +113,13 @@ pub fn editor(ui: &mut Ui, pal: &Palette, st: &mut PropsState, sketch: &mut Sket
         if let Some(e) = array_fields(ui, pal, st, sketch, *one, &a) {
             msg = Some(e);
         }
-        ui.label(RichText::new("Entrée ou sortie du champ : appliqué à tous les exemplaires (annulable).").size(12.0).color(pal.weak));
+        ui.label(RichText::new(t!("Entrée ou sortie du champ : appliqué à tous les exemplaires (annulable).")).size(12.0).color(pal.weak));
         return msg;
     }
     let mut layers: Vec<String> = sel.iter().filter_map(|h| sketch.layer_of(*h)).collect();
     layers.sort();
     layers.dedup();
-    ui.label(RichText::new(format!("{} objet(s) sur {}", sel.len(), layers.join(", "))).font(theme::bold(13.0)));
+    ui.label(RichText::new(tf!("{} objet(s) sur {}", sel.len(), layers.join(", "))).font(theme::bold(13.0)));
 
     if let [one] = sel
         && let Some((c, r)) = sketch.circle_of(*one)
@@ -125,7 +128,7 @@ pub fn editor(ui: &mut Ui, pal: &Palette, st: &mut PropsState, sketch: &mut Sket
     }
     ui.horizontal(|ui| {
         anchor_grid(ui, pal, &mut st.anchor);
-        ui.label(RichText::new("Point de référence des cotes X, Y et de la mise à l'échelle.").size(12.0).color(pal.weak));
+        ui.label(RichText::new(t!("Point de référence des cotes X, Y et de la mise à l'échelle.")).size(12.0).color(pal.weak));
     });
     let a = st.point(b);
     let (w, h) = (b[2] - b[0], b[3] - b[1]);
@@ -146,10 +149,10 @@ pub fn editor(ui: &mut Ui, pal: &Palette, st: &mut PropsState, sketch: &mut Sket
     // un trait seul peut être mis d'aplomb : 0 en largeur le rend vertical, 0 en hauteur horizontal
     let line = matches!(sel, [one] if sketch.is_line(*one));
     let min = |other: f64| if line && other > 1e-9 { 0.0 } else { 1e-3 };
-    if let Some(v) = field(ui, st, Field::W, "Largeur", w, min(h), " mm", w > 1e-9) {
+    if let Some(v) = field(ui, st, Field::W, t!("Largeur"), w, min(h), " mm", w > 1e-9) {
         todo = Some(if v <= 0.0 { Xform::Stretch { base: a, sx: 0.0, sy: 1.0 } } else { size(v / w, true) });
     }
-    if let Some(v) = field(ui, st, Field::H, "Hauteur", h, min(w), " mm", h > 1e-9) {
+    if let Some(v) = field(ui, st, Field::H, t!("Hauteur"), h, min(w), " mm", h > 1e-9) {
         todo = Some(if v <= 0.0 { Xform::Stretch { base: a, sx: 1.0, sy: 0.0 } } else { size(v / h, false) });
     }
     ui.horizontal(|ui| {
@@ -159,14 +162,14 @@ pub fn editor(ui: &mut Ui, pal: &Palette, st: &mut PropsState, sketch: &mut Sket
             ui.painter().rect_filled(b, CornerRadius::same(5), pal.hover);
         }
         crate::icons::paint(ui.painter(), b.shrink(3.0), crate::icons::Icon::Link, if st.linked { pal.blue } else { pal.dim });
-        if resp.on_hover_text("Proportions liées : largeur et hauteur changent ensemble (Ctrl inverse sur les poignées)").clicked() {
+        if resp.on_hover_text(t!("Proportions liées : largeur et hauteur changent ensemble (Ctrl inverse sur les poignées)")).clicked() {
             st.linked = !st.linked;
         }
-        ui.label(RichText::new(if st.linked { "Proportions liées" } else { "Proportions libres : un cercle étiré devient une ellipse" }).size(12.0).color(pal.weak));
+        ui.label(RichText::new(if st.linked { t!("Proportions liées") } else { t!("Proportions libres : un cercle étiré devient une ellipse") }).size(12.0).color(pal.weak));
     });
     if let [one] = sel
         && let Some(r) = sketch.radius_of(*one)
-        && let Some(v) = field(ui, st, Field::Radius, "Rayon", r, 1e-3, " mm", true)
+        && let Some(v) = field(ui, st, Field::Radius, t!("Rayon"), r, 1e-3, " mm", true)
         && let Err(e) = sketch.session.execute("properties.set", &json!({ "handles": [one.hex()], "radius": v }))
     {
         msg = Some(e.to_string());
@@ -178,7 +181,7 @@ pub fn editor(ui: &mut Ui, pal: &Palette, st: &mut PropsState, sketch: &mut Sket
     {
         msg = Some(e);
     }
-    if let Some(v) = field(ui, st, Field::Turn, "Tourner de", 0.0, -360.0, "°", true) {
+    if let Some(v) = field(ui, st, Field::Turn, t!("Tourner de"), 0.0, -360.0, "°", true) {
         todo = Some(Xform::Rotate { base: a, deg: v });
     }
     if let Some(x) = todo
@@ -186,7 +189,7 @@ pub fn editor(ui: &mut Ui, pal: &Palette, st: &mut PropsState, sketch: &mut Sket
     {
         msg = Some(e);
     }
-    ui.label(RichText::new("Entrée ou sortie du champ : appliqué (annulable).").size(12.0).color(pal.weak));
+    ui.label(RichText::new(t!("Entrée ou sortie du champ : appliqué (annulable).")).size(12.0).color(pal.weak));
     msg
 }
 
@@ -199,10 +202,10 @@ fn corner_fields(ui: &mut Ui, st: &mut PropsState, c: &Coins) -> Option<Taille> 
             Taille::Arrondi(_) => 1,
             Taille::Chanfrein(..) => 2,
         };
-        let noms = ["Droits", "Arrondis", "Chanfreinés"];
+        let noms = [t!("Droits"), t!("Arrondis"), t!("Chanfreinés")];
         ui.horizontal(|ui| {
             let (r, _) = ui.allocate_exact_size(vec2(90.0, 20.0), Sense::hover());
-            ui.painter().text(r.left_center(), Align2::LEFT_CENTER, "Coins", theme::regular(13.0), ui.visuals().weak_text_color());
+            ui.painter().text(r.left_center(), Align2::LEFT_CENTER, t!("Coins"), theme::regular(13.0), ui.visuals().weak_text_color());
             egui::ComboBox::from_id_salt("props-coins").selected_text(noms[genre(c.taille)]).show_ui(ui, |ui| {
                 // la cote en place sert de départ à l'autre genre
                 let k = match c.taille {
@@ -221,23 +224,23 @@ fn corner_fields(ui: &mut Ui, st: &mut PropsState, c: &Coins) -> Option<Taille> 
     match c.taille {
         Taille::Droit => {}
         Taille::Arrondi(r) => {
-            if let Some(v) = field(ui, st, Field::Radius, "Rayon coins", r, 1e-2, " mm", true) {
+            if let Some(v) = field(ui, st, Field::Radius, t!("Rayon coins"), r, 1e-2, " mm", true) {
                 vers = Some(Taille::Arrondi(v));
             }
         }
         Taille::Chanfrein(x, y) => {
             let egaux = (x - y).abs() < 1e-3;
             let mut sym = egaux && !st.chanfrein_libre;
-            if let Some(v) = field(ui, st, Field::CoinX, "Chanfrein X", x, 1e-2, " mm", true) {
+            if let Some(v) = field(ui, st, Field::CoinX, t!("Chanfrein X"), x, 1e-2, " mm", true) {
                 vers = Some(Taille::Chanfrein(v, if sym { v } else { y }));
             }
-            if let Some(v) = field(ui, st, Field::CoinY, "Chanfrein Y", y, 1e-2, " mm", true) {
+            if let Some(v) = field(ui, st, Field::CoinY, t!("Chanfrein Y"), y, 1e-2, " mm", true) {
                 vers = Some(Taille::Chanfrein(if sym { v } else { x }, v));
             }
-            if let Some(a) = field(ui, st, Field::CoinAngle, "Angle", y.atan2(x).to_degrees(), 1.0, "°", !sym) {
+            if let Some(a) = field(ui, st, Field::CoinAngle, t!("Angle"), y.atan2(x).to_degrees(), 1.0, "°", !sym) {
                 vers = Some(Taille::Chanfrein(x, x * a.clamp(1.0, 89.0).to_radians().tan()));
             }
-            if ui.checkbox(&mut sym, "Symétrique (X = Y, 45°)").on_hover_text("Décoché : X et Y séparés, ou X et l'angle. Les quatre coins restent en miroir.").changed() {
+            if ui.checkbox(&mut sym, t!("Symétrique (X = Y, 45°)")).on_hover_text(t!("Décoché : X et Y séparés, ou X et l'angle. Les quatre coins restent en miroir.")).changed() {
                 st.chanfrein_libre = !sym;
                 if sym && !egaux {
                     vers = Some(Taille::Chanfrein(x, x));
@@ -252,14 +255,14 @@ fn corner_fields(ui: &mut Ui, st: &mut PropsState, c: &Coins) -> Option<Taille> 
 fn circle_fields(ui: &mut Ui, pal: &Palette, st: &mut PropsState, sketch: &mut Sketch, h: doc::Handle, c: WVec, r: f64) -> Option<String> {
     let mut msg = None;
     let mut vers = None;
-    if let Some(v) = field(ui, st, Field::X, "Centre X", c.x, -1e6, " mm", true) {
+    if let Some(v) = field(ui, st, Field::X, t!("Centre X"), c.x, -1e6, " mm", true) {
         vers = Some(WVec::new(v - c.x, 0.0));
     }
-    if let Some(v) = field(ui, st, Field::Y, "Centre Y", c.y, -1e6, " mm", true) {
+    if let Some(v) = field(ui, st, Field::Y, t!("Centre Y"), c.y, -1e6, " mm", true) {
         vers = Some(WVec::new(0.0, v - c.y));
     }
-    let mut rayon = field(ui, st, Field::Radius, "Rayon", r, 1e-3, " mm", true);
-    if let Some(d) = field(ui, st, Field::Diameter, "Diamètre", 2.0 * r, 2e-3, " mm", true) {
+    let mut rayon = field(ui, st, Field::Radius, t!("Rayon"), r, 1e-3, " mm", true);
+    if let Some(d) = field(ui, st, Field::Diameter, t!("Diamètre"), 2.0 * r, 2e-3, " mm", true) {
         rayon = Some(d / 2.0);
     }
     if let Some(d) = vers
@@ -272,7 +275,7 @@ fn circle_fields(ui: &mut Ui, pal: &Palette, st: &mut PropsState, sketch: &mut S
     {
         msg = Some(e.to_string());
     }
-    ui.label(RichText::new("Entrée ou sortie du champ : appliqué (annulable).").size(12.0).color(pal.weak));
+    ui.label(RichText::new(t!("Entrée ou sortie du champ : appliqué (annulable).")).size(12.0).color(pal.weak));
     msg
 }
 
@@ -281,33 +284,33 @@ fn array_fields(ui: &mut Ui, pal: &Palette, st: &mut PropsState, sketch: &mut Sk
     let mut edit = serde_json::Map::new();
     match &a.kind {
         doc::ArrayKind::Rect(r) => {
-            ui.label(RichText::new("Réseau rectangulaire, lié à sa forme d'origine").font(theme::bold(13.0)));
-            if let Some(v) = field(ui, st, Field::Cols, "Colonnes", f64::from(r.cols), 1.0, "", true) {
+            ui.label(RichText::new(t!("Réseau rectangulaire, lié à sa forme d'origine")).font(theme::bold(13.0)));
+            if let Some(v) = field(ui, st, Field::Cols, t!("Colonnes"), f64::from(r.cols), 1.0, "", true) {
                 edit.insert("cols".into(), json!(v.round().max(1.0) as u32));
             }
-            if let Some(v) = field(ui, st, Field::Rows, "Rangées", f64::from(r.rows), 1.0, "", true) {
+            if let Some(v) = field(ui, st, Field::Rows, t!("Rangées"), f64::from(r.rows), 1.0, "", true) {
                 edit.insert("rows".into(), json!(v.round().max(1.0) as u32));
             }
-            if let Some(v) = field(ui, st, Field::ColSpacing, "Pas X", r.col_spacing, -1e6, " mm", true) {
+            if let Some(v) = field(ui, st, Field::ColSpacing, t!("Pas X"), r.col_spacing, -1e6, " mm", true) {
                 edit.insert("colSpacing".into(), json!(v));
             }
-            if let Some(v) = field(ui, st, Field::RowSpacing, "Pas Y", r.row_spacing, -1e6, " mm", true) {
+            if let Some(v) = field(ui, st, Field::RowSpacing, t!("Pas Y"), r.row_spacing, -1e6, " mm", true) {
                 edit.insert("rowSpacing".into(), json!(v));
             }
         }
         doc::ArrayKind::Polar(p) => {
-            ui.label(RichText::new("Réseau circulaire, lié à sa forme d'origine").font(theme::bold(13.0)));
-            if let Some(v) = field(ui, st, Field::Items, "Nombre", f64::from(p.items), 1.0, "", true) {
+            ui.label(RichText::new(t!("Réseau circulaire, lié à sa forme d'origine")).font(theme::bold(13.0)));
+            if let Some(v) = field(ui, st, Field::Items, t!("Nombre"), f64::from(p.items), 1.0, "", true) {
                 edit.insert("items".into(), json!(v.round().max(1.0) as u32));
             }
-            if let Some(v) = field(ui, st, Field::Fill, "Angle couvert", p.fill, -360.0, "°", true) {
+            if let Some(v) = field(ui, st, Field::Fill, t!("Angle couvert"), p.fill, -360.0, "°", true) {
                 edit.insert("angle".into(), json!(v.clamp(-360.0, 360.0)));
             }
             let mut rot = p.rotate;
-            if ui.checkbox(&mut rot, "Tourner les copies").changed() {
+            if ui.checkbox(&mut rot, t!("Tourner les copies")).changed() {
                 edit.insert("rotate".into(), json!(rot));
             }
-            ui.label(RichText::new(format!("Centre : {:.3} ; {:.3}", p.center.x, p.center.y)).size(12.0).color(pal.weak));
+            ui.label(RichText::new(tf!("Centre : {} ; {}", unites::pres(p.center.x, 3), unites::pres(p.center.y, 3))).size(12.0).color(pal.weak));
         }
     }
     let mut msg = None;
@@ -317,7 +320,7 @@ fn array_fields(ui: &mut Ui, pal: &Palette, st: &mut PropsState, sketch: &mut Sk
             msg = Some(e.to_string());
         }
     }
-    if ui.button("Modifier la forme d'origine").on_hover_text("La forme sort du réseau pour être modifiée ; « Terminer » met à jour tous les exemplaires").clicked()
+    if ui.button(t!("Modifier la forme d'origine")).on_hover_text(t!("La forme sort du réseau pour être modifiée ; « Terminer » met à jour tous les exemplaires")).clicked()
         && let Err(e) = sketch.session.execute("arrayedit", &json!({ "handle": h.hex(), "source": {} }))
     {
         msg = Some(e.to_string());
@@ -329,34 +332,34 @@ fn array_fields(ui: &mut Ui, pal: &Palette, st: &mut PropsState, sketch: &mut Sk
 pub fn step_label(s: &str) -> String {
     let t = s.trim();
     let fr = match t.to_ascii_lowercase().as_str() {
-        "line" => "Ligne",
-        "pline" | "polyline" => "Polyligne",
-        "rectang" | "rectangle" => "Rectangle",
-        "circle" => "Cercle",
-        "arc" => "Arc",
-        "ellipse" => "Ellipse",
-        "polygon" => "Polygone",
-        "spline" => "Spline",
-        "point" | "multiple point" => "Point",
-        "move" => "Déplacer",
-        "copy" => "Copier",
-        "rotate" => "Rotation",
-        "mirror" => "Miroir",
-        "scale" => "Échelle",
-        "offset" => "Décaler",
-        "trim" => "Ajuster",
-        "extend" => "Prolonger",
-        "fillet" => "Raccord",
-        "chamfer" => "Chanfrein",
-        "erase" => "Effacer",
-        "explode" => "Décomposer",
-        "join" => "Joindre",
-        "break" => "Couper",
-        "arrayrect" | "arraypolar" | "array" => "Réseau",
-        "arrayedit" => "Modifier le réseau",
-        "properties.set" | "properties" => "Propriétés",
-        "layer.set" => "Contour (visibilité, verrou, nom)",
-        "layer.delete" => "Supprimer un contour",
+        "line" => t!("Ligne"),
+        "pline" | "polyline" => t!("Polyligne"),
+        "rectang" | "rectangle" => t!("Rectangle"),
+        "circle" => t!("Cercle"),
+        "arc" => t!("Arc"),
+        "ellipse" => t!("Ellipse"),
+        "polygon" => t!("Polygone"),
+        "spline" => t!("Spline"),
+        "point" | "multiple point" => t!("Point"),
+        "move" => t!("Déplacer"),
+        "copy" => t!("Copier"),
+        "rotate" => t!("Rotation"),
+        "mirror" => t!("Miroir"),
+        "scale" => t!("Échelle"),
+        "offset" => t!("Décaler"),
+        "trim" => t!("Ajuster"),
+        "extend" => t!("Prolonger"),
+        "fillet" => t!("Raccord"),
+        "chamfer" => t!("Chanfrein"),
+        "erase" => t!("Effacer"),
+        "explode" => t!("Décomposer"),
+        "join" => t!("Joindre"),
+        "break" => t!("Couper"),
+        "arrayrect" | "arraypolar" | "array" => t!("Réseau"),
+        "arrayedit" => t!("Modifier le réseau"),
+        "properties.set" | "properties" => t!("Propriétés"),
+        "layer.set" => t!("Contour (visibilité, verrou, nom)"),
+        "layer.delete" => t!("Supprimer un contour"),
         _ => return t.to_owned(),
     };
     fr.to_owned()
@@ -375,11 +378,11 @@ fn field(ui: &mut Ui, st: &mut PropsState, f: Field, label: &str, value: f64, mi
         ui.painter().text(r.left_center(), Align2::LEFT_CENTER, label, theme::regular(13.0), ui.visuals().weak_text_color());
         if !enabled {
             // largeur ou hauteur nulle (trait horizontal ou vertical) : rien à mettre à l'échelle
-            ui.label(RichText::new(format!("{value:.3}{suffix}")).color(ui.visuals().weak_text_color()));
+            ui.label(RichText::new(unites::texte(makercraft_langue::decimale(&format!("{value:.3}{suffix}")))).color(ui.visuals().weak_text_color()));
             return;
         }
         // pas de rabot silencieux d'une valeur hors limites : seule une saisie modifie le dessin
-        let dv = DragValue::new(&mut v).custom_parser(makercraft_assistant_ui::champs::lire_nombre).range(min..=1e6).clamp_existing_to_range(false).speed(0.1).max_decimals(3).suffix(suffix).update_while_editing(false);
+        let dv = DragValue::new(&mut v).custom_parser(makercraft_assistant_ui::champs::lire_nombre).range(min..=1e6).clamp_existing_to_range(false).speed(0.1).max_decimals(3).unite(suffix).update_while_editing(false);
         let resp = ui.add(dv);
         if resp.changed() {
             st.edit = Some((f, v));
@@ -414,14 +417,14 @@ fn anchor_grid(ui: &mut Ui, pal: &Palette, anchor: &mut u8) {
     {
         *anchor = i;
     }
-    resp.on_hover_text("Point de référence");
+    resp.on_hover_text(t!("Point de référence"));
 }
 
 /// Commentaires libres du contour `layer`, enregistrés dans le projet.
 pub fn comments(ui: &mut Ui, pal: &Palette, all: &mut BTreeMap<String, String>, layer: &str) {
-    ui.label(RichText::new(format!("Contour {layer}")).font(theme::bold(13.0)));
+    ui.label(RichText::new(tf!("Contour {layer}")).font(theme::bold(13.0)));
     let mut text = all.get(layer).cloned().unwrap_or_default();
-    let resp = ui.add(egui::TextEdit::multiline(&mut text).desired_rows(10).desired_width(f32::INFINITY).hint_text("Notes sur ce contour : intention, cotes à respecter, outil prévu..."));
+    let resp = ui.add(egui::TextEdit::multiline(&mut text).desired_rows(10).desired_width(f32::INFINITY).hint_text(t!("Notes sur ce contour : intention, cotes à respecter, outil prévu...")));
     if resp.changed() {
         if text.trim().is_empty() {
             all.remove(layer);
@@ -429,9 +432,9 @@ pub fn comments(ui: &mut Ui, pal: &Palette, all: &mut BTreeMap<String, String>, 
             all.insert(layer.to_owned(), text);
         }
     }
-    ui.label(RichText::new("Contour courant ou celui de l'objet choisi. Les commentaires s'enregistrent dans le projet .mkc.").size(12.0).color(pal.weak));
+    ui.label(RichText::new(t!("Contour courant ou celui de l'objet choisi. Les commentaires s'enregistrent dans le projet .mkc.")).size(12.0).color(pal.weak));
     let others: Vec<&String> = all.keys().filter(|k| k.as_str() != layer).collect();
     if !others.is_empty() {
-        ui.label(RichText::new(format!("Autres contours commentés : {}", others.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", "))).size(12.0).color(pal.weak));
+        ui.label(RichText::new(tf!("Autres contours commentés : {}", others.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", "))).size(12.0).color(pal.weak));
     }
 }

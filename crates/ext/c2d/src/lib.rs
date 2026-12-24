@@ -21,6 +21,7 @@ use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::Path;
 
+use makercraft_langue::{t, tf};
 use makercraft_geom::{Bounds2, Vec2};
 use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
@@ -34,11 +35,11 @@ const MAX_CURVE_STEPS: usize = 256;
 
 #[derive(Debug, thiserror::Error, PartialEq)]
 pub enum C2dError {
-    #[error("impossible d'ouvrir {path} : {msg}")]
+    #[error("{}", tf!("impossible d'ouvrir {path} : {msg}", path = .path, msg = .msg))]
     Open { path: String, msg: String },
-    #[error("ce n'est pas un projet Carbide Create lisible ({0})")]
+    #[error("{}", tf!("ce n'est pas un projet Carbide Create lisible ({v0})", v0 = .0))]
     NotC2d(String),
-    #[error("lecture du projet : {0}")]
+    #[error("{}", tf!("lecture du projet : {v0}", v0 = .0))]
     Sql(String),
 }
 
@@ -190,7 +191,7 @@ impl Profil {
         let ys = |f: fn(f64, f64) -> f64, i: f64| seg.iter().flatten().map(|p| p.y).fold(i, f);
         let (bas, haut) = (ys(f64::min, f64::INFINITY), ys(f64::max, f64::NEG_INFINITY));
         if !(haut - bas).is_finite() || haut - bas < 0.05 {
-            return Err("ce tracé n'a pas de hauteur : dessiner le demi-profil debout, la pointe en bas".into());
+            return Err(t!("ce tracé n'a pas de hauteur : dessiner le demi-profil debout, la pointe en bas").into());
         }
         // rayon le plus grand à chaque hauteur
         const N: usize = 1500;
@@ -223,10 +224,10 @@ impl Profil {
         for tol in [0.005, 0.01, 0.02, 0.05, 0.1, 0.2] {
             let s = simplifier(&v, tol);
             if s.len() <= Self::MAX {
-                return if Self::new(&s).is_some() { Ok((s, perdu)) } else { Err("ce tracé ne décrit pas un demi-profil d'outil".into()) };
+                return if Self::new(&s).is_some() { Ok((s, perdu)) } else { Err(t!("ce tracé ne décrit pas un demi-profil d'outil").into()) };
             }
         }
-        Err("profil trop compliqué : le redessiner avec moins de courbes".into())
+        Err(t!("profil trop compliqué : le redessiner avec moins de courbes").into())
     }
 }
 
@@ -294,11 +295,11 @@ impl ToolpathKind {
 
     pub fn label(&self) -> String {
         match self {
-            Self::Cutout => "Découpe".into(),
-            Self::Pocket => "Poche".into(),
-            Self::Drill => "Perçage".into(),
-            Self::VCarve => "V-carve".into(),
-            Self::Other(t) => format!("non géré ({t})"),
+            Self::Cutout => t!("Découpe").into(),
+            Self::Pocket => t!("Poche").into(),
+            Self::Drill => t!("Perçage").into(),
+            Self::VCarve => t!("V-carve").into(),
+            Self::Other(t) => tf!("non géré ({t})"),
         }
     }
 }
@@ -586,7 +587,7 @@ fn inflate(data: &[u8], size: i64) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     flate2::read::ZlibDecoder::new(data).take(limit + 1).read_to_end(&mut out).map_err(|e| e.to_string())?;
     if out.len() as u64 > limit {
-        return Err("objet plus grand qu'annoncé".into());
+        return Err(t!("objet plus grand qu'annoncé").into());
     }
     Ok(out)
 }
@@ -604,7 +605,7 @@ impl Project {
             .and_then(|mut f| f.read_exact(&mut head))
             .map_err(|e| C2dError::Open { path: shown.clone(), msg: e.to_string() })?;
         if &head != b"SQLite format 3\0" {
-            return Err(C2dError::NotC2d("fichier chiffré, abîmé, ou ancien format JSON (avant la V7)".into()));
+            return Err(C2dError::NotC2d(t!("fichier chiffré, abîmé, ou ancien format JSON (avant la V7)").into()));
         }
         let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)
             .map_err(|e| C2dError::Open { path: shown, msg: e.to_string() })?;
@@ -616,7 +617,7 @@ impl Project {
             db.query_row("SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?1", [name], |r| r.get::<_, i64>(0)).unwrap_or(0) > 0
         };
         if !has_table("params") || !has_table("items") {
-            return Err(C2dError::NotC2d("tables params/items absentes".into()));
+            return Err(C2dError::NotC2d(t!("tables params/items absentes").into()));
         }
         let mut params = BTreeMap::new();
         let mut st = db.prepare("SELECT key, value FROM params")?;
@@ -663,7 +664,7 @@ impl Project {
             let v = match json {
                 Ok(v) => v,
                 Err(e) => {
-                    project.warnings.push(format!("objet {id} ({kind}) illisible : {e}"));
+                    project.warnings.push(tf!("objet {id} ({kind}) illisible : {e}"));
                     continue;
                 }
             };

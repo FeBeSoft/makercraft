@@ -2,6 +2,7 @@
 //! Textes anglais : LaserGRBL 7.14.1, `LaserGRBL/CSV/*.csv` (voir `data/README.md`).
 //! Textes français (libellé, cause probable, quoi faire) : rédigés pour MakerCraft (`codes/fr.rs`).
 
+use makercraft_langue::t;
 use std::sync::OnceLock;
 
 mod fr;
@@ -24,19 +25,19 @@ pub struct CodeInfo {
 impl CodeInfo {
     /// Libellé à afficher : le français s'il existe, sinon l'anglais.
     pub fn label(&self) -> &'static str {
-        if self.fr.is_empty() { self.brief } else { self.fr }
+        if self.fr.is_empty() { self.brief } else { t!(self.fr) }
     }
 
     /// Libellé, cause et action sur une ligne (console).
     pub fn explain(&self) -> String {
         let mut s = self.label().to_owned();
         if !self.cause.is_empty() {
-            s.push_str(" - cause probable : ");
-            s.push_str(self.cause);
+            s.push_str(t!(" - cause probable : "));
+            s.push_str(t!(self.cause));
         }
         if !self.action.is_empty() {
-            s.push_str(" - à faire : ");
-            s.push_str(self.action);
+            s.push_str(t!(" - à faire : "));
+            s.push_str(t!(self.action));
         }
         s
     }

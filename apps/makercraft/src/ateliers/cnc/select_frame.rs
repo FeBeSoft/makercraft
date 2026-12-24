@@ -7,6 +7,7 @@
 //! (l'échelle non uniforme par `Sketch::stretch`), donc annulable comme les autres.
 
 use eframe::egui::{self, Color32, CornerRadius, CursorIcon, Painter, Pos2, Rect, Stroke, StrokeKind, vec2};
+use makercraft_langue::t;
 use makercraft_dao::Sketch;
 use makercraft_dao::sketch::{cgeom, doc, render};
 use serde_json::json;
@@ -92,7 +93,7 @@ impl Xform {
             Self::Rotate { base, deg } => base.x.is_finite() && base.y.is_finite() && deg.is_finite(),
         };
         if !finite {
-            return Err("valeur hors limites : modification ignorée".to_owned());
+            return Err(t!("valeur hors limites : modification ignorée").to_owned());
         }
         let x = match self {
             Self::Stretch { base, sx, sy } if (sx - sy).abs() < 1e-12 => Self::Scale { base, factor: sx },

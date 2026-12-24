@@ -3,6 +3,7 @@
 //! Décalages d'outil avec la crate `geo` (MIT/Apache) : `Buffer` pour élargir un contour,
 //! soustraction (`BooleanOps`) d'une bande autour du bord pour le rétrécir.
 
+use makercraft_langue::{t, tf};
 use geo::algorithm::buffer::Buffer;
 use geo::{BooleanOps, Coord, LineString, MultiLineString, MultiPolygon, Polygon};
 use makercraft_c2d::Contour;
@@ -355,7 +356,7 @@ impl ProfilePlan {
                 Side::Inside => rings(&inset(&ring_region(&c.points), cut.tool_radius + cut.leave)),
             };
             if paths.is_empty() {
-                warnings.push(format!("contour de {:.1} mm trop petit pour l'outil : ignoré", c.length()));
+                warnings.push(tf!("contour de {:.1} mm trop petit pour l'outil : ignoré", c.length()));
                 continue;
             }
             let ccw = matches!(side, Side::Outside | Side::OnLine) != cut.climb;
@@ -408,10 +409,10 @@ impl ProfilePlan {
         }
         if tabs.is_some() {
             for (n, what) in [
-                (open, "tracé(s) ouvert(s) : pas de pont dessus"),
-                (untied, "contour(s) sans pont : la pièce sera libre à la dernière passe"),
-                (small, "contour(s) trop petit(s) pour un pont : la pièce sera libre à la dernière passe"),
-                (lost, "pont(s) loin de tout contour (dessin modifié ?) : ignoré(s)"),
+                (open, t!("tracé(s) ouvert(s) : pas de pont dessus")),
+                (untied, t!("contour(s) sans pont : la pièce sera libre à la dernière passe")),
+                (small, t!("contour(s) trop petit(s) pour un pont : la pièce sera libre à la dernière passe")),
+                (lost, t!("pont(s) loin de tout contour (dessin modifié ?) : ignoré(s)")),
             ] {
                 if n > 0 {
                     warnings.push(format!("{n} {what}"));
@@ -504,7 +505,7 @@ impl ProfilePlan {
             *way = w;
         }
         if tight > 0 {
-            warnings.push(format!("{tight} contour(s) sans place pour l'arc d'entrée : descente en rampe le long du contour"));
+            warnings.push(tf!("{tight} contour(s) sans place pour l'arc d'entrée : descente en rampe le long du contour"));
         }
     }
 
@@ -585,7 +586,7 @@ impl ProfilePlan {
                 }
                 Track::Closed { ring, places, way, .. } => {
                     let tabbed = Tabbed::new(ring, places).unwrap_or_else(|| {
-                        warnings.push("ponts trop nombreux : ils couvrent tout un contour, qui sera découpé sans pont".to_owned());
+                        warnings.push(t!("ponts trop nombreux : ils couvrent tout un contour, qui sera découpé sans pont").to_owned());
                         Tabbed::plain(ring)
                     });
                     let whole = |p: &[(f64, f64)]| p.len() == 1 && p[0].0 <= 1e-6 && p[0].1 >= ring.length() - 1e-6;
@@ -864,10 +865,10 @@ pub fn pocket(
         pen.lift();
     }
     if too_small > 0 {
-        warnings.push(format!("{too_small} poche(s) plus étroite(s) que l'outil (avec la surépaisseur) : ignorée(s)"));
+        warnings.push(tf!("{too_small} poche(s) plus étroite(s) que l'outil (avec la surépaisseur) : ignorée(s)"));
     }
     if straight > 0 {
-        warnings.push(format!("{straight} poche(s) trop petite(s) pour descendre en pente : plongée droite"));
+        warnings.push(tf!("{straight} poche(s) trop petite(s) pour descendre en pente : plongée droite"));
     }
     pen.lift();
     pen.steps

@@ -3,6 +3,7 @@
 //! sans ceux trop gros pour la broche ; vitesses proposées pour la matière du brut.
 
 use eframe::egui::{self, CornerRadius, Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder};
+use makercraft_langue::{t, tf, unites};
 use makercraft_assistant_parcours::OutilDispo;
 use makercraft_cam::gcode::num;
 use makercraft_tooldb::ToolDb;
@@ -39,7 +40,7 @@ impl Table {
         let e = outillage::pour_la_machine(dispo, &magasin, &banque, matiere);
         let machine_prise = projet.machine.tooldb_id.is_empty().then(|| {
             let id = outillage::machine(db, projet);
-            db.profile(&id).map(|p| p.name).or_else(|_| db.machine(&id).map(|m| m.name)).unwrap_or(id)
+            db.profile(&id).map(|p| p.name).or_else(|_| db.machine(&id).map(|m| m.name)).map_or(id, |n| makercraft_langue::banque(&n).to_owned())
         });
         Ok(Self { lignes: e.lignes, trop_gros: e.trop_gros, hors_matiere: e.hors_matiere, aucune_vitesse: e.aucune_vitesse, machine_prise, erreur: None })
     }
@@ -50,7 +51,7 @@ impl Table {
 }
 
 pub fn show(c: &mut Cnc, ui: &mut Ui, r: Rect, pal: &Palette) {
-    let machine = c.project.machine.name.clone();
+    let machine = makercraft_langue::banque(&c.project.machine.name).to_owned();
     let matiere = c.project.stock.material.clone();
     let materials = c.tooldb().and_then(|db| db.materials().map_err(|e| e.to_string())).unwrap_or_default();
     let matiere = materials.iter().find(|(k, _)| *k == matiere).map_or(matiere, |(_, l)| l.clone());
@@ -60,43 +61,44 @@ pub fn show(c: &mut Cnc, ui: &mut Ui, r: Rect, pal: &Palette) {
     ui.painter().rect_stroke(r, CornerRadius::same(10), Stroke::new(1.0, pal.card_line), StrokeKind::Inside);
     let mut cui = ui.new_child(UiBuilder::new().max_rect(r.shrink(12.0)));
     let ui = &mut cui;
-    ui.label(RichText::new("Outils disponibles").font(theme::bold(14.0)).color(pal.text));
-    widgets::caption(ui, pal, &format!("pour {}", if machine.is_empty() { "la machine du projet" } else { &machine }));
+    ui.label(RichText::new(t!("Outils disponibles")).font(theme::bold(14.0)).color(pal.text));
+    widgets::caption(ui, pal, &tf!("pour {}", if machine.is_empty() { t!("la machine du projet") } else { &machine }));
     if let Some(m) = &t.machine_prise {
-        widgets::status_line(ui, pal, Icon::Warn, pal.warn, &format!("Machine pas choisie (Choisir la machine...) : valeurs de « {m} »."));
+        widgets::status_line(ui, pal, Icon::Warn, pal.warn, &tf!("Machine pas choisie (Choisir la machine...) : valeurs de « {m} »."));
     }
     if let Some(e) = &t.erreur {
-        widgets::status_line(ui, pal, Icon::Warn, pal.warn, &format!("Banque d'outils : {e}"));
+        widgets::status_line(ui, pal, Icon::Warn, pal.warn, &tf!("Banque d'outils : {e}"));
         return;
     }
     let vitesses = !matiere.is_empty();
     if vitesses {
-        widgets::caption(ui, pal, &format!("Vitesses proposées pour : {matiere}"));
+        widgets::caption(ui, pal, &tf!("Vitesses proposées pour : {matiere}"));
     } else {
-        widgets::status_line(ui, pal, Icon::Warn, pal.warn, "Matière pas choisie : choisis-la dans la carte Matière, à gauche, pour voir les vitesses.");
+        widgets::status_line(ui, pal, Icon::Warn, pal.warn, t!("Matière pas choisie : choisis-la dans la carte Matière, à gauche, pour voir les vitesses."));
     }
     if vitesses && t.aucune_vitesse {
-        widgets::status_line(ui, pal, Icon::Warn, pal.warn, "La banque n'a de vitesses pour aucun de ces outils dans cette matière.");
+        widgets::status_line(ui, pal, Icon::Warn, pal.warn, t!("La banque n'a de vitesses pour aucun de ces outils dans cette matière."));
     }
     if t.hors_matiere > 0 {
-        widgets::status_line(ui, pal, Icon::Info, pal.blue, &format!("{} outil(s) écarté(s) : pas de vitesses pour cette matière (ou ce type d'outil) dans la banque.", t.hors_matiere));
+        widgets::status_line(ui, pal, Icon::Info, pal.blue, &tf!("{} outil(s) écarté(s) : pas de vitesses pour cette matière (ou ce type d'outil) dans la banque.", t.hors_matiere));
     }
     if t.trop_gros > 0 {
-        widgets::status_line(ui, pal, Icon::Info, pal.blue, &format!("{} outil(s) écarté(s) : trop gros pour la broche, et aucune pince de l'atelier pour leur queue.", t.trop_gros));
+        widgets::status_line(ui, pal, Icon::Info, pal.blue, &tf!("{} outil(s) écarté(s) : trop gros pour la broche, et aucune pince de l'atelier pour leur queue.", t.trop_gros));
     }
     ui.add_space(6.0);
     if t.lignes.is_empty() {
-        ui.label(RichText::new(if vitesses { "Aucun outil de cette machine pour cette matière." } else { "Aucun outil pour cette machine." }).color(pal.weak));
+        ui.label(RichText::new(if vitesses { t!("Aucun outil de cette machine pour cette matière.") } else { t!("Aucun outil pour cette machine.") }).color(pal.weak));
         return;
     }
     if vitesses {
-        widgets::caption(ui, pal, "Avance et plongée en mm/min, passe en mm.");
+        widgets::caption(ui, pal, &tf!("Avance et plongée en {}, passe en {}.", unites::unite("mm/min"), unites::unite("mm")));
     }
     let banque = t.lignes.iter().filter(|(r, _)| *r == Rang::Banque).count();
     let mut deplier = false;
     ScrollArea::both().id_salt("cnc-table-outils").auto_shrink([false, false]).show(ui, |ui| {
         egui::Grid::new("cnc-table-outils-grille").striped(true).spacing([14.0, 5.0]).show(ui, |ui| {
-            let titres: &[&str] = if vitesses { &["T", "Outil", "Ø (mm)", "Pince", "tr/min", "Avance", "Plongée", "Passe"] } else { &["T", "Outil", "Ø (mm)", "Pince"] };
+            let diametre = format!("Ø ({})", unites::unite("mm"));
+            let titres: &[&str] = if vitesses { &["T", t!("Outil"), &diametre, t!("Pince"), t!("tr/min"), t!("Avance"), t!("Plongée"), t!("Passe")] } else { &["T", t!("Outil"), &diametre, t!("Pince")] };
             for titre in titres {
                 ui.label(RichText::new(*titre).font(theme::bold(12.0)).color(pal.weak));
             }
@@ -108,9 +110,9 @@ pub fn show(c: &mut Cnc, ui: &mut Ui, r: Rect, pal: &Palette) {
                     ui.label("");
                     if *r == Rang::Banque {
                         // repliée au départ : l'atelier d'abord, la banque sur demande
-                        let texte = format!("{} ({banque}) : {}", r.label(), if c.banque_depliee { "masquer" } else { "afficher" });
+                        let texte = format!("{} ({banque}) : {}", r.label(), if c.banque_depliee { t!("masquer") } else { t!("afficher") });
                         let lien = ui.add(egui::Label::new(RichText::new(texte).font(theme::bold(12.5)).color(pal.blue)).sense(Sense::click()));
-                        deplier = lien.on_hover_text("Outils de la banque qui ne sont ni au magasin ni dans le profil de la machine").clicked();
+                        deplier = lien.on_hover_text(t!("Outils de la banque qui ne sont ni au magasin ni dans le profil de la machine")).clicked();
                     } else {
                         ui.label(RichText::new(r.label()).font(theme::bold(12.5)).color(pal.blue));
                     }
@@ -129,32 +131,37 @@ pub fn show(c: &mut Cnc, ui: &mut Ui, r: Rect, pal: &Palette) {
     }
 }
 
+/// Une avance sans son unité, donnée une fois au-dessus du tableau.
+fn vitesse(v: f64) -> String {
+    if unites::pouces() { unites::net(v / unites::POUCE, 1) } else { num(v) }
+}
+
 fn ligne(ui: &mut Ui, pal: &Palette, o: &OutilDispo, vitesses: bool) {
     let t = &o.outil;
     match t.number {
-        Some(n) => widgets::pill(ui, &format!("T{n}"), pal.orange_soft, pal.orange).on_hover_text("Numéro du magasin, repris dans le G-code"),
+        Some(n) => widgets::pill(ui, &format!("T{n}"), pal.orange_soft, pal.orange).on_hover_text(t!("Numéro du magasin, repris dans le G-code")),
         None => ui.label(RichText::new("-").color(pal.dim)),
     };
     // un souci (Ø au-dessus du conseillé, pince à prévoir...) : nom en orange, détail en bulle
-    let nom = ui.label(RichText::new(&t.name).size(13.0).color(if o.souci.is_some() { pal.warn } else { pal.text }));
+    let nom = ui.label(RichText::new(makercraft_langue::banque(&t.name)).size(13.0).color(if o.souci.is_some() { pal.warn } else { pal.text }));
     if let Some(s) = &o.souci {
-        nom.on_hover_text(format!("Attention : {s}"));
+        nom.on_hover_text(tf!("Attention : {s}"));
     }
-    ui.label(num(t.diameter));
-    ui.label(t.collet.map_or_else(|| "-".to_owned(), num));
+    ui.label(unites::nombre(t.diameter));
+    ui.label(t.collet.map_or_else(|| "-".to_owned(), unites::nombre));
     if !vitesses {
         return;
     }
     match &o.coupe {
         Some(c) => {
-            ui.label(num(c.rpm)).on_hover_text(format!("Valeurs {}", c.source));
-            ui.label(num(c.feed)).on_hover_text("Avance en mm/min");
-            ui.label(num(c.plunge)).on_hover_text("Plongée en mm/min");
-            ui.label(num(c.stepdown)).on_hover_text("Profondeur de passe en mm");
+            ui.label(num(c.rpm)).on_hover_text(tf!("Valeurs {}", c.source));
+            ui.label(vitesse(c.feed)).on_hover_text(tf!("Avance en {}", unites::unite("mm/min")));
+            ui.label(vitesse(c.plunge)).on_hover_text(tf!("Plongée en {}", unites::unite("mm/min")));
+            ui.label(unites::nombre(c.stepdown)).on_hover_text(tf!("Profondeur de passe en {}", unites::unite("mm")));
         }
         None => {
             for _ in 0..4 {
-                ui.label(RichText::new("-").color(pal.dim)).on_hover_text("Pas de données dans la banque pour cette matière ou ce type d'outil");
+                ui.label(RichText::new("-").color(pal.dim)).on_hover_text(t!("Pas de données dans la banque pour cette matière ou ce type d'outil"));
             }
         }
     }

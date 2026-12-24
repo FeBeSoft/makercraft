@@ -16,6 +16,7 @@ mod fond;
 mod style;
 
 use eframe::egui::{self, Align2, Color32, CornerRadius, Frame, Id, Margin, Order, Rect, Sense, Shadow, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2, vec2};
+use makercraft_langue::{t, tf};
 use serde::{Deserialize, Serialize};
 
 pub use fond::ModeFond;
@@ -95,7 +96,7 @@ pub trait Assistant {
 
     /// Libellé du bouton de la dernière étape.
     fn libelle_fin(&self) -> String {
-        "Terminer".to_owned()
+        t!("Terminer").to_owned()
     }
 
     /// Dernière étape validée : enregistrer. Une erreur s'affiche dans le pied.
@@ -269,7 +270,7 @@ impl Fenetre {
                 // boutons du pied
                 let mut pui = ui.new_child(UiBuilder::new().max_rect(pied.shrink2(vec2(18.0, 12.0))).layout(egui::Layout::right_to_left(egui::Align::Center)));
                 let bloque = a.bloque(etape);
-                let fin = if derniere { a.libelle_fin() } else { "Suivant".to_owned() };
+                let fin = if derniere { a.libelle_fin() } else { t!("Suivant").to_owned() };
                 let suivant = champs::bouton(&mut pui, st, &fin, true, bloque.is_none());
                 let suivant = match &bloque {
                     Some(b) => suivant.on_disabled_hover_text(b),
@@ -298,15 +299,15 @@ impl Fenetre {
                         }
                     }
                 }
-                if champs::bouton(&mut pui, st, "Annuler", false, true).clicked() {
+                if champs::bouton(&mut pui, st, t!("Annuler"), false, true).clicked() {
                     issue = Issue::Annule;
                 }
-                if !une_page && champs::bouton(&mut pui, st, "Retour", false, k > 0).clicked() {
+                if !une_page && champs::bouton(&mut pui, st, t!("Retour"), false, k > 0).clicked() {
                     aller = Some(k.saturating_sub(1));
                 }
                 pui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     if !une_page {
-                        ui.label(egui::RichText::new(format!("Étape {} sur {}", k + 1, visibles.len())).size(12.5).color(st.faible));
+                        ui.label(egui::RichText::new(tf!("Étape {} sur {}", k + 1, visibles.len())).size(12.5).color(st.faible));
                     }
                     if let Some(e) = &self.erreur {
                         ui.label(egui::RichText::new(e).size(12.5).color(st.mauvais));
@@ -341,7 +342,7 @@ impl Fenetre {
 /// Bouton de fermeture de la barre de titre.
 fn croix(ui: &mut Ui, st: &Style, r: Rect) -> bool {
     let x = ui.interact(r, ui.scope_id().with("assistant-fermer"), Sense::click());
-    x.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Fermer l'assistant"));
+    x.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, t!("Fermer l'assistant")));
     let p = ui.painter();
     if x.hovered() {
         p.rect_filled(r, CornerRadius::same(6), Color32::from_rgb(0xC4, 0x2B, 0x1C));
@@ -361,7 +362,7 @@ fn colonne(ui: &mut Ui, st: &Style, col: Rect, etapes: &[&Etape], k: usize, libr
     let x = col.left() + 30.0;
     let pas = 52.0;
     let y0 = col.top() + 34.0;
-    p.text(pos2(col.left() + 18.0, col.top() + 12.0), Align2::LEFT_TOP, "ÉTAPES", egui::FontId::new(11.0, egui::FontFamily::Name("bold".into())), st.discret);
+    p.text(pos2(col.left() + 18.0, col.top() + 12.0), Align2::LEFT_TOP, t!("ÉTAPES"), egui::FontId::new(11.0, egui::FontFamily::Name("bold".into())), st.discret);
     for (i, e) in etapes.iter().enumerate() {
         let y = y0 + 18.0 + i as f32 * pas;
         if i + 1 < etapes.len() {
@@ -421,7 +422,7 @@ fn en_tete(ui: &mut Ui, st: &Style, titre: &str, consigne: &str, aide: bool) -> 
 /// Ampoule d'aide dessinée au pinceau.
 fn ampoule(ui: &mut Ui, st: &Style) -> egui::Response {
     let (r, resp) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::click());
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Aide de l'étape"));
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, t!("Aide de l'étape")));
     let p = ui.painter();
     if resp.hovered() {
         p.rect_filled(r, CornerRadius::same(8), st.survol);
@@ -432,7 +433,7 @@ fn ampoule(ui: &mut Ui, st: &Style) -> egui::Response {
     p.line_segment([c + vec2(-3.0, 8.5), c + vec2(3.0, 8.5)], Stroke::new(1.6, coul));
     p.line_segment([c + vec2(-2.0, 11.0), c + vec2(2.0, 11.0)], Stroke::new(1.6, coul));
     p.line_segment([c + vec2(0.0, -2.0), c + vec2(0.0, 2.0)], Stroke::new(1.4, coul));
-    resp.on_hover_text("Aide de l'étape")
+    resp.on_hover_text(t!("Aide de l'étape"))
 }
 
 /// Bulle d'aide sous l'ampoule ; renvoie `true` pour la fermer.
@@ -447,12 +448,12 @@ fn bulle(ctx: &egui::Context, id: Id, st: &Style, aide: &Aide) -> bool {
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 if let Some(page) = &aide.page
-                    && ui.link("Ouvrir la page d'aide").clicked()
+                    && ui.link(t!("Ouvrir la page d'aide")).clicked()
                 {
                     ctx.open_url(egui::OpenUrl::new_tab(page));
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.small_button("Fermer").clicked() {
+                    if ui.small_button(t!("Fermer")).clicked() {
                         fermer = true;
                     }
                 });

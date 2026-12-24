@@ -6,6 +6,7 @@
 //! l'ouverture, les noms déjà saisis dans les fiches, les accessoires et les commandes y sont
 //! repris une fois pour toutes.
 
+use makercraft_langue::{t, tf};
 use rusqlite::params;
 
 use crate::{Error, Result, ToolDb};
@@ -47,12 +48,12 @@ impl ToolDb {
     pub fn save_supplier(&self, s: &Supplier) -> Result<i64> {
         let name = s.name.trim();
         if name.is_empty() {
-            return Err(Error::Stock("nom de fournisseur vide".into()));
+            return Err(Error::Stock(t!("nom de fournisseur vide").into()));
         }
         if s.id == 0 {
             let n = self.conn.execute("INSERT OR IGNORE INTO perso.supplier(name, site, note) VALUES(?1,?2,?3)", params![name, s.site.trim(), s.note])?;
             if n == 0 {
-                return Err(Error::Stock(format!("le fournisseur « {name} » existe déjà")));
+                return Err(Error::Stock(tf!("le fournisseur « {name} » existe déjà")));
             }
             Ok(self.conn.last_insert_rowid())
         } else {

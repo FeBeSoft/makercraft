@@ -6,8 +6,10 @@
 use std::sync::Arc;
 
 use eframe::egui::{self, Align2, Color32, CornerRadius, Key, Painter, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2};
+use makercraft_assistant_ui::champs::Unite as _;
+use makercraft_langue::{n, t, tf, unites};
 use makercraft_dao::Sketch;
-use makercraft_dao::sketch::engine::{Input, Session, View, snap};
+use makercraft_dao::sketch::engine::{Input, Prompt, Session, View, snap};
 use makercraft_dao::sketch::{cgeom, doc, render};
 
 use super::select_frame;
@@ -51,7 +53,7 @@ pub struct Aids {
     pub osmode: u32,
     /// Ortho (F8) : horizontal ou vertical depuis le point précédent.
     pub ortho: bool,
-    /// Grille magnétique (F9) et son pas (0 : 5 mm).
+    /// Grille magnétique (F9) et son pas en mm (0 : 5 mm, ou 1/4 de pouce).
     pub grid_snap: bool,
     pub grid_step: f64,
     /// Polaire (F10) et son pas d'angle (0 : 15°).
@@ -61,14 +63,14 @@ pub struct Aids {
 
 /// Types d'accroches proposés : (bit AutoCAD, libellé).
 const SNAP_KINDS: [(u32, &str); 8] = [
-    (1, "Extrémité"),
-    (2, "Milieu"),
-    (4, "Centre"),
-    (16, "Quadrant"),
-    (32, "Intersection"),
-    (128, "Perpendiculaire"),
-    (256, "Tangente"),
-    (512, "Proche"),
+    (1, n!("Extrémité")),
+    (2, n!("Milieu")),
+    (4, n!("Centre")),
+    (16, n!("Quadrant")),
+    (32, n!("Intersection")),
+    (128, n!("Perpendiculaire")),
+    (256, n!("Tangente")),
+    (512, n!("Proche")),
 ];
 
 impl Aids {
@@ -77,7 +79,16 @@ impl Aids {
     }
 
     fn grid(&self) -> f64 {
-        if self.grid_step > 0.0 { self.grid_step } else { 5.0 }
+        match self.grid_step {
+            g if g > 0.0 => g,
+            _ if unites::pouces() => unites::POUCE / 4.0,
+            _ => 5.0,
+        }
+    }
+
+    /// Pas proposés pour la grille, en mm : des fractions rondes de l'unité affichée.
+    fn grilles() -> [f64; 6] {
+        if unites::pouces() { [32.0, 16.0, 8.0, 4.0, 2.0, 1.0].map(|d| unites::POUCE / d) } else { [0.5, 1.0, 2.0, 2.5, 5.0, 10.0] }
     }
 
     fn polar_deg(&self) -> f64 {
@@ -149,11 +160,14 @@ pub enum MarkEdit {
 const MARK_PX: f32 = 5.0;
 const MARK_HIT_PX: f32 = 10.0;
 
+/// État du dessin déjà mis en liste : sa version, et l'unité affichée (pouces ou non).
+type CleCache = ((u64, usize), bool);
+
 #[derive(Default)]
 pub struct SketchView {
     pub cmdline: String,
-    /// Liste d'affichage en cache : dessin (pointeur) et finesse.
-    cache: Option<((u64, usize), f64, Arc<render::DisplayList>)>,
+    /// Liste d'affichage en cache : dessin (pointeur), unité des cotes et finesse.
+    cache: Option<(CleCache, f64, Arc<render::DisplayList>)>,
     snap: Option<snap::SnapHit>,
     cursor: Option<WVec>,
     /// Une vue a été choisie (sinon : cadrer au premier affichage).
@@ -226,7 +240,7 @@ impl SketchView {
     }
 
     fn list(&mut self, sketch: &Sketch, tol: f64) -> Arc<render::DisplayList> {
-        let key = doc_key(&sketch.session);
+        let key = (doc_key(&sketch.session), unites::pouces());
         if let Some((k, t, l)) = &self.cache
             && *k == key
             && (*t / tol - 1.0).abs() < 0.5
@@ -444,7 +458,7 @@ impl SketchView {
                     }
                 } else if s.current_prompt().is_some_and(|p| !p.accept.point && !p.accept.select) {
                     // une valeur est attendue : un clic effacerait la question sans y répondre
-                    out.status = Some("Taper la valeur demandée dans la ligne de commande, puis Entrée".into());
+                    out.status = Some(t!("Taper la valeur demandée dans la ligne de commande, puis Entrée").into());
                     Ok(())
                 } else if let Some(hit) = self.snap {
                     s.input_snapped(hit)
@@ -487,7 +501,7 @@ impl SketchView {
         {
             self.nodes = Some(h);
             sketch.session.set_selection(vec![h]);
-            out.status = Some("Édition des nœuds : glisser un sommet ; Échap ou clic dans le vide pour finir".into());
+            out.status = Some(t!("Édition des nœuds : glisser un sommet ; Échap ou clic dans le vide pour finir").into());
         }
         let s = &mut sketch.session;
         // bouton du milieu : menu des vues (le glissement, lui, déplace la vue)
@@ -531,7 +545,7 @@ impl SketchView {
             let zone = egui::Rect::from_center_size(o, vec2(22.0, 22.0));
             if canvas.contains(o) {
                 ui.interact(zone, ui.scope_id().with("zero-piece"), egui::Sense::hover())
-                    .on_hover_text("Zéro pièce : X0 Y0 ici, Z0 sur le dessus du brut (ou sur le martyr, selon le projet).");
+                    .on_hover_text(t!("Zéro pièce : X0 Y0 ici, Z0 sur le dessus du brut (ou sur le martyr, selon le projet)."));
             }
         }
         for (i, m) in self.marks.iter().flatten().enumerate() {
@@ -613,7 +627,7 @@ impl SketchView {
             p.text(
                 canvas.right_bottom() - vec2(12.0, 10.0),
                 Align2::RIGHT_BOTTOM,
-                format!("X {:.2}   Y {:.2}", pos.x, pos.y),
+                position(pos),
                 theme::mono(12.0),
                 pal.weak,
             );
@@ -652,7 +666,7 @@ impl SketchView {
             if out.status.is_none()
                 && let Some(m) = sketch.session.log.last()
             {
-                out.status = Some(translate(m));
+                out.status = Some(translate(&resultat(m)));
             }
             self.log_seen = n;
         }
@@ -671,7 +685,7 @@ impl SketchView {
             let d = to - base;
             let text = format!(
                 "L {}   {}°",
-                fmt_num((d.x.hypot(d.y) * 100.0).round() / 100.0),
+                fmt_long(d.x.hypot(d.y)),
                 fmt_num((d.y.atan2(d.x).to_degrees() * 10.0).round() / 10.0)
             );
             let font = theme::mono(11.5);
@@ -709,17 +723,17 @@ impl SketchView {
             });
         }
         let labels = [
-            ("Accroches", !a.osnap_off, "F3 : accroches aux objets ; clic droit : types d'accroches"),
-            ("Grille", a.grid_snap, "F9 : points sur la grille ; clic droit : pas"),
-            ("Ortho", a.ortho, "F8 : traits horizontaux ou verticaux"),
-            ("Polaire", a.polar, "F10 : angles par pas ; clic droit : pas d'angle"),
+            (t!("Accroches"), !a.osnap_off, t!("F3 : accroches aux objets ; clic droit : types d'accroches")),
+            (t!("Grille"), a.grid_snap, t!("F9 : points sur la grille ; clic droit : pas")),
+            (t!("Ortho"), a.ortho, t!("F8 : traits horizontaux ou verticaux")),
+            (t!("Polaire"), a.polar, t!("F10 : angles par pas ; clic droit : pas d'angle")),
         ];
         let font = theme::regular(11.5);
         let mut x = canvas.left() + 10.0;
         let y = canvas.bottom() - 30.0;
         for (k, (label, on, tip)) in labels.iter().enumerate() {
             let text = match k {
-                1 => format!("{label} {} mm", fmt_num(a.grid())),
+                1 => format!("{label} {}", unites::longueur(a.grid())),
                 3 => format!("{label} {}°", fmt_num(a.polar_deg())),
                 _ => (*label).to_owned(),
             };
@@ -757,8 +771,8 @@ impl SketchView {
                     }
                 }
                 1 => {
-                    for g in [0.5, 1.0, 2.0, 2.5, 5.0, 10.0] {
-                        if ui.radio(a.grid() == g, format!("{} mm", fmt_num(g))).clicked() {
+                    for g in Aids::grilles() {
+                        if ui.radio(a.grid() == g, unites::longueur(g)).clicked() {
                             a.grid_step = g;
                             a.grid_snap = true;
                         }
@@ -774,7 +788,7 @@ impl SketchView {
                     }
                 }
                 _ => {
-                    ui.label("Pas de réglage");
+                    ui.label(t!("Pas de réglage"));
                 }
             });
             x = r.right() + 4.0;
@@ -801,7 +815,7 @@ impl SketchView {
             egui::Frame::menu(ui.style()).show(ui, |ui| {
                 ui.set_min_width(170.0);
                 for (k, label) in
-                    [(0, "Tout voir"), (1, "Cadrer la sélection"), (2, "Cadrer le brut et le dessin"), (3, "Zoom avant"), (4, "Zoom arrière")]
+                    [(0, t!("Tout voir")), (1, t!("Cadrer la sélection")), (2, t!("Cadrer le brut et le dessin")), (3, t!("Zoom avant")), (4, t!("Zoom arrière"))]
                 {
                     if ui.button(label).clicked() {
                         pick = Some(k);
@@ -850,23 +864,23 @@ impl SketchView {
             }
         }
         let prompt = s.current_prompt();
-        let msg = prompt.as_ref().map_or_else(|| "Commande".to_owned(), |p| translate(&p.message));
+        let msg = prompt.as_ref().map_or_else(|| t!("Commande").to_owned(), |p| translate(&p.message));
         c.label(RichText::new(msg).font(theme::bold(13.0)).color(if prompt.is_some() { pal.orange } else { pal.weak }));
         if self.verrou {
-            c.label(RichText::new("En boucle, Échap pour finir").font(theme::regular(12.0)).color(pal.blue));
+            c.label(RichText::new(t!("En boucle, Échap pour finir")).font(theme::regular(12.0)).color(pal.blue));
         }
         if let Some((chanfrein, valeur)) = self.coins {
             let mut v = valeur;
-            c.label(if chanfrein { "Chanfrein" } else { "Rayon" });
-            let r = c.add(egui::DragValue::new(&mut v).range(0.1..=500.0).speed(0.1).max_decimals(2).suffix(" mm"));
-            if r.on_hover_text("Coins de ce rectangle et des suivants").changed() {
+            c.label(if chanfrein { t!("Chanfrein") } else { t!("Rayon") });
+            let r = c.add(egui::DragValue::new(&mut v).range(0.1..=500.0).speed(0.1).max_decimals(2).unite(" mm"));
+            if r.on_hover_text(t!("Coins de ce rectangle et des suivants")).changed() {
                 out.coins = Some(v);
             }
         }
         let mut kw_clicked = None;
         if let Some(p) = &prompt {
             for k in &p.keywords {
-                if c.small_button(option_fr(k)).on_hover_text(format!("Option de la commande (au clavier : {k})")).clicked() {
+                if c.small_button(option_fr(k)).on_hover_text(tf!("Option de la commande (au clavier : {k})")).clicked() {
                     kw_clicked = Some(k.clone());
                 }
             }
@@ -875,11 +889,11 @@ impl SketchView {
             .id(id)
             .font(theme::mono(13.0))
             .hint_text(if prompt.is_some() {
-                "valeur, x,y ou @dx,dy (calculs : W/2+5), Entrée"
+                t!("valeur, x,y ou @dx,dy (calculs : W/2+5), Entrée")
             } else if self.no_commands {
-                "commandes du ruban (commandes tapées : voir Options)"
+                t!("commandes du ruban (commandes tapées : voir Options)")
             } else {
-                "commande (ligne, cercle, rect...)"
+                t!("commande (ligne, cercle, rect...)")
             })
             .desired_width(c.available_width());
         let resp = c.add(te);
@@ -902,15 +916,16 @@ impl SketchView {
                 let (w, h) = (self.stock[2] - self.stock[0], self.stock[3] - self.stock[1]);
                 // option tapée en français
                 let fr = s.current_prompt().and_then(|p| p.keywords.into_iter().find(|k| option_fr(k).to_lowercase() == text.to_lowercase()));
-                match with_expressions(&text, w, h) {
+                let longueur = s.current_prompt().is_none_or(|p| attend_longueur(&p));
+                match with_expressions(&text, w, h, longueur) {
                     _ if fr.is_some() => s.input(Input::Keyword(fr.unwrap_or_default())).map_err(|e| e.to_string()),
                     Ok(t) => s.cmdline(&t).map_err(|e| e.to_string()),
                     Err(e) => Err(e),
                 }
             } else if self.no_commands {
-                Err("commandes de CadCraft désactivées (Options > Général > Dessin) : utiliser le ruban".to_owned())
+                Err(t!("commandes de CadCraft désactivées (Options > Général > Dessin) : utiliser le ruban").to_owned())
             } else {
-                s.cmdline(&command_alias(&text)).map_err(|e| e.to_string())
+                commande(s, &text)
             };
             out.status = r.err();
             resp.request_focus();
@@ -960,41 +975,48 @@ fn command_alias(t: &str) -> String {
     cmd.to_owned()
 }
 
-/// Invites de CadCraft en français (les autres restent en anglais).
+/// Invites de CadCraft dans la langue choisie (celles qui n'ont pas de traduction restent en anglais).
 pub(super) fn translate(msg: &str) -> String {
     const T: &[(&str, &str)] = &[
-        ("Specify first point", "Premier point"),
-        ("Specify next point", "Point suivant"),
-        ("Specify start point of arc", "Point de départ de l'arc"),
-        ("Specify second point of arc", "Deuxième point de l'arc"),
-        ("Specify end point of arc (hold Ctrl to switch direction)", "Extrémité de l'arc (Ctrl : inverser le sens)"),
-        ("Specify end point of arc", "Extrémité de l'arc"),
-        ("Specify endpoint of arc", "Extrémité de l'arc"),
-        ("Specify center point of arc", "Centre de l'arc"),
-        ("Specify radius of arc", "Rayon de l'arc"),
-        ("Specify included angle", "Angle de l'arc"),
-        ("Specify center point for circle", "Centre du cercle"),
-        ("Specify radius of circle", "Rayon du cercle"),
-        ("Specify diameter of circle", "Diamètre du cercle"),
-        ("Specify first point on circle", "Premier point du cercle"),
-        ("Specify second point on circle", "Deuxième point du cercle"),
-        ("Specify third point on circle", "Troisième point du cercle"),
-        ("Specify first corner point", "Premier coin"),
-        ("Specify other corner point", "Coin opposé"),
-        ("Specify center point for rectangle", "Centre du rectangle"),
-        ("Specify fillet radius for rectangles", "Rayon des congés"),
-        ("Specify rotation angle", "Angle de rotation"),
-        ("Enter rectangle length", "Longueur du rectangle"),
-        ("Enter rectangle width", "Largeur du rectangle"),
-        ("Specify start point", "Point de départ"),
-        ("Specify second point", "Deuxième point"),
-        ("Specify base point", "Point de base"),
-        ("Select objects", "Choisir les objets"),
-        ("Specify offset distance", "Distance de décalage"),
+        ("Specify first point", n!("Premier point")),
+        ("Specify next point", n!("Point suivant")),
+        ("Specify start point of arc", n!("Point de départ de l'arc")),
+        ("Specify second point of arc", n!("Deuxième point de l'arc")),
+        ("Specify end point of arc (hold Ctrl to switch direction)", n!("Extrémité de l'arc (Ctrl : inverser le sens)")),
+        ("Specify end point of arc", n!("Extrémité de l'arc")),
+        ("Specify endpoint of arc", n!("Extrémité de l'arc")),
+        ("Specify center point of arc", n!("Centre de l'arc")),
+        ("Specify radius of arc", n!("Rayon de l'arc")),
+        ("Specify included angle", n!("Angle de l'arc")),
+        ("Specify center point for circle", n!("Centre du cercle")),
+        ("Specify radius of circle", n!("Rayon du cercle")),
+        ("Specify diameter of circle", n!("Diamètre du cercle")),
+        ("Specify first point on circle", n!("Premier point du cercle")),
+        ("Specify second point on circle", n!("Deuxième point du cercle")),
+        ("Specify third point on circle", n!("Troisième point du cercle")),
+        ("Specify first corner point", n!("Premier coin")),
+        ("Specify other corner point", n!("Coin opposé")),
+        ("Specify center point for rectangle", n!("Centre du rectangle")),
+        ("Specify fillet radius for rectangles", n!("Rayon des congés")),
+        ("Specify rotation angle", n!("Angle de rotation")),
+        ("Enter rectangle length", n!("Longueur du rectangle")),
+        ("Enter rectangle width", n!("Largeur du rectangle")),
+        ("Specify start point", n!("Point de départ")),
+        ("Specify second point", n!("Deuxième point")),
+        ("Specify base point", n!("Point de base")),
+        ("Select objects", n!("Choisir les objets")),
+        ("Specify offset distance", n!("Distance de décalage")),
     ];
     let m = msg.trim_end_matches(':').trim();
+    // les invites de CadCraft sont écrites en anglais
+    if makercraft_langue::code() == "en" {
+        return m.to_owned();
+    }
     if let Some((_, fr)) = T.iter().find(|(en, _)| m.starts_with(en)) {
-        return (*fr).to_owned();
+        return t!(fr).to_owned();
+    }
+    if makercraft_langue::code() != makercraft_langue::SOURCE {
+        return m.to_owned();
     }
     let cat = catalogue();
     if let Some(fr) = cat.get(m).or_else(|| cat.get(format!("{m}:").as_str())) {
@@ -1015,142 +1037,145 @@ pub(super) fn translate(msg: &str) -> String {
 /// ne comptent pas ; une option inconnue reste en anglais.
 fn option_fr(k: &str) -> &str {
     const T: &[(&str, &str)] = &[
-        ("yes", "Oui"),
-        ("no", "Non"),
-        ("undo", "Annuler le dernier"),
-        ("close", "Fermer"),
-        ("exit", "Terminer"),
-        ("multiple", "Plusieurs"),
-        ("single", "Un seul"),
-        ("total", "Total"),
-        ("arc", "Arc"),
-        ("line", "Ligne"),
-        ("length", "Longueur"),
-        ("width", "Largeur"),
-        ("halfwidth", "Demi-largeur"),
-        ("height", "Hauteur"),
-        ("angle", "Angle"),
-        ("ang", "Angle"),
-        ("angular", "Angulaire"),
-        ("direction", "Direction"),
-        ("radius", "Rayon"),
-        ("diameter", "Diamètre"),
-        ("center", "Centre"),
-        ("second pt", "Deuxième point"),
-        ("first point", "Premier point"),
-        ("2p", "2 points"),
-        ("3p", "3 points"),
-        ("ttr (tan tan radius)", "Tangent, tangent, rayon"),
-        ("chamfer", "Chanfrein"),
-        ("fillet", "Congé"),
-        ("elevation", "Élévation"),
-        ("thickness", "Épaisseur"),
-        ("area", "Aire"),
-        ("dimensions", "Dimensions"),
-        ("rotation", "Rotation"),
-        ("pick points", "Choisir des points"),
-        ("isocircle", "Cercle isométrique"),
-        ("circumscribed about circle", "Circonscrit au cercle"),
-        ("inscribed in circle", "Inscrit dans le cercle"),
-        ("edge", "Côté"),
-        ("through", "Par un point"),
-        ("erase", "Effacer l'original"),
-        ("layer", "Calque"),
-        ("source", "Origine"),
-        ("current", "Courant"),
-        ("trim", "Ajuster"),
-        ("no trim", "Sans ajuster"),
-        ("polyline", "Polyligne"),
-        ("distance", "Distance"),
-        ("method", "Méthode"),
-        ("copy", "Copier"),
-        ("reference", "Référence"),
-        ("displacement", "Déplacement"),
-        ("array", "Réseau"),
-        ("fit", "Lisser"),
-        ("points", "Points"),
-        ("delta", "Écart"),
-        ("dynamic", "À la souris"),
-        ("percent", "Pourcentage"),
-        ("hor", "Horizontale"),
-        ("ver", "Verticale"),
-        ("horizontal", "Horizontal"),
-        ("vertical", "Vertical"),
-        ("bisect", "Bissectrice"),
-        ("offset", "Décalée"),
-        ("object", "Objet"),
-        ("block", "Bloc"),
-        ("associative", "Associatif"),
-        ("angle between", "Angle entre éléments"),
-        ("axis of rotation", "Axe de rotation"),
-        ("base point", "Point de base"),
-        ("base", "Base"),
-        ("columns", "Colonnes"),
-        ("rows", "Rangées"),
-        ("count", "Nombre"),
-        ("fill angle", "Angle à remplir"),
-        ("items", "Éléments"),
-        ("key point", "Point clé"),
-        ("levels", "Niveaux"),
-        ("path", "Chemin"),
-        ("polar", "Polaire"),
-        ("rectangular", "Rectangulaire"),
-        ("rotate items", "Tourner les éléments"),
-        ("spacing", "Espacement"),
-        ("unit cell", "Cellule"),
-        ("rotate", "Tourner"),
-        ("rotated", "Tournée"),
-        ("scale", "Échelle"),
-        ("move", "Déplacer"),
-        ("mtext", "Texte long"),
-        ("text", "Texte"),
-        ("select", "Choisir"),
-        ("xdatum", "Abscisse"),
-        ("ydatum", "Ordonnée"),
-        ("continuity", "Continuité"),
-        ("smooth", "Lisse"),
-        ("tangent", "Tangent"),
-        ("tangents", "Tangentes"),
-        ("break", "Couper"),
-        ("decurve", "Enlever les courbes"),
-        ("edit vertex", "Modifier un sommet"),
-        ("go", "Exécuter"),
-        ("insert", "Insérer"),
-        ("join", "Joindre"),
-        ("ltype gen", "Type de ligne continu"),
-        ("next", "Suivant"),
-        ("previous", "Précédent"),
-        ("regen", "Régénérer"),
-        ("reverse", "Inverser"),
-        ("spline", "Spline"),
-        ("straighten", "Redresser"),
-        ("cv", "Points de contrôle"),
-        ("knots", "Nœuds"),
-        ("end tangency", "Tangence de fin"),
-        ("start tangency", "Tangence de départ"),
-        ("tolerance", "Tolérance"),
-        ("chord", "Corde"),
-        ("square root", "Racine carrée"),
-        ("uniform", "Uniforme"),
-        ("multiple points", "Plusieurs points"),
-        ("settings", "Réglages"),
-        ("style", "Style"),
-        ("justify", "Justification"),
-        ("add", "Ajouter"),
-        ("remove", "Retirer"),
-        ("all", "Tout"),
-        ("none", "Aucun"),
-        ("last", "Dernier"),
-        ("on", "Oui"),
-        ("off", "Non"),
-        ("auto", "Auto"),
-        ("mode", "Mode"),
-        ("point", "Point"),
-        ("intersection", "Intersection"),
-        ("volume", "Volume"),
+        ("yes", n!("Oui")),
+        ("no", n!("Non")),
+        ("undo", n!("Annuler le dernier")),
+        ("close", n!("Fermer")),
+        ("exit", n!("Terminer")),
+        ("multiple", n!("Plusieurs")),
+        ("single", n!("Un seul")),
+        ("total", n!("Total")),
+        ("arc", n!("Arc")),
+        ("line", n!("Ligne")),
+        ("length", n!("Longueur")),
+        ("width", n!("Largeur")),
+        ("halfwidth", n!("Demi-largeur")),
+        ("height", n!("Hauteur")),
+        ("angle", n!("Angle")),
+        ("ang", n!("Angle")),
+        ("angular", n!("Angulaire")),
+        ("direction", n!("Direction")),
+        ("radius", n!("Rayon")),
+        ("diameter", n!("Diamètre")),
+        ("center", n!("Centre")),
+        ("second pt", n!("Deuxième point")),
+        ("first point", n!("Premier point")),
+        ("2p", n!("2 points")),
+        ("3p", n!("3 points")),
+        ("ttr (tan tan radius)", n!("Tangent, tangent, rayon")),
+        ("chamfer", n!("Chanfrein")),
+        ("fillet", n!("Congé")),
+        ("elevation", n!("Élévation")),
+        ("thickness", n!("Épaisseur")),
+        ("area", n!("Aire")),
+        ("dimensions", n!("Dimensions")),
+        ("rotation", n!("Rotation")),
+        ("pick points", n!("Choisir des points")),
+        ("isocircle", n!("Cercle isométrique")),
+        ("circumscribed about circle", n!("Circonscrit au cercle")),
+        ("inscribed in circle", n!("Inscrit dans le cercle")),
+        ("edge", n!("Côté")),
+        ("through", n!("Par un point")),
+        ("erase", n!("Effacer l'original")),
+        ("layer", n!("Calque")),
+        ("source", n!("Origine")),
+        ("current", n!("Courant")),
+        ("trim", n!("Ajuster")),
+        ("no trim", n!("Sans ajuster")),
+        ("polyline", n!("Polyligne")),
+        ("distance", n!("Distance")),
+        ("method", n!("Méthode")),
+        ("copy", n!("Copier")),
+        ("reference", n!("Référence")),
+        ("displacement", n!("Déplacement")),
+        ("array", n!("Réseau")),
+        ("fit", n!("Lisser")),
+        ("points", n!("Points")),
+        ("delta", n!("Écart")),
+        ("dynamic", n!("À la souris")),
+        ("percent", n!("Pourcentage")),
+        ("hor", n!("Horizontale")),
+        ("ver", n!("Verticale")),
+        ("horizontal", n!("Horizontal")),
+        ("vertical", n!("Vertical")),
+        ("bisect", n!("Bissectrice")),
+        ("offset", n!("Décalée")),
+        ("object", n!("Objet")),
+        ("block", n!("Bloc")),
+        ("associative", n!("Associatif")),
+        ("angle between", n!("Angle entre éléments")),
+        ("axis of rotation", n!("Axe de rotation")),
+        ("base point", n!("Point de base")),
+        ("base", n!("Base")),
+        ("columns", n!("Colonnes")),
+        ("rows", n!("Rangées")),
+        ("count", n!("Nombre")),
+        ("fill angle", n!("Angle à remplir")),
+        ("items", n!("Éléments")),
+        ("key point", n!("Point clé")),
+        ("levels", n!("Niveaux")),
+        ("path", n!("Chemin")),
+        ("polar", n!("Polaire")),
+        ("rectangular", n!("Rectangulaire")),
+        ("rotate items", n!("Tourner les éléments")),
+        ("spacing", n!("Espacement")),
+        ("unit cell", n!("Cellule")),
+        ("rotate", n!("Tourner")),
+        ("rotated", n!("Tournée")),
+        ("scale", n!("Échelle")),
+        ("move", n!("Déplacer")),
+        ("mtext", n!("Texte long")),
+        ("text", n!("Texte")),
+        ("select", n!("Choisir")),
+        ("xdatum", n!("Abscisse")),
+        ("ydatum", n!("Ordonnée")),
+        ("continuity", n!("Continuité")),
+        ("smooth", n!("Lisse")),
+        ("tangent", n!("Tangent")),
+        ("tangents", n!("Tangentes")),
+        ("break", n!("Couper")),
+        ("decurve", n!("Enlever les courbes")),
+        ("edit vertex", n!("Modifier un sommet")),
+        ("go", n!("Exécuter")),
+        ("insert", n!("Insérer")),
+        ("join", n!("Joindre")),
+        ("ltype gen", n!("Type de ligne continu")),
+        ("next", n!("Suivant")),
+        ("previous", n!("Précédent")),
+        ("regen", n!("Régénérer")),
+        ("reverse", n!("Inverser")),
+        ("spline", n!("Spline")),
+        ("straighten", n!("Redresser")),
+        ("cv", n!("Points de contrôle")),
+        ("knots", n!("Nœuds")),
+        ("end tangency", n!("Tangence de fin")),
+        ("start tangency", n!("Tangence de départ")),
+        ("tolerance", n!("Tolérance")),
+        ("chord", n!("Corde")),
+        ("square root", n!("Racine carrée")),
+        ("uniform", n!("Uniforme")),
+        ("multiple points", n!("Plusieurs points")),
+        ("settings", n!("Réglages")),
+        ("style", n!("Style")),
+        ("justify", n!("Justification")),
+        ("add", n!("Ajouter")),
+        ("remove", n!("Retirer")),
+        ("all", n!("Tout")),
+        ("none", n!("Aucun")),
+        ("last", n!("Dernier")),
+        ("on", n!("Oui")),
+        ("off", n!("Non")),
+        ("auto", n!("Auto")),
+        ("mode", n!("Mode")),
+        ("point", n!("Point")),
+        ("intersection", n!("Intersection")),
+        ("volume", n!("Volume")),
     ];
+    if makercraft_langue::code() == "en" {
+        return k;
+    }
     let lower = k.to_lowercase();
-    T.iter().find(|(en, _)| *en == lower).map_or(k, |(_, fr)| fr)
+    T.iter().find(|(en, _)| *en == lower).map_or(k, |(_, fr)| t!(fr))
 }
 
 /// Catalogue français de CadCraft (`crates/ui-egui/src/i18n/fr.tsv` de CadCraft 0.20.1,
@@ -1185,7 +1210,7 @@ fn context_menu(ui: &mut Ui, sketch: &mut Sketch, list: &render::DisplayList, ou
     ui.set_min_width(190.0);
     if sketch.session.running.is_some() {
         let s = &mut sketch.session;
-        if ui.button("Valider (Entrée)").clicked() {
+        if ui.button(t!("Valider (Entrée)")).clicked() {
             out.status = status(s.input(Input::Enter));
         }
         let keywords = s.current_prompt().map(|p| p.keywords).unwrap_or_default();
@@ -1198,7 +1223,7 @@ fn context_menu(ui: &mut Ui, sketch: &mut Sketch, list: &render::DisplayList, ou
             }
         }
         ui.separator();
-        if ui.button("Annuler la commande (Échap)").clicked() {
+        if ui.button(t!("Annuler la commande (Échap)")).clicked() {
             s.cancel();
         }
         return;
@@ -1206,13 +1231,13 @@ fn context_menu(ui: &mut Ui, sketch: &mut Sketch, list: &render::DisplayList, ou
     let sel = sketch.editable(&sketch.session.selection());
 
     if sel.is_empty() {
-        for (label, cmd) in [("Ligne", "line"), ("Polyligne", "pline"), ("Rectangle", "rectang"), ("Cercle", "circle"), ("Arc", "arc")] {
+        for (label, cmd) in [(t!("Ligne"), "line"), (t!("Polyligne"), "pline"), (t!("Rectangle"), "rectang"), (t!("Cercle"), "circle"), (t!("Arc"), "arc")] {
             if ui.button(label).clicked() {
                 run_cmd(sketch, cmd, out);
             }
         }
         ui.separator();
-        if ui.button("Tout sélectionner").clicked() {
+        if ui.button(t!("Tout sélectionner")).clicked() {
             let mut all: Vec<doc::Handle> = Vec::new();
             for p in &list.prims {
                 if !all.contains(&p.handle) {
@@ -1223,26 +1248,26 @@ fn context_menu(ui: &mut Ui, sketch: &mut Sketch, list: &render::DisplayList, ou
             sketch.session.set_selection(all);
         }
         ui.separator();
-        if ui.button("Annuler").clicked() {
+        if ui.button(t!("Annuler")).clicked() {
             run_cmd(sketch, "undo", out);
         }
-        if ui.button("Rétablir").clicked() {
+        if ui.button(t!("Rétablir")).clicked() {
             run_cmd(sketch, "redo", out);
         }
         return;
     }
-    if ui.button("Cotes de la sélection... (Entrée)").clicked() {
+    if ui.button(t!("Cotes de la sélection... (Entrée)")).clicked() {
         out.open_dims = true;
     }
     ui.separator();
     for (label, cmd) in [
-        ("Déplacer", "move"),
-        ("Copier", "copy"),
-        ("Rotation", "rotate"),
-        ("Miroir", "mirror"),
-        ("Échelle", "scale"),
-        ("Décaler", "offset"),
-        ("Décomposer", "explode"),
+        (t!("Déplacer"), "move"),
+        (t!("Copier"), "copy"),
+        (t!("Rotation"), "rotate"),
+        (t!("Miroir"), "mirror"),
+        (t!("Échelle"), "scale"),
+        (t!("Décaler"), "offset"),
+        (t!("Décomposer"), "explode"),
     ] {
         if ui.button(label).clicked() {
             out.command = Some(cmd);
@@ -1257,7 +1282,7 @@ fn context_menu(ui: &mut Ui, sketch: &mut Sketch, list: &render::DisplayList, ou
         .map(|l| l.name)
         .filter(|n| n != "Defpoints" && !(here.len() == sel.len() && here.iter().all(|h| h == n)))
         .collect();
-    ui.menu_button("Envoyer dans le contour", |ui| {
+    ui.menu_button(t!("Envoyer dans le contour"), |ui| {
         for t in &targets {
             if ui.button(t).clicked() {
                 let hs: Vec<String> = sel.iter().map(|h| h.hex()).collect();
@@ -1266,10 +1291,10 @@ fn context_menu(ui: &mut Ui, sketch: &mut Sketch, list: &render::DisplayList, ou
         }
     });
     ui.separator();
-    if ui.button("Supprimer (Suppr)").clicked() {
+    if ui.button(t!("Supprimer (Suppr)")).clicked() {
         run_cmd(sketch, "erase", out);
     }
-    if ui.button("Tout désélectionner (Échap)").clicked() {
+    if ui.button(t!("Tout désélectionner (Échap)")).clicked() {
         sketch.session.set_selection(Vec::new());
     }
 }
@@ -1279,10 +1304,10 @@ fn vertex_menu(ui: &mut Ui, sketch: &mut Sketch, h: doc::Handle, at: WVec, out: 
     use makercraft_dao::sketch::VertexOp;
     ui.set_min_width(220.0);
     for (label, op) in [
-        ("Supprimer le sommet", VertexOp::Delete),
-        ("Segment suivant en arc", VertexOp::Arc),
-        ("Segment suivant en droite", VertexOp::Straight),
-        ("Ajouter un sommet ici (milieu)", VertexOp::Insert),
+        (t!("Supprimer le sommet"), VertexOp::Delete),
+        (t!("Segment suivant en arc"), VertexOp::Arc),
+        (t!("Segment suivant en droite"), VertexOp::Straight),
+        (t!("Ajouter un sommet ici (milieu)"), VertexOp::Insert),
     ] {
         if ui.button(label).clicked() {
             out.status = sketch.vertex_op(h, at, op).err();
@@ -1310,15 +1335,15 @@ fn stock_point(b: [f64; 4], w: WVec, ap: f64) -> Option<(WVec, &'static str)> {
     }
     let (cx, cy) = ((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0);
     let pts = [
-        (b[0], b[1], "coin du brut"),
-        (b[2], b[1], "coin du brut"),
-        (b[2], b[3], "coin du brut"),
-        (b[0], b[3], "coin du brut"),
-        (cx, b[1], "milieu du bord"),
-        (b[2], cy, "milieu du bord"),
-        (cx, b[3], "milieu du bord"),
-        (b[0], cy, "milieu du bord"),
-        (cx, cy, "centre du brut"),
+        (b[0], b[1], t!("coin du brut")),
+        (b[2], b[1], t!("coin du brut")),
+        (b[2], b[3], t!("coin du brut")),
+        (b[0], b[3], t!("coin du brut")),
+        (cx, b[1], t!("milieu du bord")),
+        (b[2], cy, t!("milieu du bord")),
+        (cx, b[3], t!("milieu du bord")),
+        (b[0], cy, t!("milieu du bord")),
+        (cx, cy, t!("centre du brut")),
     ];
     pts.iter()
         .map(|&(x, y, n)| (WVec::new(x, y), n))
@@ -1329,24 +1354,111 @@ fn stock_point(b: [f64; 4], w: WVec, ap: f64) -> Option<(WVec, &'static str)> {
 /// Remplace dans une saisie (`x,y`, `@dx,dy`, `<angle`, `longueur`) chaque partie qui est un
 /// calcul par sa valeur. `W` et `H` : largeur et hauteur du brut. Le point décimal est `.`, la
 /// virgule séparant les coordonnées.
-pub fn with_expressions(text: &str, w: f64, h: f64) -> Result<String, String> {
+/// `longueur` : la commande attend une longueur ou un point ; l'affichage en pouces convertit
+/// alors les nombres en mm, sauf l'angle d'une saisie `<angle`.
+pub fn with_expressions(text: &str, w: f64, h: f64, longueur: bool) -> Result<String, String> {
+    let pouces = longueur && unites::pouces();
+    let k = if pouces { unites::POUCE } else { 1.0 };
     let parts: Vec<String> = text
         .split(',')
         .map(|part| {
             let t = part.trim();
+            // `@longueur<angle` : seule la longueur change d'unité
+            if longueur && let Some((l, a)) = t.split_once('<').filter(|(l, _)| !l.is_empty()) {
+                let l = with_expressions(l, w, h, true)?;
+                return Ok(format!("{l}<{a}"));
+            }
             let (prefix, body) = match t.chars().next() {
                 Some(c @ ('@' | '<')) => (c.to_string(), &t[1..]),
                 _ => (String::new(), t),
             };
+            let k = if prefix == "<" { 1.0 } else { k };
+            // `3mm`, `0.5in`, et en pouces `1 1/2`
+            if longueur
+                && prefix != "<"
+                && let Some(v) = unites::lire(body)
+                && (body.ends_with(['m', 'n', '"']) || (pouces && body.contains(' ')))
+            {
+                return Ok(format!("{prefix}{}", trim_num(v)));
+            }
+            let nombre = body.parse::<f64>().ok().filter(|_| k != 1.0);
+            if let Some(v) = nombre {
+                return Ok(format!("{prefix}{}", trim_num(v * k)));
+            }
             let calc =
                 body.chars().any(|c| matches!(c, '+' | '*' | '/' | '(' | ')' | 'W' | 'H' | 'w' | 'h')) || body.trim_start_matches('-').contains('-');
             if !calc || body.chars().any(|c| c.is_alphabetic() && !matches!(c, 'W' | 'H' | 'w' | 'h')) {
                 return Ok(part.to_owned());
             }
-            eval(body, w, h).map(|v| format!("{prefix}{}", trim_num(v)))
+            eval(body, w / k, h / k).map(|v| format!("{prefix}{}", trim_num(v * k)))
         })
         .collect::<Result<_, _>>()?;
     Ok(parts.join(","))
+}
+
+/// Vrai si la valeur demandée est une longueur ou un point, et non un angle, un nombre ou un texte.
+fn attend_longueur(p: &Prompt) -> bool {
+    const AUTRES: [&str; 8] = ["angle", "factor", "number", "scale", "percent", "rotation", "rate", "ratio"];
+    let m = p.message.to_lowercase();
+    // un point accepte toujours une distance directe : « Specify second point or angle »
+    p.accept.point && !AUTRES.iter().any(|a| m.contains(&format!("{a}:")) || m.trim_end().ends_with(a))
+        || p.accept.number && !AUTRES.iter().any(|a| m.contains(a))
+}
+
+/// Lance une commande tapée. En pouces, les valeurs tapées à la suite du nom (`circle 0,0 1`)
+/// passent une à une, chacune selon ce que la commande demande.
+fn commande(s: &mut Session, text: &str) -> Result<(), String> {
+    let suite = text.contains(' ') && !text.starts_with('(');
+    if !unites::pouces() || !suite {
+        return s.cmdline(&command_alias(text)).map_err(|e| e.to_string());
+    }
+    for (i, mot) in text.split_whitespace().enumerate() {
+        let mot = match s.current_prompt() {
+            _ if i == 0 => command_alias(mot),
+            Some(p) if attend_longueur(&p) => with_expressions(mot, 0.0, 0.0, true)?,
+            _ => mot.to_owned(),
+        };
+        s.cmdline(&mot).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Mesures affichées par CadCraft (`Distance = 25.4000`), dans l'unité choisie. Les valeurs que
+/// l'on ne reconnaît pas (angle, volume) restent telles quelles.
+fn resultat(m: &str) -> String {
+    if !unites::pouces() {
+        return m.to_owned();
+    }
+    let mut morceaux = m.split(" = ");
+    let mut out = morceaux.next().unwrap_or_default().to_owned();
+    for suite in morceaux {
+        let nom = out.to_lowercase();
+        let puissance = match nom.rsplit([' ', ',']).next().unwrap_or_default() {
+            "distance" | "perimeter" | "length" | "circumference" | "radius" | "diameter" | "x" | "y" | "z" => 1,
+            "area" => 2,
+            _ => 0,
+        };
+        let fin = suite.find(|c: char| !(c.is_ascii_digit() || c == '-' || c == '.')).unwrap_or(suite.len());
+        let (n, reste) = suite.split_at(fin);
+        out.push_str(" = ");
+        match n.trim_end_matches('.').parse::<f64>() {
+            Ok(v) if puissance > 0 => out.push_str(&trim_num(v / unites::POUCE.powi(puissance))),
+            _ => out.push_str(n),
+        }
+        out.push_str(reste);
+    }
+    out
+}
+
+/// Position du curseur, en bas de la vue.
+fn position(p: WVec) -> String {
+    let u = unites::valeur;
+    if unites::pouces() { format!("X {:.3}   Y {:.3} in", u(p.x), u(p.y)) } else { format!("X {:.2}   Y {:.2}", p.x, p.y) }
+}
+
+/// Longueur au curseur : 2 décimales en mm, 4 en pouces.
+fn fmt_long(v: f64) -> String {
+    if unites::pouces() { unites::nombre(v) } else { fmt_num(v) }
 }
 
 fn trim_num(v: f64) -> String {
@@ -1360,9 +1472,9 @@ fn eval(s: &str, w: f64, h: f64) -> Result<f64, String> {
     let mut i = 0;
     let v = expr(&chars, &mut i, w, h)?;
     if i != chars.len() {
-        return Err(format!("calcul incompris : « {s} »"));
+        return Err(tf!("calcul incompris : « {s} »"));
     }
-    if v.is_finite() { Ok(v) } else { Err(format!("calcul impossible : « {s} »")) }
+    if v.is_finite() { Ok(v) } else { Err(tf!("calcul impossible : « {s} »")) }
 }
 
 fn expr(c: &[char], i: &mut usize, w: f64, h: f64) -> Result<f64, String> {
@@ -1395,7 +1507,7 @@ fn factor(c: &[char], i: &mut usize, w: f64, h: f64) -> Result<f64, String> {
             *i += 1;
             let v = expr(c, i, w, h)?;
             if c.get(*i) != Some(&')') {
-                return Err("parenthèse fermante manquante".into());
+                return Err(t!("parenthèse fermante manquante").into());
             }
             *i += 1;
             Ok(v)
@@ -1414,7 +1526,7 @@ fn factor(c: &[char], i: &mut usize, w: f64, h: f64) -> Result<f64, String> {
                 *i += 1;
             }
             let n: String = c[start..*i].iter().collect();
-            n.parse::<f64>().map_err(|_| "nombre attendu dans le calcul".to_owned())
+            n.parse::<f64>().map_err(|_| t!("nombre attendu dans le calcul").to_owned())
         }
     }
 }
@@ -1422,16 +1534,16 @@ fn factor(c: &[char], i: &mut usize, w: f64, h: f64) -> Result<f64, String> {
 /// Nombre sans zéros inutiles (2,5 ; 10).
 fn fmt_num(v: f64) -> String {
     let s = format!("{v:.2}");
-    s.trim_end_matches('0').trim_end_matches('.').replace('.', ",")
+    makercraft_langue::decimale(s.trim_end_matches('0').trim_end_matches('.'))
 }
 
 fn snap_label(name: &str) -> &str {
     match name {
-        "Endpoint" | "endpoint" => "extrémité",
-        "Midpoint" | "midpoint" => "milieu",
-        "Center" | "center" => "centre",
-        "Intersection" | "intersection" => "intersection",
-        "Quadrant" | "quadrant" => "quadrant",
+        "Endpoint" | "endpoint" => t!("extrémité"),
+        "Midpoint" | "midpoint" => t!("milieu"),
+        "Center" | "center" => t!("centre"),
+        "Intersection" | "intersection" => t!("intersection"),
+        "Quadrant" | "quadrant" => t!("quadrant"),
         other => other,
     }
 }
@@ -1439,9 +1551,10 @@ fn snap_label(name: &str) -> &str {
 fn grid(p: &Painter, xf: &Xf, pal: &Palette) {
     let r = p.clip_rect();
     // pas de grille : environ 24 px, multiple de 1, 2, 5
-    let target = 24.0 / xf.scale;
+    let unite = if unites::pouces() { unites::POUCE } else { 1.0 };
+    let target = 24.0 / xf.scale / unite;
     let mag = 10f64.powf(target.log10().floor());
-    let step = [1.0, 2.0, 5.0, 10.0].iter().map(|k| k * mag).find(|s| *s >= target).unwrap_or(mag * 10.0);
+    let step = [1.0, 2.0, 5.0, 10.0].iter().map(|k| k * mag).find(|s| *s >= target).unwrap_or(mag * 10.0) * unite;
     let a = xf.to_world(r.left_bottom());
     let b = xf.to_world(r.right_top());
     let mut x = (a.x / step).floor() * step;
@@ -1555,11 +1668,23 @@ mod tests {
 
     #[test]
     fn expressions_in_input() {
-        assert_eq!(with_expressions("W/2+5,H/2", 100.0, 60.0).as_deref(), Ok("55,30"));
-        assert_eq!(with_expressions("@(10+5)*2,-3", 0.0, 0.0).as_deref(), Ok("@30,-3"));
-        assert_eq!(with_expressions("25.4", 0.0, 0.0).as_deref(), Ok("25.4"));
-        assert_eq!(with_expressions("<45", 0.0, 0.0).as_deref(), Ok("<45"));
-        assert!(with_expressions("W/(2", 100.0, 0.0).is_err());
+        assert_eq!(with_expressions("W/2+5,H/2", 100.0, 60.0, true).as_deref(), Ok("55,30"));
+        assert_eq!(with_expressions("@(10+5)*2,-3", 0.0, 0.0, true).as_deref(), Ok("@30,-3"));
+        assert_eq!(with_expressions("25.4", 0.0, 0.0, true).as_deref(), Ok("25.4"));
+        assert_eq!(with_expressions("<45", 0.0, 0.0, true).as_deref(), Ok("<45"));
+        assert!(with_expressions("W/(2", 100.0, 0.0, true).is_err());
+        assert_eq!(with_expressions("0.5in,3mm", 0.0, 0.0, true).as_deref(), Ok("12.7,3"));
+    }
+
+    #[test]
+    fn valeurs_tapees_en_pouces() {
+        let lu = |t: &str, longueur| unites::avec(true, || with_expressions(t, 254.0, 127.0, longueur)).unwrap_or_else(|e| e);
+        assert_eq!(["1", "1,2", "@0.5,-1/4", "W/2+1,H", "3mm", "1 1/2", "@2<45", "<30"].map(|t| lu(t, true)), [
+            "25.4", "25.4,50.8", "@12.7,-6.35", "152.4,127", "3", "38.1", "@50.8<45", "<30",
+        ]);
+        assert_eq!([lu("45", false), lu("90/2", false)], ["45", "45"]);
+        assert_eq!(unites::avec(true, || resultat("Distance = 25.4000,  Angle in XY Plane = 90")), "Distance = 1,  Angle in XY Plane = 90");
+        assert_eq!(unites::avec(true, || resultat("Area = 645.16, Perimeter = 101.6")), "Area = 1, Perimeter = 4");
     }
 
     #[test]

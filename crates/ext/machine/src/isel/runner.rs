@@ -6,6 +6,7 @@
 //!   du pas en suspens et répond 5 à tout), broche coupée, position relue ;
 //! - pause entre deux pas (jamais au milieu d'un mouvement), et pause du programme (M0).
 
+use makercraft_langue::{t, tf};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -71,13 +72,13 @@ pub enum IselError {
 impl std::fmt::Display for IselError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            IselError::Timeout => write!(f, "pas de réponse dans le délai"),
-            IselError::Io(e) => write!(f, "erreur du port : {e}"),
-            IselError::Write(e) => write!(f, "écriture inachevée ({e}) : la trame a pu partir tronquée"),
-            IselError::Frame(e) => write!(f, "trame refusée : {e}"),
+            IselError::Timeout => write!(f, "{}", tf!("pas de réponse dans le délai")),
+            IselError::Io(e) => write!(f, "{}", tf!("erreur du port : {e}")),
+            IselError::Write(e) => write!(f, "{}", tf!("écriture inachevée ({e}) : la trame a pu partir tronquée")),
+            IselError::Frame(e) => write!(f, "{}", tf!("trame refusée : {e}")),
             IselError::Code(c) => write!(f, "{}", explain(*c)),
-            IselError::Malformed(e) => write!(f, "réponse illisible : {e}"),
-            IselError::Stopped => write!(f, "arrêt demandé"),
+            IselError::Malformed(e) => write!(f, "{}", tf!("réponse illisible : {e}")),
+            IselError::Stopped => write!(f, "{}", tf!("arrêt demandé")),
         }
     }
 }
@@ -85,14 +86,14 @@ impl std::fmt::Display for IselError {
 /// Explication d'un code de l'IMC4 pour l'opérateur (essais des 03, 08 et 15/12/2026).
 pub fn explain(c: ErrorCode) -> String {
     match c.0 {
-        b'2' => "code 2 : mouvement refusé (fin de course, arrêt d'urgence, STOP ou capot). Sur la CPM 2018, la carte répond \
-                 ensuite 2 à tout sauf au zéro machine : refaire le zéro machine."
+        b'2' => t!("code 2 : mouvement refusé (fin de course, arrêt d'urgence, STOP ou capot). Sur la CPM 2018, la carte répond \
+                 ensuite 2 à tout sauf au zéro machine : refaire le zéro machine.")
             .to_owned(),
-        b'4' => "code 4 : contrôleur pas initialisé (@07), le faire dans Isel Jog puis refaire le zéro machine".to_owned(),
-        b'5' => "code 5 : mouvement suspendu (fin d'un pas arrêté) ou trame mal formée ; l'octet 255 abandonne le pas".to_owned(),
-        b'8' | b'9' => format!("code {} : commande numérique inactive ou hors tension (arrêt d'urgence, POWER)", c.char()),
-        b'F' => "code F : arrêt par l'utilisateur (touche STOP ou octet 253)".to_owned(),
-        b'H' => "code H : capot ouvert".to_owned(),
+        b'4' => t!("code 4 : contrôleur pas initialisé (@07), le faire dans Isel Jog puis refaire le zéro machine").to_owned(),
+        b'5' => t!("code 5 : mouvement suspendu (fin d'un pas arrêté) ou trame mal formée ; l'octet 255 abandonne le pas").to_owned(),
+        b'8' | b'9' => tf!("code {} : commande numérique inactive ou hors tension (arrêt d'urgence, POWER)", c.char()),
+        b'F' => t!("code F : arrêt par l'utilisateur (touche STOP ou octet 253)").to_owned(),
+        b'H' => t!("code H : capot ouvert").to_owned(),
         _ => c.to_string(),
     }
 }
@@ -281,7 +282,7 @@ impl Link {
         self.flush_rx();
         self.log(Dir::Tx, printable(data));
         self.port.write_all(data).map_err(|e| {
-            self.log(Dir::Warn, format!("écriture inachevée de {} octets : {e}", data.len()));
+            self.log(Dir::Warn, tf!("écriture inachevée de {} octets : {e}", data.len()));
             IselError::Write(e.to_string())
         })
     }
@@ -383,7 +384,7 @@ impl Link {
     /// 253 et attente du `F` (500 ms) ; `F` reçu : 255 aussitôt (fin du pas abandonnée) ;
     /// sinon séquence de Galaad (FF CR deux fois).
     fn stop_sequence(&mut self, parser: Option<&mut ReplyParser>, moving: bool) -> Result<(), IselError> {
-        self.log(Dir::Info, "arrêt : octet 253 (Stop)");
+        self.log(Dir::Info, t!("arrêt : octet 253 (Stop)"));
         self.write(&[ControlByte::Stop.byte()])?;
         let mut local = ReplyParser::new(ReplyKind::Ack);
         let p = match parser {
@@ -392,12 +393,12 @@ impl Link {
         };
         let got_f = matches!(self.wait(500, Some(p))?, Some(Reply::Error(c)) if c.is_user_stop());
         if got_f {
-            self.log(Dir::Info, "arrêt : octet 255 après « F », fin du pas abandonnée");
+            self.log(Dir::Info, t!("arrêt : octet 255 après « F », fin du pas abandonnée"));
             self.write(&[ControlByte::Break.byte()])?;
             self.wait(50, None)?;
         } else {
             if moving {
-                self.log(Dir::Warn, "pas de « F » après 253 : repli sur 255");
+                self.log(Dir::Warn, t!("pas de « F » après 253 : repli sur 255"));
             }
             self.write(&[ControlByte::Break.byte(), CR])?;
             self.wait(50, None)?;
@@ -415,7 +416,7 @@ impl Link {
         self.stop_asked = false;
         self.requests = None;
         if let Err(e) = self.exchange(&Command::WriteOutput { port: s.port, value: s.off }, opts.ack_timeout) {
-            self.log(Dir::Warn, format!("arrêt de la broche sans réponse ({e}) : la couper à la main"));
+            self.log(Dir::Warn, tf!("arrêt de la broche sans réponse ({e}) : la couper à la main"));
         }
         if let Ok(Reply::Position(p)) = self.exchange(&Command::ReadPosition, Duration::from_secs(3)) {
             self.emit(RunEvent::Position(p));
@@ -446,14 +447,14 @@ impl Link {
         for c in commandes {
             match self.exchange(c, if c.is_motion() { delai } else { opts.ack_timeout }) {
                 Ok(_) => {}
-                Err(IselError::Stopped) => return self.wind_down(opts, "arrêt demandé".to_owned()),
+                Err(IselError::Stopped) => return self.wind_down(opts, t!("arrêt demandé").to_owned()),
                 Err(e) => return self.wind_down(opts, format!("{} : {e}", c.label())),
             }
         }
         match self.exchange(&Command::ReadPosition, Duration::from_secs(3)) {
             Ok(Reply::Position(p)) => self.emit(RunEvent::Position(p)),
-            Ok(_) => return self.emit(RunEvent::Aborted { reason: "position illisible".to_owned() }),
-            Err(e) => return self.emit(RunEvent::Aborted { reason: format!("lecture de la position : {e}") }),
+            Ok(_) => return self.emit(RunEvent::Aborted { reason: t!("position illisible").to_owned() }),
+            Err(e) => return self.emit(RunEvent::Aborted { reason: tf!("lecture de la position : {e}") }),
         }
         self.emit(RunEvent::Finished { elapsed: debut.elapsed() });
     }
@@ -461,14 +462,14 @@ impl Link {
     fn run(&mut self, steps: &[Step], opts: &RunOptions) {
         let started = Instant::now();
         let total = steps.len();
-        self.log(Dir::Info, format!("envoi de {total} pas à « {} »", opts.machine.name));
+        self.log(Dir::Info, tf!("envoi de {total} pas à « {} »", opts.machine.name));
         for (index, step) in steps.iter().enumerate() {
             self.poll_requests();
             if self.pause_asked && !self.stop_asked && !self.hold(step.line(), String::new()) {
-                return self.wind_down(opts, "arrêt demandé pendant la pause".to_owned());
+                return self.wind_down(opts, t!("arrêt demandé pendant la pause").to_owned());
             }
             if self.stop_asked {
-                return self.wind_down(opts, "arrêt demandé".to_owned());
+                return self.wind_down(opts, t!("arrêt demandé").to_owned());
             }
             self.emit(RunEvent::Step { index, total, line: step.line() });
             let result = match step {
@@ -501,11 +502,11 @@ impl Link {
             };
             match result {
                 Ok(()) => {}
-                Err(IselError::Stopped) => return self.wind_down(opts, format!("arrêt demandé, ligne {}", step.line())),
-                Err(e) => return self.wind_down(opts, format!("ligne {} : {e}", step.line())),
+                Err(IselError::Stopped) => return self.wind_down(opts, tf!("arrêt demandé, ligne {}", step.line())),
+                Err(e) => return self.wind_down(opts, tf!("ligne {} : {e}", step.line())),
             }
         }
-        self.log(Dir::Info, "envoi terminé");
+        self.log(Dir::Info, t!("envoi terminé"));
         if let Ok(Reply::Position(p)) = self.exchange(&Command::ReadPosition, Duration::from_secs(3)) {
             self.emit(RunEvent::Position(p));
         }

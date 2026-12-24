@@ -1,12 +1,14 @@
 // Fiche accessoire de MakerCraft (modèle livré). Les données arrivent en JSON dans sys.inputs ;
 // copiez ce fichier dans le dossier des modèles (Options > Fiches et documents) pour l'adapter.
 #let d = json(bytes(sys.inputs.donnees))
+// texte dans la langue choisie ; les mots entre accolades sont remplacés par leur valeur
+#let t(s, ..v) = v.named().pairs().fold(d.textes.at(s, default: s), (r, x) => r.replace("{" + x.at(0) + "}", str(x.at(1))))
 #let orange = rgb("#E87A14")
 #let gris = rgb("#6B717C")
 
-#set document(title: "Fiche accessoire " + d.nom, author: "MakerCraft")
+#set document(title: t("Fiche accessoire {nom}", nom: d.nom), author: "MakerCraft")
 #set page(paper: d.papier, flipped: d.paysage, margin: 12mm)
-#set text(font: ("Segoe UI", "Libertinus Serif"), size: 10pt, lang: "fr")
+#set text(font: ("Segoe UI", "Libertinus Serif"), size: 10pt, lang: d.langue)
 
 #grid(
   columns: (1fr, auto),
@@ -24,7 +26,7 @@
   columns: (1fr, 1fr),
   gutter: 10mm,
   [
-    #text(11pt, weight: "bold", fill: orange)[Stock et achat]
+    #text(11pt, weight: "bold", fill: orange, t("Stock et achat"))
     #table(
       columns: (auto, 1fr),
       stroke: none,
@@ -33,7 +35,7 @@
     )
     #if d.outils.len() > 0 [
       #v(4mm)
-      #text(11pt, weight: "bold", fill: orange)[Utilisé par]
+      #text(11pt, weight: "bold", fill: orange, t("Utilisé par"))
       #linebreak()
       #d.outils.join(linebreak())
     ]
@@ -42,15 +44,15 @@
     #if d.photo {
       align(center, image(d.photo_fichier, width: 100%, height: 60mm, fit: "contain"))
     } else {
-      align(center + horizon, box(width: 100%, height: 60mm, stroke: 0.6pt + gris, radius: 4pt)[#text(fill: gris)[Pas de photo]])
+      align(center + horizon, box(width: 100%, height: 60mm, stroke: 0.6pt + gris, radius: 4pt)[#text(fill: gris, t("Pas de photo"))])
     }
     #if d.remarque != "" [
       #v(4mm)
-      #text(11pt, weight: "bold", fill: orange)[Remarque]
+      #text(11pt, weight: "bold", fill: orange, t("Remarque"))
       #linebreak()
       #d.remarque
     ]
   ],
 )
 
-#place(bottom + left, text(8pt, fill: gris)[Fiche éditée le #d.date par #d.logiciel])
+#place(bottom + left, text(8pt, fill: gris, t("Fiche éditée le {date} par {logiciel}", date: d.date, logiciel: d.logiciel)))

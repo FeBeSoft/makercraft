@@ -1,5 +1,6 @@
 //! Liste de correspondance importée par le prof : `session;nom;prénom;classe`.
 
+use makercraft_langue::t;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -60,7 +61,7 @@ impl Liste {
     /// sans titres, l'ordre est session, nom, prénom, classe. Les lignes incomplètes sont comptées.
     pub fn lire(texte: &str) -> Result<(Self, usize), String> {
         let mut lignes = texte.lines().filter(|l| !l.trim().is_empty()).peekable();
-        let premiere = *lignes.peek().ok_or("le fichier est vide")?;
+        let premiere = *lignes.peek().ok_or(t!("le fichier est vide"))?;
         let sep = [';', '\t', ','].into_iter().max_by_key(|s| premiere.matches(*s).count()).unwrap_or(';');
         let titres: Vec<String> = champs(premiere, sep).iter().map(|t| crate::nom_de_fichier(t).to_lowercase()).collect();
         let colonne = |noms: &[&str]| titres.iter().position(|t| noms.contains(&t.as_str()));
@@ -76,7 +77,7 @@ impl Liste {
                 [Some(s), Some(n), p, Some(c)]
             }
             (None, None, None, None) => [Some(0), Some(1), Some(2), Some(3)],
-            _ => return Err("il manque une colonne : il faut session, nom, prénom et classe".into()),
+            _ => return Err(t!("il manque une colonne : il faut session, nom, prénom et classe").into()),
         };
         let mut r: Vec<Eleve> = Vec::new();
         let mut ecartes = 0;
@@ -94,7 +95,7 @@ impl Liste {
             }
         }
         if r.is_empty() {
-            return Err("aucun élève lisible dans ce fichier".into());
+            return Err(t!("aucun élève lisible dans ce fichier").into());
         }
         r.sort_by(|a, b| (&a.classe, &a.nom, &a.prenom).cmp(&(&b.classe, &b.nom, &b.prenom)));
         Ok((Self(r), ecartes))

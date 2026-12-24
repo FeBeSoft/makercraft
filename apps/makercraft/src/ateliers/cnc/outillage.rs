@@ -1,6 +1,8 @@
 //! Lien entre les parcours et la banque d'outils : outils proposés avec leurs valeurs de coupe,
 //! numéro T du magasin, pince et queue, écarts entre la copie du projet et la fiche.
 
+use makercraft_langue::unites;
+use makercraft_langue::{t, tf};
 use makercraft_assistant_parcours::{Calque, Coupe, OutilDispo};
 use makercraft_dao::Sketch;
 use makercraft_geom::{Bounds2, Vec2};
@@ -48,10 +50,10 @@ pub fn coupe(db: &ToolDb, tool_id: &str, matiere: &str, machine: &str) -> Result
 
 fn source(o: Origin) -> &'static str {
     match o {
-        Origin::Computed => "calculées d'après la référence du fabricant",
-        Origin::User => "tes réglages enregistrés",
-        Origin::Atelier => "essais de l'atelier",
-        Origin::Mixed => "tes réglages, complétés par l'atelier ou le calcul",
+        Origin::Computed => t!("calculées d'après la référence du fabricant"),
+        Origin::User => t!("tes réglages enregistrés"),
+        Origin::Atelier => t!("essais de l'atelier"),
+        Origin::Mixed => t!("tes réglages, complétés par l'atelier ou le calcul"),
     }
 }
 
@@ -81,13 +83,14 @@ pub fn liste(db: &ToolDb, p: &Project, eleve: bool) -> Result<Vec<OutilDispo>, S
     let atelier = db.profile_tools(machine).unwrap_or_default();
     let profil = db.profile(machine).ok();
     let classe = profil.as_ref().map_or(machine, |x| x.class.as_str());
-    let max = db.machines().map_err(err)?.into_iter().find(|m| m.id == classe).map(|m| m.max_diameter_mm);
+    let classe = db.machines().map_err(err)?.into_iter().find(|m| m.id == classe);
+    let max = classe.as_ref().map(|m| m.max_diameter_mm);
     let pinces = profil.as_ref().map(|x| x.collets_mm.clone()).unwrap_or_default();
 
     let mut v: Vec<OutilDispo> = Vec::new();
     for it in fiches.iter().filter(|it| !eleve || it.pupils) {
         let Some(t) = outils.iter().find(|t| t.id == it.tool_id) else { continue };
-        let souci = (it.usable() == 0).then(|| "plus un seul en état".to_owned());
+        let souci = (it.usable() == 0).then(|| t!("plus un seul en état").to_owned());
         let measured = db.real_diameter(it.number).ok().flatten();
         v.push(OutilDispo { outil: PathTool { measured, ..copie_fiche(t, it, &atelier) }, atelier: true, souci, ..OutilDispo::default() });
     }
@@ -115,12 +118,21 @@ pub fn liste(db: &ToolDb, p: &Project, eleve: bool) -> Result<Vec<OutilDispo>, S
     // une pince du profil, ou une pince ER11 en stock dans les accessoires, prend la queue
     let pince = |q: f64| pinces.iter().any(|c| (c - q).abs() < 0.2) || db.collet_for(q).ok().flatten().is_some_and(|a| a.qty > 0);
     for o in &mut v {
-        o.longueur = outils.iter().find(|t| t.id == o.outil.id).and_then(|t| t.flute_length_mm);
+        let banque = outils.iter().find(|t| t.id == o.outil.id);
+        o.longueur = banque.and_then(|t| t.flute_length_mm);
         o.utilise = p.toolpaths.iter().any(|t| t.tool.same(&o.outil));
         if o.souci.is_none()
             && let Some(t) = taille(&o.outil, max, &pince, !pinces.is_empty())
         {
             (o.souci, o.gros, o.sans_pince) = (Some(t.texte), t.gros, t.sans_pince);
+        }
+        // vitesse maxi de l'outil sous le minimum de la broche : dit en premier, c'est le plus grave
+        if let Some((n, mini)) = banque.and_then(|t| t.rpm_max).zip(classe.as_ref().map(|m| m.rpm_min)).filter(|(n, mini)| n < mini)
+            && (o.souci.is_none() || o.gros)
+            && !o.sans_pince
+        {
+            o.souci = Some(tf!("{n:.0} tr/min au plus, la broche ne descend pas sous {mini:.0}"));
+            (o.lent, o.gros) = (true, false);
         }
         o.coupe = coupe(db, &o.outil.id, &p.stock.material, machine).ok().flatten().map(|c| valeurs(&c));
     }
@@ -138,9 +150,9 @@ pub enum Rang {
 impl Rang {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Magasin => "Magasin",
-            Self::Profil => "Profil de la machine",
-            Self::Banque => "Reste de la banque",
+            Self::Magasin => t!("Magasin"),
+            Self::Profil => t!("Profil de la machine"),
+            Self::Banque => t!("Reste de la banque"),
         }
     }
 }
@@ -216,14 +228,14 @@ fn taille(t: &PathTool, max: Option<f64>, pince: &dyn Fn(f64) -> bool, pinces_co
     if let Some(m) = max.filter(|m| t.diameter > m + 1e-6) {
         let monte = queue.is_some_and(|q| t.collet.is_some() || pince(q));
         let texte = match queue {
-            Some(_) if monte => format!("Ø {} mm, au-dessus des {} mm conseillés pour cette broche : passes légères", gnum(t.diameter), gnum(m)),
-            Some(q) => format!("trop gros pour la broche, et aucune pince de l'atelier pour sa queue de {} mm", gnum(q)),
-            None => "trop gros pour la broche".to_owned(),
+            Some(_) if monte => tf!("Ø {} mm, au-dessus des {} mm conseillés pour cette broche : passes légères", gnum(t.diameter), gnum(m)),
+            Some(q) => tf!("trop gros pour la broche, et aucune pince de l'atelier pour sa queue de {} mm", gnum(q)),
+            None => t!("trop gros pour la broche").to_owned(),
         };
         return Some(Taille { texte, gros: true, sans_pince: !monte });
     }
     let q = t.shank.filter(|_| t.collet.is_none() && pinces_connues)?;
-    (!pince(q)).then(|| Taille { texte: format!("pas de pince pour sa queue de {} mm", gnum(q)), gros: false, sans_pince: false })
+    (!pince(q)).then(|| Taille { texte: tf!("pas de pince pour sa queue de {} mm", gnum(q)), gros: false, sans_pince: false })
 }
 
 fn gnum(v: f64) -> String {
@@ -271,26 +283,26 @@ pub fn differences(projet: &PathTool, fiche: &PathTool) -> Vec<String> {
     let mut out = Vec::new();
     let mut dire = |champ: &str, a: String, b: String| {
         if a != b {
-            out.push(format!("{champ} : {a} dans le projet, {b} dans la fiche"));
+            out.push(tf!("{champ} : {a} dans le projet, {b} dans la fiche"));
         }
     };
-    let cote = |v: f64| format!("{} mm", (v * 1000.0).round() / 1000.0);
-    let option = |v: Option<f64>| v.map_or_else(|| "rien".to_owned(), cote);
-    dire("Nom", projet.name.clone(), fiche.name.clone());
-    dire("Diamètre", cote(projet.diameter), cote(fiche.diameter));
-    dire("Diamètre réel", projet.measured.map_or_else(|| "nominal".to_owned(), cote), fiche.measured.map_or_else(|| "nominal".to_owned(), cote));
-    dire("Type", projet.kind.clone(), fiche.kind.clone());
-    dire("Angle", format!("{}°", projet.angle), format!("{}°", fiche.angle));
-    dire("Dents", projet.flutes.to_string(), fiche.flutes.to_string());
+    let cote = |v: f64| unites::texte(format!("{} mm", (v * 1000.0).round() / 1000.0));
+    let option = |v: Option<f64>| v.map_or_else(|| t!("rien").to_owned(), cote);
+    dire(t!("Nom"), makercraft_langue::banque(&projet.name).to_owned(), makercraft_langue::banque(&fiche.name).to_owned());
+    dire(t!("Diamètre"), cote(projet.diameter), cote(fiche.diameter));
+    dire(t!("Diamètre réel"), projet.measured.map_or_else(|| "nominal".to_owned(), cote), fiche.measured.map_or_else(|| "nominal".to_owned(), cote));
+    dire(t!("Type"), projet.kind.clone(), fiche.kind.clone());
+    dire(t!("Angle"), format!("{}°", projet.angle), format!("{}°", fiche.angle));
+    dire(t!("Dents"), projet.flutes.to_string(), fiche.flutes.to_string());
     // ce que l'ancien projet ne notait pas n'est pas une différence
     if projet.number.is_some() {
-        dire("Numéro", format!("T{}", projet.number.unwrap_or(0)), fiche.number.map_or_else(|| "aucun".to_owned(), |n| format!("T{n}")));
+        dire(t!("Numéro"), format!("T{}", projet.number.unwrap_or(0)), fiche.number.map_or_else(|| t!("aucun").to_owned(), |n| format!("T{n}")));
     }
     if projet.collet.is_some() {
-        dire("Pince", option(projet.collet), option(fiche.collet));
+        dire(t!("Pince"), option(projet.collet), option(fiche.collet));
     }
     if projet.shank.is_some() {
-        dire("Queue", option(projet.shank), option(fiche.shank));
+        dire(t!("Queue"), option(projet.shank), option(fiche.shank));
     }
     out
 }
@@ -475,6 +487,10 @@ mod tests {
             db.materials().unwrap_or_else(|e| panic!("{e}")).into_iter().find(|m| m.0.contains("bois")).map(|m| m.0).unwrap_or_default();
         let v = liste(&db, &p, false).unwrap_or_else(|e| panic!("{e}"));
         assert!(v.iter().any(|o| o.atelier) && v.iter().any(|o| o.coupe.is_some()));
+        // fraise limitée à 300 tr/min, sous le minimum de la broche : le souci est dit
+        let Some(f) = v.iter().find(|o| o.outil.id == "ferrex-90-8.3") else { panic!("Ferrex absente") };
+        assert!(f.lent && f.souci.as_ref().is_some_and(|s| s.contains("300")), "{f:?}");
+        assert_eq!(f.coupe.as_ref().map(|c| c.rpm), Some(300.0));
         // l'outil de l'atelier apporte son numéro et sa pince au projet qui ne les avait pas
         let Some(o) = v.iter().find(|o| o.atelier && o.outil.number.is_some()) else { panic!("outil numéroté") };
         p.toolpaths.push(Toolpath { tool: PathTool { number: None, collet: None, ..o.outil.clone() }, ..Toolpath::default() });

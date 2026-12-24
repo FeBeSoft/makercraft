@@ -1,6 +1,7 @@
 //! Pièces d'un dessin : un contour extérieur et tout ce qu'il contient (trous, poches, gravures,
 //! points), pour les déplacer et les copier d'un bloc. Sert à l'imbrication.
 
+use makercraft_langue::{t, tf};
 use cadcraft_doc as doc;
 use cadcraft_geom as cgeom;
 use geo::{Area, BooleanOps, BoundingRect, Contains, ConvexHull, Coord, Intersects, LineString, MultiPoint, Point, Polygon};
@@ -120,7 +121,7 @@ impl Sketch {
             let mut outline: Vec<Vec2> = shape.exterior().points().map(|p| Vec2::new(p.x(), p.y())).collect();
             outline.pop();
             if self.editable(&handles).len() != handles.len() {
-                return Err(format!("La pièce du contour « {} » a des objets verrouillés ou cachés : les déverrouiller et tout afficher avant d'imbriquer", objects[main].layer));
+                return Err(tf!("La pièce du contour « {} » a des objets verrouillés ou cachés : les déverrouiller et tout afficher avant d'imbriquer", objects[main].layer));
             }
             out.push(Piece { layer: objects[main].layer.clone(), outline, handles });
         }
@@ -141,7 +142,7 @@ impl Sketch {
         for (handles, moves) in groups {
             let Some((first, copies)) = moves.split_first() else { continue };
             for h in handles {
-                let Some(e) = d.model.get(*h).map(|e| (e.common.clone(), e.kind.clone())) else { return Err("objet introuvable".to_owned()) };
+                let Some(e) = d.model.get(*h).map(|e| (e.common.clone(), e.kind.clone())) else { return Err(t!("objet introuvable").to_owned()) };
                 for m in copies {
                     let mut kind = e.1.clone();
                     kind.transform(&matrix(m));

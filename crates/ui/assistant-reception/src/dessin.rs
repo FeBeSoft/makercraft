@@ -12,7 +12,7 @@ use crate::formes::Profil;
 /// Nombre en français, sans zéros inutiles.
 pub fn mm(v: f64) -> String {
     let t = format!("{v:.3}");
-    t.trim_end_matches('0').trim_end_matches('.').replace('.', ",")
+    makercraft_langue::decimale(t.trim_end_matches('0').trim_end_matches('.'))
 }
 
 /// Cotes utiles au dessin, en mm et degrés.

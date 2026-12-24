@@ -9,6 +9,12 @@ Le programme se règle dans la fenêtre d'écriture, à la ligne **Format**. Le 
 | NCP Isel | Les logiciels Isel, Remote et ProNC |
 | GPilote (.iso, ou .pcb avec l'Interface Charly) | Les Charly Robot, avec le bouton **Pour GPilote...** |
 
+## Programme en pouces
+
+La ligne **Unité du programme** choisit entre les millimètres (G21) et les pouces (G20), pour Grbl et l'ISO réglable. Le choix est retenu pour la machine et ne dépend pas de l'affichage : vous pouvez travailler en pouces à l'écran et garder un programme en millimètres. NCP, GPilote et la carte IMC4 restent en millimètres. Un premier programme en pouces s'essaie à vide, broche arrêtée.
+
+L'affichage se règle dans **Options > Général**, à la ligne **Unités d'affichage**. En pouces, un champ accepte aussi `1/8`, `1 1/2`, ou une valeur avec son unité comme `3mm`.
+
 ## Fraiseuse Isel à carte IMC4
 
 Cette carte ne lit pas de G-code. L'atelier Machines la pilote par une fenêtre à part, **Fraiseuse Isel** : MakerCraft traduit le `.nc` et l'envoie déplacement par déplacement.

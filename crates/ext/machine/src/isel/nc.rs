@@ -16,6 +16,7 @@
 //! 3D de l'IMC4 n'est pas vérifiée) : en descente, XY d'abord puis Z ; en montée, Z d'abord. L'outil
 //! ne passe donc jamais plus bas que les deux extrémités.
 
+use makercraft_langue::{t, tf};
 use std::fmt;
 use std::time::Duration;
 
@@ -86,7 +87,7 @@ pub struct NcError {
 
 impl fmt::Display for NcError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "ligne {} : {}", self.line, self.text)
+        write!(f, "{}", tf!("ligne {} : {}", self.line, self.text))
     }
 }
 
@@ -180,7 +181,7 @@ pub fn translate(text: &str, machine: &IselMachine, place: Placement) -> Result<
     if t.spindle {
         // un programme qui se termine broche en marche : arrêtée par sécurité
         t.out.steps.push(Step::Spindle { on: false, line: text.lines().count() });
-        t.out.notes.push("broche encore en marche en fin de programme : arrêt ajouté".to_owned());
+        t.out.notes.push(t!("broche encore en marche en fin de programme : arrêt ajouté").to_owned());
     }
     if t.errors.is_empty() { Ok(t.out) } else { Err(t.errors) }
 }
@@ -224,7 +225,7 @@ fn parse_words(code: &str) -> Result<Vec<Word>, String> {
     let mut chars = s.char_indices().peekable();
     while let Some((i, c)) = chars.next() {
         if !c.is_ascii_alphabetic() {
-            return Err(format!("caractère inattendu « {c} »"));
+            return Err(tf!("caractère inattendu « {c} »"));
         }
         let start = i + c.len_utf8();
         let mut end = start;
@@ -237,9 +238,9 @@ fn parse_words(code: &str) -> Result<Vec<Word>, String> {
             }
         }
         let num = s.get(start..end).unwrap_or("");
-        let value: f64 = num.parse().map_err(|_| format!("nombre illisible après {c} : « {num} »"))?;
+        let value: f64 = num.parse().map_err(|_| tf!("nombre illisible après {c} : « {num} »"))?;
         if !value.is_finite() {
-            return Err(format!("nombre invalide après {c}"));
+            return Err(tf!("nombre invalide après {c}"));
         }
         words.push(Word { letter: c, value });
     }
@@ -266,7 +267,7 @@ impl Translator<'_> {
             return;
         }
         if trimmed.starts_with('$') {
-            self.err(n, format!("commande propre à Grbl « {trimmed} », sans équivalent sur l'IMC4"));
+            self.err(n, tf!("commande propre à Grbl « {trimmed} », sans équivalent sur l'IMC4"));
             return;
         }
         let (code, comment) = strip_comments(trimmed);
@@ -305,12 +306,12 @@ impl Translator<'_> {
                     v if G_IGNORED.contains(&v) => {}
                     v => {
                         let why = match v {
-                            10.0 | 92.0 => "décalage d'origine propre à Grbl : faire l'origine pièce sur la machine (@0n)",
-                            28.0 | 30.0 => "retour à une position enregistrée dans Grbl",
-                            38.2..=38.5 => "palpage, non géré par l'IMC4",
-                            18.0 | 19.0 => "arc hors du plan XY",
-                            93.0 | 95.0 => "mode d'avance non géré",
-                            _ => "code G non pris en charge",
+                            10.0 | 92.0 => t!("décalage d'origine propre à Grbl : faire l'origine pièce sur la machine (@0n)"),
+                            28.0 | 30.0 => t!("retour à une position enregistrée dans Grbl"),
+                            38.2..=38.5 => t!("palpage, non géré par l'IMC4"),
+                            18.0 | 19.0 => t!("arc hors du plan XY"),
+                            93.0 | 95.0 => t!("mode d'avance non géré"),
+                            _ => t!("code G non pris en charge"),
                         };
                         self.err(n, format!("G{} : {why}", fmt_code(v)));
                     }
@@ -325,14 +326,14 @@ impl Translator<'_> {
                 'P' => p = Some(w.value),
                 'F' => {
                     if w.value <= 0.0 {
-                        self.err(n, "avance F nulle ou négative");
+                        self.err(n, t!("avance F nulle ou négative"));
                     } else {
                         self.feed_mm_min = Some(if self.inches { w.value * 25.4 } else { w.value });
                     }
                 }
                 'S' | 'N' | 'T' => {}
-                'K' => self.err(n, "K : arc hors du plan XY"),
-                c => self.err(n, format!("mot {c} non pris en charge")),
+                'K' => self.err(n, t!("K : arc hors du plan XY")),
+                c => self.err(n, tf!("mot {c} non pris en charge")),
             }
         }
         // M avant les mouvements de la ligne, sauf M5 et les fins (après), comme Grbl
@@ -347,19 +348,19 @@ impl Translator<'_> {
                     self.out.steps.push(Step::Pause { line: n, message });
                 }
                 5.0 | 2.0 | 30.0 => {}
-                7.0..=9.0 => self.note_once("arrosage (M7, M8, M9) ignoré : pas de sortie arrosage réglée".to_owned()),
-                v => self.err(n, format!("M{} non pris en charge", fmt_code(v))),
+                7.0..=9.0 => self.note_once(t!("arrosage (M7, M8, M9) ignoré : pas de sortie arrosage réglée").to_owned()),
+                v => self.err(n, tf!("M{} non pris en charge", fmt_code(v))),
             }
         }
         if dwell {
             match p {
                 Some(s) if s >= 0.0 => self.out.steps.push(Step::Dwell { duration: Duration::from_secs_f64(s), line: n }),
-                _ => self.err(n, "G4 sans durée P (secondes)"),
+                _ => self.err(n, t!("G4 sans durée P (secondes)")),
             }
         } else if target.iter().any(Option::is_some) || (motion_word && (i.is_some() || j.is_some())) {
             self.motion_to(n, target, i, j, r, machine_coords);
         } else if machine_coords {
-            self.err(n, "G53 sans coordonnées");
+            self.err(n, t!("G53 sans coordonnées"));
         }
         for &m in &m_codes {
             if m == 5.0 {
@@ -379,11 +380,11 @@ impl Translator<'_> {
     fn motion_to(&mut self, n: usize, target: [Option<f64>; 3], i: Option<f64>, j: Option<f64>, r: Option<f64>, machine_coords: bool) {
         if machine_coords {
             let Some(zero) = self.place.machine_zero else {
-                self.err(n, "G53 : zéro machine inconnu (donner la position de l'origine pièce en coordonnées machine)");
+                self.err(n, t!("G53 : zéro machine inconnu (donner la position de l'origine pièce en coordonnées machine)"));
                 return;
             };
             if !matches!(self.motion, Motion::Rapid | Motion::Linear) {
-                self.err(n, "G53 ne va qu'avec G0 ou G1");
+                self.err(n, t!("G53 ne va qu'avec G0 ou G1"));
                 return;
             }
             // cible en mm machine, ramenée au repère pièce
@@ -415,14 +416,14 @@ impl Translator<'_> {
             return Some(self.m.rapid_mm_s);
         }
         let Some(f) = self.feed_mm_min else {
-            self.err(n, "avance F inconnue avant ce mouvement");
+            self.err(n, t!("avance F inconnue avant ce mouvement"));
             return None;
         };
         let v = f / 60.0;
         if v > self.m.max_feed_mm_s + 1e-9 {
             if !self.feed_capped {
                 self.feed_capped = true;
-                self.out.notes.push(format!(
+                self.out.notes.push(tf!(
                     "avance plafonnée à {} mm/min (réglage de la machine), {} mm/min demandés ligne {n}",
                     fmt_code(self.m.max_feed_mm_s * 60.0),
                     fmt_code(f)
@@ -457,7 +458,7 @@ impl Translator<'_> {
         if let Some(zero) = self.place.machine_zero {
             let machine_mm = Axis::ALL.map(|a| self.m.to_mm(a, target[a.index()] - zero[a.index()]));
             if let Some((a, at, lo, hi)) = self.m.out_of_travel(machine_mm) {
-                self.err(n, format!("{} {} mm (machine) hors course ({} à {} mm)", a.name(), fmt_code(at), fmt_code(lo), fmt_code(hi)));
+                self.err(n, tf!("{} {} mm (machine) hors course ({} à {} mm)", a.name(), fmt_code(at), fmt_code(lo), fmt_code(hi)));
                 return;
             }
         }
@@ -491,12 +492,12 @@ impl Translator<'_> {
             (None, None, Some(r)) => match center_from_radius(start, end, r, cw) {
                 Some(c) => c,
                 None => {
-                    self.err(n, "arc R impossible (extrémités trop éloignées pour ce rayon)");
+                    self.err(n, t!("arc R impossible (extrémités trop éloignées pour ce rayon)"));
                     return;
                 }
             },
             (None, None, None) => {
-                self.err(n, "arc sans centre (I, J) ni rayon (R)");
+                self.err(n, t!("arc sans centre (I, J) ni rayon (R)"));
                 return;
             }
             _ => (start[0] + i.unwrap_or(0.0), start[1] + j.unwrap_or(0.0)),
@@ -504,7 +505,7 @@ impl Translator<'_> {
         let rad = ((start[0] - cx).powi(2) + (start[1] - cy).powi(2)).sqrt();
         let rad_end = ((end[0] - cx).powi(2) + (end[1] - cy).powi(2)).sqrt();
         if rad < 1e-6 || (rad - rad_end).abs() > 0.005 + rad * 1e-4 {
-            self.err(n, format!("arc incohérent (rayon {:.4} au départ, {:.4} à l'arrivée)", rad, rad_end));
+            self.err(n, tf!("arc incohérent (rayon {:.4} au départ, {:.4} à l'arrivée)", rad, rad_end));
             return;
         }
         let a0 = (start[1] - cy).atan2(start[0] - cx);

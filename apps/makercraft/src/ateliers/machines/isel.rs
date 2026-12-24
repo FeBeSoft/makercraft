@@ -4,11 +4,13 @@
 //!
 //! Rien ne bouge sans un clic, et sur une vraie machine sans la case de sécurité.
 
+use makercraft_langue::unites;
 use std::io::Write;
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use eframe::egui::{self, RichText, ScrollArea, Ui, vec2};
+use makercraft_langue::{t, tf};
 use makercraft_assistant_ui::{Style, champs};
 use makercraft_ext_machine::isel::protocol::{Axis, AxisMask, Command};
 use makercraft_ext_machine::isel::{
@@ -161,7 +163,7 @@ impl Isel {
                 (self.message, self.pret) = (None, false);
                 self.lancer(Vec::new(), Tache::Lecture);
             }
-            Err(e) => self.message = Some(Err(format!("Ouverture impossible : {e}"))),
+            Err(e) => self.message = Some(Err(tf!("Ouverture impossible : {e}"))),
         }
     }
 
@@ -190,7 +192,7 @@ impl Isel {
         if let Some(mut p) = self.mm(self.zero_machine) {
             p[axe.index()] += mm;
             if let Some((a, _, min, max)) = m.out_of_travel(p) {
-                self.message = Some(Err(format!("{} sortirait de sa course ({min} à {max} mm).", a.name())));
+                self.message = Some(Err(tf!("{} sortirait de sa course ({min} à {max} mm).", a.name())));
                 return;
             }
         }
@@ -231,18 +233,18 @@ impl Isel {
     /// Ce qui manque avant de lancer le programme.
     fn manque(&self) -> Option<&'static str> {
         if self.port.is_none() {
-            return Some("connecter la machine");
+            return Some(t!("connecter la machine"));
         }
         if !self.initialisee {
-            return Some("initialiser la carte");
+            return Some(t!("initialiser la carte"));
         }
         if self.zero_piece.is_none() {
-            return Some("amener l'outil sur l'origine de la pièce, puis « Zéro pièce ici »");
+            return Some(t!("amener l'outil sur l'origine de la pièce, puis « Zéro pièce ici »"));
         }
         match &self.programme {
-            None => Some("ouvrir un programme"),
-            Some(p) if p.traduit.is_err() => Some("corriger le programme refusé"),
-            _ => (!self.emulateur && !self.pret).then_some("cocher la vérification de sécurité"),
+            None => Some(t!("ouvrir un programme")),
+            Some(p) if p.traduit.is_err() => Some(t!("corriger le programme refusé")),
+            _ => (!self.emulateur && !self.pret).then_some(t!("cocher la vérification de sécurité")),
         }
     }
 
@@ -268,6 +270,15 @@ impl Isel {
         }
     }
 
+    /// Arrête et attend que la carte ait reçu l'arrêt (3 s au plus), avant de quitter.
+    pub fn arreter_et_attendre(&mut self) {
+        self.arreter();
+        let debut = Instant::now();
+        while self.suivre() && debut.elapsed() < Duration::from_secs(3) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     /// Lit ce que le fil a publié ; vrai tant qu'il travaille.
     pub fn suivre(&mut self) -> bool {
         let Some((envoi, tache)) = &self.envoi else { return false };
@@ -284,7 +295,7 @@ impl Isel {
                 }
                 RunEvent::Step { index, total, line } => self.avancement = (index, total, line),
                 RunEvent::Paused { line, message } => {
-                    self.pause = Some(if message.is_empty() { format!("En pause, ligne {line}") } else { message });
+                    self.pause = Some(if message.is_empty() { tf!("En pause, ligne {line}") } else { message });
                 }
                 RunEvent::Resumed => self.pause = None,
                 RunEvent::Position(p) => self.pos = Some(p),
@@ -311,13 +322,13 @@ impl Isel {
             self.zero_piece = None;
         }
         self.message = match (fin, tache) {
-            (Ok(()), Tache::Programme) => Some(Ok("Programme terminé.".into())),
+            (Ok(()), Tache::Programme) => Some(Ok(t!("Programme terminé.").into())),
             (Ok(()), _) => None,
             (Err(e), Tache::Lecture) => {
                 self.deconnecter();
-                Some(Err(format!("Pas de réponse utilisable ({e}). La machine est-elle sous tension, Isel Jog fermé ?")))
+                Some(Err(tf!("Pas de réponse utilisable ({e}). La machine est-elle sous tension, Isel Jog fermé ?")))
             }
-            (Err(e), _) => Some(Err(format!("Interrompu : {e}. Broche coupée."))),
+            (Err(e), _) => Some(Err(tf!("Interrompu : {e}. Broche coupée."))),
         };
         if tache == Tache::Programme {
             self.garder_les_trames();
@@ -335,8 +346,8 @@ impl Isel {
         let q = p.chemin.with_extension(format!("trames-{}.txt", makercraft_classe::maintenant()));
         let r = std::fs::File::create(&q).and_then(|mut f| self.trames.iter().try_for_each(|l| writeln!(f, "{l}")));
         self.journal.push(match r {
-            Ok(()) => format!("-- trames enregistrées : {}", q.display()),
-            Err(e) => format!("!! trames non enregistrées : {e}"),
+            Ok(()) => tf!("-- trames enregistrées : {}", q.display()),
+            Err(e) => tf!("!! trames non enregistrées : {e}"),
         });
     }
 
@@ -352,7 +363,7 @@ impl Isel {
             self.arreter();
         }
         let ecran = ctx.content_rect();
-        egui::Window::new("Fraiseuse Isel (carte IMC4)")
+        egui::Window::new(t!("Fraiseuse Isel (carte IMC4)"))
             .collapsible(false)
             .resizable(true)
             .default_size(vec2(780.0, (ecran.height() - 120.0).min(660.0)))
@@ -373,10 +384,10 @@ impl Isel {
     fn entete(&mut self, ui: &mut Ui, st: &Style, pal: &Palette, ouvert: &mut bool) {
         ui.horizontal(|ui| {
             let libre = !self.connectee();
-            let nom = if self.emulateur { "Émulateur (aucune machine)".to_owned() } else { self.r.port.clone() };
+            let nom = if self.emulateur { t!("Émulateur (aucune machine)").to_owned() } else { self.r.port.clone() };
             ui.add_enabled_ui(libre, |ui| {
                 egui::ComboBox::from_id_salt("isel-port").width(230.0).selected_text(nom).show_ui(ui, |ui| {
-                    if ui.selectable_label(self.emulateur, "Émulateur (aucune machine)").clicked() {
+                    if ui.selectable_label(self.emulateur, t!("Émulateur (aucune machine)")).clicked() {
                         self.emulateur = true;
                     }
                     for p in &self.ports {
@@ -388,18 +399,18 @@ impl Isel {
                 });
             });
             if libre {
-                if champs::bouton(ui, st, "Connecter", true, self.emulateur || !self.r.port.is_empty()).clicked() {
+                if champs::bouton(ui, st, t!("Connecter"), true, self.emulateur || !self.r.port.is_empty()).clicked() {
                     self.connecter();
                 }
-                if champs::bouton(ui, st, "Relire les ports", false, true).clicked() {
+                if champs::bouton(ui, st, t!("Relire les ports"), false, true).clicked() {
                     self.ports = list_ports().unwrap_or_default();
                 }
-            } else if champs::bouton(ui, st, "Déconnecter", false, !self.occupee()).clicked() {
+            } else if champs::bouton(ui, st, t!("Déconnecter"), false, !self.occupee()).clicked() {
                 self.deconnecter();
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                *ouvert &= !champs::bouton(ui, st, "Fermer", false, !self.occupee()).clicked();
-                if crate::widgets::button(ui, pal, Some(crate::icons::Icon::Stop), "Arrêt (Échap)", crate::widgets::Kind::Danger, self.occupee())
+                *ouvert &= !champs::bouton(ui, st, t!("Fermer"), false, !self.occupee()).clicked();
+                if crate::widgets::button(ui, pal, Some(crate::icons::Icon::Stop), t!("Arrêt (Échap)"), crate::widgets::Kind::Danger, self.occupee())
                     .clicked()
                 {
                     self.arreter();
@@ -413,10 +424,10 @@ impl Isel {
         champs::alerte(
             ui,
             st,
-            "Le programme n'a encore jamais été envoyé à une vraie Isel par MakerCraft. Premier essai : passage à vide, avance réduite, main sur l'arrêt d'urgence.",
+            t!("Le programme n'a encore jamais été envoyé à une vraie Isel par MakerCraft. Premier essai : passage à vide, avance réduite, main sur l'arrêt d'urgence."),
         );
         let libre = self.port.is_some();
-        champs::groupe(ui, st, "Machine", |ui| {
+        champs::groupe(ui, st, t!("Machine"), |ui| {
             ui.horizontal(|ui| {
                 if champs::bouton(ui, st, "1. Initialiser", !self.initialisee, libre).clicked() {
                     let tous = AxisMask::new(7).map(Command::Init);
@@ -424,38 +435,38 @@ impl Isel {
                         self.lancer(vec![c], Tache::Init);
                     }
                 }
-                if champs::bouton(ui, st, "2. Zéro machine", self.initialisee && self.zero_machine.is_none(), libre && self.initialisee)
-                    .on_hover_text("Les trois axes vont chercher leurs contacts : dégager la table et l'outil avant de cliquer")
+                if champs::bouton(ui, st, t!("2. Zéro machine"), self.initialisee && self.zero_machine.is_none(), libre && self.initialisee)
+                    .on_hover_text(t!("Les trois axes vont chercher leurs contacts : dégager la table et l'outil avant de cliquer"))
                     .clicked()
                     && let Ok(m) = AxisMask::new(7)
                 {
                     self.lancer(vec![Command::Reference(m)], Tache::Origine);
                 }
-                if champs::bouton(ui, st, "3. Zéro pièce ici", self.initialisee && self.zero_piece.is_none(), libre && self.initialisee)
-                    .on_hover_text("La position de l'outil devient X0 Y0 Z0 du programme")
+                if champs::bouton(ui, st, t!("3. Zéro pièce ici"), self.initialisee && self.zero_piece.is_none(), libre && self.initialisee)
+                    .on_hover_text(t!("La position de l'outil devient X0 Y0 Z0 du programme"))
                     .clicked()
                 {
                     self.zero_piece = self.pos;
                     self.traduire();
                 }
-                let t = if self.broche { "Arrêter la broche" } else { "Broche en marche" };
+                let t = if self.broche { t!("Arrêter la broche") } else { t!("Broche en marche") };
                 if champs::bouton(ui, st, t, false, libre && self.initialisee && (self.broche || self.emulateur || self.pret))
-                    .on_disabled_hover_text("Cocher d'abord la vérification de sécurité")
+                    .on_disabled_hover_text(t!("Cocher d'abord la vérification de sécurité"))
                     .clicked()
                 {
                     self.broche(!self.broche);
                 }
             });
             let xyz = |p: Option<[f64; 3]>| {
-                p.map_or_else(|| "inconnue".to_owned(), |p| format!("X {:.2}   Y {:.2}   Z {:.2} mm", p[0], p[1], p[2]).replace('.', ","))
+                p.map_or_else(|| t!("inconnue").to_owned(), |p| makercraft_langue::decimale(&unites::texte(format!("X {:.2}   Y {:.2}   Z {:.2} mm", p[0], p[1], p[2]))))
             };
-            champs::ligne(ui, st, "Position sur la pièce", |ui| ui.monospace(xyz(self.mm(self.zero_piece))));
-            champs::ligne(ui, st, "Position machine", |ui| ui.monospace(xyz(self.mm(self.zero_machine))));
-            champs::ligne(ui, st, "Déplacer de", |ui| {
-                for p in [0.1, 1.0, 10.0] {
-                    ui.selectable_value(&mut self.pas, p, format!("{p} mm").replace('.', ","));
+            champs::ligne(ui, st, t!("Position sur la pièce"), |ui| ui.monospace(xyz(self.mm(self.zero_piece))));
+            champs::ligne(ui, st, t!("Position machine"), |ui| ui.monospace(xyz(self.mm(self.zero_machine))));
+            champs::ligne(ui, st, t!("Déplacer de"), |ui| {
+                for p in [0.1, 1.0, 10.0].map(super::pilotage::pas_rond) {
+                    ui.selectable_value(&mut self.pas, p, makercraft_langue::decimale(&unites::texte(format!("{p} mm"))));
                 }
-                ui.label("à");
+                ui.label(t!("à"));
                 champs::nombre(ui, &mut self.vitesse, 0.5, JOG_MAX, "mm/s");
             });
             champs::ligne(ui, st, "", |ui| {
@@ -468,15 +479,15 @@ impl Isel {
                 }
             });
             if self.initialisee && self.zero_machine.is_none() {
-                champs::note(ui, st, "Sans zéro machine, les courses ne sont pas surveillées.");
+                champs::note(ui, st, t!("Sans zéro machine, les courses ne sont pas surveillées."));
             }
         });
-        champs::groupe(ui, st, "Programme", |ui| self.programme_ui(ui, st));
-        egui::CollapsingHeader::new("Réglages de la machine").open(Some(self.reglages_ouverts)).show(ui, |ui| self.reglages_ui(ui, st));
-        if champs::bouton(ui, st, if self.reglages_ouverts { "Fermer les réglages" } else { "Régler la machine" }, false, true).clicked() {
+        champs::groupe(ui, st, t!("Programme"), |ui| self.programme_ui(ui, st));
+        egui::CollapsingHeader::new(t!("Réglages de la machine")).open(Some(self.reglages_ouverts)).show(ui, |ui| self.reglages_ui(ui, st));
+        if champs::bouton(ui, st, if self.reglages_ouverts { t!("Fermer les réglages") } else { t!("Régler la machine") }, false, true).clicked() {
             self.reglages_ouverts = !self.reglages_ouverts;
         }
-        egui::CollapsingHeader::new("Trames échangées").show(ui, |ui| {
+        egui::CollapsingHeader::new(t!("Trames échangées")).show(ui, |ui| {
             for l in self.journal.iter().rev().take(60) {
                 ui.label(RichText::new(l).monospace().size(12.0).color(st.faible));
             }
@@ -486,8 +497,8 @@ impl Isel {
     fn programme_ui(&mut self, ui: &mut Ui, st: &Style) {
         let libre = self.envoi.is_none();
         ui.horizontal(|ui| {
-            if champs::bouton(ui, st, "Ouvrir .nc...", false, libre).clicked()
-                && let Some(p) = rfd::FileDialog::new().add_filter("G-code de MakerCraft", &["nc"]).pick_file()
+            if champs::bouton(ui, st, t!("Ouvrir .nc..."), false, libre).clicked()
+                && let Some(p) = rfd::FileDialog::new().add_filter(t!("G-code de MakerCraft"), &["nc"]).pick_file()
             {
                 self.charger(p);
             }
@@ -499,11 +510,11 @@ impl Isel {
             Some(Ok(p)) => {
                 let d = p.duration().as_secs();
                 let taille = p.bounds.map_or_else(String::new, |(a, b)| {
-                    format!(", X {:.1} à {:.1}, Y {:.1} à {:.1}, Z {:.1} à {:.1} mm", a[0], b[0], a[1], b[1], a[2], b[2]).replace('.', ",")
+                    makercraft_langue::decimale(&tf!(", X {:.1} à {:.1}, Y {:.1} à {:.1}, Z {:.1} à {:.1} mm", a[0], b[0], a[1], b[1], a[2], b[2]))
                 });
-                champs::note(ui, st, &format!("{} déplacements, {} min {:02} s environ{taille}.", p.moves(), d / 60, d % 60));
+                champs::note(ui, st, &tf!("{} déplacements, {} min {:02} s environ{taille}.", p.moves(), d / 60, d % 60));
                 if p.split_moves > 0 {
-                    champs::note(ui, st, &format!("{} descentes en biais seront faites en deux temps.", p.split_moves));
+                    champs::note(ui, st, &tf!("{} descentes en biais seront faites en deux temps.", p.split_moves));
                 }
                 for n in &p.notes {
                     champs::note(ui, st, n);
@@ -517,19 +528,19 @@ impl Isel {
             None => {}
         }
         if !self.emulateur && libre {
-            ui.checkbox(&mut self.pret, "Capot fermé, outil serré, brut bridé, main sur l'arrêt d'urgence");
+            ui.checkbox(&mut self.pret, t!("Capot fermé, outil serré, brut bridé, main sur l'arrêt d'urgence"));
         }
         if matches!(self.envoi, Some((_, Tache::Programme))) {
             let (i, n, l) = self.avancement;
-            ui.add(egui::ProgressBar::new(i as f32 / n.max(1) as f32).text(format!("ligne {l}")));
+            ui.add(egui::ProgressBar::new(i as f32 / n.max(1) as f32).text(tf!("ligne {l}")));
             if let Some(m) = self.pause.clone() {
                 champs::alerte(ui, st, &m);
-                if champs::bouton(ui, st, "Reprendre", true, true).clicked()
+                if champs::bouton(ui, st, t!("Reprendre"), true, true).clicked()
                     && let Some((e, _)) = &self.envoi
                 {
                     e.request(RunRequest::Resume);
                 }
-            } else if champs::bouton(ui, st, "Pause à la fin du mouvement", false, true).clicked()
+            } else if champs::bouton(ui, st, t!("Pause à la fin du mouvement"), false, true).clicked()
                 && let Some((e, _)) = &self.envoi
             {
                 e.request(RunRequest::Pause);
@@ -537,11 +548,11 @@ impl Isel {
             return;
         }
         let manque = self.manque();
-        if champs::bouton(ui, st, "Démarrer", true, manque.is_none()).clicked() {
+        if champs::bouton(ui, st, t!("Démarrer"), true, manque.is_none()).clicked() {
             self.demarrer();
         }
         if let Some(m) = manque {
-            champs::note(ui, st, &format!("Avant de démarrer : {m}."));
+            champs::note(ui, st, &tf!("Avant de démarrer : {m}."));
         }
     }
 
@@ -551,18 +562,18 @@ impl Isel {
             for a in Axis::ALL {
                 let i = a.index();
                 champs::ligne(ui, st, a.name(), |ui| {
-                    champs::nombre(ui, &mut self.r.impulsions[i], 1.0, 2000.0, "imp/mm");
-                    ui.checkbox(&mut self.r.inverse[i], "inversé");
-                    ui.label("course de");
+                    champs::nombre(ui, &mut self.r.impulsions[i], 1.0, 2000.0, t!("imp/mm"));
+                    ui.checkbox(&mut self.r.inverse[i], t!("inversé"));
+                    ui.label(t!("course de"));
                     champs::nombre(ui, &mut self.r.courses[i][0], -2000.0, 0.0, "mm");
-                    ui.label("à");
+                    ui.label(t!("à"));
                     champs::nombre(ui, &mut self.r.courses[i][1], 0.0, 2000.0, "mm");
                 });
             }
-            champs::ligne(ui, st, "Rapides", |ui| champs::nombre(ui, &mut self.r.rapide, 1.0, 100.0, "mm/s"));
-            champs::ligne(ui, st, "Avance la plus forte", |ui| champs::nombre(ui, &mut self.r.avance_max, 1.0, 100.0, "mm/s"));
+            champs::ligne(ui, st, t!("Rapides"), |ui| champs::nombre(ui, &mut self.r.rapide, 1.0, 100.0, "mm/s"));
+            champs::ligne(ui, st, t!("Avance la plus forte"), |ui| champs::nombre(ui, &mut self.r.avance_max, 1.0, 100.0, "mm/s"));
         });
-        champs::note(ui, st, "Valeurs d'origine : celles mesurées sur la CPM 2018-TS le 15/12/2026.");
+        champs::note(ui, st, t!("Valeurs d'origine : celles mesurées sur la CPM 2018-TS le 15/12/2026."));
         if self.r != avant {
             // une position en mm calculée avec d'autres réglages serait fausse
             self.zero_piece = None;

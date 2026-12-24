@@ -10,6 +10,13 @@ use std::path::{Path, PathBuf};
 
 /// Aide en ligne (même livre que le dossier local).
 pub const ONLINE: &str = "https://makercraft.fe-be.fr/aide/";
+/// Aide en anglais, pour toutes les langues autres que le français.
+const ONLINE_EN: &str = "https://makercraft.fe-be.fr/en/aide/";
+
+/// Vrai si l'aide se lit en français.
+pub fn en_francais() -> bool {
+    makercraft_langue::code() == makercraft_langue::SOURCE
+}
 /// Rubrique par défaut.
 pub const HOME: &str = "accueil";
 
@@ -78,8 +85,9 @@ pub fn page(topic: &str) -> &'static str {
 
 /// Dossier de l'aide compilée : `aide` à côté de l'exe, sinon `docs/aide/book` du dépôt (essais).
 pub fn local_dir() -> Option<PathBuf> {
-    let beside = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("aide")));
-    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/aide/book");
+    let nom = if en_francais() { "aide" } else { "aide-en" };
+    let beside = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join(nom)));
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs").join(nom).join("book");
     [beside, Some(repo)].into_iter().flatten().find(|d| d.join("index.html").is_file())
 }
 
@@ -99,7 +107,7 @@ fn url_in(dir: Option<&Path>, topic: &str) -> String {
             let p = d.join(&page).to_string_lossy().replace('\\', "/").replace(' ', "%20");
             if p.starts_with('/') { format!("file://{p}") } else { format!("file:///{p}") }
         }
-        None => format!("{ONLINE}{page}"),
+        None => format!("{}{page}", if en_francais() { ONLINE } else { ONLINE_EN }),
     }
 }
 

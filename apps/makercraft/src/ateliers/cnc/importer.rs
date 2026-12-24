@@ -3,10 +3,12 @@
 //! petits trous à fermer. Pour une pièce STL (t283) : sens de pose, et contour tiré à une hauteur.
 //! Les derniers choix sont gardés par format dans `echanges.json` (dossier des préférences).
 
+use makercraft_langue::unites;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, ComboBox, Sense, Shape, Stroke, Ui, vec2};
+use makercraft_langue::{n, pl, t, tf};
 use makercraft_assistant_ui::{Aide, Assistant, Etape, Style, champs};
 use makercraft_cam::gcode::num;
 use makercraft_cam::maillage::Maillage;
@@ -22,8 +24,8 @@ use crate::fichiers_charly::{ABSENTE, Lecteur};
 use crate::prefs::Prefs;
 
 /// Unités proposées : libellé, millimètres par unité.
-const UNITES: &[(&str, f64)] = &[("Millimètres", 1.0), ("Centimètres", 10.0), ("Mètres", 1000.0), ("Pouces", 25.4), ("Pieds", 304.8)];
-const SENS: &[&str] = &["Telle quelle", "Couchée vers l'avant", "Couchée sur le côté", "Retournée"];
+const UNITES: &[(&str, f64)] = &[(n!("Millimètres"), 1.0), (n!("Centimètres"), 10.0), (n!("Mètres"), 1000.0), (n!("Pouces"), 25.4), (n!("Pieds"), 304.8)];
+const SENS: &[&str] = &[n!("Telle quelle"), n!("Couchée vers l'avant"), n!("Couchée sur le côté"), n!("Retournée")];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -101,7 +103,7 @@ fn esquisse(titre: &str, calques: &[(String, Vec<Trace>)]) -> Result<Sketch, Str
         let libre = s.free_layer_name(nom);
         s.add_strokes(titre, &libre, v)?;
     }
-    if s.objects() == 0 { Err("aucun tracé dans la matière dans ce fichier".into()) } else { Ok(s) }
+    if s.objects() == 0 { Err(t!("aucun tracé dans la matière dans ce fichier").into()) } else { Ok(s) }
 }
 
 /// Aperçu : les tracés à l'échelle, le brut derrière.
@@ -115,7 +117,7 @@ fn apercu(ui: &mut Ui, st: &Style, traces: &[(&Trace, bool)], brut: Option<[f64;
         b.include(Vec2::new(s[2], s[3]));
     }
     if b.is_empty() {
-        p.text(r.center(), egui::Align2::CENTER_CENTER, "Rien à montrer", egui::FontId::proportional(13.0), st.faible);
+        p.text(r.center(), egui::Align2::CENTER_CENTER, t!("Rien à montrer"), egui::FontId::proportional(13.0), st.faible);
         return;
     }
     let (t, c) = (b.size(), (b.min + b.max) * 0.5);
@@ -135,14 +137,14 @@ fn apercu(ui: &mut Ui, st: &Style, traces: &[(&Trace, bool)], brut: Option<[f64;
 }
 
 fn dimensions(b: Bounds2) -> String {
-    if b.is_empty() { "vide".to_owned() } else { format!("{} x {} mm", num(b.size().x), num(b.size().y)) }
+    if b.is_empty() { t!("vide").to_owned() } else { unites::texte(format!("{} x {} mm", num(b.size().x), num(b.size().y))) }
 }
 
 fn liste_calques(ui: &mut Ui, st: &Style, cs: &mut [Calque]) {
-    champs::groupe(ui, st, "Calques", |ui| {
+    champs::groupe(ui, st, t!("Calques"), |ui| {
         egui::ScrollArea::vertical().max_height(110.0).show(ui, |ui| {
             for c in cs {
-                ui.checkbox(&mut c.pris, format!("{}  ({} tracé{})", c.nom, c.traces.len(), if c.traces.len() > 1 { "s" } else { "" }));
+                ui.checkbox(&mut c.pris, format!("{}  ({})", c.nom, pl!(c.traces.len(), "{n} tracé", "{n} tracés")));
             }
         });
     });
@@ -192,12 +194,12 @@ impl Importer {
             "svg" => {
                 let d = makercraft_dao::svg::lire(&bytes)?;
                 if d.calques.is_empty() {
-                    return Err("aucun tracé dans ce SVG (les textes sont à passer en chemins dans le logiciel de dessin)".into());
+                    return Err(t!("aucun tracé dans ce SVG (les textes sont à passer en chemins dans le logiciel de dessin)").into());
                 }
                 let mut s = Sketch::new();
                 for (nom, t) in &d.calques {
                     let libre = s.free_layer_name(nom);
-                    s.add_strokes("Import SVG", &libre, t)?;
+                    s.add_strokes(t!("Import SVG"), &libre, t)?;
                 }
                 Source::Dessin(Box::new(s))
             }
@@ -205,17 +207,17 @@ impl Importer {
                 let mut s = Sketch::from_bytes(&bytes, &format!("dessin.{format}"))?;
                 unite = s.mm_par_unite();
                 if s.objects() == 0 {
-                    return Err("ce dessin ne contient aucun objet dans l'espace objet".into());
+                    return Err(t!("ce dessin ne contient aucun objet dans l'espace objet").into());
                 }
                 s.eclater_blocs();
                 Source::Dessin(Box::new(s))
             }
             "cao" | "fao" | "pcb" => {
-                let lu = lecteur.ok_or(ABSENTE)?.lire(path)?;
+                let lu = lecteur.ok_or(t!(ABSENTE))?.lire(path)?;
                 brut_lu = lu.brut;
-                Source::Dessin(Box::new(esquisse("Import Charly", &lu.calques())?))
+                Source::Dessin(Box::new(esquisse(t!("Import Charly"), &lu.calques())?))
             }
-            _ => return Err(format!("format non pris en charge ici : .{format}")),
+            _ => return Err(tf!("format non pris en charge ici : .{format}")),
         };
         let calques = if let Source::Dessin(s) = &source { calques(s, false) } else { Vec::new() };
         let choix = memoire()
@@ -295,20 +297,20 @@ impl Importer {
 
 impl Assistant for Importer {
     fn titre(&self) -> String {
-        format!("Importer {}", self.fichier)
+        tf!("Importer {}", self.fichier)
     }
 
     fn etapes(&self) -> Vec<Etape> {
         let piece = matches!(self.source, Source::Piece(_));
-        vec![Etape::new("contenu", if piece { "Pièce" } else { "Contenu et taille" }, true), Etape::new("place", if piece { "Contour" } else { "Place" }, true)]
+        vec![Etape::new("contenu", if piece { t!("Pièce") } else { t!("Contenu et taille") }, true), Etape::new("place", if piece { t!("Contour") } else { t!("Place") }, true)]
     }
 
     fn consigne(&self, etape: &str) -> String {
         match (etape, &self.source) {
-            ("contenu", Source::Piece(_)) => "Un STL ne dit pas son unité : comparer la taille affichée à celle de la vraie pièce.".to_owned(),
-            ("contenu", _) => "Vérifier la taille obtenue : une erreur d'unité se voit tout de suite ici.".to_owned(),
-            (_, Source::Piece(_)) => "La pièce est coupée à la hauteur choisie ; la coupe devient un contour du dessin.".to_owned(),
-            _ => "Où poser le dessin, et ce que devient celui du projet.".to_owned(),
+            ("contenu", Source::Piece(_)) => t!("Un STL ne dit pas son unité : comparer la taille affichée à celle de la vraie pièce.").to_owned(),
+            ("contenu", _) => t!("Vérifier la taille obtenue : une erreur d'unité se voit tout de suite ici.").to_owned(),
+            (_, Source::Piece(_)) => t!("La pièce est coupée à la hauteur choisie ; la coupe devient un contour du dessin.").to_owned(),
+            _ => t!("Où poser le dessin, et ce que devient celui du projet.").to_owned(),
         }
     }
 
@@ -322,26 +324,26 @@ impl Assistant for Importer {
         let ouverts = t.iter().filter(|t| !t.closed).count();
         if piece {
             let [x, y, z] = self.pose.taille();
-            champs::note(ui, st, &format!("Pièce de {} x {} x {} mm, {} triangles.", num(x), num(y), num(z), self.pose.triangles.len()));
+            champs::note(ui, st, &tf!("Pièce de {} x {} x {} mm, {} triangles.", num(x), num(y), num(z), self.pose.triangles.len()));
         } else {
-            champs::note(ui, st, &format!("{} tracés, dont {ouverts} ouverts. Dimensions : {}.", t.len(), dimensions(b)));
+            champs::note(ui, st, &tf!("{} tracés, dont {ouverts} ouverts. Dimensions : {}.", t.len(), dimensions(b)));
         }
         if etape == "contenu" {
-            champs::groupe(ui, st, "Taille", |ui| {
-                champs::ligne(ui, st, "Unité du fichier", |ui| {
-                    ComboBox::from_id_salt("import-unite").selected_text(UNITES[self.unite].0).show_ui(ui, |ui| {
+            champs::groupe(ui, st, t!("Taille"), |ui| {
+                champs::ligne(ui, st, t!("Unité du fichier"), |ui| {
+                    ComboBox::from_id_salt("import-unite").selected_text(t!(UNITES[self.unite].0)).show_ui(ui, |ui| {
                         for (i, (n, _)) in UNITES.iter().enumerate() {
-                            ui.selectable_value(&mut self.unite, i, *n);
+                            ui.selectable_value(&mut self.unite, i, t!(*n));
                         }
                     });
-                    ui.label(if self.unite_dite { "indiquée par le fichier" } else { "le fichier ne la dit pas" });
+                    ui.label(if self.unite_dite { t!("indiquée par le fichier") } else { t!("le fichier ne la dit pas") });
                 });
-                champs::ligne(ui, st, "Échelle", |ui| champs::nombre(ui, &mut self.echelle, 0.1, 10000.0, "%"));
+                champs::ligne(ui, st, t!("Échelle"), |ui| champs::nombre(ui, &mut self.echelle, 0.1, 10000.0, "%"));
                 if piece {
-                    champs::ligne(ui, st, "Sens", |ui| {
-                        ComboBox::from_id_salt("import-sens").selected_text(SENS[self.sens]).show_ui(ui, |ui| {
+                    champs::ligne(ui, st, t!("Sens"), |ui| {
+                        ComboBox::from_id_salt("import-sens").selected_text(t!(SENS[self.sens])).show_ui(ui, |ui| {
                             for (i, n) in SENS.iter().enumerate() {
-                                ui.selectable_value(&mut self.sens, i, *n);
+                                ui.selectable_value(&mut self.sens, i, t!(*n));
                             }
                         });
                     });
@@ -353,53 +355,53 @@ impl Assistant for Importer {
             return;
         }
         if piece {
-            champs::groupe(ui, st, "Que faire de la pièce", |ui| {
-                ui.checkbox(&mut self.montrer, "La montrer dans la vue 3D, au milieu du brut");
-                ui.checkbox(&mut self.contour, "Ajouter son contour au dessin");
+            champs::groupe(ui, st, t!("Que faire de la pièce"), |ui| {
+                ui.checkbox(&mut self.montrer, t!("La montrer dans la vue 3D, au milieu du brut"));
+                ui.checkbox(&mut self.contour, t!("Ajouter son contour au dessin"));
                 if self.contour {
                     let h = self.pose.taille()[2];
-                    champs::ligne(ui, st, "Hauteur de coupe", |ui| champs::nombre(ui, &mut self.z, -h, 0.0, "mm"));
-                    champs::note(ui, st, "0 est le dessus de la pièce, les valeurs descendent.");
+                    champs::ligne(ui, st, t!("Hauteur de coupe"), |ui| champs::nombre(ui, &mut self.z, -h, 0.0, "mm"));
+                    champs::note(ui, st, t!("0 est le dessus de la pièce, les valeurs descendent."));
                     if ouverts > 0 {
-                        champs::alerte(ui, st, "La coupe n'est pas fermée : le fichier a des trous. Essayer une autre hauteur, ou réparer la pièce dans son logiciel.");
+                        champs::alerte(ui, st, t!("La coupe n'est pas fermée : le fichier a des trous. Essayer une autre hauteur, ou réparer la pièce dans son logiciel."));
                     }
                 }
             });
             return;
         }
-        champs::groupe(ui, st, "Position", |ui| {
-            ui.radio_value(&mut self.choix.place, Place::Coin, "Au coin avant gauche du brut");
-            ui.radio_value(&mut self.choix.place, Place::Centre, "Au centre du brut");
-            ui.radio_value(&mut self.choix.place, Place::Fichier, "Coordonnées du fichier, depuis le coin du brut");
+        champs::groupe(ui, st, t!("Position"), |ui| {
+            ui.radio_value(&mut self.choix.place, Place::Coin, t!("Au coin avant gauche du brut"));
+            ui.radio_value(&mut self.choix.place, Place::Centre, t!("Au centre du brut"));
+            ui.radio_value(&mut self.choix.place, Place::Fichier, t!("Coordonnées du fichier, depuis le coin du brut"));
         });
         if let Some([x, y, z]) = self.brut_lu {
-            champs::groupe(ui, st, "Brut", |ui| {
-                let dit = format!("Prendre celui du fichier : {} x {} x {} mm", num(x), num(y), num(z));
-                champs::coche(ui, st, &mut self.prendre_brut, &dit, "Garder celui du projet");
+            champs::groupe(ui, st, t!("Brut"), |ui| {
+                let dit = tf!("Prendre celui du fichier : {} x {} x {} mm", num(x), num(y), num(z));
+                champs::coche(ui, st, &mut self.prendre_brut, &dit, t!("Garder celui du projet"));
             });
         }
-        champs::groupe(ui, st, "Dessin du projet", |ui| {
+        champs::groupe(ui, st, t!("Dessin du projet"), |ui| {
             ui.add_enabled_ui(!self.dessin_vide, |ui| {
-                champs::coche(ui, st, &mut self.choix.remplacer, "Remplacer le dessin actuel", "Ajouter au dessin actuel");
+                champs::coche(ui, st, &mut self.choix.remplacer, t!("Remplacer le dessin actuel"), t!("Ajouter au dessin actuel"));
             });
-            champs::ligne(ui, st, "Fermer les trous jusqu'à", |ui| champs::nombre(ui, &mut self.choix.fermer, 0.0, 2.0, "mm"));
+            champs::ligne(ui, st, t!("Fermer les trous jusqu'à"), |ui| champs::nombre(ui, &mut self.choix.fermer, 0.0, 2.0, "mm"));
         });
     }
 
     fn bloque(&self, etape: &str) -> Option<String> {
         let piece = matches!(self.source, Source::Piece(_));
         if !piece && !self.calques.iter().any(|c| c.pris) {
-            return Some("Aucun calque coché".into());
+            return Some(t!("Aucun calque coché").into());
         }
-        (etape == "place" && piece && !self.montrer && !self.contour).then(|| "Rien à importer".into())
+        (etape == "place" && piece && !self.montrer && !self.contour).then(|| t!("Rien à importer").into())
     }
 
     fn aide(&self, _etape: &str) -> Aide {
-        Aide { texte: "Les tracés sont vérifiés après l'import : les défauts trouvés s'affichent à l'étape Dessin.".into(), page: Some(aide::url("cnc.dessin")) }
+        Aide { texte: t!("Les tracés sont vérifiés après l'import : les défauts trouvés s'affichent à l'étape Dessin.").into(), page: Some(aide::url("cnc.dessin")) }
     }
 
     fn libelle_fin(&self) -> String {
-        "Importer".to_owned()
+        t!("Importer").to_owned()
     }
 
     fn terminer(&mut self) -> Result<(), String> {
@@ -430,8 +432,8 @@ impl Exporter {
         if self.choix.brut {
             let b = self.brut;
             let points = vec![Vec2::new(b[0], b[1]), Vec2::new(b[2], b[1]), Vec2::new(b[2], b[3]), Vec2::new(b[0], b[3])];
-            let nom = d.free_layer_name("Brut");
-            d.add_strokes("Brut", &nom, &[Trace { points, closed: true }])?;
+            let nom = d.free_layer_name(t!("Brut"));
+            d.add_strokes(t!("Brut"), &nom, &[Trace { points, closed: true }])?;
         }
         if !self.pdf
             && let Some(k) = self.choix.echelle
@@ -444,15 +446,15 @@ impl Exporter {
 
 impl Assistant for Exporter {
     fn titre(&self) -> String {
-        if self.pdf { "Exporter en PDF" } else { "Exporter le dessin" }.to_owned()
+        if self.pdf { t!("Exporter en PDF") } else { t!("Exporter le dessin") }.to_owned()
     }
 
     fn etapes(&self) -> Vec<Etape> {
-        vec![Etape::new("export", "Contenu", true)]
+        vec![Etape::new("export", t!("Contenu"), true)]
     }
 
     fn consigne(&self, _etape: &str) -> String {
-        "Ce qui est en orange sera exporté.".to_owned()
+        t!("Ce qui est en orange sera exporté.").to_owned()
     }
 
     fn contenu(&mut self, ui: &mut Ui, _etape: &str, st: &Style) {
@@ -463,13 +465,13 @@ impl Assistant for Exporter {
             b.include(Vec2::new(self.brut[0], self.brut[1]));
             b.include(Vec2::new(self.brut[2], self.brut[3]));
         }
-        champs::note(ui, st, &format!("Dimensions : {}.", dimensions(b)));
+        champs::note(ui, st, &tf!("Dimensions : {}.", dimensions(b)));
         liste_calques(ui, st, &mut self.calques);
-        champs::groupe(ui, st, if self.pdf { "Page" } else { "Taille" }, |ui| {
+        champs::groupe(ui, st, if self.pdf { t!("Page") } else { t!("Taille") }, |ui| {
             if self.pdf {
-                champs::ligne(ui, st, "Format", |ui| {
-                    ComboBox::from_id_salt("export-page").selected_text(self.choix.page.as_deref().unwrap_or("Le plus petit qui convient")).show_ui(ui, |ui| {
-                        ui.selectable_value(&mut self.choix.page, None, "Le plus petit qui convient");
+                champs::ligne(ui, st, t!("Format"), |ui| {
+                    ComboBox::from_id_salt("export-page").selected_text(self.choix.page.as_deref().unwrap_or(t!("Le plus petit qui convient"))).show_ui(ui, |ui| {
+                        ui.selectable_value(&mut self.choix.page, None, t!("Le plus petit qui convient"));
                         for (n, ..) in makercraft_dao::sketch::PAGES {
                             ui.selectable_value(&mut self.choix.page, Some((*n).to_owned()), *n);
                         }
@@ -477,27 +479,27 @@ impl Assistant for Exporter {
                 });
             }
             let mut imposee = self.choix.echelle.is_some();
-            ui.checkbox(&mut imposee, if self.pdf { "Imposer l'échelle (sinon 1 si ça tient)" } else { "Changer l'échelle" });
+            ui.checkbox(&mut imposee, if self.pdf { t!("Imposer l'échelle (sinon 1 si ça tient)") } else { t!("Changer l'échelle") });
             if imposee {
                 let k = self.choix.echelle.get_or_insert(1.0);
-                champs::ligne(ui, st, "Échelle", |ui| champs::nombre(ui, k, 0.01, 100.0, ""));
+                champs::ligne(ui, st, t!("Échelle"), |ui| champs::nombre(ui, k, 0.01, 100.0, ""));
             } else {
                 self.choix.echelle = None;
             }
-            ui.checkbox(&mut self.choix.brut, "Ajouter le contour du brut");
+            ui.checkbox(&mut self.choix.brut, t!("Ajouter le contour du brut"));
         });
     }
 
     fn bloque(&self, _etape: &str) -> Option<String> {
-        (!self.calques.iter().any(|c| c.pris)).then(|| "Aucun calque coché".into())
+        (!self.calques.iter().any(|c| c.pris)).then(|| t!("Aucun calque coché").into())
     }
 
     fn aide(&self, _etape: &str) -> Aide {
-        Aide { texte: "Imprimer le PDF à 100 %, sans « ajuster à la page », pour garder l'échelle.".into(), page: Some(aide::url("cnc.dessin")) }
+        Aide { texte: t!("Imprimer le PDF à 100 %, sans « ajuster à la page », pour garder l'échelle.").into(), page: Some(aide::url("cnc.dessin")) }
     }
 
     fn libelle_fin(&self) -> String {
-        "Choisir le fichier...".to_owned()
+        t!("Choisir le fichier...").to_owned()
     }
 
     fn terminer(&mut self) -> Result<(), String> {
@@ -513,12 +515,12 @@ impl Cnc {
         let Some(p) = rfd::FileDialog::new().set_title(titre).add_filter(filtre, ext).pick_file() else { return };
         match Importer::lire(&p, self.lecteur.as_ref(), self.stock_rect(), self.sketch.objects() == 0) {
             Ok(i) => self.ouvrir(Ouverte::Importer(Box::new(i)), "cnc-importer"),
-            Err(e) => req.push(Request::Status(format!("Import impossible : {e}"))),
+            Err(e) => req.push(Request::Status(tf!("Import impossible : {e}"))),
         }
     }
 
     pub(super) fn poser_import(&mut self, i: Importer, req: &mut Vec<Request>) {
-        let msg = self.importer(i).unwrap_or_else(|e| format!("Import impossible : {e}"));
+        let msg = self.importer(i).unwrap_or_else(|e| tf!("Import impossible : {e}"));
         req.push(Request::Status(msg));
     }
 
@@ -542,13 +544,13 @@ impl Cnc {
                 }
                 if i.contour {
                     if traces.is_empty() {
-                        return Err("la coupe à cette hauteur est vide".into());
+                        return Err(t!("la coupe à cette hauteur est vide").into());
                     }
                     let nom = self.sketch.free_layer_name(&format!("{} Z{}", fichier.trim_end_matches(".stl"), num(i.z)));
-                    self.sketch.add_strokes("Contour de la pièce", &nom, &traces)?;
+                    self.sketch.add_strokes(t!("Contour de la pièce"), &nom, &traces)?;
                 }
                 self.verifier_traces();
-                Ok(format!("{fichier} importé : pièce de {} x {} x {} mm", num(x), num(y), num(z)))
+                Ok(tf!("{fichier} importé : pièce de {} x {} x {} mm", num(x), num(y), num(z)))
             }
             Source::Dessin(mut s) => {
                 let noms: Vec<String> = i.calques.iter().filter(|c| c.pris).map(|c| c.nom.clone()).collect();
@@ -556,9 +558,9 @@ impl Cnc {
                 s.poser(k, d)?;
                 if i.choix.remplacer {
                     let vieux: Vec<_> = self.sketch.layers().iter().flat_map(|l| self.sketch.objects_on(&l.name)).collect();
-                    self.sketch.retirer("Remplacer le dessin", &vieux)?;
+                    self.sketch.retirer(t!("Remplacer le dessin"), &vieux)?;
                 }
-                let hs = self.sketch.absorber(&s, "Import")?;
+                let hs = self.sketch.absorber(&s, t!("Import"))?;
                 if i.choix.fermer > 0.0 {
                     self.sketch.repair(&hs, i.choix.fermer)?;
                 }
@@ -566,9 +568,9 @@ impl Cnc {
                 self.view2d.reset();
                 self.verifier_traces();
                 let defauts = self.verif.as_ref().map_or(0, Vec::len);
-                let mut m = format!("{fichier} importé : {} tracés sur {} contours, {}", traces.len(), noms.len(), dimensions(boite(traces.iter())));
+                let mut m = tf!("{fichier} importé : {} tracés sur {} contours, {}", traces.len(), noms.len(), dimensions(boite(traces.iter())));
                 if defauts > 0 {
-                    m.push_str(&format!(" - {defauts} défaut(s) à voir dans « Vérifier les tracés »"));
+                    m.push_str(&tf!(" - {defauts} défaut(s) à voir dans « Vérifier les tracés »"));
                 }
                 Ok(m)
             }
@@ -584,7 +586,7 @@ impl Cnc {
     /// Ruban, Exporter : fenêtre d'options.
     pub(super) fn ouvrir_export(&mut self, pdf: bool, req: &mut Vec<Request>) {
         if self.sketch.objects() == 0 {
-            req.push(Request::Status("Rien à exporter : le dessin est vide".into()));
+            req.push(Request::Status(t!("Rien à exporter : le dessin est vide").into()));
             return;
         }
         let e = Exporter::new(&self.sketch, self.stock_rect(), pdf);
@@ -594,7 +596,7 @@ impl Cnc {
     /// Demande un fichier et y écrit le dessin, au format de l'extension choisie.
     pub(super) fn ecrire_export(&mut self, a: &Exporter, req: &mut Vec<Request>) {
         let stem = self.path.as_ref().and_then(|p| p.file_stem()).map_or_else(|| "dessin".to_owned(), |s| s.to_string_lossy().into_owned());
-        let d = rfd::FileDialog::new().set_title("Exporter le dessin");
+        let d = rfd::FileDialog::new().set_title(t!("Exporter le dessin"));
         let d = if a.pdf {
             d.add_filter("PDF", &["pdf"]).set_file_name(format!("{stem}.pdf"))
         } else {
@@ -605,8 +607,8 @@ impl Cnc {
             p.set_extension(if a.pdf { "pdf" } else { "dxf" });
         }
         req.push(Request::Status(match self.exporter_vers(a, &p) {
-            Ok(note) => format!("Dessin exporté : {}{note}", p.display()),
-            Err(e) => format!("Export impossible : {e}"),
+            Ok(note) => tf!("Dessin exporté : {}{note}", p.display()),
+            Err(e) => tf!("Export impossible : {e}"),
         }));
     }
 

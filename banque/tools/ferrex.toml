@@ -1,0 +1,65 @@
+# Jeu de 6 fraises coniques à chanfreiner Ferrex (Aldi), GTIN 4047247993784, réf. WWS-KSS6.
+# Emballage (scan de Manu, 24/12/2026) : Ø de coupe, angle 90°, vitesses maxi 400 à 120 tr/min.
+# Queues : image produit, données à titre indicatif, à mesurer.
+# Dents : 3 (Manu). Matière de coupe non écrite sur l'emballage.
+# rpm_max borne la vitesse proposée : le calcul seul (références carbure) donnerait des milliers de tr/min.
+
+[[tool]]
+id = "ferrex-90-6.3"
+name = "Fraise à chanfreiner Ferrex 90° Ø6,3 (400 tr/min maxi)"
+type = "vbit"
+diameter_mm = 6.3
+flutes = 3
+angle_deg = 90
+shank_mm = 5
+rpm_max = 400
+
+[[tool]]
+id = "ferrex-90-8.3"
+name = "Fraise à chanfreiner Ferrex 90° Ø8,3 (300 tr/min maxi)"
+type = "vbit"
+diameter_mm = 8.3
+flutes = 3
+angle_deg = 90
+shank_mm = 6
+rpm_max = 300
+
+[[tool]]
+id = "ferrex-90-10.4"
+name = "Fraise à chanfreiner Ferrex 90° Ø10,4 (240 tr/min maxi)"
+type = "vbit"
+diameter_mm = 10.4
+flutes = 3
+angle_deg = 90
+shank_mm = 6
+rpm_max = 240
+
+[[tool]]
+id = "ferrex-90-12.4"
+name = "Fraise à chanfreiner Ferrex 90° Ø12,4 (200 tr/min maxi)"
+type = "vbit"
+diameter_mm = 12.4
+flutes = 3
+angle_deg = 90
+shank_mm = 8
+rpm_max = 200
+
+[[tool]]
+id = "ferrex-90-16.5"
+name = "Fraise à chanfreiner Ferrex 90° Ø16,5 (150 tr/min maxi)"
+type = "vbit"
+diameter_mm = 16.5
+flutes = 3
+angle_deg = 90
+shank_mm = 10
+rpm_max = 150
+
+[[tool]]
+id = "ferrex-90-20.5"
+name = "Fraise à chanfreiner Ferrex 90° Ø20,5 (120 tr/min maxi)"
+type = "vbit"
+diameter_mm = 20.5
+flutes = 3
+angle_deg = 90
+shank_mm = 10
+rpm_max = 120

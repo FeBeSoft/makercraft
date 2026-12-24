@@ -140,10 +140,13 @@ pub fn paquet(root: &Path, args: &[String]) -> Result<(), String> {
         return Err(format!("{nom} existe déjà dans {} : changer de version (Cargo.toml, STAGE) ou ajouter --remplacer", sortie.display()));
     }
 
-    let livre = root.join("docs/aide");
-    let ok = Command::new("mdbook").arg("build").arg(&livre).status().map_err(|e| format!("mdbook : {e} (cargo install mdbook)"))?;
-    if !ok.success() {
-        return Err("mdbook : le livre d'aide ne se compile pas".into());
+    let livres = ["aide", "aide-en"];
+    for l in livres {
+        let ok =
+            Command::new("mdbook").arg("build").arg(root.join("docs").join(l)).status().map_err(|e| format!("mdbook : {e} (cargo install mdbook)"))?;
+        if !ok.success() {
+            return Err(format!("mdbook : le livre docs/{l} ne se compile pas"));
+        }
     }
     if dst.exists() {
         std::fs::remove_dir_all(&dst).map_err(io(&dst))?;
@@ -155,10 +158,14 @@ pub fn paquet(root: &Path, args: &[String]) -> Result<(), String> {
     let lisezmoi = lire(&root.join("docs/paquet/LISEZMOI.txt"))?.replace("{VERSION}", &format!("v{version} {etape}"));
     let p = dst.join("LISEZMOI.txt");
     std::fs::write(&p, lisezmoi).map_err(io(&p))?;
-    let n = copier_dossier(&livre.join("book"), &dst.join("aide"))?;
-    if !dst.join("aide/index.html").is_file() {
-        return Err("aide/index.html absent du livre compilé".into());
+    let mut n = 0;
+    for l in livres {
+        n += copier_dossier(&root.join("docs").join(l).join("book"), &dst.join(l))?;
+        if !dst.join(l).join("index.html").is_file() {
+            return Err(format!("{l}/index.html absent du livre compilé"));
+        }
     }
+    copier_dossier(&root.join("langues"), &dst.join("langues"))?;
     zipper(&dst, &nom, &zip)?;
     let taille = std::fs::metadata(&zip).map_err(io(&zip))?.len() as f64 / 1e6;
     println!("{}\n{taille:.1} Mo, aide comprise ({n} fichiers). À tester avant de publier.", zip.display());

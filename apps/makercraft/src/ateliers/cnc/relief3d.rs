@@ -1,7 +1,9 @@
 //! Fenêtre « Relief » (t200, t118, t283) : une forme, une image, des couleurs ou une pièce 3D
 //! deviennent un relief dans le brut, avec son ébauche et sa finition.
 
+use makercraft_langue::unites;
 use eframe::egui::{Color32, ColorImage, ComboBox, Sense, TextureHandle, TextureOptions, Ui, Vec2, vec2};
+use makercraft_langue::{t, tf};
 use makercraft_assistant_parcours::{Contexte, outil_relief};
 use makercraft_assistant_ui::{Aide, Assistant, Etape, Style, champs};
 use makercraft_c2d::Contour;
@@ -71,7 +73,7 @@ pub(super) struct Relief {
 
 /// Image lue et ramenée à une taille utile, posée sur du blanc.
 fn lire_image(octets: &[u8]) -> Result<Image, String> {
-    let i = image::load_from_memory(octets).map_err(|e| format!("image illisible : {e}"))?;
+    let i = image::load_from_memory(octets).map_err(|e| tf!("image illisible : {e}"))?;
     let i = if i.width().max(i.height()) > IMAGE_MAX { i.thumbnail(IMAGE_MAX, IMAGE_MAX) } else { i }.to_rgba8();
     let blanc = |c: u8, a: u8| (255 - (255 - u16::from(c)) * u16::from(a) / 255) as u8;
     Ok(Image {
@@ -179,14 +181,14 @@ impl Relief {
                 let mut b = Bounds2::default();
                 let v = self.formes();
                 if v.is_empty() {
-                    return Err("Cocher un contour qui contient des formes fermées".into());
+                    return Err(t!("Cocher un contour qui contient des formes fermées").into());
                 }
                 v.iter().flat_map(|c| &c.points).for_each(|p| b.include(*p));
                 Ok((b.min, b.max))
             }
-            Source::Image | Source::Couleurs => self.cadre_image().ok_or_else(|| "Choisir une image".into()),
+            Source::Image | Source::Couleurs => self.cadre_image().ok_or_else(|| t!("Choisir une image").into()),
             Source::Piece => {
-                let (a, b) = self.piece.as_ref().ok_or("Ouvrir d'abord une pièce STEP ou STL : menu Pièce 3D de l'étape Dessin")?.boite();
+                let (a, b) = self.piece.as_ref().ok_or(t!("Ouvrir d'abord une pièce STEP ou STL : menu Pièce 3D de l'étape Dessin"))?.boite();
                 Ok((P2::new(a.x, a.y), P2::new(b.x, b.y)))
             }
         }
@@ -197,7 +199,7 @@ impl Relief {
         let r = &self.r;
         let (mut min, mut max) = self.emprise()?;
         if max.x - min.x < 0.5 || max.y - min.y < 0.5 {
-            return Err("La forme est trop petite".into());
+            return Err(t!("La forme est trop petite").into());
         }
         // au moins deux cases de matière gardée tout autour
         let marge = |l: f64| P2::new(l, l);
@@ -220,7 +222,7 @@ impl Relief {
         let mut h = match r.source {
             Source::Formes => sculpture::formes(&g, &self.formes(), r.genre, haut, r.bord),
             Source::Image | Source::Couleurs => {
-                let (Some(i), Some((a, b))) = (&self.image, self.cadre_image()) else { return Err("Choisir une image".into()) };
+                let (Some(i), Some((a, b))) = (&self.image, self.cadre_image()) else { return Err(t!("Choisir une image").into()) };
                 if r.source == Source::Image {
                     sculpture::image(&g, i, a, b, haut, r.inverse)
                 } else {
@@ -240,36 +242,36 @@ impl Relief {
 
     fn souci(&self) -> Option<String> {
         if self.r.profondeur > self.epaisseur {
-            return Some(format!("Le brut ne fait que {} mm d'épaisseur", num(self.epaisseur)));
+            return Some(tf!("Le brut ne fait que {} mm d'épaisseur", num(self.epaisseur)));
         }
         self.emprise().err()
     }
 
     fn page_forme(&mut self, ui: &mut Ui, st: &Style) {
-        champs::ligne(ui, st, "À partir de", |ui| {
-            for (s, nom) in [(Source::Formes, "Formes"), (Source::Image, "Image"), (Source::Couleurs, "Couleurs"), (Source::Piece, "Pièce 3D")] {
+        champs::ligne(ui, st, t!("À partir de"), |ui| {
+            for (s, nom) in [(Source::Formes, t!("Formes")), (Source::Image, t!("Image")), (Source::Couleurs, t!("Couleurs")), (Source::Piece, t!("Pièce 3D"))] {
                 ui.selectable_value(&mut self.r.source, s, nom);
             }
         });
         match self.r.source {
             Source::Formes => {
                 if self.contours.is_empty() {
-                    champs::alerte(ui, st, "Le dessin n'a pas de forme fermée.");
+                    champs::alerte(ui, st, t!("Le dessin n'a pas de forme fermée."));
                 }
-                champs::ligne(ui, st, "Contours", |ui| {
+                champs::ligne(ui, st, t!("Contours"), |ui| {
                     ui.horizontal_wrapped(|ui| {
                         for ((nom, _), c) in self.contours.iter().zip(&mut self.r.calques) {
                             ui.checkbox(c, nom.as_str());
                         }
                     });
                 });
-                champs::ligne(ui, st, "Profil", |ui| {
-                    for (g, nom) in [(Genre::Dome, "Dôme"), (Genre::Arrondi, "Bord arrondi"), (Genre::Biseau, "Biseau"), (Genre::Plat, "Plat")] {
+                champs::ligne(ui, st, t!("Profil"), |ui| {
+                    for (g, nom) in [(Genre::Dome, t!("Dôme")), (Genre::Arrondi, t!("Bord arrondi")), (Genre::Biseau, t!("Biseau")), (Genre::Plat, t!("Plat"))] {
                         ui.selectable_value(&mut self.r.genre, g, nom);
                     }
                 });
                 if matches!(self.r.genre, Genre::Arrondi | Genre::Biseau) {
-                    champs::ligne(ui, st, "Largeur du bord", |ui| champs::nombre(ui, &mut self.r.bord, 0.1, 200.0, "mm"));
+                    champs::ligne(ui, st, t!("Largeur du bord"), |ui| champs::nombre(ui, &mut self.r.bord, 0.1, 200.0, "mm"));
                 }
             }
             Source::Image | Source::Couleurs => self.page_image(ui, st),
@@ -279,48 +281,48 @@ impl Relief {
                     champs::note(
                         ui,
                         st,
-                        &format!("Pièce du projet : {} x {} x {} mm, posée au milieu du brut, vue du dessus.", num(t[0]), num(t[1]), num(t[2])),
+                        &tf!("Pièce du projet : {} x {} x {} mm, posée au milieu du brut, vue du dessus.", num(t[0]), num(t[1]), num(t[2])),
                     );
                     if t[2] > self.r.profondeur + 0.01 {
-                        champs::note(ui, st, &format!("Ce qui est plus bas que {} mm sera coupé à plat.", num(self.r.profondeur)));
+                        champs::note(ui, st, &tf!("Ce qui est plus bas que {} mm sera coupé à plat.", num(self.r.profondeur)));
                     }
                 }
-                None => champs::alerte(ui, st, "Aucune pièce 3D dans ce projet."),
+                None => champs::alerte(ui, st, t!("Aucune pièce 3D dans ce projet.")),
             },
         }
-        champs::ligne(ui, st, "Lissage", |ui| champs::nombre(ui, &mut self.r.lissage, 0.0, 20.0, "mm"));
+        champs::ligne(ui, st, t!("Lissage"), |ui| champs::nombre(ui, &mut self.r.lissage, 0.0, 20.0, "mm"));
     }
 
     fn page_image(&mut self, ui: &mut Ui, st: &Style) {
-        champs::ligne(ui, st, "Image", |ui| {
-            if champs::bouton(ui, st, "Choisir une image...", false, true).clicked()
+        champs::ligne(ui, st, t!("Image"), |ui| {
+            if champs::bouton(ui, st, t!("Choisir une image..."), false, true).clicked()
                 && let Some(p) =
-                    rfd::FileDialog::new().set_title("Image du relief").add_filter("Image (PNG, JPEG)", &["png", "jpg", "jpeg"]).pick_file()
+                    rfd::FileDialog::new().set_title(t!("Image du relief")).add_filter(t!("Image (PNG, JPEG)"), &["png", "jpg", "jpeg"]).pick_file()
                 && let Ok(i) = std::fs::read(p).map_err(|e| e.to_string()).and_then(|b| lire_image(&b))
             {
                 self.prendre_image(i);
             }
-            ui.label(self.image.as_ref().map_or("PNG ou JPEG".to_owned(), |i| format!("{} x {} pixels", i.l, i.h)));
+            ui.label(self.image.as_ref().map_or(t!("PNG ou JPEG").to_owned(), |i| format!("{} x {} pixels", i.l, i.h)));
         });
         if self.image.is_none() {
             return;
         }
-        champs::ligne(ui, st, "Largeur", |ui| champs::nombre(ui, &mut self.r.place[2], 1.0, 3000.0, "mm"));
-        champs::ligne(ui, st, "Coin avant gauche", |ui| {
+        champs::ligne(ui, st, t!("Largeur"), |ui| champs::nombre(ui, &mut self.r.place[2], 1.0, 3000.0, "mm"));
+        champs::ligne(ui, st, t!("Coin avant gauche"), |ui| {
             champs::nombre(ui, &mut self.r.place[0], -3000.0, 3000.0, "X");
             champs::nombre(ui, &mut self.r.place[1], -3000.0, 3000.0, "Y");
         });
         if self.r.source == Source::Image {
-            champs::ligne(ui, st, "Le plus haut", |ui| champs::coche(ui, st, &mut self.r.inverse, "Le sombre", "Le clair"));
+            champs::ligne(ui, st, t!("Le plus haut"), |ui| champs::coche(ui, st, &mut self.r.inverse, t!("Le sombre"), t!("Le clair")));
             champs::note(
                 ui,
                 st,
-                "Une photo donne la lumière, pas le volume : une carte de profondeur, claire devant et sombre derrière, rend bien mieux.",
+                t!("Une photo donne la lumière, pas le volume : une carte de profondeur, claire devant et sombre derrière, rend bien mieux."),
             );
             return;
         }
         let mut n = self.couleurs as u32;
-        champs::ligne(ui, st, "Couleurs", |ui| champs::entier(ui, &mut n, 2, 12, ""));
+        champs::ligne(ui, st, t!("Couleurs"), |ui| champs::entier(ui, &mut n, 2, 12, ""));
         if n as usize != self.couleurs {
             self.couleurs = n as usize;
             self.compter_couleurs();
@@ -333,46 +335,46 @@ impl Relief {
                 ui.add_space(8.0);
             }
         });
-        champs::note(ui, st, "Hauteurs comptées depuis le fond du relief.");
+        champs::note(ui, st, t!("Hauteurs comptées depuis le fond du relief."));
     }
 
     fn page_matiere(&mut self, ui: &mut Ui, st: &Style) {
-        champs::ligne(ui, st, "Sens", |ui| champs::coche(ui, st, &mut self.r.creux, "En creux", "En relief"));
+        champs::ligne(ui, st, t!("Sens"), |ui| champs::coche(ui, st, &mut self.r.creux, t!("En creux"), t!("En relief")));
         let egal = (self.r.hauteur - self.r.profondeur).abs() < 1e-9;
-        champs::ligne(ui, st, "Profondeur", |ui| champs::nombre(ui, &mut self.r.profondeur, 0.2, 150.0, "mm"));
+        champs::ligne(ui, st, t!("Profondeur"), |ui| champs::nombre(ui, &mut self.r.profondeur, 0.2, 150.0, "mm"));
         if egal {
             self.r.hauteur = self.r.profondeur;
         }
         if matches!(self.r.source, Source::Formes | Source::Image) {
-            let nom = if self.r.creux { "Creux de la forme" } else { "Hauteur de la forme" };
+            let nom = if self.r.creux { t!("Creux de la forme") } else { t!("Hauteur de la forme") };
             champs::ligne(ui, st, nom, |ui| champs::nombre(ui, &mut self.r.hauteur, 0.1, self.r.profondeur, "mm"));
         }
         if self.avant.is_some() {
-            champs::ligne(ui, st, "Relief déjà là", |ui| {
+            champs::ligne(ui, st, t!("Relief déjà là"), |ui| {
                 for (m, nom) in [
-                    (None, "Remplacer"),
-                    (Some(Melange::Fondre), "Garder le plus haut"),
-                    (Some(Melange::Ajouter), "Poser dessus"),
-                    (Some(Melange::Creuser), "Creuser dedans"),
+                    (None, t!("Remplacer")),
+                    (Some(Melange::Fondre), t!("Garder le plus haut")),
+                    (Some(Melange::Ajouter), t!("Poser dessus")),
+                    (Some(Melange::Creuser), t!("Creuser dedans")),
                 ] {
                     ui.selectable_value(&mut self.r.melange, m, nom);
                 }
             });
         }
         if self.r.melange.is_none() && !self.r.creux {
-            champs::ligne(ui, st, "Autour", |ui| {
+            champs::ligne(ui, st, t!("Autour"), |ui| {
                 let large = if let Autour::Bande(l) = self.r.autour { l } else { 8.0 };
                 ComboBox::from_id_salt("relief-autour")
                     .width(220.0)
                     .selected_text(match self.r.autour {
-                        Autour::Garder => "Matière gardée",
-                        Autour::Bande(_) => "Dégagé sur une bande",
-                        Autour::Tout => "Tout le brut dégagé",
+                        Autour::Garder => t!("Matière gardée"),
+                        Autour::Bande(_) => t!("Dégagé sur une bande"),
+                        Autour::Tout => t!("Tout le brut dégagé"),
                     })
                     .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut self.r.autour, Autour::Garder, "Matière gardée");
-                        ui.selectable_value(&mut self.r.autour, Autour::Bande(large), "Dégagé sur une bande");
-                        ui.selectable_value(&mut self.r.autour, Autour::Tout, "Tout le brut dégagé");
+                        ui.selectable_value(&mut self.r.autour, Autour::Garder, t!("Matière gardée"));
+                        ui.selectable_value(&mut self.r.autour, Autour::Bande(large), t!("Dégagé sur une bande"));
+                        ui.selectable_value(&mut self.r.autour, Autour::Tout, t!("Tout le brut dégagé"));
                     });
                 if let Autour::Bande(l) = &mut self.r.autour {
                     champs::nombre(ui, l, 0.5, 200.0, "mm");
@@ -382,11 +384,11 @@ impl Relief {
                 champs::note(
                     ui,
                     st,
-                    "Le bord du relief reste contre une paroi : la fraise n'atteint pas son pied. Une bande aussi large que la fraise l'évite.",
+                    t!("Le bord du relief reste contre une paroi : la fraise n'atteint pas son pied. Une bande aussi large que la fraise l'évite."),
                 );
             }
         }
-        champs::ligne(ui, st, "Parcours", |ui| champs::coche(ui, st, &mut self.parcours, "Créer l'ébauche et la finition", "Aucun"));
+        champs::ligne(ui, st, t!("Parcours"), |ui| champs::coche(ui, st, &mut self.parcours, t!("Créer l'ébauche et la finition"), t!("Aucun")));
     }
 
     /// Relief vu de dessus, éclairé d'en haut à gauche.
@@ -407,7 +409,7 @@ impl Relief {
             let place = vec2(ui.available_width(), 230.0);
             let k = (place.x / *l as f32).min(place.y / *p as f32);
             ui.vertical_centered(|ui| ui.image((t.id(), vec2(*l as f32 * k, *p as f32 * k))));
-            champs::note(ui, st, &format!("{} x {} mm", num(*l), num(*p)));
+            champs::note(ui, st, &unites::texte(format!("{} x {} mm", num(*l), num(*p))));
         }
     }
 }
@@ -444,17 +446,17 @@ fn ombrage(c: &Carte) -> ColorImage {
 
 impl Assistant for Relief {
     fn titre(&self) -> String {
-        "Relief".to_owned()
+        t!("Relief").to_owned()
     }
 
     fn etapes(&self) -> Vec<Etape> {
-        vec![Etape::new("forme", "Forme", true), Etape::new("matiere", "Matière et parcours", true)]
+        vec![Etape::new("forme", t!("Forme"), true), Etape::new("matiere", t!("Matière et parcours"), true)]
     }
 
     fn consigne(&self, etape: &str) -> String {
         match etape {
-            "forme" => "Ce qui donne le volume : des formes dessinées, une image, ses couleurs ou la pièce 3D.",
-            _ => "Comment le relief se place dans l'épaisseur du brut.",
+            "forme" => t!("Ce qui donne le volume : des formes dessinées, une image, ses couleurs ou la pièce 3D."),
+            _ => t!("Comment le relief se place dans l'épaisseur du brut."),
         }
         .to_owned()
     }
@@ -470,7 +472,7 @@ impl Assistant for Relief {
         if let (Ok((a, b)), b0) = (self.emprise(), self.brut)
             && (a.x < b0[0] - 0.01 || a.y < b0[1] - 0.01 || b.x > b0[2] + 0.01 || b.y > b0[3] + 0.01)
         {
-            champs::alerte(ui, st, "Le relief sort du brut.");
+            champs::alerte(ui, st, t!("Le relief sort du brut."));
         }
     }
 
@@ -480,14 +482,14 @@ impl Assistant for Relief {
 
     fn aide(&self, _etape: &str) -> Aide {
         Aide {
-            texte: "Une finition fine prend du temps : la durée s'affiche à l'étape Coût. Sur une petite machine, commencer par un relief de quelques centimètres."
+            texte: t!("Une finition fine prend du temps : la durée s'affiche à l'étape Coût. Sur une petite machine, commencer par un relief de quelques centimètres.")
                 .to_owned(),
             page: Some(aide::url("cnc.relief")),
         }
     }
 
     fn libelle_fin(&self) -> String {
-        "Créer".to_owned()
+        t!("Créer").to_owned()
     }
 
     fn terminer(&mut self) -> Result<(), String> {
@@ -503,8 +505,8 @@ impl Assistant for Relief {
 fn parcours(modele: &Toolpath, ctx: &Contexte, profondeur: f64) -> Result<Vec<Toolpath>, String> {
     let mut v = Vec::new();
     for finish in [false, true] {
-        let nom = if finish { "Relief, finition" } else { "Relief, ébauche" };
-        let o = outil_relief(finish, ctx).and_then(|i| ctx.outils.get(i)).ok_or("aucune fraise droite ou boule dans la banque d'outils")?;
+        let nom = if finish { t!("Relief, finition") } else { t!("Relief, ébauche") };
+        let o = outil_relief(finish, ctx).and_then(|i| ctx.outils.get(i)).ok_or(t!("aucune fraise droite ou boule dans la banque d'outils"))?;
         let mut tp = Toolpath {
             name: nom.into(),
             kind: PathKind::Relief3d,
@@ -540,7 +542,7 @@ impl Cnc {
         let carte = match f.calculer(CASES) {
             Ok(c) => c,
             Err(e) => {
-                req.push(Request::Status(format!("Relief : {e}")));
+                req.push(Request::Status(tf!("Relief : {e}")));
                 return;
             }
         };
@@ -563,24 +565,24 @@ impl Cnc {
                     }
                     self.selected_path = Some(self.project.toolpaths.len() - 1);
                     self.step = Step::Parcours;
-                    suite = ", avec son ébauche et sa finition".into();
+                    suite = t!(", avec son ébauche et sa finition").into();
                 }
-                Err(e) => suite = format!(" sans parcours : {e}"),
+                Err(e) => suite = tf!(" sans parcours : {e}"),
             }
         }
-        req.push(Request::Status(format!("Relief de {} mm de profondeur créé{suite}", num(profondeur))));
+        req.push(Request::Status(tf!("Relief de {} mm de profondeur créé{suite}", num(profondeur))));
     }
 
     pub(super) fn retirer_relief(&mut self, req: &mut Vec<Request>) {
         if self.project.relief.is_none() {
-            req.push(Request::Status("Ce projet n'a pas de relief".into()));
+            req.push(Request::Status(t!("Ce projet n'a pas de relief").into()));
             return;
         }
-        self.retenir("relief retiré");
+        self.retenir(t!("relief retiré"));
         self.project.relief = None;
         self.project.toolpaths.retain(|t| t.kind != PathKind::Relief3d);
         self.selected_path = None;
-        req.push(Request::Status("Relief et ses parcours retirés".into()));
+        req.push(Request::Status(t!("Relief et ses parcours retirés").into()));
     }
 
     /// STL du relief, dans l'épaisseur du brut.
@@ -592,15 +594,15 @@ impl Cnc {
 
     pub(super) fn exporter_relief(&self, req: &mut Vec<Request>) {
         let Some(b) = self.relief_stl() else {
-            req.push(Request::Status("Ce projet n'a pas de relief".into()));
+            req.push(Request::Status(t!("Ce projet n'a pas de relief").into()));
             return;
         };
-        let Some(p) = rfd::FileDialog::new().set_title("Relief en STL").add_filter("STL", &["stl"]).set_file_name("relief.stl").save_file() else {
+        let Some(p) = rfd::FileDialog::new().set_title(t!("Relief en STL")).add_filter("STL", &["stl"]).set_file_name("relief.stl").save_file() else {
             return;
         };
         req.push(Request::Status(match std::fs::write(&p, b) {
-            Ok(()) => format!("Relief écrit dans {}", p.display()),
-            Err(e) => format!("Relief non écrit : {e}"),
+            Ok(()) => tf!("Relief écrit dans {}", p.display()),
+            Err(e) => tf!("Relief non écrit : {e}"),
         }));
     }
 

@@ -1,5 +1,6 @@
 //! Petits éléments d'interface communs : cartes, boutons à icône vectorielle, pastilles.
 
+use makercraft_langue::t;
 use eframe::egui::{self, Align2, Color32, CornerRadius, Margin, Rect, Response, RichText, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 
 use crate::icons::{self, Icon};
@@ -59,7 +60,7 @@ pub fn vsplit(ui: &mut Ui, pal: &Palette, zone: egui::Rect, ratio: &mut f32, id:
     let y = zone.top() + zone.height() * ratio.clamp(0.25, 0.9);
     let poignee = egui::Rect::from_center_size(egui::pos2(zone.center().x, y), vec2(zone.width(), GAP));
     let resp = ui.interact(poignee, ui.scope_id().with(("vsplit", id)), Sense::drag());
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, true, "Séparation des volets"));
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, true, t!("Séparation des volets")));
     if resp.dragged()
         && let Some(pos) = resp.interact_pointer_pos()
     {

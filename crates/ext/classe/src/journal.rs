@@ -8,6 +8,7 @@
 use std::io::Write;
 use std::path::PathBuf;
 
+use makercraft_langue::t;
 use serde::{Deserialize, Serialize};
 
 use crate::acces::{Cle, remplacer};
@@ -26,10 +27,10 @@ pub enum Action {
 impl Action {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Depot => "travail reçu",
-            Self::Valide => "validé",
-            Self::Usine => "usiné",
-            Self::Refuse => "à reprendre",
+            Self::Depot => t!("travail reçu"),
+            Self::Valide => t!("validé"),
+            Self::Usine => t!("usiné"),
+            Self::Refuse => t!("à reprendre"),
         }
     }
 }
@@ -68,7 +69,7 @@ impl Journal {
     }
 
     pub fn noter(&self, l: &Ligne) -> Result<(), String> {
-        let dossier = self.dossiers.first().ok_or("aucun dossier pour le journal")?;
+        let dossier = self.dossiers.first().ok_or(t!("aucun dossier pour le journal"))?;
         let f = dossier.join(format!("journal-{}.mcj", self.qui));
         let t = self.cle.chiffrer(&serde_json::to_vec(l).map_err(|e| e.to_string())?)?;
         std::fs::create_dir_all(dossier).map_err(|e| e.to_string())?;

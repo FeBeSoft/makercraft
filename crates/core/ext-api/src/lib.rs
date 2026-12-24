@@ -9,6 +9,7 @@
 //! Étapes suivantes prévues : contexte d'exécution (document actif, undo), registres de types
 //! de documents, d'importeurs/exporteurs, de panneaux et de fournisseurs de géométrie.
 
+use makercraft_langue::tf;
 use std::collections::BTreeMap;
 
 pub use serde_json::{Value, json};
@@ -16,17 +17,17 @@ pub use serde_json::{Value, json};
 /// Erreurs du système d'extensions.
 #[derive(Debug, thiserror::Error, PartialEq)]
 pub enum ExtError {
-    #[error("extension déjà chargée : {0}")]
+    #[error("{}", tf!("extension déjà chargée : {v0}", v0 = .0))]
     DuplicateExtension(String),
-    #[error("commande déjà enregistrée : {0}")]
+    #[error("{}", tf!("commande déjà enregistrée : {v0}", v0 = .0))]
     DuplicateCommand(String),
-    #[error("identifiant de commande invalide « {id} » : il doit commencer par « {ext}. »")]
+    #[error("{}", tf!("identifiant de commande invalide « {id} » : il doit commencer par « {ext}. »", id = .id, ext = .ext))]
     BadCommandId { ext: String, id: String },
-    #[error("l'extension {ext} requiert {missing}, absente ou en dépendance circulaire")]
+    #[error("{}", tf!("l'extension {ext} requiert {missing}, absente ou en dépendance circulaire", ext = .ext, missing = .missing))]
     MissingDependency { ext: String, missing: String },
-    #[error("commande inconnue : {0}")]
+    #[error("{}", tf!("commande inconnue : {v0}", v0 = .0))]
     UnknownCommand(String),
-    #[error("paramètre invalide : {0}")]
+    #[error("{}", tf!("paramètre invalide : {v0}", v0 = .0))]
     BadParams(String),
     #[error("{0}")]
     Failed(String),

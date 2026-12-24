@@ -12,6 +12,7 @@ pub mod cnc;
 pub mod machines;
 pub mod outils;
 
+use makercraft_langue::{n, t};
 use eframe::egui::{self, Align2, CornerRadius, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
 use crate::icons::{self, Icon};
@@ -95,22 +96,22 @@ impl Atelier {
     /// Une ligne : à quoi sert l'atelier (menu des ateliers).
     pub fn description(self) -> &'static str {
         match self {
-            Self::Cnc => "De la machine à l'usinage : brut, dessin 2D, parcours, simulation 3D.",
-            Self::CncUsinage3d => "Reliefs et pièces 3D à partir des modèles SolidCraft.",
-            Self::CncGravure => "Gravure d'images en niveaux de gris.",
-            Self::Laser => "Découpe et gravure au laser, vectorielle et ligne à ligne.",
-            Self::Pcb => "Circuits imprimés à la fraiseuse : isolation et perçage.",
-            Self::Machines => "Piloter les machines et leurs périphériques.",
-            Self::Outils => "Gérer les fraises : bibliothèque, accessoires, magasin, achats et statistiques.",
+            Self::Cnc => t!("De la machine à l'usinage : brut, dessin 2D, parcours, simulation 3D."),
+            Self::CncUsinage3d => t!("Reliefs et pièces 3D à partir des modèles SolidCraft."),
+            Self::CncGravure => t!("Gravure d'images en niveaux de gris."),
+            Self::Laser => t!("Découpe et gravure au laser, vectorielle et ligne à ligne."),
+            Self::Pcb => t!("Circuits imprimés à la fraiseuse : isolation et perçage."),
+            Self::Machines => t!("Piloter les machines et leurs périphériques."),
+            Self::Outils => t!("Gérer les fraises : bibliothèque, accessoires, magasin, achats et statistiques."),
         }
     }
 
     /// Ce que contient l'atelier (menu des ateliers) ; vide pour un atelier à venir.
     pub fn contents(self) -> &'static str {
         match self {
-            Self::Cnc => "Machine · Brut · Dessin · Parcours · Simulation · Usinage",
-            Self::Machines => "Accueil (pilotage) · Fiche · Calibrage · Réglages Grbl · Entretien",
-            Self::Outils => "Outils · Accessoires · Magasin · Achats · Statistiques",
+            Self::Cnc => t!("Machine · Brut · Dessin · Parcours · Simulation · Usinage"),
+            Self::Machines => t!("Accueil (pilotage) · Fiche · Calibrage · Réglages Grbl · Entretien"),
+            Self::Outils => t!("Outils · Accessoires · Magasin · Achats · Statistiques"),
             Self::CncUsinage3d | Self::CncGravure | Self::Laser | Self::Pcb => "",
         }
     }
@@ -126,13 +127,13 @@ impl Atelier {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Cnc => "Fraisage 2,5D",
-            Self::CncUsinage3d => "Usinage 3D",
-            Self::CncGravure => "Gravure d'images",
-            Self::Laser => "Laser",
-            Self::Pcb => "PCB",
-            Self::Machines => "Machines",
-            Self::Outils => "Outils",
+            Self::Cnc => t!("Fraisage 2,5D"),
+            Self::CncUsinage3d => t!("Usinage 3D"),
+            Self::CncGravure => t!("Gravure d'images"),
+            Self::Laser => t!("Laser"),
+            Self::Pcb => t!("PCB"),
+            Self::Machines => t!("Machines"),
+            Self::Outils => t!("Outils"),
         }
     }
 
@@ -152,20 +153,20 @@ impl Atelier {
     fn plan(self) -> (&'static str, &'static [&'static str]) {
         match self {
             Self::CncUsinage3d => (
-                "Usinage de reliefs et de pièces 3D à partir des modèles SolidCraft.",
-                &["Import STEP par le noyau SolidCraft", "Ébauche par niveaux et finition en balayage", "Simulation de l'enlèvement de matière"],
+                n!("Usinage de reliefs et de pièces 3D à partir des modèles SolidCraft."),
+                &[n!("Import STEP par le noyau SolidCraft"), n!("Ébauche par niveaux et finition en balayage"), n!("Simulation de l'enlèvement de matière")],
             ),
             Self::CncGravure => (
-                "Gravure d'images en niveaux de gris à la fraise en V ou à la pointe.",
-                &["Import d'images (PNG, JPG)", "Profondeur selon la luminosité", "Aperçu du relief obtenu"],
+                n!("Gravure d'images en niveaux de gris à la fraise en V ou à la pointe."),
+                &[n!("Import d'images (PNG, JPG)"), n!("Profondeur selon la luminosité"), n!("Aperçu du relief obtenu")],
             ),
             Self::Laser => (
-                "Découpe et gravure au laser, vectorielle et ligne à ligne.",
-                &["Puissance et vitesse par calque, passes multiples", "Gravure d'images (tramage)", "Cadrage du travail avant le tir"],
+                n!("Découpe et gravure au laser, vectorielle et ligne à ligne."),
+                &[n!("Puissance et vitesse par calque, passes multiples"), n!("Gravure d'images (tramage)"), n!("Cadrage du travail avant le tir")],
             ),
             Self::Pcb => (
-                "Fabrication de circuits imprimés à la fraiseuse, en complément de l'atelier CNC.",
-                &["Import Gerber et Excellon", "Isolation des pistes et perçage", "Palpage de la planéité (carte de hauteur)"],
+                n!("Fabrication de circuits imprimés à la fraiseuse, en complément de l'atelier CNC."),
+                &[n!("Import Gerber et Excellon"), n!("Isolation des pistes et perçage"), n!("Palpage de la planéité (carte de hauteur)")],
             ),
             Self::Cnc | Self::Machines | Self::Outils => ("", &[]),
         }
@@ -190,15 +191,15 @@ pub fn soon_screen(ui: &mut Ui, pal: &Palette, at: Atelier) {
     let badge = Rect::from_center_size(pos2(rect.center().x, rect.top() + 164.0), vec2(170.0, 28.0));
     p.rect_filled(badge, CornerRadius::same(255), pal.blue_soft);
     icons::paint(p, Rect::from_min_size(pos2(badge.left() + 14.0, badge.center().y - 8.0), vec2(16.0, 16.0)), Icon::Soon, pal.blue);
-    p.text(pos2(badge.left() + 38.0, badge.center().y), Align2::LEFT_CENTER, "Atelier à venir", theme::bold(13.0), pal.blue);
+    p.text(pos2(badge.left() + 38.0, badge.center().y), Align2::LEFT_CENTER, t!("Atelier à venir"), theme::bold(13.0), pal.blue);
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(pos2(rect.left() + 40.0, rect.top() + 196.0), rect.max - vec2(40.0, 20.0))));
-    child.label(RichText::new(intro).size(14.5).color(pal.text));
+    child.label(RichText::new(t!(intro)).size(14.5).color(pal.text));
     child.add_space(6.0);
     for it in items {
         child.horizontal(|ui| {
             let (r, _) = ui.allocate_exact_size(vec2(14.0, 18.0), Sense::hover());
             ui.painter().circle_filled(r.center(), 3.5, pal.orange);
-            ui.label(RichText::new(*it).size(14.0).color(pal.weak));
+            ui.label(RichText::new(t!(*it)).size(14.0).color(pal.weak));
         });
     }
 }

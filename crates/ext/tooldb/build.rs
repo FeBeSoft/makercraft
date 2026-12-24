@@ -54,6 +54,8 @@ struct Tool {
     tip_diameter_mm: Option<f64>,
     flute_length_mm: Option<f64>,
     shank_mm: Option<f64>,
+    /// Vitesse à ne pas dépasser, donnée par le fabricant (tr/min).
+    rpm_max: Option<f64>,
 }
 
 #[derive(Deserialize)]
@@ -186,7 +188,8 @@ fn main() -> Res<()> {
                               fz_factor REAL, depth_factor REAL, max_diameter_mm REAL);
          CREATE TABLE tool(id TEXT PRIMARY KEY, name TEXT NOT NULL, type TEXT NOT NULL,
                            diameter_mm REAL NOT NULL, flutes INTEGER NOT NULL, angle_deg REAL,
-                           tip_diameter_mm REAL, flute_length_mm REAL, shank_mm REAL, catalog TEXT);
+                           tip_diameter_mm REAL, flute_length_mm REAL, shank_mm REAL, catalog TEXT,
+                           rpm_max REAL);
          CREATE TABLE ref_row(key TEXT PRIMARY KEY, label TEXT, vc REAL NOT NULL, depth_x_d REAL NOT NULL);
          CREATE TABLE ref_fz(key TEXT NOT NULL, diameter_mm REAL NOT NULL, fz REAL NOT NULL);
          CREATE TABLE ref_map(material TEXT PRIMARY KEY, ref_key TEXT NOT NULL);
@@ -221,10 +224,13 @@ fn main() -> Res<()> {
         )?;
     }
     for (src, t) in &tools {
+        if t.rpm_max.is_some_and(|m| m <= 0.0) {
+            return Err(format!("outil {} : rpm_max doit être positif", t.id).into());
+        }
         tx.execute(
-            "INSERT INTO tool VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+            "INSERT INTO tool VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
             params![t.id, t.name, t.kind, t.diameter_mm, t.flutes, t.angle_deg,
-                    t.tip_diameter_mm, t.flute_length_mm, t.shank_mm, src],
+                    t.tip_diameter_mm, t.flute_length_mm, t.shank_mm, src, t.rpm_max],
         )?;
     }
     for r in &sorotec.row {

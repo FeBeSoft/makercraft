@@ -3,6 +3,7 @@
 //! aussi au rejeu bloc par bloc (t061), à la vue en coupe (t312) et au repérage des passes qui
 //! ne coupent que du vide (t277).
 
+use makercraft_langue::{t, tf};
 use makercraft_c2d::{Tool, ToolKind};
 use makercraft_geom::{Vec2, Vec3};
 
@@ -256,12 +257,12 @@ pub fn controle_brut(job: &Job, brides: &[[f64; 4]], course: [f64; 4]) -> String
     let dz = if job.z0_under { e } else { 0.0 };
     let z = job.heights.safe_z + dz;
     let mut s = String::new();
-    let _ = writeln!(s, "(MakerCraft - controle du brut, broche arretee)");
-    let _ = writeln!(s, "(brut {} x {} x {} mm, tour a Z{})", n(w), n(h), n(e), n(z));
+    let _ = writeln!(s, "{}", tf!("(MakerCraft - controle du brut, broche arretee)"));
+    let _ = writeln!(s, "{}", tf!("(brut {} x {} x {} mm, tour a Z{})", n(w), n(h), n(e), n(z)));
     let _ = writeln!(s, "G21 G90 G17");
     let _ = writeln!(s, "M5");
     let _ = writeln!(s, "G0 Z{}", n(z));
-    let coins = [("avant gauche", x0, y0), ("avant droit", x0 + w, y0), ("arriere droit", x0 + w, y0 + h), ("arriere gauche", x0, y0 + h)];
+    let coins = [(t!("avant gauche"), x0, y0), (t!("avant droit"), x0 + w, y0), (t!("arriere droit"), x0 + w, y0 + h), (t!("arriere gauche"), x0, y0 + h)];
     for (i, (nom, x, y)) in coins.into_iter().enumerate() {
         if i > 0 {
             let (_, px, py) = coins[i - 1];
@@ -270,7 +271,7 @@ pub fn controle_brut(job: &Job, brides: &[[f64; 4]], course: [f64; 4]) -> String
             }
         }
         let _ = writeln!(s, "G0 X{} Y{}", n(x), n(y));
-        let _ = writeln!(s, "(coin {nom} : verifier, puis reprendre)");
+        let _ = writeln!(s, "{}", tf!("(coin {nom} : verifier, puis reprendre)"));
         let _ = writeln!(s, "M0");
     }
     for q in contournement(Vec2::new(x0, y0 + h), Vec2::new(x0, y0), brides, course) {
@@ -432,6 +433,7 @@ mod tests {
             warnings: Vec::new(),
             park: Park::default(),
             arcs: false,
+            pouces: false,
             approach: 0.0,
             z0_under: false,
             trial: crate::job::Trial::default(),

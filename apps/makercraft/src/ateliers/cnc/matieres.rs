@@ -2,6 +2,7 @@
 //! dessinée au pinceau, grisées quand la machine du projet ne doit pas les couper. Les autres
 //! matières de la banque restent dans une liste en dessous.
 
+use makercraft_langue::{n, t, tf};
 use eframe::egui::{self, Color32, CornerRadius, Painter, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
 use crate::theme::Palette;
@@ -15,20 +16,20 @@ struct Matiere {
 }
 
 const COMMUNES: [Matiere; 14] = [
-    Matiere { cle: "bois_tendre", nom: "Bois tendre", fond: Color32::from_rgb(0xE8, 0xC9, 0x8E) },
-    Matiere { cle: "bois_dur", nom: "Bois dur", fond: Color32::from_rgb(0x9C, 0x62, 0x34) },
-    Matiere { cle: "contreplaque", nom: "Contreplaqué", fond: Color32::from_rgb(0xD9, 0xB0, 0x72) },
+    Matiere { cle: "bois_tendre", nom: n!("Bois tendre"), fond: Color32::from_rgb(0xE8, 0xC9, 0x8E) },
+    Matiere { cle: "bois_dur", nom: n!("Bois dur"), fond: Color32::from_rgb(0x9C, 0x62, 0x34) },
+    Matiere { cle: "contreplaque", nom: n!("Contreplaqué"), fond: Color32::from_rgb(0xD9, 0xB0, 0x72) },
     Matiere { cle: "mdf", nom: "MDF", fond: Color32::from_rgb(0xA8, 0x7B, 0x50) },
     Matiere { cle: "osb", nom: "OSB", fond: Color32::from_rgb(0xD4, 0xA9, 0x5E) },
     Matiere { cle: "pmma", nom: "PMMA", fond: Color32::from_rgb(0xBF, 0xE3, 0xF2) },
     Matiere { cle: "plastique_dur", nom: "PVC", fond: Color32::from_rgb(0xB9, 0xBE, 0xC6) },
-    Matiere { cle: "bicouche", nom: "Bicouche", fond: Color32::from_rgb(0xC6, 0x3A, 0x3A) },
-    Matiere { cle: "mousse", nom: "Mousse", fond: Color32::from_rgb(0xF2, 0xDC, 0x6B) },
-    Matiere { cle: "alu", nom: "Aluminium", fond: Color32::from_rgb(0xC8, 0xCE, 0xD6) },
-    Matiere { cle: "dibond", nom: "Dibond", fond: Color32::from_rgb(0x3A, 0x3F, 0x46) },
-    Matiere { cle: "laiton", nom: "Cuivre, laiton", fond: Color32::from_rgb(0xD8, 0xA8, 0x3C) },
+    Matiere { cle: "bicouche", nom: n!("Bicouche"), fond: Color32::from_rgb(0xC6, 0x3A, 0x3A) },
+    Matiere { cle: "mousse", nom: n!("Mousse"), fond: Color32::from_rgb(0xF2, 0xDC, 0x6B) },
+    Matiere { cle: "alu", nom: n!("Aluminium"), fond: Color32::from_rgb(0xC8, 0xCE, 0xD6) },
+    Matiere { cle: "dibond", nom: n!("Dibond"), fond: Color32::from_rgb(0x3A, 0x3F, 0x46) },
+    Matiere { cle: "laiton", nom: n!("Cuivre, laiton"), fond: Color32::from_rgb(0xD8, 0xA8, 0x3C) },
     Matiere { cle: "pcb", nom: "PCB", fond: Color32::from_rgb(0x2E, 0x7D, 0x4F) },
-    Matiere { cle: "acier", nom: "Acier doux", fond: Color32::from_rgb(0x6E, 0x74, 0x7C) },
+    Matiere { cle: "acier", nom: n!("Acier doux"), fond: Color32::from_rgb(0x6E, 0x74, 0x7C) },
 ];
 
 /// Ce que la machine dit d'une matière : interdite (raison) ou permise avec une réserve.
@@ -42,10 +43,10 @@ pub(super) enum Avis {
 /// Matières autorisées par classe de machine (banque, machines.toml).
 pub(super) fn avis(machine: &str, cle: &str) -> Avis {
     match (machine, cle) {
-        ("cnc3018", "acier") => Avis::Non("Trop dur pour une 3018 : le bâti plie et la fraise casse."),
-        ("cnc3018", "laiton") => Avis::Non("Cuivre et laiton collent à la fraise : pas sur une 3018."),
-        ("cnc3018", "alu") => Avis::Reserve("Aluminium sur une 3018 : passes très légères, fraise 1 dent, lubrifier."),
-        ("defonceuse", "acier") => Avis::Reserve("Acier doux : à réserver aux broches lentes et rigides, à confirmer sur la machine."),
+        ("cnc3018", "acier") => Avis::Non(t!("Trop dur pour une 3018 : le bâti plie et la fraise casse.")),
+        ("cnc3018", "laiton") => Avis::Non(t!("Cuivre et laiton collent à la fraise : pas sur une 3018.")),
+        ("cnc3018", "alu") => Avis::Reserve(t!("Aluminium sur une 3018 : passes très légères, fraise 1 dent, lubrifier.")),
+        ("defonceuse", "acier") => Avis::Reserve(t!("Acier doux : à réserver aux broches lentes et rigides, à confirmer sur la machine.")),
         _ => Avis::Oui,
     }
 }
@@ -164,11 +165,15 @@ pub(super) fn choix(ui: &mut Ui, pal: &Palette, toutes: &[(String, String)], mat
                     p.line_segment([ic.left_bottom(), ic.right_top()], Stroke::new(2.0, pal.weak));
                 }
                 let couleur = if matches!(a, Avis::Non(_)) { pal.weak } else { pal.text };
-                p.text(pos2(r.center().x, r.bottom() - 8.0), egui::Align2::CENTER_CENTER, m.nom, egui::FontId::proportional(11.0), couleur);
+                // un nom trop long pour la tuile est coupé, la bulle le donne en entier
+                let mut nom = egui::text::LayoutJob::simple_singleline(t!(m.nom).to_owned(), egui::FontId::proportional(11.0), couleur);
+                nom.wrap = egui::text::TextWrapping::truncate_at_width(tuile.x);
+                let nom = ui.fonts_mut(|f| f.layout_job(nom));
+                p.galley(pos2(r.center().x, r.bottom() - 8.0) - nom.size() / 2.0, nom, couleur);
             }
             let bulle = match a {
-                Avis::Oui => m.nom.to_owned(),
-                Avis::Reserve(t) | Avis::Non(t) => format!("{} : {t}", m.nom),
+                Avis::Oui => t!(m.nom).to_owned(),
+                Avis::Reserve(t) | Avis::Non(t) => format!("{} : {t}", t!(m.nom)),
             };
             let resp = resp.on_hover_text(bulle);
             if resp.clicked() && !matches!(a, Avis::Non(_)) {
@@ -178,9 +183,9 @@ pub(super) fn choix(ui: &mut Ui, pal: &Palette, toutes: &[(String, String)], mat
     });
     // les autres matières de la banque
     let autre = !COMMUNES.iter().any(|m| m.cle == matiere.as_str());
-    let libelle = if autre && !matiere.is_empty() { toutes.iter().find(|(k, _)| k == matiere).map_or_else(|| matiere.clone(), |(_, l)| l.clone()) } else { "Autre matière...".to_owned() };
+    let libelle = if autre && !matiere.is_empty() { toutes.iter().find(|(k, _)| k == matiere).map_or_else(|| matiere.clone(), |(_, l)| l.clone()) } else { t!("Autre matière...").to_owned() };
     ui.horizontal(|ui| {
-        widgets::caption(ui, pal, "Ou");
+        widgets::caption(ui, pal, t!("Ou"));
         egui::ComboBox::from_id_salt(id).width(200.0).truncate().selected_text(libelle).show_ui(ui, |ui| {
             for (k, l) in toutes {
                 if !COMMUNES.iter().any(|m| m.cle == k) {
@@ -194,12 +199,12 @@ pub(super) fn choix(ui: &mut Ui, pal: &Palette, toutes: &[(String, String)], mat
             ui.label(RichText::new(t).size(12.5).color(pal.warn));
         }
         Avis::Non(t) => {
-            ui.label(RichText::new(format!("Attention : {t}")).size(12.5).color(pal.bad));
+            ui.label(RichText::new(tf!("Attention : {t}")).size(12.5).color(pal.bad));
         }
         Avis::Oui => {}
     }
     if let Some(p) = super::securite::poussieres(matiere) {
-        ui.label(RichText::new(format!("{} Aspirateur de classe {} au moins.", p.danger, p.classe)).size(12.0).color(pal.weak));
+        ui.label(RichText::new(tf!("{} Aspirateur de classe {} au moins.", p.danger, p.classe)).size(12.0).color(pal.weak));
     }
     *matiere != avant
 }

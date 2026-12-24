@@ -81,7 +81,7 @@ pub mod grbl {
 
     pub fn set_work_origin(x: Option<f64>, y: Option<f64>, z: Option<f64>) -> Option<String> {
         let mots = axes([x, y, z]);
-        (!mots.is_empty()).then(|| format!("G10L2P1{mots}"))
+        (!mots.is_empty()).then(|| format!("G21G10L2P1{mots}"))
     }
 
     fn num(v: f64) -> String {
@@ -113,8 +113,9 @@ pub mod grbl {
         out
     }
 
+    /// En mm même si le programme en pause est en pouces.
     pub fn set_work_z(z: f64) -> String {
-        format!("G10L20P1Z{}", num(z))
+        format!("G21G10L20P1Z{}", num(z))
     }
 
     pub fn spindle(on: bool, rpm: f64) -> String {
@@ -130,7 +131,7 @@ pub mod grbl {
             assert_eq!(jog_to_work_xy_zero(1200.0), "$J=G90G21X0Y0F1200");
             assert_eq!(jog_to_machine(Some(-5.5), Some(-2.0), Some(-1.25), 800.0), ["$J=G53G90G21Z-1.25F800", "$J=G53G90G21X-5.5Y-2F800"]);
             assert_eq!(jog_to_machine(None, Some(3.0), None, 500.0), ["$J=G53G90G21Y3F500"]);
-            assert_eq!(set_work_z(19.0), "G10L20P1Z19");
+            assert_eq!(set_work_z(19.0), "G21G10L20P1Z19");
             assert_eq!(spindle(true, 12000.4), "M3S12000");
             assert_eq!(spindle(false, 0.0), "M5");
             let suite = [
@@ -140,7 +141,7 @@ pub mod grbl {
             ];
             assert_eq!(enchainer(&suite), ["G91G21G38.2Z-20F60", "G91G21G1Z2F300", "G53G90G21G1X10F600", "G90"]);
             assert!(enchainer(&[Geste::Relatif { d: [0.0; 3], feed: 60.0 }]).is_empty());
-            assert_eq!(set_work_origin(None, None, Some(-12.5)).as_deref(), Some("G10L2P1Z-12.5"));
+            assert_eq!(set_work_origin(None, None, Some(-12.5)).as_deref(), Some("G21G10L2P1Z-12.5"));
             assert_eq!(set_work_origin(None, None, None), None);
             assert!(jog_to_machine(Some(1.0), None, Some(2.0), 100.0).iter().all(|l| l.is_ascii()));
         }

@@ -2,7 +2,9 @@
 //! étage d'un trou étagé (t308), débourrage d'office des trous profonds (t309) et profils de
 //! perçage enregistrés (t331).
 
+use makercraft_langue::unites;
 use eframe::egui::{RichText, Ui};
+use makercraft_langue::{t, tf};
 use makercraft_assistant_ui::{Style, champs};
 use makercraft_mkc::{Counterbore, DrillSettings, HoleKind, PathKind, Toolpath};
 use serde::{Deserialize, Serialize};
@@ -80,18 +82,18 @@ impl Parcours {
     pub(super) fn dire_profond(&self, ui: &mut Ui, st: &Style) {
         let r = self.elancement();
         if r >= DEBOURRER {
-            let mut t = format!(
+            let mut t = tf!(
                 "Trou profond, {} fois le diamètre : le foret sort à chaque plongée pour vider ses goujures",
                 cote((r * 10.0).round() / 10.0)
             );
-            t.push_str(if r >= PROFOND { ", et les plongées raccourcissent vers le fond." } else { "." });
+            t.push_str(if r >= PROFOND { t!(", et les plongées raccourcissent vers le fond.") } else { "." });
             champs::note(ui, st, &t);
         }
         if r > TROP {
             champs::alerte(
                 ui,
                 st,
-                "Plus de 7 fois le diamètre : un foret ordinaire dévie et casse facilement. Perce des deux côtés, ou finis à la perceuse.",
+                t!("Plus de 7 fois le diamètre : un foret ordinaire dévie et casse facilement. Perce des deux côtés, ou finis à la perceuse."),
             );
         }
         let fond = self.tp.depth + self.tp.tip();
@@ -100,7 +102,7 @@ impl Parcours {
             champs::alerte(
                 ui,
                 st,
-                &format!(
+                &tf!(
                     "La partie coupante fait {} mm : à {} mm de fond, les copeaux ne sortent plus et la queue frotte dans le trou.",
                     cote(l),
                     cote(fond)
@@ -126,45 +128,45 @@ impl Parcours {
             return;
         }
         let (pointable, ebavurable) = (self.pointable(), self.ebavurable());
-        champs::groupe(ui, st, "Avant et après", |ui| {
+        champs::groupe(ui, st, t!("Avant et après"), |ui| {
             if pointable {
-                champs::ligne(ui, st, "Pointer les trous avant", |ui| champs::coche(ui, st, &mut self.plus.pointer, "Oui", "Non"));
+                champs::ligne(ui, st, t!("Pointer les trous avant"), |ui| champs::coche(ui, st, &mut self.plus.pointer, t!("Oui"), t!("Non")));
                 if self.plus.pointer {
                     match self.pointage() {
                         Some(p) => champs::note(
                             ui,
                             st,
-                            &format!(
+                            &tf!(
                                 "{} marque chaque centre sur {} mm : le foret ne dévie pas en entrant.",
-                                p.tool.name,
+                                makercraft_langue::banque(&p.tool.name),
                                 cote(p.depth - p.start_depth)
                             ),
                         ),
-                        None => champs::alerte(ui, st, "Aucune pointe à graver ni fraise en V : le pointage ne sera pas créé."),
+                        None => champs::alerte(ui, st, t!("Aucune pointe à graver ni fraise en V : le pointage ne sera pas créé.")),
                     }
                 }
             }
             if ebavurable {
                 let mut oui = self.plus.ebavurer.is_some();
-                if champs::ligne(ui, st, "Ébavurer l'entrée après", |ui| champs::coche(ui, st, &mut oui, "Oui", "Non")).changed() {
+                if champs::ligne(ui, st, t!("Ébavurer l'entrée après"), |ui| champs::coche(ui, st, &mut oui, t!("Oui"), t!("Non"))).changed() {
                     self.plus.ebavurer = oui.then_some(0.3);
                 }
                 if let Some(l) = &mut self.plus.ebavurer {
-                    champs::ligne(ui, st, "Largeur du chanfrein", |ui| champs::nombre(ui, l, 0.1, 2.0, "mm"));
+                    champs::ligne(ui, st, t!("Largeur du chanfrein"), |ui| champs::nombre(ui, l, 0.1, 2.0, "mm"));
                 }
                 if self.plus.ebavurer.is_some() {
                     match self.ebavurage() {
                         Some(p) => champs::note(
                             ui,
                             st,
-                            &format!("{} casse l'arête du dessus. Pour l'arête du dessous, il faut retourner la pièce.", p.tool.name),
+                            &tf!("{} casse l'arête du dessus. Pour l'arête du dessous, il faut retourner la pièce.", makercraft_langue::banque(&p.tool.name)),
                         ),
-                        None => champs::alerte(ui, st, "Aucune fraise conique assez large : l'ébavurage ne sera pas créé."),
+                        None => champs::alerte(ui, st, t!("Aucune fraise conique assez large : l'ébavurage ne sera pas créé.")),
                     }
                 }
             }
             if self.plus.pointer || self.plus.ebavurer.is_some() {
-                champs::note(ui, st, "Chacun devient un parcours à part, réglable ensuite comme les autres.");
+                champs::note(ui, st, t!("Chacun devient un parcours à part, réglable ensuite comme les autres."));
             }
         });
     }
@@ -196,7 +198,7 @@ impl Parcours {
         let (l, d) = (self.plus.ebavurer?, self.diametre_usine().unwrap_or(self.tp.tool.diameter));
         let i = *self.fraises_coniques(d + 2.0 * l).first()?;
         let t = (self.ctx.outils.get(i)?.outil.angle / 2.0).to_radians().tan();
-        self.appoint(i, "ébavurage", (d / 2.0 + l) / t, HoleKind::Pointage)
+        self.appoint(i, t!("ébavurage"), (d / 2.0 + l) / t, HoleKind::Pointage)
     }
 
     /// Outil par étage, du plus large au plus étroit ; `None` : pas d'outil à ce diamètre.
@@ -210,7 +212,7 @@ impl Parcours {
             .enumerate()
             .map(|(n, e)| {
                 let i = self.fraises_a_lamer(e.diameter).first().copied();
-                (*e, i.and_then(|i| self.appoint(i, &format!("étage {}", n + 1), e.depth, HoleKind::Simple)))
+                (*e, i.and_then(|i| self.appoint(i, &tf!("étage {}", n + 1), e.depth, HoleKind::Simple)))
             })
             .collect()
     }
@@ -246,37 +248,37 @@ impl Parcours {
         let trou = self.diametre().unwrap_or(self.tp.tool.diameter);
         let fond = self.tp.depth - self.tp.start_depth;
         let mut retirer = None;
-        champs::groupe(ui, st, "Étages au-dessus du trou", |ui| {
+        champs::groupe(ui, st, t!("Étages au-dessus du trou"), |ui| {
             for (i, e) in self.tp.drill.steps.iter_mut().enumerate() {
-                champs::ligne(ui, st, &format!("Étage {}", i + 1), |ui| {
+                champs::ligne(ui, st, &tf!("Étage {}", i + 1), |ui| {
                     ui.label(RichText::new("Ø").color(st.faible));
                     champs::nombre(ui, &mut e.diameter, trou, 200.0, "mm");
-                    ui.label(RichText::new("jusqu'à").color(st.faible));
+                    ui.label(RichText::new(t!("jusqu'à")).color(st.faible));
                     champs::nombre(ui, &mut e.depth, 0.05, 200.0, "mm");
-                    if champs::bouton(ui, st, "Retirer", false, true).clicked() {
+                    if champs::bouton(ui, st, t!("Retirer"), false, true).clicked() {
                         retirer = Some(i);
                     }
                 });
                 if e.depth > fond - 1e-6 {
-                    champs::alerte(ui, st, "Cet étage descend aussi bas que le trou : il le remplace entièrement.");
+                    champs::alerte(ui, st, t!("Cet étage descend aussi bas que le trou : il le remplace entièrement."));
                 }
             }
-            if champs::bouton(ui, st, "Ajouter un étage", false, self.tp.drill.steps.len() < 8).clicked() {
+            if champs::bouton(ui, st, t!("Ajouter un étage"), false, self.tp.drill.steps.len() < 8).clicked() {
                 let (d, p) = self.tp.drill.steps.last().map_or((trou, fond), |e| (e.diameter, e.depth));
                 self.tp.drill.steps.push(Counterbore { diameter: ((d + 2.0) * 10.0).round() / 10.0, depth: (p * 5.0).round() / 10.0 });
             }
-            champs::note(ui, st, &format!("Du trou de Ø {} mm vers le haut. Les profondeurs se comptent depuis le départ du perçage.", cote(trou)));
+            champs::note(ui, st, &tf!("Du trou de Ø {} mm vers le haut. Les profondeurs se comptent depuis le départ du perçage.", cote(trou)));
         });
         if let Some(i) = retirer {
             self.tp.drill.steps.remove(i);
         }
         for (e, tp) in self.etages() {
             match tp {
-                Some(tp) => champs::note(ui, st, &format!("Ø {} mm : {}, dans un parcours à part.", cote(e.diameter), tp.tool.name)),
+                Some(tp) => champs::note(ui, st, &tf!("Ø {} mm : {}, dans un parcours à part.", cote(e.diameter), makercraft_langue::banque(&tp.tool.name))),
                 None => champs::alerte(
                     ui,
                     st,
-                    &format!(
+                    &tf!(
                         "Ø {} mm : aucune fraise à lamer ni fraise droite de ce diamètre. Prends une seule fraise droite (étape Outil).",
                         cote(e.diameter)
                     ),
@@ -298,7 +300,7 @@ impl Parcours {
     pub(super) fn page_profils(&mut self, ui: &mut Ui, st: &Style) {
         let profils: Vec<ProfilPercage> = self.profils_compatibles().into_iter().cloned().collect();
         let choisi = self.plus.profil.as_ref().map(|p| p.nom.clone());
-        if ui.radio(choisi.is_none(), "Sans profil, je règle tout").clicked() {
+        if ui.radio(choisi.is_none(), t!("Sans profil, je règle tout")).clicked() {
             self.plus.profil = None;
         }
         for p in &profils {
@@ -306,9 +308,9 @@ impl Parcours {
                 if ui.radio(choisi.as_ref() == Some(&p.nom), RichText::new(&p.nom).size(14.0).color(st.texte)).clicked() {
                     self.reprendre(p);
                 }
-                let prof = p.traverse.map_or_else(|| format!("{} mm", cote(p.tp.depth)), |_| "traversant".to_owned());
-                ui.label(RichText::new(format!("{}, {prof}", p.tp.tool.name)).size(12.5).color(st.faible));
-                if ui.link(RichText::new("oublier").size(12.5)).on_hover_text("Le profil disparaît à la validation du perçage").clicked() {
+                let prof = p.traverse.map_or_else(|| unites::texte(format!("{} mm", cote(p.tp.depth))), |_| t!("traversant").to_owned());
+                ui.label(RichText::new(format!("{}, {prof}", makercraft_langue::banque(&p.tp.tool.name))).size(12.5).color(st.faible));
+                if ui.link(RichText::new("oublier").size(12.5)).on_hover_text(t!("Le profil disparaît à la validation du perçage")).clicked() {
                     self.plus.retires.push(p.nom.clone());
                 }
             });
@@ -317,13 +319,13 @@ impl Parcours {
             champs::alerte(
                 ui,
                 st,
-                &format!("L'outil du profil, {o}, n'est plus dans la banque : l'outil proposé le remplace, ses valeurs sont à vérifier."),
+                &tf!("L'outil du profil, {o}, n'est plus dans la banque : l'outil proposé le remplace, ses valeurs sont à vérifier."),
             );
         }
         champs::note(
             ui,
             st,
-            "Un profil remplit les étapes suivantes. Tu peux tout changer ; il reste tel quel tant que tu ne l'enregistres pas à la fin.",
+            t!("Un profil remplit les étapes suivantes. Tu peux tout changer ; il reste tel quel tant que tu ne l'enregistres pas à la fin."),
         );
     }
 
@@ -338,8 +340,8 @@ impl Parcours {
         }
         self.cone = p.second.clone().map(|(surface, prof, tp)| Cone { surface, prof, lamage: self.trou == TypeTrou::Lame, outil: true, tp });
         self.outil_choisi = present;
-        self.conseil = present.then(|| "c'est celui du profil".to_owned());
-        self.plus.outil_absent = (!present).then(|| p.tp.tool.name.clone());
+        self.conseil = present.then(|| t!("c'est celui du profil").to_owned());
+        self.plus.outil_absent = (!present).then(|| makercraft_langue::banque(&p.tp.tool.name).to_owned());
         if !present {
             self.proposer_outil();
         }
@@ -392,15 +394,15 @@ impl Parcours {
             self.plus.garder = false;
             return;
         }
-        champs::groupe(ui, st, "Profil de perçage", |ui| {
-            champs::ligne(ui, st, "Garder ces réglages", |ui| champs::coche(ui, st, &mut self.plus.garder, "Oui, comme profil", "Non"));
+        champs::groupe(ui, st, t!("Profil de perçage"), |ui| {
+            champs::ligne(ui, st, t!("Garder ces réglages"), |ui| champs::coche(ui, st, &mut self.plus.garder, t!("Oui, comme profil"), t!("Non")));
             if self.plus.garder {
                 if self.plus.nom.is_empty() {
                     self.plus.nom = self.nom_profil();
                 }
-                champs::ligne(ui, st, "Nom du profil", |ui| champs::texte(ui, &mut self.plus.nom, "Trou fraisé M3", 260.0));
+                champs::ligne(ui, st, t!("Nom du profil"), |ui| champs::texte(ui, &mut self.plus.nom, t!("Trou fraisé M3"), 260.0));
                 if self.ctx.profils.iter().any(|p| p.nom == self.plus.nom.trim()) {
-                    champs::note(ui, st, "Un profil porte déjà ce nom : il sera remplacé.");
+                    champs::note(ui, st, t!("Un profil porte déjà ce nom : il sera remplacé."));
                 }
             }
         });
@@ -408,7 +410,7 @@ impl Parcours {
 
     fn nom_profil(&self) -> String {
         let d = self.diametre().unwrap_or(self.tp.tool.diameter);
-        Self::vis(d).map_or_else(|| format!("{} Ø {}", self.trou.titre(), cote(d)), |v| format!("{} M{}", self.trou.titre(), cote(v.0)))
+        Self::vis(d).map_or_else(|| format!("{} Ø {}", self.trou.titre(), unites::nombre(d)), |v| format!("{} M{}", self.trou.titre(), cote(v.0)))
     }
 
     /// Liste des profils à enregistrer après la validation ; `None` si rien n'a changé.

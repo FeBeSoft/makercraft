@@ -11,6 +11,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use makercraft_langue::{t, tf};
 use aes_gcm::aead::{Aead, AeadCore, OsRng, rand_core::RngCore};
 use aes_gcm::{Aes256Gcm, KeyInit, Nonce};
 use base64::Engine;
@@ -36,7 +37,7 @@ impl std::fmt::Debug for Cle {
 
 fn chiffrer_avec(cle: &[u8; 32], clair: &[u8]) -> Result<Vec<u8>, String> {
     let n = Aes256Gcm::generate_nonce(&mut OsRng);
-    let c = Aes256Gcm::new(cle.into()).encrypt(&n, clair).map_err(|_| "chiffrement impossible".to_owned())?;
+    let c = Aes256Gcm::new(cle.into()).encrypt(&n, clair).map_err(|_| t!("chiffrement impossible").to_owned())?;
     Ok([n.as_slice(), &c].concat())
 }
 
@@ -62,7 +63,7 @@ impl Cle {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(format!("{} : {e}", f.display())),
         };
-        let b = self.dechiffrer(&t).ok_or_else(|| format!("{} a été écrit avec une autre clé", f.display()))?;
+        let b = self.dechiffrer(&t).ok_or_else(|| tf!("{} a été écrit avec une autre clé", f.display()))?;
         serde_json::from_slice(&b).map(Some).map_err(|e| format!("{} : {e}", f.display()))
     }
 
@@ -108,6 +109,10 @@ pub struct Acces {
     /// Élèves montrés sur ce poste pour cocher son nom et ses coéquipiers (vide : saisie libre).
     #[serde(default)]
     pub liste: crate::eleves::Liste,
+    /// Poste rendu au mode maker : la protection est en attente, la clé, la liste et le journal
+    /// sont gardés.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub suspendu: bool,
 }
 
 fn cle_du_mot(mot: &str, sel: &[u8], tours: u32) -> [u8; 32] {
@@ -117,10 +122,10 @@ fn cle_du_mot(mot: &str, sel: &[u8], tours: u32) -> [u8; 32] {
 /// Le mot de passe convient ; sinon, ce qui ne va pas.
 pub fn verifier_mot(mot: &str) -> Result<(), String> {
     if mot.chars().count() < LONGUEUR_MIN {
-        return Err(format!("{LONGUEUR_MIN} caractères au moins"));
+        return Err(tf!("{LONGUEUR_MIN} caractères au moins"));
     }
     if mot.chars().all(|c| mot.starts_with(c)) {
-        return Err("un seul caractère répété se devine trop vite".into());
+        return Err(t!("un seul caractère répété se devine trop vite").into());
     }
     Ok(())
 }
@@ -144,6 +149,7 @@ impl Acces {
             dossier_modeles: String::new(),
             session_commune: false,
             liste: crate::eleves::Liste::default(),
+            suspendu: false,
         };
         let cle = Cle(k);
         a.changer_mot(mot, &cle)?;
@@ -170,10 +176,10 @@ impl Acces {
     pub fn lire(f: &Path) -> Result<Option<Self>, String> {
         match std::fs::read_to_string(f) {
             Ok(t) => {
-                let a: Self = serde_json::from_str(&t).map_err(|e| format!("{} illisible : {e}", f.display()))?;
+                let a: Self = serde_json::from_str(&t).map_err(|e| tf!("{} illisible : {e}", f.display()))?;
                 // un nombre de tours démesuré figerait l'ouverture
                 if a.format != 1 || !(1..=10_000_000).contains(&a.tours) {
-                    return Err(format!("{} vient d'une autre version de MakerCraft", f.display()));
+                    return Err(tf!("{} vient d'une autre version de MakerCraft", f.display()));
                 }
                 Ok(Some(a))
             }

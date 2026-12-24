@@ -4,6 +4,7 @@
 //! renvoie l'identifiant de la commande, que l'application transmet à l'atelier.
 //! Le ruban se replie (double-clic sur l'onglet actif ou chevron à droite).
 
+use makercraft_langue::{t, tf};
 use eframe::egui::{self, Align, Align2, Color32, CornerRadius, Rect, Sense, Stroke, Ui, pos2, vec2};
 
 use crate::icons::{self, Icon};
@@ -283,7 +284,7 @@ impl Ribbon {
         }
         // chevron : replier / déplier
         let cr = Rect::from_center_size(pos2(r.right() - 18.0, r.center().y), vec2(26.0, 22.0));
-        let label = if self.collapsed { "Déplier le ruban" } else { "Replier le ruban" };
+        let label = if self.collapsed { t!("Déplier le ruban") } else { t!("Replier le ruban") };
         let resp = ui.interact(cr, ui.scope_id().with("replier-ruban"), Sense::click()).on_hover_text(label);
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
         if resp.hovered() {
@@ -450,7 +451,7 @@ impl Ribbon {
             if has_more {
                 let ar = Rect::from_min_size(pos2(lx + label_w + 4.0, gr.top() + 1.0), vec2(13.0, 13.0));
                 let open = self.open == Some((self.tab, gi));
-                let name = format!("Autres fonctions du groupe {}", g.label);
+                let name = tf!("Autres fonctions du groupe {}", g.label);
                 let resp = child.interact(ar, child.scope_id().with(("plus-groupe", gi)), Sense::click()).on_hover_text(&name);
                 resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
                 if open || resp.hovered() {
@@ -532,7 +533,7 @@ impl Ribbon {
                             self.more_scroll = (self.more_scroll + step).min(max_scroll);
                         }
                     }
-                    ui.label(egui::RichText::new(format!("{}, autres fonctions", g.label)).size(11.0).color(pal.dim));
+                    ui.label(egui::RichText::new(tf!("{}, autres fonctions", g.label)).size(11.0).color(pal.dim));
                 });
             });
             if let Some((id, at)) = flyout_req {
@@ -557,7 +558,7 @@ impl Ribbon {
                     ui.label(egui::RichText::new(it.label).size(11.0).color(pal.dim));
                     for v in &it.variants {
                         let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width().max(200.0), 26.0), if v.enabled { Sense::click() } else { Sense::hover() });
-                        let resp = if v.enabled { resp } else { resp.on_hover_text("À venir") };
+                        let resp = if v.enabled { resp } else { resp.on_hover_text(t!("À venir")) };
                         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, it.enabled && v.enabled, v.label));
                         if v.id == cur || resp.hovered() {
                             ui.painter().rect_filled(r, CornerRadius::same(5), if resp.hovered() { pal.hover } else { theme::mix(pal.bar, pal.blue, 0.2) });
@@ -566,7 +567,7 @@ impl Ribbon {
                         icons::paint(ui.painter(), Rect::from_center_size(pos2(r.left() + 14.0, r.center().y), vec2(18.0, 18.0)), v.icon, ic);
                         ui.painter().text(pos2(r.left() + 30.0, r.center().y), Align2::LEFT_CENTER, v.label, theme::regular(12.5), tc);
                         if v.id == cur {
-                            ui.painter().text(pos2(r.right() - 8.0, r.center().y), Align2::RIGHT_CENTER, "dernière", theme::regular(10.5), pal.dim);
+                            ui.painter().text(pos2(r.right() - 8.0, r.center().y), Align2::RIGHT_CENTER, t!("dernière"), theme::regular(10.5), pal.dim);
                         }
                         if resp.clicked() && it.enabled {
                             pick = Some(v.id);
@@ -604,7 +605,7 @@ impl Ribbon {
 
 /// Bande fléchée d'une extrémité du ruban ; renvoie vrai si elle a été cliquée.
 fn scroll_arrow(ui: &mut Ui, pal: &Palette, r: Rect, right: bool) -> bool {
-    let label = if right { "Groupes suivants" } else { "Groupes précédents" };
+    let label = if right { t!("Groupes suivants") } else { t!("Groupes précédents") };
     let resp = ui.interact(r, ui.scope_id().with(("ruban-defile", right)), Sense::click()).on_hover_text(label);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
     let p = ui.painter();
@@ -651,7 +652,7 @@ fn field(ui: &mut Ui, p: &egui::Painter, pal: &Palette, r: Rect, it: &Item) -> O
     let area = Rect::from_min_max(pos2(r.right() - it.width, r.top() + 1.0), pos2(r.right(), r.bottom() - 1.0));
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area).layout(egui::Layout::left_to_right(Align::Center)));
     let mut t = it.field.clone().unwrap_or_default();
-    let resp = child.add_enabled(it.enabled, egui::TextEdit::singleline(&mut t).id_salt(("ruban-champ", it.id)).hint_text("JJ/MM/AAAA").desired_width(it.width - 8.0));
+    let resp = child.add_enabled(it.enabled, egui::TextEdit::singleline(&mut t).id_salt(("ruban-champ", it.id)).hint_text(t!("JJ/MM/AAAA")).desired_width(it.width - 8.0));
     let resp = if it.tip.is_empty() { resp } else { resp.on_hover_text(&it.tip) };
     resp.changed().then_some(t)
 }
@@ -717,7 +718,7 @@ fn button(ui: &Ui, p: &egui::Painter, pal: &Palette, r: Rect, it: &Item, large: 
         p.add(egui::Shape::convex_polygon(vec![c, c - vec2(6.0, 0.0), c - vec2(0.0, 6.0)], pal.weak, Stroke::NONE));
     }
     let resp = match (it.tip.is_empty(), has_variants) {
-        (_, true) => resp.on_hover_text(if it.tip.is_empty() { "Clic droit : variantes".to_owned() } else { format!("{} ; clic droit : variantes", it.tip) }),
+        (_, true) => resp.on_hover_text(if it.tip.is_empty() { t!("Clic droit : variantes").to_owned() } else { tf!("{} ; clic droit : variantes", it.tip) }),
         (true, false) => resp,
         (false, false) => resp.on_hover_text(&it.tip),
     };

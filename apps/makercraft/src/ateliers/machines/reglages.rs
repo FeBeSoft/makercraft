@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 
 use eframe::egui::{self, RichText, ScrollArea, TextEdit, Ui};
+use makercraft_langue::{t, tf, unites};
 use makercraft_ext_machine::codes;
 
 use super::journal::Genre;
@@ -37,7 +38,7 @@ pub(super) fn ligne(l: &str) -> Option<(u16, String)> {
 
 /// Fichier de sauvegarde : une ligne `$n=v` par réglage, précédée d'un commentaire.
 pub(super) fn fichier(v: &BTreeMap<u16, String>, machine: &str, date: &str) -> String {
-    let mut t = format!("; Réglages Grbl - {machine} - {date} - MakerCraft\n");
+    let mut t = tf!("; Réglages Grbl - {machine} - {date} - MakerCraft\n");
     for (n, x) in v {
         t.push_str(&format!("${n}={x}\n"));
     }
@@ -50,41 +51,46 @@ pub(super) fn lire_fichier(t: &str) -> Vec<(u16, String)> {
 
 /// Nom court et explication en français des réglages de Grbl 1.1.
 pub(super) fn fr(id: u16) -> Option<(&'static str, &'static str)> {
+    // les valeurs de Grbl sont en mm : leur explication aussi
+    unites::avec(false, || francais(id))
+}
+
+fn francais(id: u16) -> Option<(&'static str, &'static str)> {
     Some(match id {
-        0 => ("Durée d'impulsion de pas", "Largeur des impulsions envoyées aux pilotes (µs). 10 convient à la plupart des pilotes."),
-        1 => ("Maintien des moteurs", "Temps de maintien des moteurs après un mouvement (ms). 255 les garde toujours alimentés."),
-        2 => ("Inversion des impulsions", "Masque des axes dont le signal de pas est inversé (1 = X, 2 = Y, 4 = Z)."),
-        3 => ("Inversion du sens", "Masque des axes qui tournent à l'envers (1 = X, 2 = Y, 4 = Z)."),
-        4 => ("Inversion de l'activation", "Inverse le signal d'activation des pilotes."),
-        5 => ("Inversion des fins de course", "Inverse la lecture des fins de course (contacts normalement fermés)."),
-        6 => ("Inversion de la sonde", "Inverse la lecture de l'entrée de palpage."),
-        10 => ("Contenu des rapports d'état", "Choisit ce que Grbl renvoie à chaque « ? » (position machine ou pièce, tampon)."),
-        11 => ("Écart aux jonctions", "Tolérance de vitesse dans les angles (mm). Plus grand : plus rapide, angles moins nets."),
-        12 => ("Tolérance des arcs", "Précision du découpage des arcs G2 / G3 en segments (mm)."),
-        13 => ("Rapports en pouces", "1 : positions affichées en pouces. MakerCraft attend 0 (mm)."),
-        20 => ("Limites logicielles", "1 : Grbl refuse les mouvements hors des courses $130 à $132. Demande la prise d'origine."),
-        21 => ("Limites matérielles", "1 : un fin de course touché arrête tout (alarme)."),
-        22 => ("Prise d'origine", "1 : autorise $H (fins de course nécessaires)."),
-        23 => ("Sens de la prise d'origine", "Masque des axes qui cherchent leur origine du côté négatif."),
-        24 => ("Avance d'approche de l'origine", "Vitesse lente qui trouve précisément le contact (mm/min)."),
-        25 => ("Avance de recherche de l'origine", "Vitesse rapide qui cherche le fin de course (mm/min)."),
-        26 => ("Anti-rebond", "Attente après le contact d'un fin de course (ms)."),
-        27 => ("Dégagement de l'origine", "Recul après la prise d'origine pour libérer le contact (mm)."),
-        30 => ("Vitesse de broche maximale", "Tours par minute qui correspondent au signal maximal (S maximal)."),
-        31 => ("Vitesse de broche minimale", "Tours par minute du signal minimal."),
-        32 => ("Mode laser", "1 : la puissance suit l'avance (laser). 0 pour une fraiseuse : Grbl marque alors un arrêt à chaque changement de S, le temps que la broche suive."),
-        100 => ("Pas par mm en X", "Impulsions pour 1 mm en X. À recalibrer si une cote mesurée est fausse."),
-        101 => ("Pas par mm en Y", "Impulsions pour 1 mm en Y."),
-        102 => ("Pas par mm en Z", "Impulsions pour 1 mm en Z."),
-        110 => ("Vitesse maximale en X", "Avance maximale et vitesse des rapides en X (mm/min)."),
-        111 => ("Vitesse maximale en Y", "Avance maximale et vitesse des rapides en Y (mm/min)."),
-        112 => ("Vitesse maximale en Z", "Avance maximale et vitesse des rapides en Z (mm/min)."),
-        120 => ("Accélération en X", "mm/s². Trop haute : pas perdus."),
-        121 => ("Accélération en Y", "mm/s². Trop haute : pas perdus."),
-        122 => ("Accélération en Z", "mm/s². Trop haute : pas perdus."),
-        130 => ("Course en X", "Course utile en X (mm), utilisée par les limites logicielles."),
-        131 => ("Course en Y", "Course utile en Y (mm)."),
-        132 => ("Course en Z", "Course utile en Z (mm)."),
+        0 => (t!("Durée d'impulsion de pas"), t!("Largeur des impulsions envoyées aux pilotes (µs). 10 convient à la plupart des pilotes.")),
+        1 => (t!("Maintien des moteurs"), t!("Temps de maintien des moteurs après un mouvement (ms). 255 les garde toujours alimentés.")),
+        2 => (t!("Inversion des impulsions"), t!("Masque des axes dont le signal de pas est inversé (1 = X, 2 = Y, 4 = Z).")),
+        3 => (t!("Inversion du sens"), t!("Masque des axes qui tournent à l'envers (1 = X, 2 = Y, 4 = Z).")),
+        4 => (t!("Inversion de l'activation"), t!("Inverse le signal d'activation des pilotes.")),
+        5 => (t!("Inversion des fins de course"), t!("Inverse la lecture des fins de course (contacts normalement fermés).")),
+        6 => (t!("Inversion de la sonde"), t!("Inverse la lecture de l'entrée de palpage.")),
+        10 => (t!("Contenu des rapports d'état"), t!("Choisit ce que Grbl renvoie à chaque « ? » (position machine ou pièce, tampon).")),
+        11 => (t!("Écart aux jonctions"), t!("Tolérance de vitesse dans les angles (mm). Plus grand : plus rapide, angles moins nets.")),
+        12 => (t!("Tolérance des arcs"), t!("Précision du découpage des arcs G2 / G3 en segments (mm).")),
+        13 => (t!("Rapports en pouces"), t!("1 : positions affichées en pouces. MakerCraft attend 0 (mm).")),
+        20 => (t!("Limites logicielles"), t!("1 : Grbl refuse les mouvements hors des courses $130 à $132. Demande la prise d'origine.")),
+        21 => (t!("Limites matérielles"), t!("1 : un fin de course touché arrête tout (alarme).")),
+        22 => (t!("Prise d'origine"), t!("1 : autorise $H (fins de course nécessaires).")),
+        23 => (t!("Sens de la prise d'origine"), t!("Masque des axes qui cherchent leur origine du côté négatif.")),
+        24 => (t!("Avance d'approche de l'origine"), t!("Vitesse lente qui trouve précisément le contact (mm/min).")),
+        25 => (t!("Avance de recherche de l'origine"), t!("Vitesse rapide qui cherche le fin de course (mm/min).")),
+        26 => (t!("Anti-rebond"), t!("Attente après le contact d'un fin de course (ms).")),
+        27 => (t!("Dégagement de l'origine"), t!("Recul après la prise d'origine pour libérer le contact (mm).")),
+        30 => (t!("Vitesse de broche maximale"), t!("Tours par minute qui correspondent au signal maximal (S maximal).")),
+        31 => (t!("Vitesse de broche minimale"), t!("Tours par minute du signal minimal.")),
+        32 => (t!("Mode laser"), t!("1 : la puissance suit l'avance (laser). 0 pour une fraiseuse : Grbl marque alors un arrêt à chaque changement de S, le temps que la broche suive.")),
+        100 => (t!("Pas par mm en X"), t!("Impulsions pour 1 mm en X. À recalibrer si une cote mesurée est fausse.")),
+        101 => (t!("Pas par mm en Y"), t!("Impulsions pour 1 mm en Y.")),
+        102 => (t!("Pas par mm en Z"), t!("Impulsions pour 1 mm en Z.")),
+        110 => (t!("Vitesse maximale en X"), t!("Avance maximale et vitesse des rapides en X (mm/min).")),
+        111 => (t!("Vitesse maximale en Y"), t!("Avance maximale et vitesse des rapides en Y (mm/min).")),
+        112 => (t!("Vitesse maximale en Z"), t!("Avance maximale et vitesse des rapides en Z (mm/min).")),
+        120 => (t!("Accélération en X"), t!("mm/s². Trop haute : pas perdus.")),
+        121 => (t!("Accélération en Y"), t!("mm/s². Trop haute : pas perdus.")),
+        122 => (t!("Accélération en Z"), t!("mm/s². Trop haute : pas perdus.")),
+        130 => (t!("Course en X"), t!("Course utile en X (mm), utilisée par les limites logicielles.")),
+        131 => (t!("Course en Y"), t!("Course utile en Y (mm).")),
+        132 => (t!("Course en Z"), t!("Course utile en Z (mm).")),
         _ => return None,
     })
 }
@@ -97,19 +103,20 @@ pub(super) fn ecarts(v: &BTreeMap<u16, String>, travel: [f64; 3], rpm_max: f64) 
         if let Some(c) = num(130 + i as u16)
             && (c - travel[i]).abs() > 1.0
         {
-            out.push(format!("Course en {axe} : ${} = {c} mm, la fiche dit {} mm", 130 + i, travel[i]));
+            // le réglage de Grbl est en mm, quel que soit l'affichage
+            out.push(unites::avec(false, || tf!("Course en {axe} : ${} = {c} mm, la fiche dit {} mm", 130 + i, travel[i])));
         }
     }
     if let Some(s) = num(30)
         && (s - rpm_max).abs() > 1.0
     {
-        out.push(format!("Broche : $30 = {s} tr/min, la fiche dit {rpm_max} tr/min (les vitesses S seraient fausses)"));
+        out.push(tf!("Broche : $30 = {s} tr/min, la fiche dit {rpm_max} tr/min (les vitesses S seraient fausses)"));
     }
     if num(32).is_some_and(|l| l > 0.5) {
-        out.push("Mode laser actif ($32 = 1) : à mettre à 0 pour une fraiseuse".to_owned());
+        out.push(t!("Mode laser actif ($32 = 1) : à mettre à 0 pour une fraiseuse").to_owned());
     }
     if num(13).is_some_and(|l| l > 0.5) {
-        out.push("Rapports en pouces ($13 = 1) : MakerCraft attend des mm".to_owned());
+        out.push(t!("Rapports en pouces ($13 = 1) : MakerCraft attend des mm").to_owned());
     }
     out
 }
@@ -122,7 +129,7 @@ impl Machines {
         }
         if let Some(c) = &self.ctrl {
             c.send("$$");
-            self.log("> $$ (lecture des réglages)");
+            self.log(t!("> $$ (lecture des réglages)"));
         }
     }
 
@@ -145,12 +152,12 @@ impl Machines {
             return;
         }
         let machine = self.profile().map_or_else(|| "machine".to_owned(), |p| p.name.clone());
-        let nom = format!("{machine} - réglages Grbl.txt");
-        if let Some(f) = rfd::FileDialog::new().add_filter("Réglages Grbl", &["txt"]).set_file_name(nom).save_file() {
+        let nom = tf!("{machine} - réglages Grbl.txt");
+        if let Some(f) = rfd::FileDialog::new().add_filter(t!("Réglages Grbl"), &["txt"]).set_file_name(nom).save_file() {
             let t = fichier(&self.reglages.valeurs, &machine, &super::equip::today());
             let msg = match std::fs::write(&f, t) {
-                Ok(()) => format!("Réglages enregistrés dans {}", f.display()),
-                Err(e) => format!("Enregistrement impossible : {e}"),
+                Ok(()) => tf!("Réglages enregistrés dans {}", f.display()),
+                Err(e) => tf!("Enregistrement impossible : {e}"),
             };
             req.push(Request::Status(msg));
         }
@@ -160,17 +167,17 @@ impl Machines {
         if !self.connected() || self.run == Run::Running {
             return;
         }
-        let Some(f) = rfd::FileDialog::new().add_filter("Réglages Grbl", &["txt", "nc"]).pick_file() else { return };
+        let Some(f) = rfd::FileDialog::new().add_filter(t!("Réglages Grbl"), &["txt", "nc"]).pick_file() else { return };
         match std::fs::read_to_string(&f) {
             Ok(t) => {
                 let v = lire_fichier(&t);
                 if v.is_empty() {
-                    req.push(Request::Status("Aucun réglage $n=v dans ce fichier".to_owned()));
+                    req.push(Request::Status(t!("Aucun réglage $n=v dans ce fichier").to_owned()));
                 } else {
                     self.reglages.restaurer = Some(v);
                 }
             }
-            Err(e) => req.push(Request::Status(format!("Fichier illisible : {e}"))),
+            Err(e) => req.push(Request::Status(tf!("Fichier illisible : {e}"))),
         }
     }
 
@@ -182,7 +189,7 @@ impl Machines {
                 self.reglage_ecrire(id, &x);
             }
         }
-        self.log(format!("Restauration : {n} réglage(s) relus dans le fichier"));
+        self.log(tf!("Restauration : {n} réglage(s) relus dans le fichier"));
         self.reglages_lire();
     }
 
@@ -190,23 +197,23 @@ impl Machines {
         let on = self.connected() && self.run != Run::Running;
         let edit = on && self.rights().edit_fiche;
         ui.horizontal(|ui| {
-            if widgets::button(ui, pal, Some(Icon::Sliders), "Lire les réglages ($$)", Kind::Component, on).clicked() {
+            if widgets::button(ui, pal, Some(Icon::Sliders), t!("Lire les réglages ($$)"), Kind::Component, on).clicked() {
                 self.reglages_lire();
             }
-            if widgets::button(ui, pal, Some(Icon::Save), "Sauvegarder...", Kind::Plain, !self.reglages.valeurs.is_empty()).clicked() {
+            if widgets::button(ui, pal, Some(Icon::Save), t!("Sauvegarder..."), Kind::Plain, !self.reglages.valeurs.is_empty()).clicked() {
                 self.reglages_sauver(req);
             }
-            if widgets::button(ui, pal, Some(Icon::Open), "Restaurer...", Kind::Plain, edit).clicked() {
+            if widgets::button(ui, pal, Some(Icon::Open), t!("Restaurer..."), Kind::Plain, edit).clicked() {
                 self.reglages_restaurer(req);
             }
             if !self.connected() {
-                ui.label(RichText::new("Se connecter pour lire les réglages de la carte.").color(pal.weak));
+                ui.label(RichText::new(t!("Se connecter pour lire les réglages de la carte.")).color(pal.weak));
             }
         });
         ui.add_space(8.0);
         let ecarts = ecarts(&self.reglages.valeurs, self.travel(), self.rpm_max());
         if !ecarts.is_empty() {
-            widgets::card(ui, pal, Some("Écarts avec la fiche de la machine"), |ui| {
+            widgets::card(ui, pal, Some(t!("Écarts avec la fiche de la machine")), |ui| {
                 for e in &ecarts {
                     widgets::status_line(ui, pal, Icon::Warn, pal.warn, e);
                 }
@@ -214,21 +221,21 @@ impl Machines {
             ui.add_space(8.0);
         }
         let mut ecrire = None;
-        widgets::card(ui, pal, Some("Réglages de la carte"), |ui| {
+        widgets::card(ui, pal, Some(t!("Réglages de la carte")), |ui| {
             if self.reglages.valeurs.is_empty() {
-                ui.label(RichText::new("Aucun réglage lu pour l'instant.").color(pal.weak));
+                ui.label(RichText::new(t!("Aucun réglage lu pour l'instant.")).color(pal.weak));
                 return;
             }
             ScrollArea::vertical().id_salt("mach-reglages").auto_shrink([false, false]).show(ui, |ui| {
                 egui::Grid::new("mach-reglages-grille").num_columns(4).striped(true).spacing([14.0, 6.0]).show(ui, |ui| {
-                    for h in ["N°", "Réglage", "Valeur", "Explication"] {
+                    for h in ["N°", t!("Réglage"), t!("Valeur"), t!("Explication")] {
                         ui.label(RichText::new(h).font(theme::bold(13.0)).color(pal.weak));
                     }
                     ui.end_row();
                     let valeurs: Vec<(u16, String)> = self.reglages.valeurs.iter().map(|(n, v)| (*n, v.clone())).collect();
                     for (n, v) in valeurs {
                         let info = codes::setting(n);
-                        let (nom, expl) = fr(n).unwrap_or_else(|| (info.map_or("Réglage inconnu", |i| i.name), info.map_or("", |i| i.description)));
+                        let (nom, expl) = fr(n).unwrap_or_else(|| (info.map_or(t!("Réglage inconnu"), |i| i.name), info.map_or("", |i| i.description)));
                         let unite = info.map_or("", |i| i.unit);
                         ui.label(RichText::new(format!("${n}")).font(theme::mono(13.0)));
                         ui.label(nom);
@@ -236,7 +243,7 @@ impl Machines {
                             Some((m, texte)) if *m == n => {
                                 ui.horizontal(|ui| {
                                     let r = ui.add(TextEdit::singleline(texte).desired_width(90.0));
-                                    let ok = widgets::button(ui, pal, Some(Icon::Ok), "", Kind::Component, edit).on_hover_text("Écrire dans la carte").clicked();
+                                    let ok = widgets::button(ui, pal, Some(Icon::Ok), "", Kind::Component, edit).on_hover_text(t!("Écrire dans la carte")).clicked();
                                     if ok || (r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) {
                                         ecrire = Some((n, texte.trim().to_owned()));
                                     }
@@ -244,7 +251,7 @@ impl Machines {
                             }
                             _ => {
                                 let r = ui.add_enabled(edit, egui::Button::new(RichText::new(format!("{v} {unite}")).font(theme::mono(13.0))).frame(false));
-                                if r.on_hover_text("Cliquer pour modifier").clicked() {
+                                if r.on_hover_text(t!("Cliquer pour modifier")).clicked() {
                                     self.reglages.saisie = Some((n, v.clone()));
                                 }
                             }
@@ -261,7 +268,7 @@ impl Machines {
                 self.reglage_ecrire(n, &v);
                 self.reglages_lire();
             } else {
-                req.push(Request::Status(format!("Valeur refusée pour ${n} : un nombre est attendu")));
+                req.push(Request::Status(tf!("Valeur refusée pour ${n} : un nombre est attendu")));
             }
         }
         self.restaurer_window(ui.ctx(), pal);
@@ -272,13 +279,13 @@ impl Machines {
         let n = v.len();
         let changes = v.iter().filter(|(id, x)| self.reglages.valeurs.get(id) != Some(x)).count();
         let (mut go, mut cancel) = (false, false);
-        egui::Window::new("Restaurer les réglages ?").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0)).show(ctx, |ui| {
-            ui.label(format!("{n} réglage(s) dans le fichier, {changes} différent(s) de ceux lus sur la carte."));
-            ui.label(RichText::new("Les pas par mm, vitesses et courses vont changer : relire la fiche de la machine après.").color(pal.weak));
+        egui::Window::new(t!("Restaurer les réglages ?")).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0)).show(ctx, |ui| {
+            ui.label(tf!("{n} réglage(s) dans le fichier, {changes} différent(s) de ceux lus sur la carte."));
+            ui.label(RichText::new(t!("Les pas par mm, vitesses et courses vont changer : relire la fiche de la machine après.")).color(pal.weak));
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                go = widgets::button(ui, pal, Some(Icon::Ok), "Écrire dans la carte", Kind::Component, true).clicked();
-                cancel = widgets::button(ui, pal, None, "Annuler", Kind::Plain, true).clicked();
+                go = widgets::button(ui, pal, Some(Icon::Ok), t!("Écrire dans la carte"), Kind::Component, true).clicked();
+                cancel = widgets::button(ui, pal, None, t!("Annuler"), Kind::Plain, true).clicked();
             });
         });
         if cancel {

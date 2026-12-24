@@ -9,9 +9,11 @@ use eframe::egui::{
     self, Align2, Color32, ColorImage, CornerRadius, Key, KeyboardShortcut, Modifiers, Rect, RichText, Sense, Stroke, TextureHandle, TextureOptions,
     Ui, UiBuilder, pos2, vec2,
 };
+use makercraft_langue::{t, tc, tf};
 use makercraft_ext_api::{CommandSpec, Host};
 
 use crate::ateliers::{self, Atelier, Family, cnc, machines, outils};
+use crate::classe::Protection;
 use crate::hote::{self, CommandDialog};
 use crate::icons::{self, Icon};
 use crate::options::{self, Options, Page};
@@ -58,6 +60,8 @@ pub struct App {
     recovery: Option<crate::reprise::Recovery>,
     /// Fermeture accordée (après enregistrement ou « Ne pas enregistrer »).
     closing_ok: bool,
+    /// Fermeture demandée pendant un usinage : choix attendu.
+    quitter_usinage: bool,
     /// Titre de la fenêtre Windows déjà envoyé.
     title: String,
     command: Option<CommandDialog>,
@@ -98,6 +102,7 @@ enum Action {
     ModeProf,
     Classe,
     ModeEleve,
+    ModeMaker,
     Remettre,
     /// Mon espace de rangement.
     Rangement,
@@ -109,6 +114,11 @@ enum Action {
 impl App {
     pub fn new(files: Vec<PathBuf>) -> Self {
         let prefs = Prefs::load();
+        if !cfg!(test) {
+            prefs.activer_langue();
+            prefs.activer_monnaie();
+            prefs.activer_unites();
+        }
         let (host, host_error) = hote::load();
         let menus = hote::menu_tree(&host);
         let mut machines = machines::Machines::from_prefs(&prefs);
@@ -137,10 +147,11 @@ impl App {
             confirm: None,
             recovery: crate::reprise::pending(),
             closing_ok: false,
+            quitter_usinage: false,
             title: String::new(),
             command: None,
             textures_tried: false,
-            status: "Prêt".to_owned(),
+            status: t!("Prêt").to_owned(),
             frames: 0,
         };
         app.ribbon.chosen = app.prefs.ribbon_variants.clone();
@@ -149,7 +160,7 @@ impl App {
             app.updater.check_quietly(v);
         }
         if let Some(e) = &app.host_error {
-            app.status = format!("Extensions : {e}");
+            app.status = tf!("Extensions : {e}");
         }
         app.accueil.ouvert = app.prefs.accueil;
         for f in files.into_iter().take(1) {
@@ -167,7 +178,7 @@ impl App {
 
     fn save_prefs(&mut self) {
         if let Err(e) = self.prefs.save() {
-            self.status = format!("Préférences non enregistrées : {e}");
+            self.status = tf!("Préférences non enregistrées : {e}");
         }
     }
 
@@ -208,7 +219,7 @@ impl App {
                     self.recovery = crate::reprise::side_pending(path);
                 }
             }
-            Err(e) => self.status = format!("Ouverture impossible : {e}"),
+            Err(e) => self.status = tf!("Ouverture impossible : {e}"),
         }
     }
 
@@ -218,15 +229,15 @@ impl App {
         let mut choice = None;
         egui::Modal::new(egui::Id::unique("reprise-apres-plantage")).show(ctx, |ui| {
             ui.set_width(420.0);
-            ui.label(RichText::new("Reprendre le travail non enregistré ?").font(theme::bold(15.0)));
+            ui.label(RichText::new(t!("Reprendre le travail non enregistré ?")).font(theme::bold(15.0)));
             ui.add_space(4.0);
-            ui.label(RichText::new(format!("Une copie automatique de « {} » ({}) est plus récente que le dernier enregistrement : MakerCraft s'est sans doute arrêté avant d'enregistrer.", r.name(), r.age)).color(pal.weak));
+            ui.label(RichText::new(tf!("Une copie automatique de « {} » ({}) est plus récente que le dernier enregistrement : MakerCraft s'est sans doute arrêté avant d'enregistrer.", r.name(), r.age)).color(pal.weak));
             ui.add_space(10.0);
             ui.horizontal(|ui| {
-                if ui.button("Reprendre la copie").clicked() {
+                if ui.button(t!("Reprendre la copie")).clicked() {
                     choice = Some(true);
                 }
-                if ui.button("Ignorer et effacer la copie").clicked() {
+                if ui.button(t!("Ignorer et effacer la copie")).clicked() {
                     choice = Some(false);
                 }
             });
@@ -235,7 +246,7 @@ impl App {
             Some(true) => {
                 self.recovery = None;
                 self.set_atelier(Atelier::Cnc);
-                self.status = self.cnc.recover(&r).unwrap_or_else(|e| format!("Copie illisible : {e}"));
+                self.status = self.cnc.recover(&r).unwrap_or_else(|e| tf!("Copie illisible : {e}"));
                 crate::reprise::clear(r.original.as_deref());
             }
             Some(false) => {
@@ -250,11 +261,11 @@ impl App {
     }
 
     fn open_dialog(&mut self) {
-        let mut d = rfd::FileDialog::new().set_title("Ouvrir");
+        let mut d = rfd::FileDialog::new().set_title(t!("Ouvrir"));
         for (name, exts) in cnc::open_filters() {
             d = d.add_filter(name, &exts);
         }
-        d = d.add_filter("Programme G-code", &["nc", "gcode", "ngc", "tap"]);
+        d = d.add_filter(t!("Programme G-code"), &["nc", "gcode", "ngc", "tap"]);
         if let Some(dir) = self.prefs.start_dir() {
             d = d.set_directory(dir);
         }
@@ -309,10 +320,42 @@ impl App {
 
     /// Demande d'abord s'il faut enregistrer, si l'action ferait perdre des modifications.
     fn guarded(&mut self, p: Pending, ctx: &egui::Context) {
+        if matches!(p, Pending::Quit) && self.machines.usine() {
+            self.quitter_usinage = true;
+            return;
+        }
         if self.would_lose(&p) {
             self.confirm = Some(p);
         } else {
             self.proceed(p, ctx);
+        }
+    }
+
+    /// Fenêtre « Un usinage est en cours » : on ne quitte pas en laissant la machine tourner seule.
+    fn usinage_window(&mut self, ctx: &egui::Context, pal: &Palette) {
+        if !self.quitter_usinage {
+            return;
+        }
+        let (mut arret, mut reste) = (false, false);
+        egui::Modal::new(egui::Id::unique("quitter-usinage")).show(ctx, |ui| {
+            ui.set_width(400.0);
+            ui.label(RichText::new(t!("Un usinage est en cours")).font(theme::bold(15.0)));
+            ui.add_space(4.0);
+            ui.add(egui::Label::new(RichText::new(t!("Quitter arrête la machine et la broche : le programme ne pourra reprendre qu'à une ligne choisie.")).color(pal.weak)).wrap());
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                reste = ui.button(t!("Laisser l'usinage continuer")).clicked() || ui.input(|i| i.key_pressed(Key::Escape));
+                arret = ui.button(RichText::new(t!("Arrêter la machine et quitter")).color(pal.bad)).clicked();
+            });
+        });
+        if arret {
+            self.machines.tout_arreter();
+        }
+        if arret || reste || !self.machines.usine() {
+            self.quitter_usinage = false;
+        }
+        if arret {
+            if self.would_lose(&Pending::Quit) { self.confirm = Some(Pending::Quit) } else { self.proceed(Pending::Quit, ctx) }
         }
     }
 
@@ -322,22 +365,22 @@ impl App {
             return;
         }
         let name =
-            self.cnc.path.as_ref().and_then(|p| p.file_name()).map_or_else(|| "Sans titre.mkc".to_owned(), |n| n.to_string_lossy().into_owned());
+            self.cnc.path.as_ref().and_then(|p| p.file_name()).map_or_else(|| t!("Sans titre.mkc").to_owned(), |n| n.to_string_lossy().into_owned());
         let mut choice = None;
         egui::Modal::new(egui::Id::unique("enregistrer-avant")).show(ctx, |ui| {
             ui.set_width(380.0);
-            ui.label(RichText::new("Enregistrer les modifications ?").font(theme::bold(15.0)));
+            ui.label(RichText::new(t!("Enregistrer les modifications ?")).font(theme::bold(15.0)));
             ui.add_space(4.0);
-            ui.label(RichText::new(format!("Le projet « {name} » a été modifié depuis le dernier enregistrement.")).color(pal.weak));
+            ui.label(RichText::new(tf!("Le projet « {name} » a été modifié depuis le dernier enregistrement.")).color(pal.weak));
             ui.add_space(10.0);
             ui.horizontal(|ui| {
-                if ui.button("Enregistrer").clicked() {
+                if ui.button(t!("Enregistrer")).clicked() {
                     choice = Some(0);
                 }
-                if ui.button("Ne pas enregistrer").clicked() {
+                if ui.button(t!("Ne pas enregistrer")).clicked() {
                     choice = Some(1);
                 }
-                if ui.button("Annuler").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                if ui.button(t!("Annuler")).clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
                     choice = Some(2);
                 }
             });
@@ -395,6 +438,11 @@ impl App {
             Action::ModeProf => self.classe.demander(crate::classe::Pour::Prof),
             Action::Classe => self.classe.ouvrir_prof(&self.prefs),
             Action::ModeEleve => self.classe.verrouiller(),
+            Action::ModeMaker if self.classe.verrou() => self.classe.demander(crate::classe::Pour::Maker),
+            Action::ModeMaker => {
+                self.prefs.mode = Mode::Maker;
+                self.save_prefs();
+            }
             Action::Remettre => match self.cnc.travail() {
                 Ok(t) => self.classe.ouvrir_remise(t),
                 Err(e) => self.status = e,
@@ -522,7 +570,10 @@ impl eframe::App for App {
 
         // fermeture de la fenêtre (croix, Alt+F4) avec un projet modifié : demander d'abord
         if ctx.input(|i| i.viewport().close_requested()) && !self.closing_ok {
-            if self.would_lose(&Pending::Quit) {
+            if self.machines.usine() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.quitter_usinage = true;
+            } else if self.would_lose(&Pending::Quit) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 self.confirm = Some(Pending::Quit);
             } else {
@@ -530,6 +581,7 @@ impl eframe::App for App {
                 crate::reprise::clear(self.cnc.path.as_deref());
             }
         }
+        self.usinage_window(&ctx, pal);
         self.confirm_window(&ctx, pal);
         self.recovery_window(&ctx, pal);
         // enregistrement automatique du projet modifié (t006)
@@ -541,7 +593,7 @@ impl eframe::App for App {
         // barre de titre de Windows (et barre des tâches) : fichier, puis logiciel et version
         let title = match self.cnc.file_name().filter(|_| self.atelier.family() == Family::Cnc) {
             Some(f) => format!("{f} - MakerCraft {}", crate::about::version_label()),
-            None => format!("MakerCraft {}", crate::about::version_label()),
+            None => tf!("MakerCraft {}", crate::about::version_label()),
         };
         if title != self.title {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
@@ -551,15 +603,30 @@ impl eframe::App for App {
             self.save_prefs();
         }
         if self.options.open {
-            match self.options.ui(&ctx, pal, &self.host, self.logo.as_ref(), &mut self.charly, self.classe.verrou()) {
+            match self.options.ui(&ctx, pal, &self.host, self.logo.as_ref(), &mut self.charly, self.classe.protection()) {
                 options::Outcome::Apply(p) => {
+                    let langue = self.prefs.langue != p.langue;
                     self.prefs = *p;
                     self.save_prefs();
-                    self.status = "Options enregistrées".to_owned();
+                    self.prefs.activer_monnaie();
+                    self.prefs.activer_unites();
+                    if langue {
+                        self.prefs.activer_langue();
+                        // les libellés des commandes sont lus au chargement des extensions
+                        let (host, erreur) = hote::load();
+                        self.menus = hote::menu_tree(&host);
+                        self.host = host;
+                        self.host_error = erreur;
+                    }
+                    self.status = t!("Options enregistrées").to_owned();
                 }
                 options::Outcome::Classe => {
                     self.options.open = false;
                     actions.push(if self.prefs.mode == Mode::Prof && self.classe.verrou() { Action::Classe } else { Action::ModeProf });
+                }
+                options::Outcome::ModeMaker => {
+                    self.options.open = false;
+                    actions.push(Action::ModeMaker);
                 }
                 options::Outcome::Run(spec) => actions.push(Action::Command(spec)),
                 options::Outcome::CheckUpdates => {
@@ -618,19 +685,19 @@ impl App {
         menu_style(&mut m, pal);
         self.file_menu(&mut m, pal, actions);
         m.add_space(6.0);
-        if quick_button(&mut m, pal, Icon::New, "Nouveau projet (Ctrl+N)", true) {
+        if quick_button(&mut m, pal, Icon::New, t!("Nouveau projet (Ctrl+N)"), true) {
             actions.push(Action::New);
         }
-        if quick_button(&mut m, pal, Icon::Open, "Ouvrir (Ctrl+O)", true) {
+        if quick_button(&mut m, pal, Icon::Open, t!("Ouvrir (Ctrl+O)"), true) {
             actions.push(Action::OpenDialog);
         }
         let cnc = self.atelier == Atelier::Cnc;
         for (icon, tip, id) in [
-            (Icon::Save, "Enregistrer (Ctrl+S)", "cnc.enregistrer"),
-            (Icon::Undo, "Annuler", "cnc.annuler"),
-            (Icon::Redo, "Rétablir", "cnc.retablir"),
+            (Icon::Save, t!("Enregistrer (Ctrl+S)"), "cnc.enregistrer"),
+            (Icon::Undo, tc!("historique", "Annuler"), "cnc.annuler"),
+            (Icon::Redo, t!("Rétablir"), "cnc.retablir"),
         ] {
-            if quick_button(&mut m, pal, icon, if cnc { tip } else { "Dans l'atelier CNC" }, cnc) {
+            if quick_button(&mut m, pal, icon, if cnc { tip } else { t!("Dans l'atelier CNC") }, cnc) {
                 actions.push(Action::Ribbon(id));
             }
         }
@@ -648,19 +715,20 @@ impl App {
         self.help_menu(&mut rr, actions);
         self.mode_menu(&mut rr, actions);
         rr.add_space(6.0);
-        let (gear, g) = rr.allocate_exact_size(vec2(100.0, 30.0), Sense::click());
-        g.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Options"));
+        let largeur = p.layout_no_wrap(t!("Options").to_owned(), theme::regular(13.5), pal.text).size().x + 46.0;
+        let (gear, g) = rr.allocate_exact_size(vec2(largeur.max(100.0), 30.0), Sense::click());
+        g.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, t!("Options")));
         p.rect_filled(gear, CornerRadius::same(8), if g.hovered() { pal.hover } else { pal.bar });
         p.rect_stroke(gear, CornerRadius::same(8), Stroke::new(1.0, pal.line2), egui::StrokeKind::Inside);
         icons::paint(&p, Rect::from_min_size(pos2(gear.left() + 11.0, gear.center().y - 8.0), vec2(16.0, 16.0)), Icon::Machines, pal.weak);
-        p.text(pos2(gear.left() + 34.0, gear.center().y), Align2::LEFT_CENTER, "Options", theme::regular(13.5), pal.text);
+        p.text(pos2(gear.left() + 34.0, gear.center().y), Align2::LEFT_CENTER, t!("Options"), theme::regular(13.5), pal.text);
         if g.clicked() {
             actions.push(Action::Options(Page::General));
         }
         // à gauche d'Options : vérification des mises à jour, à la demande
         rr.add_space(8.0);
         let newer = self.updater.newer(&self.prefs).map(|r| if r.name.is_empty() { r.tag.clone() } else { r.name.clone() }).or_else(|| self.updater.interface_newer());
-        let ulabel = "Mettre à jour";
+        let ulabel = t!("Mettre à jour");
         let uw = p.layout_no_wrap(ulabel.to_owned(), theme::regular(13.0), pal.text).size().x;
         let (ub, ur) = rr.allocate_exact_size(vec2(uw + 38.0, 28.0), Sense::click());
         ur.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, ulabel));
@@ -674,8 +742,8 @@ impl App {
         );
         p.text(pos2(ub.left() + 30.0, ub.center().y), Align2::LEFT_CENTER, ulabel, theme::regular(13.0), pal.text);
         let tip = match &newer {
-            Some(n) => format!("Nouvelle version disponible : {n}. Cliquer pour voir les détails."),
-            None => "Vérifier sur GitHub s'il existe une nouvelle version (connexion seulement à la demande)".to_owned(),
+            Some(n) => tf!("Nouvelle version disponible : {n}. Cliquer pour voir les détails."),
+            None => t!("Vérifier sur GitHub s'il existe une nouvelle version (connexion seulement à la demande)").to_owned(),
         };
         if ur.on_hover_text(tip).clicked() {
             let v = self.interfaces();
@@ -714,7 +782,7 @@ impl App {
         let tr = Rect::from_min_max(pos2(r.left() + SWITCH_W + 6.0, r.top()), pos2(r.right() - 6.0, r.top() + ribbon::TAB_ROW_H));
         // atelier CNC : pastille de l'état de la machine après « Machine » (vert : connectée,
         // rouge : déconnectée) ; un clic mène à l'atelier Machines
-        let tip = format!("Machine : {} ; cliquer pour ouvrir l'atelier Machines", self.machines.state_label());
+        let tip = tf!("Machine : {} ; cliquer pour ouvrir l'atelier Machines", self.machines.state_label());
         let dot = (self.atelier == Atelier::Cnc)
             .then(|| (cnc::Step::Machine.index(), if self.machines.connected() { pal.ok } else { pal.bad }, tip.as_str()));
         if self.ribbon.tabs_ui(ui, tr, pal, &tabs, self.atelier.family().accent(pal), dot) {
@@ -757,9 +825,9 @@ impl App {
             Atelier::Machines => self.machines.ribbon(),
             Atelier::Outils => self.outils.ribbon(),
             _ => vec![Tab {
-                label: "Accueil",
+                label: t!("Accueil"),
                 groups: Vec::new(),
-                empty_note: "Cet atelier arrive dans une prochaine version : son ruban est vide pour l'instant.",
+                empty_note: t!("Cet atelier arrive dans une prochaine version : son ruban est vide pour l'instant."),
             }],
         }
     }
@@ -767,7 +835,7 @@ impl App {
     /// Interfaces installées à côté de MakerCraft, pour la recherche de mises à jour.
     fn interfaces(&mut self) -> Vec<crate::update::Interface> {
         let v = self.charly.installee(&self.prefs.dossier_modules).map(|i| i.version.clone());
-        v.map(|v| crate::update::Interface::new("Interface Charly", &v, crate::interface_charly::derniere_version)).into_iter().collect()
+        v.map(|v| crate::update::Interface::new(t!("Interface Charly"), &v, crate::interface_charly::derniere_version)).into_iter().collect()
     }
 
     fn ribbon_command(&mut self, id: &str) {
@@ -813,6 +881,10 @@ impl App {
                     self.prefs.sorties = s;
                     self.save_prefs();
                 }
+                cnc::Request::SortiesPouces(s) => {
+                    self.prefs.sorties_pouces = s;
+                    self.save_prefs();
+                }
                 cnc::Request::Recent(p) => {
                     self.prefs.add_recent(&p);
                     self.save_prefs();
@@ -820,9 +892,9 @@ impl App {
                 cnc::Request::SendProgram(p) => match self.machines.load_program(&p) {
                     Ok(msg) => {
                         self.set_atelier(Atelier::Machines);
-                        self.status = format!("Programme ouvert dans l'atelier Machines : {msg}");
+                        self.status = tf!("Programme ouvert dans l'atelier Machines : {msg}");
                     }
-                    Err(e) => self.status = format!("Programme illisible : {e}"),
+                    Err(e) => self.status = tf!("Programme illisible : {e}"),
                 },
             }
         }
@@ -891,15 +963,18 @@ impl App {
         if mode == Mode::Maker {
             return;
         }
-        m.menu_button(if mode == Mode::Prof { "Mode prof" } else { "Mode élève" }, |ui| {
+        m.menu_button(if mode == Mode::Prof { t!("Mode prof") } else { t!("Mode élève") }, |ui| {
             let mut l = Vec::new();
             if mode == Mode::Eleve && self.classe.remise_possible() {
-                l.push(("Remettre mon travail...", Action::Remettre));
+                l.push((t!("Remettre mon travail..."), Action::Remettre));
             }
             match (mode, verrou) {
-                (Mode::Prof, true) => l.extend([("Ma classe...", Action::Classe), ("Revenir en mode élève", Action::ModeEleve)]),
-                (_, true) => l.push(("Passer en mode prof...", Action::ModeProf)),
-                (_, false) => l.push(("Poser un mot de passe prof...", Action::ModeProf)),
+                (Mode::Prof, true) => l.extend([(t!("Ma classe..."), Action::Classe), (t!("Revenir en mode élève"), Action::ModeEleve), (t!("Revenir en mode maker..."), Action::ModeMaker)]),
+                (_, true) => l.push((t!("Passer en mode prof..."), Action::ModeProf)),
+                (_, false) => l.extend([
+                    (t!("Revenir en mode maker"), Action::ModeMaker),
+                    (if self.classe.protection() == Protection::Suspendue { t!("Remettre la protection...") } else { t!("Poser un mot de passe prof...") }, Action::ModeProf),
+                ]),
             }
             for (t, a) in l {
                 if ui.button(t).clicked() {
@@ -911,18 +986,18 @@ impl App {
     }
 
     fn file_menu(&self, m: &mut Ui, pal: &Palette, actions: &mut Vec<Action>) {
-        m.menu_button("Fichier", |ui| {
-            if ui.add(egui::Button::new("Nouveau projet").shortcut_text("Ctrl+N")).clicked() {
+        m.menu_button(t!("Fichier"), |ui| {
+            if ui.add(egui::Button::new(t!("Nouveau projet")).shortcut_text("Ctrl+N")).clicked() {
                 actions.push(Action::New);
                 ui.close();
             }
-            if ui.add(egui::Button::new("Ouvrir...").shortcut_text("Ctrl+O")).clicked() {
+            if ui.add(egui::Button::new(t!("Ouvrir...")).shortcut_text("Ctrl+O")).clicked() {
                 actions.push(Action::OpenDialog);
                 ui.close();
             }
-            ui.menu_button("Fichiers récents", |ui| {
+            ui.menu_button(t!("Fichiers récents"), |ui| {
                 if self.prefs.recents.is_empty() {
-                    ui.label(RichText::new("aucun").color(pal.weak));
+                    ui.label(RichText::new(t!("aucun")).color(pal.weak));
                 }
                 for f in &self.prefs.recents {
                     if ui.button(f.display().to_string()).clicked() {
@@ -931,26 +1006,26 @@ impl App {
                     }
                 }
             });
-            if ui.button("Écran d'ouverture").clicked() {
+            if ui.button(t!("Écran d'ouverture")).clicked() {
                 actions.push(Action::Accueil);
                 ui.close();
             }
-            if ui.button("Projet depuis un modèle...").clicked() {
+            if ui.button(t!("Projet depuis un modèle...")).clicked() {
                 actions.push(Action::Atelier(Atelier::Cnc));
                 actions.push(Action::Ribbon("cnc.projet.modele"));
                 ui.close();
             }
-            if ui.button("Mon espace de rangement...").on_hover_text("Dossier synchronisé, Nuage apps.education, Nextcloud, kDrive, NAS").clicked() {
+            if ui.button(t!("Mon espace de rangement...")).on_hover_text(t!("Dossier synchronisé, Nuage apps.education, Nextcloud, kDrive, NAS")).clicked() {
                 actions.push(Action::Rangement);
                 ui.close();
             }
             if self.atelier.family() == Family::Cnc {
                 ui.separator();
                 for (label, id) in [
-                    ("Enregistrer le projet", "cnc.enregistrer"),
-                    ("Enregistrer sous...", "cnc.enregistrer_sous"),
-                    ("Exporter le dessin (DXF, DWG, SVG)...", "cnc.exporter_dxf"),
-                    ("Exporter le dessin en PDF...", "cnc.exporter_pdf"),
+                    (t!("Enregistrer le projet"), "cnc.enregistrer"),
+                    (t!("Enregistrer sous..."), "cnc.enregistrer_sous"),
+                    (t!("Exporter le dessin (DXF, DWG, SVG)..."), "cnc.exporter_dxf"),
+                    (t!("Exporter le dessin en PDF..."), "cnc.exporter_pdf"),
                 ] {
                     if ui.button(label).clicked() {
                         actions.push(Action::Ribbon(id));
@@ -959,12 +1034,12 @@ impl App {
                 }
             }
             ui.separator();
-            if ui.button("Options...").clicked() {
+            if ui.button(t!("Options...")).clicked() {
                 actions.push(Action::Options(Page::General));
                 ui.close();
             }
             ui.separator();
-            if ui.button("Quitter").clicked() {
+            if ui.button(t!("Quitter")).clicked() {
                 actions.push(Action::Quit);
                 ui.close();
             }
@@ -972,7 +1047,7 @@ impl App {
     }
 
     fn extensions_menu(&self, m: &mut Ui, actions: &mut Vec<Action>) {
-        m.menu_button("Extensions", |ui| {
+        m.menu_button(t!("Extensions"), |ui| {
             let mut groups: BTreeMap<&str, Vec<(&str, &CommandSpec)>> = BTreeMap::new();
             for (path, cmds) in &self.menus {
                 let (top, rest) = path.split_once('/').unwrap_or((path.as_str(), ""));
@@ -1008,16 +1083,16 @@ impl App {
     fn open_help(&mut self, ctx: &egui::Context) {
         let topic = self.help_topic();
         ctx.open_url(egui::OpenUrl::new_tab(crate::aide::url(&topic)));
-        self.status = format!("Aide ouverte (rubrique {topic})");
+        self.status = tf!("Aide ouverte (rubrique {topic})");
     }
 
     fn help_menu(&self, m: &mut Ui, actions: &mut Vec<Action>) {
-        m.menu_button("Aide", |ui| {
-            if ui.button("Aide de MakerCraft (F1)").clicked() {
+        m.menu_button(t!("Aide"), |ui| {
+            if ui.button(t!("Aide de MakerCraft (F1)")).clicked() {
                 actions.push(Action::Help);
                 ui.close();
             }
-            if ui.button("À propos de MakerCraft").clicked() {
+            if ui.button(t!("À propos de MakerCraft")).clicked() {
                 actions.push(Action::Options(Page::About));
                 ui.close();
             }
@@ -1039,13 +1114,13 @@ impl App {
             x = t.right() + 18.0;
         }
         let right =
-            p.text(pos2(r.right() - 16.0, r.center().y), Align2::RIGHT_CENTER, format!("Unités : {}", self.prefs.units.label()), f.clone(), pal.weak);
+            p.text(pos2(r.right() - 16.0, r.center().y), Align2::RIGHT_CENTER, tf!("Unités : {}", self.prefs.units.label()), f.clone(), pal.weak);
         // état de la machine avant les unités (le fichier et la version sont dans le titre)
         let connected = self.machines.connected();
         let ver = p.text(
             pos2(right.left() - 22.0, r.center().y),
             Align2::RIGHT_CENTER,
-            format!("Machine : {}", self.machines.state_label()),
+            tf!("Machine : {}", self.machines.state_label()),
             f.clone(),
             if connected { pal.text } else { pal.weak },
         );
@@ -1054,9 +1129,9 @@ impl App {
         let zone = Rect::from_min_max(pos2(ver.left() - 6.0, r.top()), pos2(ver.right() - 8.0, r.bottom()));
         let m = ui
             .interact(zone, ui.scope_id().with("etat-machine"), Sense::click())
-            .on_hover_text("Ouvrir l'atelier Machines")
+            .on_hover_text(t!("Ouvrir l'atelier Machines"))
             .on_hover_cursor(egui::CursorIcon::PointingHand);
-        m.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "État de la machine"));
+        m.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, t!("État de la machine")));
         let go = m.clicked();
         let max = ver.left() - 30.0 - x;
         if max > 40.0 {

@@ -1,6 +1,7 @@
 //! Vue de la machine dans l'onglet Pilotage : table, martyr, zéro pièce et position de l'outil,
 //! en 3D (projection isométrique) ou en 2D (vue de dessus). Dessin au Painter, sans moteur 3D.
 
+use makercraft_langue::t;
 use eframe::egui::{Align2, Color32, CornerRadius, Pos2, Rect, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
 
 use super::equip::Reference;
@@ -59,9 +60,9 @@ pub fn paint(ui: &mut Ui, pal: &Palette, rect: Rect, view: View, s: &Scene) {
         View::Camera => {}
     }
     let note = if !s.connected {
-        Some("machine déconnectée")
+        Some(t!("machine déconnectée"))
     } else if s.reference == Reference::None {
-        Some("position machine non référencée : la vue est indicative")
+        Some(t!("position machine non référencée : la vue est indicative"))
     } else {
         None
     };

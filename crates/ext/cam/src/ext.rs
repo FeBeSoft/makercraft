@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
+use makercraft_langue::{t, tf};
 use makercraft_c2d::Project;
 use makercraft_ext_api::{CommandSpec, ExtError, Extension, Registry, Value, json};
 
@@ -16,15 +17,15 @@ impl Extension for CamExtension {
     }
 
     fn label(&self) -> &'static str {
-        "FAO (parcours d'outil, G-code)"
+        t!("FAO (parcours d'outil, G-code)")
     }
 
     fn register(&self, r: &mut Registry) -> Result<(), ExtError> {
-        r.add_command(CommandSpec { id: "cam.c2d_info", label: "Infos d'un projet Carbide Create", menu: "FAO/Carbide Create", run: c2d_info })?;
+        r.add_command(CommandSpec { id: "cam.c2d_info", label: t!("Infos d'un projet Carbide Create"), menu: t!("FAO/Carbide Create"), run: c2d_info })?;
         r.add_command(CommandSpec {
             id: "cam.c2d_gcode",
-            label: "G-code depuis un projet Carbide Create",
-            menu: "FAO/Carbide Create",
+            label: t!("G-code depuis un projet Carbide Create"),
+            menu: t!("FAO/Carbide Create"),
             run: c2d_gcode,
         })
     }
@@ -70,58 +71,58 @@ pub fn check(pr: &Project, job: &Job) -> Vec<Check> {
     if w > 0.0 && h > 0.0 && t > 0.0 {
         v.push(chk(
             Level::Ok,
-            format!("Brut {w} x {h} x {t} mm{}", if job.machine.is_empty() { String::new() } else { format!(" ({})", job.machine) }),
+            tf!("Brut {w} x {h} x {t} mm{}", if job.machine.is_empty() { String::new() } else { format!(" ({})", job.machine) }),
         ));
     } else {
-        v.push(chk(Level::Warn, "Dimensions du brut absentes ou nulles"));
+        v.push(chk(Level::Warn, t!("Dimensions du brut absentes ou nulles")));
     }
     if pr.has_encrypted_gcode() {
-        v.push(chk(Level::Info, "G-code de Carbide Create chiffré : non utilisé, les parcours sont recalculés"));
+        v.push(chk(Level::Info, t!("G-code de Carbide Create chiffré : non utilisé, les parcours sont recalculés")));
     }
     if pr.toolpaths.is_empty() {
-        v.push(chk(Level::Error, "Aucun parcours dans le projet : créer les parcours dans Carbide Create"));
+        v.push(chk(Level::Error, t!("Aucun parcours dans le projet : créer les parcours dans Carbide Create")));
     }
     for tp in &pr.toolpaths {
         let n = pr.elements_for(tp).len();
         let name = &tp.name;
         if !tp.enabled {
-            v.push(chk(Level::Warn, format!("« {name} » désactivé : ignoré")));
+            v.push(chk(Level::Warn, tf!("« {name} » désactivé : ignoré")));
             continue;
         }
         if let ToolpathKind::Other(kind) = &tp.kind {
-            v.push(chk(Level::Warn, format!("« {name} » : type « {kind} » pas encore géré, ignoré")));
+            v.push(chk(Level::Warn, tf!("« {name} » : type « {kind} » pas encore géré, ignoré")));
             continue;
         }
         let mut problems = Vec::new();
         if n == 0 {
-            problems.push((Level::Warn, "aucune forme sur ses calques, ignoré".to_owned()));
+            problems.push((Level::Warn, t!("aucune forme sur ses calques, ignoré").to_owned()));
         }
         if tp.tool.diameter <= 0.0 {
-            problems.push((Level::Error, "diamètre d'outil nul".to_owned()));
+            problems.push((Level::Error, t!("diamètre d'outil nul").to_owned()));
         }
         if tp.speeds.feed <= 0.0 || tp.speeds.plunge <= 0.0 {
-            problems.push((Level::Error, format!("vitesse nulle (avance {}, plongée {})", tp.speeds.feed, tp.speeds.plunge)));
+            problems.push((Level::Error, tf!("vitesse nulle (avance {}, plongée {})", tp.speeds.feed, tp.speeds.plunge)));
         }
         if tp.speeds.rpm <= 0.0 {
-            problems.push((Level::Warn, "rotation broche non renseignée (pas de M3)".to_owned()));
+            problems.push((Level::Warn, t!("rotation broche non renseignée (pas de M3)").to_owned()));
         }
         if tp.end_depth <= tp.start_depth {
-            problems.push((Level::Error, format!("profondeur nulle ({} → {} mm)", tp.start_depth, tp.end_depth)));
+            problems.push((Level::Error, tf!("profondeur nulle ({} → {} mm)", tp.start_depth, tp.end_depth)));
         }
         if t > 0.0 && tp.end_depth > t + 1.0 {
-            problems.push((Level::Warn, format!("descend {:.1} mm sous le brut (martyr)", tp.end_depth - t)));
+            problems.push((Level::Warn, tf!("descend {:.1} mm sous le brut (martyr)", tp.end_depth - t)));
         }
         if tp.stepdown <= 0.0 && tp.kind != ToolpathKind::Drill && tp.end_depth > tp.tool.diameter {
-            problems.push((Level::Warn, format!("une seule passe de {} mm avec un outil de {} mm", tp.end_depth, tp.tool.diameter)));
+            problems.push((Level::Warn, tf!("une seule passe de {} mm avec un outil de {} mm", tp.end_depth, tp.tool.diameter)));
         }
         if problems.is_empty() {
             v.push(chk(
                 Level::Ok,
-                format!("« {name} » : {} sur {n} forme(s), {} mm de profondeur, T{}", tp.kind.label(), tp.end_depth, tp.tool.number),
+                tf!("« {name} » : {} sur {n} forme(s), {} mm de profondeur, T{}", tp.kind.label(), tp.end_depth, tp.tool.number),
             ));
         }
         for (level, p) in problems {
-            v.push(chk(level, format!("« {name} » : {p}")));
+            v.push(chk(level, tf!("« {name} » : {p}")));
         }
     }
     for w in &job.warnings {
@@ -137,7 +138,7 @@ pub fn check(pr: &Project, job: &Job) -> Vec<Check> {
         }
     }
     if job.groups.is_empty() && !pr.toolpaths.is_empty() {
-        v.push(chk(Level::Error, "Aucun G-code à produire avec ce projet"));
+        v.push(chk(Level::Error, t!("Aucun G-code à produire avec ce projet")));
     }
     v
 }

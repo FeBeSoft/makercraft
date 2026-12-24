@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, Color32, ColorImage, CornerRadius, Frame, Margin, Rect, RichText, Sense, TextureHandle, TextureOptions, vec2};
+use makercraft_langue::{t, tf};
 use makercraft_assistant_ui::{Style, champs};
 use makercraft_fiches as fiches;
 
@@ -32,7 +33,7 @@ impl Apercu {
         let temp = std::env::temp_dir().join(format!("{nom}.pdf"));
         let message = match std::fs::write(&temp, &doc.pdf) {
             Ok(()) => String::new(),
-            Err(e) => format!("PDF temporaire non écrit : {e}"),
+            Err(e) => tf!("PDF temporaire non écrit : {e}"),
         };
         Self { titre: titre.to_owned(), nom: nom.to_owned(), pages, pdf: doc.pdf, temp, garde: false, effacer, message }
     }
@@ -47,22 +48,22 @@ impl Apercu {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(format!("{} · {}.pdf", self.titre, self.nom)).strong().size(15.0));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if champs::bouton(ui, st, "Fermer", false, true).clicked() {
+                    if champs::bouton(ui, st, t!("Fermer"), false, true).clicked() {
                         ouvert = false;
                     }
-                    if champs::bouton(ui, st, "Imprimer", false, true).clicked() {
+                    if champs::bouton(ui, st, t!("Imprimer"), false, true).clicked() {
                         self.garde = true;
                         self.message = imprimer(&self.temp);
                     }
-                    if champs::bouton(ui, st, "Enregistrer...", true, true).clicked()
+                    if champs::bouton(ui, st, t!("Enregistrer..."), true, true).clicked()
                         && let Some(p) = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).set_file_name(format!("{}.pdf", self.nom)).save_file()
                     {
                         self.message = match std::fs::write(&p, &self.pdf) {
                             Ok(()) => {
                                 self.garde = true;
-                                format!("PDF enregistré : {}", p.display())
+                                tf!("PDF enregistré : {}", p.display())
                             }
-                            Err(e) => format!("PDF non enregistré : {e}"),
+                            Err(e) => tf!("PDF non enregistré : {e}"),
                         };
                     }
                     if !self.message.is_empty() {
@@ -107,7 +108,7 @@ fn imprimer(pdf: &Path) -> String {
     #[cfg(not(target_os = "windows"))]
     let r = std::process::Command::new("xdg-open").arg(pdf).spawn();
     match r {
-        Ok(_) => "Envoyé à l'imprimante (le PDF est gardé).".to_owned(),
-        Err(e) => format!("Impression impossible : {e}"),
+        Ok(_) => t!("Envoyé à l'imprimante (le PDF est gardé).").to_owned(),
+        Err(e) => tf!("Impression impossible : {e}"),
     }
 }

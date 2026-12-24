@@ -23,6 +23,7 @@ use std::collections::BTreeMap;
 use std::f64::consts::TAU;
 use std::path::Path;
 
+use makercraft_langue::{t, tf};
 use craft_dxf::Tag;
 use makercraft_ext_api::{CommandSpec, ExtError, Extension, Registry, Value, json};
 use makercraft_geom::{Bounds2, Vec2};
@@ -34,9 +35,9 @@ pub const CADCRAFT_VERSION: &str = "0.21.0";
 pub enum DaoError {
     #[error("{0} : {1}")]
     Io(String, std::io::Error),
-    #[error("DXF illisible : {0}")]
+    #[error("{}", tf!("DXF illisible : {v0}", v0 = .0))]
     Dxf(#[from] craft_dxf::DxfError),
-    #[error("aucune section ENTITIES dans ce DXF")]
+    #[error("{}", t!("aucune section ENTITIES dans ce DXF"))]
     NoEntities,
 }
 
@@ -261,12 +262,12 @@ impl Extension for DaoExtension {
     }
 
     fn label(&self) -> &'static str {
-        "DAO 2D (CadCraft)"
+        t!("DAO 2D (CadCraft)")
     }
 
     fn register(&self, r: &mut Registry) -> Result<(), ExtError> {
-        r.add_command(CommandSpec { id: "dao.info", label: "Version de CadCraft greffée", menu: "DAO", run: info })?;
-        r.add_command(CommandSpec { id: "dao.dxf_info", label: "Contenu d'un fichier DXF", menu: "DAO/Fichiers", run: dxf_info })
+        r.add_command(CommandSpec { id: "dao.info", label: t!("Version de CadCraft greffée"), menu: t!("DAO"), run: info })?;
+        r.add_command(CommandSpec { id: "dao.dxf_info", label: t!("Contenu d'un fichier DXF"), menu: t!("DAO/Fichiers"), run: dxf_info })
     }
 }
 

@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 
+use makercraft_langue::{t, tf};
 use makercraft_c2d::Contour;
 use makercraft_geom::{Vec2, Vec3};
 
@@ -29,14 +30,14 @@ impl Maillage {
         let binaire = n > 0 && b.len() >= 84 + n.saturating_mul(50) && (b.len() == 84 + n * 50 || !b.starts_with(b"solid"));
         let m = if binaire { Self::binaire(b, n)? } else { Self::ascii(b)? };
         if m.triangles.is_empty() {
-            return Err("aucun triangle dans ce fichier STL".into());
+            return Err(t!("aucun triangle dans ce fichier STL").into());
         }
         Ok(m)
     }
 
     fn binaire(b: &[u8], n: usize) -> Result<Self, String> {
         if n > MAX_TRIANGLES {
-            return Err(format!("{n} triangles : le fichier est trop lourd, à simplifier avant"));
+            return Err(tf!("{n} triangles : le fichier est trop lourd, à simplifier avant"));
         }
         let f = |o: usize| b.get(o..o + 4).and_then(|x| x.try_into().ok()).map_or(f64::NAN, |x| f64::from(f32::from_le_bytes(x)));
         let mut triangles = Vec::with_capacity(n);
@@ -49,7 +50,7 @@ impl Maillage {
     }
 
     fn ascii(b: &[u8]) -> Result<Self, String> {
-        let t = std::str::from_utf8(b).map_err(|_| "fichier STL illisible".to_owned())?;
+        let t = std::str::from_utf8(b).map_err(|_| t!("fichier STL illisible").to_owned())?;
         let mut pts: Vec<Vec3> = Vec::new();
         let mut triangles = Vec::new();
         for l in t.lines().map(str::trim) {
@@ -57,7 +58,7 @@ impl Maillage {
             match mots.next() {
                 Some("vertex") => {
                     let v: Vec<f64> = mots.filter_map(|m| m.parse().ok()).collect();
-                    let [x, y, z] = v[..] else { return Err(format!("sommet illisible : {l}")) };
+                    let [x, y, z] = v[..] else { return Err(tf!("sommet illisible : {l}")) };
                     pts.push(Vec3::new(x, y, z));
                 }
                 Some("endfacet") => {
@@ -66,7 +67,7 @@ impl Maillage {
                     }
                     pts.clear();
                     if triangles.len() > MAX_TRIANGLES {
-                        return Err("trop de triangles : le fichier est à simplifier avant".into());
+                        return Err(t!("trop de triangles : le fichier est à simplifier avant").into());
                     }
                 }
                 _ => {}
@@ -76,7 +77,7 @@ impl Maillage {
     }
 
     fn sain(self) -> Result<Self, String> {
-        if self.triangles.iter().flatten().all(|p| p.is_finite()) { Ok(self) } else { Err("coordonnées illisibles dans ce STL".into()) }
+        if self.triangles.iter().flatten().all(|p| p.is_finite()) { Ok(self) } else { Err(t!("coordonnées illisibles dans ce STL").into()) }
     }
 
     /// STL binaire (la pièce rangée dans le projet, déjà en millimètres).
@@ -117,7 +118,7 @@ impl Maillage {
     pub fn unite_probable(&self) -> Option<(&'static str, f64)> {
         let g = self.taille().into_iter().fold(0.0, f64::max);
         if g < 0.5 {
-            Some(("mètres", 1000.0))
+            Some((t!("mètres"), 1000.0))
         } else if g < 12.0 {
             Some(("pouces", 25.4))
         } else {

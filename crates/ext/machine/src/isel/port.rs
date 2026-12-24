@@ -26,6 +26,7 @@ pub use serial::SerialIsel;
 
 #[cfg(feature = "serial")]
 mod serial {
+    use makercraft_langue::{t, tf};
     use std::io::{self, ErrorKind, Read, Write};
     use std::time::Duration;
 
@@ -55,8 +56,8 @@ mod serial {
             port.write_request_to_send(false).map_err(|e| format!("RTS : {e}"))?;
             port.write_data_terminal_ready(false).map_err(|e| format!("DTR : {e}"))?;
             let _ = port.clear(serialport::ClearBuffer::All);
-            let adapter = if adapter.is_empty() { "adaptateur inconnu".to_owned() } else { adapter.to_owned() };
-            Ok(Self { name: format!("{name} à {baud} bauds, 8N1 ({adapter})"), baud, port })
+            let adapter = if adapter.is_empty() { t!("adaptateur inconnu").to_owned() } else { adapter.to_owned() };
+            Ok(Self { name: tf!("{name} à {baud} bauds, 8N1 ({adapter})"), baud, port })
         }
     }
 

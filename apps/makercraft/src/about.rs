@@ -2,27 +2,28 @@
 //! Auteur, Droits d'auteur, RGPD, Sources, Mises à jour, Contact). Les éléments communs aux
 //! logiciels FeBe (bio, photo, liens, RGPD) viennent de H:\_src\_commun, repris à la compilation.
 
+use makercraft_langue::{n, t, tf};
 pub const AUTHOR: &str = "Emmanuel Firre";
 pub const COPYRIGHT: &str = "© 2026 Emmanuel Firre";
-pub const LICENSE: &str = "GPL-3.0 ou ultérieure";
+pub const LICENSE: &str = n!("GPL-3.0 ou ultérieure");
 pub const SITE: &str = "https://makercraft.fe-be.fr/";
 /// Adresse propre au logiciel (les autres contacts FeBe sont sur son site).
 pub const CONTACT: &str = "makercraft@fe-be.fr";
 /// Étape de développement affichée avec le numéro de version.
-pub const STAGE: &str = "bêta 20261223";
+pub const STAGE: &str = "bêta 20261224";
 
 /// « v0.1.0 bêta ».
 pub fn version_label() -> String {
-    format!("v{} {STAGE}", env!("CARGO_PKG_VERSION"))
+    format!("v{} {}", env!("CARGO_PKG_VERSION"), STAGE.replace("bêta", t!("bêta")))
 }
 /// Dépôt GitHub du logiciel (publié le 21/11/2026).
 pub const GITHUB_REPO: &str = "https://github.com/FeBeSoft/makercraft";
 pub const GITHUB_ACCOUNT: &str = "https://github.com/FeBeSoft";
 
-pub const TAGLINE: &str = "Ateliers CNC, Laser, PCB et Machines pour le fablab et l'enseignement de la Technologie";
+pub const TAGLINE: &str = n!("Ateliers CNC, Laser, PCB et Machines pour le fablab et l'enseignement de la Technologie");
 
 /// Présentation du logiciel (onglet « Le logiciel »).
-pub const PRESENTATION: &str = "MakerCraft réunit dans un seul logiciel libre le dessin (DAO 2D, CAO 3D), la préparation de l'usinage (FAO) et le pilotage des machines du fablab : fraiseuse CNC, laser et bientôt circuits imprimés. Chaque atelier peut aussi fonctionner seul. Il s'adresse aux makers comme aux classes de technologie, avec un mode élève, un mode prof et une banque d'outils et de paramètres de coupe éprouvés à l'atelier.";
+pub const PRESENTATION: &str = n!("MakerCraft réunit dans un seul logiciel libre le dessin (DAO 2D, CAO 3D), la préparation de l'usinage (FAO) et le pilotage des machines du fablab : fraiseuse CNC, laser et bientôt circuits imprimés. Chaque atelier peut aussi fonctionner seul. Il s'adresse aux makers comme aux classes de technologie, avec un mode élève, un mode prof et une banque d'outils et de paramètres de coupe éprouvés à l'atelier.");
 
 /// Bio commune à tous les logiciels FeBe (_commun\auteur\bio.txt), liens `[libellé](adresse)`.
 pub const BIO: &str = include_str!(concat!(env!("OUT_DIR"), "/bio.txt"));
@@ -69,7 +70,7 @@ pub fn lien(label: &str) -> Option<&'static str> {
 
 /// Texte des droits sans les deux premières lignes (nom et ©), affichées à part.
 pub fn rights_body() -> &'static str {
-    RIGHTS.splitn(3, '\n').nth(2).unwrap_or(RIGHTS).trim_start()
+    t!(RIGHTS).splitn(3, '\n').nth(2).unwrap_or(t!(RIGHTS)).trim_start()
 }
 
 /// Bibliothèques et leur version, lues dans Cargo.lock à la compilation.
@@ -88,17 +89,17 @@ pub fn main_library() -> String {
 }
 
 /// Ce que fait MakerCraft en particulier, affiché après la déclaration commune.
-pub const RGPD_MAKERCRAFT: &str = "MakerCraft en particulier : il ne fait aucune connexion réseau tant que vous n'avez pas réglé ou demandé une fonction qui en a besoin. Il dialogue avec les machines (CNC, laser) uniquement par les ports USB ou série de votre ordinateur. Dessins, projets, banque d'outils, réglages et fichiers récents sont enregistrés sur votre ordinateur et n'en sortent que si vous les envoyez vous-même. Caméra de surveillance : si vous en choisissez une dans la fiche d'une machine, son image s'affiche dans la fenêtre et n'est jamais enregistrée ni transmise. En classe : la liste des élèves, le journal et la file de passage restent sur le poste du professeur, chiffrés ; le journal est gardé trois ans d'origine, quatre au plus, et tout s'efface par classe. Les travaux remis partent vers l'espace choisi par le professeur (dossier commun ou Nuage par WebDAV), à l'adresse qu'il a donnée. L'Interface Charly, facultative, se télécharge sur GitHub quand vous le demandez dans Options > Machines. La vérification des mises à jour interroge GitHub (GitHub Inc., États-Unis) : quand vous cliquez sur « Mettre à jour », et au démarrage seulement si vous avez coché l'option « Vérifier les mises à jour au démarrage » (Options > Général > Démarrage, non cochée par défaut ; vous pouvez la décocher à tout moment). La requête demande la dernière version publiée ; seule l'adresse IP de votre ordinateur est transmise à GitHub, comme pour toute visite d'un site, et MakerCraft n'envoie aucune autre donnée.";
+pub const RGPD_MAKERCRAFT: &str = n!("MakerCraft en particulier : il ne fait aucune connexion réseau tant que vous n'avez pas réglé ou demandé une fonction qui en a besoin. Il dialogue avec les machines (CNC, laser) uniquement par les ports USB ou série de votre ordinateur. Dessins, projets, banque d'outils, réglages et fichiers récents sont enregistrés sur votre ordinateur et n'en sortent que si vous les envoyez vous-même. Caméra de surveillance : si vous en choisissez une dans la fiche d'une machine, son image s'affiche dans la fenêtre et n'est jamais enregistrée ni transmise. En classe : la liste des élèves, le journal et la file de passage restent sur le poste du professeur, chiffrés ; le journal est gardé trois ans d'origine, quatre au plus, et tout s'efface par classe. Les travaux remis partent vers l'espace choisi par le professeur (dossier commun ou Nuage par WebDAV), à l'adresse qu'il a donnée. L'Interface Charly, facultative, se télécharge sur GitHub quand vous le demandez dans Options > Machines. La vérification des mises à jour interroge GitHub (GitHub Inc., États-Unis) : quand vous cliquez sur « Mettre à jour », et au démarrage seulement si vous avez coché l'option « Vérifier les mises à jour au démarrage » (Options > Général > Démarrage, non cochée par défaut ; vous pouvez la décocher à tout moment). La requête demande la dernière version publiée ; seule l'adresse IP de votre ordinateur est transmise à GitHub, comme pour toute visite d'un site, et MakerCraft n'envoie aucune autre donnée.");
 
 /// Texte complet de l'onglet « RGPD ».
 pub fn rgpd() -> String {
-    format!("{}\n\n{RGPD_MAKERCRAFT}", RGPD_COMMUN.trim_end())
+    format!("{}\n\n{}", RGPD_COMMUN.trim_end(), t!(RGPD_MAKERCRAFT))
 }
 
 /// Paragraphe propre à MakerCraft, affiché après la bio commune.
-pub const ORIGIN: &str = "MakerCraft est né de là : réunir dans un seul logiciel libre le dessin, la fabrication et le pilotage des machines du fablab, en reprenant l'esprit des ateliers de la suite Galaad, avec des outils modernes et ouverts.";
+pub const ORIGIN: &str = n!("MakerCraft est né de là : réunir dans un seul logiciel libre le dessin, la fabrication et le pilotage des machines du fablab, en reprenant l'esprit des ateliers de la suite Galaad, avec des outils modernes et ouverts.");
 
-pub const THANKS: &str = "Merci à tous ceux dont le travail a rendu MakerCraft possible :
+pub const THANKS: &str = n!("Merci à tous ceux dont le travail a rendu MakerCraft possible :
 
 - les auteurs de CadCraft et de SolidCraft, dont MakerCraft utilise la lecture DXF et le noyau 3D ;
 - les auteurs de LaserGRBL, de Candle et d'Universal G-Code Sender, dont le pilotage des machines Grbl s'inspire ;
@@ -108,9 +109,9 @@ pub const THANKS: &str = "Merci à tous ceux dont le travail a rendu MakerCraft 
 - Jeroen Gardeyn, auteur de Sparrow et de jagua-rs, qui calculent l'imbrication ;
 - les équipes de Rust, serde, rusqlite et geo.
 
-Et merci à vous d'utiliser MakerCraft : vos retours (onglet Contact) aident à l'améliorer.";
+Et merci à vous d'utiliser MakerCraft : vos retours (onglet Contact) aident à l'améliorer.");
 
-pub const RIGHTS: &str = "MakerCraft
+pub const RIGHTS: &str = n!("MakerCraft
 © 2026 Emmanuel Firre
 
 Ce programme est un logiciel libre : vous pouvez le redistribuer et/ou le modifier selon les termes de la Licence publique générale GNU (GPL) publiée par la Free Software Foundation, version 3 de la licence ou (à votre choix) toute version ultérieure.
@@ -131,23 +132,23 @@ Composants tiers (licences compatibles avec la GPL-3) :
 - LaserGRBL, Candle, Universal G-Code Sender : GPL-3, portages
 - Sparrow : MIT ; jagua-rs : MPL-2.0
 - nokhwa (caméra USB) : Apache-2.0
-- egui, eframe, serde, rusqlite, geo, rfd, image : MIT / Apache-2.0";
+- egui, eframe, serde, rusqlite, geo, rfd, image : MIT / Apache-2.0");
 
 /// (titre, bibliothèque de Cargo.lock pour la version ou "", description, adresse)
 pub const SOURCES: &[(&str, &str, &str, &str)] = &[
-    ("CadCraft", "cadcraft-engine", "Moteur de dessin et lecture DXF / DWG, utilisé tel quel", "https://github.com/storytold/cadcraft"),
-    ("SolidCraft", "solidcraft-kernel", "Noyau 3D B-rep et lecture STEP, utilisé tel quel", "https://github.com/tangency-labs/solidcraft"),
-    ("LaserGRBL 7.14.1", "", "Pilotage Grbl et émulateur, portés en Rust", "https://github.com/arkypita/LaserGRBL"),
-    ("Candle", "", "G-code et carte de hauteur, portés en Rust", "https://github.com/Denvi/Candle"),
-    ("Universal G-Code Sender 2.1.27", "", "Architecture du contrôleur", "https://github.com/winder/Universal-G-Code-Sender"),
-    ("Sparrow", "sparrow", "Calcul de l'imbrication (en test), utilisé tel quel", "https://github.com/JeroenGar/sparrow"),
-    ("egui / eframe", "eframe", "Bibliothèque d'interface", "https://github.com/emilk/egui"),
-    ("Rust", "", "Langage de MakerCraft", "https://www.rust-lang.org/"),
+    ("CadCraft", "cadcraft-engine", n!("Moteur de dessin et lecture DXF / DWG, utilisé tel quel"), "https://github.com/storytold/cadcraft"),
+    ("SolidCraft", "solidcraft-kernel", n!("Noyau 3D B-rep et lecture STEP, utilisé tel quel"), "https://github.com/tangency-labs/solidcraft"),
+    ("LaserGRBL 7.14.1", "", n!("Pilotage Grbl et émulateur, portés en Rust"), "https://github.com/arkypita/LaserGRBL"),
+    ("Candle", "", n!("G-code et carte de hauteur, portés en Rust"), "https://github.com/Denvi/Candle"),
+    ("Universal G-Code Sender 2.1.27", "", n!("Architecture du contrôleur"), "https://github.com/winder/Universal-G-Code-Sender"),
+    ("Sparrow", "sparrow", n!("Calcul de l'imbrication (en test), utilisé tel quel"), "https://github.com/JeroenGar/sparrow"),
+    ("egui / eframe", "eframe", n!("Bibliothèque d'interface"), "https://github.com/emilk/egui"),
+    ("Rust", "", n!("Langage de MakerCraft"), "https://www.rust-lang.org/"),
 ];
 
 /// Informations à copier pour un signalement.
 pub fn version_info() -> String {
-    format!(
+    tf!(
         "MakerCraft {} {STAGE}\nCadCraft {}, SolidCraft {}, eframe/egui {}\nSystème : {} {}\nRéglages : {}",
         env!("CARGO_PKG_VERSION"),
         version_of("cadcraft-engine"),

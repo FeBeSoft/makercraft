@@ -1,7 +1,10 @@
 //! Étape Simulation : matière enlevée (t062), rejeu bloc par bloc avec le code affiché (t061,
 //! t313), vue en coupe de toute la pièce (t312) et passes qui ne coupent que du vide (t277).
 
+use makercraft_langue::unites;
+use makercraft_assistant_ui::champs::Unite as _;
 use eframe::egui::{self, Color32, ColorImage, RichText, Sense, TextureHandle, TextureId, TextureOptions, Ui, vec2};
+use makercraft_langue::{t, tc, tf};
 use makercraft_cam::Job;
 use makercraft_cam::sim::{self, Simulation};
 use makercraft_cao::view3d::Mesh3;
@@ -226,7 +229,7 @@ pub(super) fn arbre(c: &mut Cnc, ui: &mut Ui, pal: &Palette) {
     let job = c.apercu().job.clone();
     let mut activer = None;
     let mut aller = None;
-    super::onglets::carte(ui, pal, "Durée", "Durée des parcours", |ui| {
+    super::onglets::carte(ui, pal, t!("Durée"), t!("Durée des parcours"), |ui| {
         let mut pos = makercraft_geom::Vec3::new(0.0, 0.0, job.heights.safe_z);
         let mut durees: Vec<Vec<f64>> = Vec::new();
         for g in &job.groups {
@@ -238,7 +241,7 @@ pub(super) fn arbre(c: &mut Cnc, ui: &mut Ui, pal: &Palette) {
             durees.push(v);
         }
         let total = durees.iter().flatten().sum::<f64>().max(1e-9);
-        ui.label(RichText::new(format!("En tout : {}", super::panels::duration(total))).strong());
+        ui.label(RichText::new(tf!("En tout : {}", super::panels::duration(total))).strong());
         let temps = |s: f64| format!("{}   {:.0} %", super::panels::duration(s), s / total * 100.0);
         for (gi, (g, d)) in job.groups.iter().zip(&durees).enumerate() {
             ui.horizontal(|ui| {
@@ -248,7 +251,7 @@ pub(super) fn arbre(c: &mut Cnc, ui: &mut Ui, pal: &Palette) {
             for (oi, (o, s)) in g.ops.iter().zip(d).enumerate() {
                 ui.horizontal(|ui| {
                     let mut on = true;
-                    if ui.checkbox(&mut on, "").on_hover_text("Usiner ce parcours").changed() {
+                    if ui.checkbox(&mut on, "").on_hover_text(t!("Usiner ce parcours")).changed() {
                         activer = Some(o.path);
                     }
                     let choisi = c.selected_path == Some(o.path);
@@ -257,7 +260,7 @@ pub(super) fn arbre(c: &mut Cnc, ui: &mut Ui, pal: &Palette) {
                         ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                             if ui
                                 .add(egui::Button::selectable(choisi, o.name.as_str()).truncate())
-                                .on_hover_text("Montrer la pièce à la fin de ce parcours")
+                                .on_hover_text(t!("Montrer la pièce à la fin de ce parcours"))
                                 .clicked()
                             {
                                 aller = Some((o.path, gi, oi));
@@ -269,7 +272,7 @@ pub(super) fn arbre(c: &mut Cnc, ui: &mut Ui, pal: &Palette) {
         }
         for (i, t) in c.project.toolpaths.iter().enumerate().filter(|(_, t)| !t.enabled) {
             let mut on = false;
-            if ui.checkbox(&mut on, RichText::new(&t.name).color(pal.weak)).on_hover_text("Parcours décoché : il n'est pas usiné").changed() {
+            if ui.checkbox(&mut on, RichText::new(&t.name).color(pal.weak)).on_hover_text(t!("Parcours décoché : il n'est pas usiné")).changed() {
                 activer = Some(i);
             }
         }
@@ -282,7 +285,7 @@ pub(super) fn arbre(c: &mut Cnc, ui: &mut Ui, pal: &Palette) {
         }
     }
     if let Some(nom) = activer.and_then(|i| c.project.toolpaths.get(i)).map(|t| t.name.clone()) {
-        c.retenir(&format!("« {nom} » activé ou non"));
+        c.retenir(&tf!("« {nom} » activé ou non"));
         if let Some(t) = activer.and_then(|i| c.project.toolpaths.get_mut(i)) {
             t.enabled = !t.enabled;
         }
@@ -330,70 +333,70 @@ pub(super) fn zone_code(r: &mut Rejeu, ui: &mut Ui, pal: &Palette) {
 /// Carte « Matière » de l'étape Simulation.
 pub(super) fn cartes(c: &mut Cnc, ui: &mut Ui, pal: &Palette) {
     let n = c.rejeu.total();
-    super::onglets::carte(ui, pal, "Matière", "Matière enlevée", |ui| {
+    super::onglets::carte(ui, pal, t!("Matière"), t!("Matière enlevée"), |ui| {
         if n == 0 {
-            ui.label(RichText::new("Aucun parcours à simuler.").color(pal.weak));
+            ui.label(RichText::new(t!("Aucun parcours à simuler.")).color(pal.weak));
             return;
         }
         let r = &mut c.rejeu;
         ui.horizontal_wrapped(|ui| {
-            if ui.button("Début").clicked() {
+            if ui.button(tc!("simulation", "Début")).clicked() {
                 r.cible = 0.0;
                 r.lecture = false;
             }
-            if ui.button("-1").on_hover_text("Bloc précédent").clicked() {
+            if ui.button("-1").on_hover_text(t!("Bloc précédent")).clicked() {
                 r.cible = (r.cible.floor() - 1.0).max(0.0);
                 r.lecture = false;
             }
-            let lire = if r.lecture { "Pause" } else { "Lire" };
+            let lire = if r.lecture { t!("Pause") } else { t!("Lire") };
             if ui.button(lire).clicked() {
                 if !r.lecture && r.cible as usize >= n {
                     r.cible = 0.0;
                 }
                 r.lecture = !r.lecture;
             }
-            if ui.button("+1").on_hover_text("Bloc suivant").clicked() {
+            if ui.button("+1").on_hover_text(t!("Bloc suivant")).clicked() {
                 r.cible = (r.cible.floor() + 1.0).min(n as f64);
                 r.lecture = false;
             }
-            if ui.button("Fin").clicked() {
+            if ui.button(t!("Fin")).clicked() {
                 r.cible = n as f64;
                 r.lecture = false;
             }
         });
         let mut k = r.cible as usize;
-        if ui.add(egui::Slider::new(&mut k, 0..=n).text("blocs")).changed() {
+        if ui.add(egui::Slider::new(&mut k, 0..=n).text(t!("blocs"))).changed() {
             r.cible = k as f64;
             r.lecture = false;
         }
-        ui.add(egui::Slider::new(&mut r.vitesse, 2.0..=5000.0).logarithmic(true).text("blocs / s"));
+        ui.add(egui::Slider::new(&mut r.vitesse, 2.0..=5000.0).logarithmic(true).text(t!("blocs / s")));
         let fait = r.fait();
         if fait < k {
-            ui.label(RichText::new(format!("Calcul : {fait} / {k} blocs...")).size(12.0).color(pal.weak));
+            ui.label(RichText::new(tf!("Calcul : {fait} / {k} blocs...")).size(12.0).color(pal.weak));
         }
         code_autour(r, ui, pal, fait);
-        ui.checkbox(&mut r.sans_code, "Cacher le code sous la vue 2D");
+        ui.checkbox(&mut r.sans_code, t!("Cacher le code sous la vue 2D"));
         if fait >= n {
             bilan(r, ui, pal);
         }
     });
-    super::onglets::carte(ui, pal, "Coupe", "Vue en coupe", |ui| {
+    super::onglets::carte(ui, pal, t!("Coupe"), t!("Vue en coupe"), |ui| {
         let r = &mut c.rejeu;
-        ui.checkbox(&mut r.coupe.montrer, "Montrer la coupe");
+        ui.checkbox(&mut r.coupe.montrer, t!("Montrer la coupe"));
         if !r.coupe.montrer {
             ui.label(
-                RichText::new("Une ligne déplaçable sur le dessin, et la matière restante le long de cette ligne : brut, Z0, fond de chaque passe.")
+                RichText::new(t!("Une ligne déplaçable sur le dessin, et la matière restante le long de cette ligne : brut, Z0, fond de chaque passe."))
                     .size(12.5)
                     .color(pal.weak),
             );
             return;
         }
         ui.horizontal(|ui| {
-            if ui.radio(r.coupe.en_x, "Le long de X").clicked() {
+            if ui.radio(r.coupe.en_x, t!("Le long de X")).clicked() {
                 r.coupe.en_x = true;
                 r.coupe.position = f64::NAN;
             }
-            if ui.radio(!r.coupe.en_x, "Le long de Y").clicked() {
+            if ui.radio(!r.coupe.en_x, t!("Le long de Y")).clicked() {
                 r.coupe.en_x = false;
                 r.coupe.position = f64::NAN;
             }
@@ -401,13 +404,13 @@ pub(super) fn cartes(c: &mut Cnc, ui: &mut Ui, pal: &Palette) {
         dessin_coupe(r, ui, pal);
         if let (Some(e), Some(mut p)) = (r.etendue(), r.position_coupe()) {
             let (a, b) = if r.coupe.en_x { (e[1], e[3]) } else { (e[0], e[2]) };
-            let nom = if r.coupe.en_x { "Y de la ligne" } else { "X de la ligne" };
+            let nom = if r.coupe.en_x { t!("Y de la ligne") } else { t!("X de la ligne") };
             ui.label(RichText::new(nom).color(pal.weak));
-            if ui.add(egui::Slider::new(&mut p, a..=b).suffix(" mm")).changed() {
+            if ui.add(egui::Slider::new(&mut p, a..=b).unite(" mm")).changed() {
                 r.coupe.position = p;
             }
         }
-        ui.checkbox(&mut r.coupe.inverse, "Garder l'autre côté en 3D");
+        ui.checkbox(&mut r.coupe.inverse, t!("Garder l'autre côté en 3D"));
     });
 }
 
@@ -418,7 +421,7 @@ fn code_autour(r: &Rejeu, ui: &mut Ui, pal: &Palette, fait: usize) {
     let courant = fait.checked_sub(1);
     if let Some(b) = courant.and_then(|k| s.blocs.get(k)) {
         let op = job.groups.get(b.groupe).and_then(|g| g.ops.get(b.op)).map_or("", |o| o.name.as_str());
-        let outil = job.groups.get(b.groupe).map(|g| makercraft_cam::job::tool_label(&g.tool)).unwrap_or_default();
+        let outil = job.groups.get(b.groupe).map(|g| makercraft_langue::decimale(&makercraft_cam::job::tool_label(&g.tool))).unwrap_or_default();
         ui.label(RichText::new(format!("{op}  -  {outil}")).strong());
     }
     let debut = fait.saturating_sub(4);
@@ -442,10 +445,10 @@ fn bilan(r: &Rejeu, ui: &mut Ui, pal: &Palette) {
     let Some(s) = &r.sim else { return };
     let Some(job) = &r.job else { return };
     ui.separator();
-    ui.label(format!("Matière enlevée : {} cm3", makercraft_cam::gcode::num(s.matiere.enleve() / 1000.0)));
+    ui.label(tf!("Matière enlevée : {} cm3", makercraft_cam::gcode::num(s.matiere.enleve() / 1000.0)));
     for k in s.bilan.rapides_dans_la_matiere.iter().take(5) {
         let op = s.blocs.get(*k).and_then(|b| job.groups.get(b.groupe)?.ops.get(b.op)).map_or("", |o| o.name.as_str());
-        widgets::status_line(ui, pal, crate::icons::Icon::Error, pal.bad, &format!("Bloc N{} ({op}) : déplacement rapide dans la matière", k + 1));
+        widgets::status_line(ui, pal, crate::icons::Icon::Error, pal.bad, &tf!("Bloc N{} ({op}) : déplacement rapide dans la matière", k + 1));
     }
     for ((g, o), total, vide) in s.passes_a_vide() {
         if vide > 5.0 && vide > 0.05 * total {
@@ -455,12 +458,12 @@ fn bilan(r: &Rejeu, ui: &mut Ui, pal: &Palette) {
                 pal,
                 crate::icons::Icon::Info,
                 pal.blue,
-                &format!("{op} : {:.0} mm sur {:.0} usinés dans le vide (matière déjà enlevée)", vide, total),
+                &tf!("{op} : {:.0} mm sur {} usinés dans le vide (matière déjà enlevée)", vide, unites::pres(total, 0)),
             );
         }
     }
     if s.bilan.rapides_dans_la_matiere.is_empty() {
-        widgets::status_line(ui, pal, crate::icons::Icon::Ok, pal.ok, "Aucun déplacement rapide dans la matière");
+        widgets::status_line(ui, pal, crate::icons::Icon::Ok, pal.ok, t!("Aucun déplacement rapide dans la matière"));
     }
 }
 
@@ -502,12 +505,12 @@ fn dessin_coupe(r: &Rejeu, ui: &mut Ui, pal: &Palette) {
     pt.text(
         egui::pos2(rect.right() - 4.0, y(-e) + 2.0),
         egui::Align2::RIGHT_TOP,
-        format!("fond du brut, -{} mm", makercraft_cam::gcode::num(e)),
+        tf!("fond du brut, -{} mm", makercraft_cam::gcode::num(e)),
         theme::regular(11.0),
         pal.weak,
     );
     if sz > sx * 1.5 {
-        let t = format!("hauteurs grossies {:.0} fois", sz / sx);
+        let t = tf!("hauteurs grossies {:.0} fois", sz / sx);
         pt.text(rect.right_top() + vec2(-4.0, 3.0), egui::Align2::RIGHT_TOP, t, theme::regular(11.0), pal.weak);
     }
     // l'outil, s'il est sur la ligne
@@ -525,13 +528,13 @@ fn dessin_coupe(r: &Rejeu, ui: &mut Ui, pal: &Palette) {
 pub(super) fn donnees_gamme(c: &mut Cnc, date: &str) -> makercraft_fiches::FicheGamme {
     let job = c.apercu().job.clone();
     let p = &c.project;
-    let n = makercraft_cam::gcode::num;
+    let n = |v: f64| makercraft_langue::decimale(&makercraft_cam::gcode::num(v));
     let s = p.stock.size;
-    let projet = c.path.as_ref().and_then(|x| x.file_stem()).map_or_else(|| "Projet".to_owned(), |x| x.to_string_lossy().into_owned());
+    let projet = c.path.as_ref().and_then(|x| x.file_stem()).map_or_else(|| t!("Projet").to_owned(), |x| x.to_string_lossy().into_owned());
     let zero_xy = p.stock.xy_origin.label();
     let zero_z = match p.stock.z_origin {
-        makercraft_mkc::ZOrigin::Dessus => "dessus du brut",
-        makercraft_mkc::ZOrigin::Dessous => "dessus du martyr (sous le brut)",
+        makercraft_mkc::ZOrigin::Dessus => t!("dessus du brut"),
+        makercraft_mkc::ZOrigin::Dessous => t!("dessus du martyr (sous le brut)"),
     };
     let mut parcours = Vec::new();
     let mut total = 0.0;
@@ -548,8 +551,8 @@ pub(super) fn donnees_gamme(c: &mut Cnc, date: &str) -> makercraft_fiches::Fiche
                 ordre: parcours.len() as u32 + 1,
                 nom: o.name.clone(),
                 genre: o.kind.clone(),
-                outil: format!("T{} {}", g.tool.number, g.tool.name),
-                profondeur: format!("{} mm", n(-fond)),
+                outil: format!("T{} {}", g.tool.number, makercraft_langue::banque(&g.tool.name)),
+                profondeur: unites::texte(format!("{} mm", n(-fond))),
                 duree: super::panels::duration(st.seconds),
             });
         }
@@ -557,28 +560,29 @@ pub(super) fn donnees_gamme(c: &mut Cnc, date: &str) -> makercraft_fiches::Fiche
     let mut vigilance: Vec<String> = super::gamme::alertes(p).into_iter().chain(job.warnings.iter().cloned()).collect();
     for g in &job.groups {
         for o in &g.ops {
-            vigilance.extend(o.warnings.iter().map(|w| format!("{} : {w}", o.name)));
+            vigilance.extend(o.warnings.iter().map(|w| tf!("{} : {w}", o.name)));
         }
     }
     if let Some(s) = &c.rejeu.sim {
         for k in s.bilan.rapides_dans_la_matiere.iter().take(3) {
-            vigilance.push(format!("Bloc N{} : déplacement rapide dans la matière", k + 1));
+            vigilance.push(tf!("Bloc N{} : déplacement rapide dans la matière", k + 1));
         }
     }
     let cout = c.chiffrer(&job).resume();
+    let nom_matiere = super::cout::nom_matiere(c);
     let p = &c.project;
     makercraft_fiches::FicheGamme {
         projet,
-        machine: if p.machine.name.is_empty() { "machine non choisie".into() } else { p.machine.name.clone() },
-        brut: format!("{} x {} x {} mm", n(s[0]), n(s[1]), n(s[2])),
-        matiere: if p.stock.material.is_empty() { "non précisée".into() } else { p.stock.material.clone() },
-        zero: format!("X0 Y0 au {zero_xy}, Z0 au {zero_z}"),
+        machine: if p.machine.name.is_empty() { t!("machine non choisie").into() } else { makercraft_langue::banque(&p.machine.name).to_owned() },
+        brut: unites::texte(format!("{} x {} x {} mm", n(s[0]), n(s[1]), n(s[2]))),
+        matiere: if p.stock.material.is_empty() { t!("non précisée").into() } else { nom_matiere },
+        zero: tf!("X0 Y0 au {zero_xy}, Z0 au {zero_z}"),
         brides: p
             .clamps
             .iter()
-            .map(|b| format!("{} : X {}, Y {}, {} x {} mm, haute de {} mm", b.name, n(b.x), n(b.y), n(b.w), n(b.h), n(b.height)))
+            .map(|b| tf!("{} : X {}, Y {}, {} x {} mm, haute de {} mm", b.name, unites::nombre(b.x), unites::nombre(b.y), n(b.w), n(b.h), n(b.height)))
             .collect(),
-        outils: job.groups.iter().map(|g| makercraft_cam::job::tool_label(&g.tool)).collect(),
+        outils: job.groups.iter().map(|g| makercraft_langue::decimale(&makercraft_cam::job::tool_label(&g.tool))).collect(),
         parcours,
         duree: super::panels::duration(total),
         cout,
@@ -615,13 +619,13 @@ impl Cnc {
         let g = donnees_gamme(self, &crate::ateliers::machines::equip::today());
         // une gamme se lit en A4 portrait, quel que soit le format des fiches outils
         let r = makercraft_fiches::Reglages { papier: makercraft_fiches::Papier::A4, paysage: false, ..self.fiches_reglages.clone() };
-        let logiciel = format!("MakerCraft {}", crate::about::version_label());
+        let logiciel = tf!("MakerCraft {}", crate::about::version_label());
         match makercraft_fiches::fiche_gamme(&g, image, &r, &logiciel) {
             Ok(doc) => {
-                let nom = format!("Gamme - {}", makercraft_fiches::nom_propre(&g.projet));
-                self.apercu_doc = Some(makercraft_assistant_reception::apercu::Apercu::new(ctx, "Fiche de gamme", &nom, doc, r.effacer_apercu));
+                let nom = tf!("Gamme - {}", makercraft_fiches::nom_propre(&g.projet));
+                self.apercu_doc = Some(makercraft_assistant_reception::apercu::Apercu::new(ctx, t!("Fiche de gamme"), &nom, doc, r.effacer_apercu));
             }
-            Err(e) => req.push(super::Request::Status(format!("Fiche de gamme non produite : {e}"))),
+            Err(e) => req.push(super::Request::Status(tf!("Fiche de gamme non produite : {e}"))),
         }
     }
 
@@ -635,18 +639,18 @@ impl Cnc {
             .into_iter()
             .map(|c| makercraft_fiches::ContourGabarit { points: c.points.iter().map(|p| [p.x - ox, p.y - oy]).collect(), ferme: c.closed })
             .collect();
-        let projet = self.path.as_ref().and_then(|x| x.file_stem()).map_or_else(|| "Projet".to_owned(), |x| x.to_string_lossy().into_owned());
+        let projet = self.path.as_ref().and_then(|x| x.file_stem()).map_or_else(|| t!("Projet").to_owned(), |x| x.to_string_lossy().into_owned());
         let g =
             makercraft_fiches::Gabarit { projet, brut: [s[0], s[1]], zero: [-ox, -oy], contours, date: crate::ateliers::machines::equip::today() };
         let r = self.fiches_reglages.clone();
-        let logiciel = format!("MakerCraft {}", crate::about::version_label());
+        let logiciel = tf!("MakerCraft {}", crate::about::version_label());
         match makercraft_fiches::gabarit(&g, &r, &logiciel) {
             Ok(doc) => {
-                let nom = format!("Gabarit - {}", makercraft_fiches::nom_propre(&g.projet));
+                let nom = tf!("Gabarit - {}", makercraft_fiches::nom_propre(&g.projet));
                 self.apercu_doc =
-                    Some(makercraft_assistant_reception::apercu::Apercu::new(ctx, "Gabarit papier à l'échelle 1", &nom, doc, r.effacer_apercu));
+                    Some(makercraft_assistant_reception::apercu::Apercu::new(ctx, t!("Gabarit papier à l'échelle 1"), &nom, doc, r.effacer_apercu));
             }
-            Err(e) => req.push(super::Request::Status(format!("Gabarit non produit : {e}"))),
+            Err(e) => req.push(super::Request::Status(tf!("Gabarit non produit : {e}"))),
         }
     }
 
@@ -661,15 +665,15 @@ impl Cnc {
         let code = sim::controle_brut(&job, &brides, [ox - tx, oy - ty, ox - tx + t[0], oy - ty + t[1]]);
         let stem = self.path.as_ref().and_then(|p| p.file_stem()).map_or_else(|| "projet".to_owned(), |s| s.to_string_lossy().into_owned());
         let mut d = rfd::FileDialog::new()
-            .set_title("Programme de contrôle du brut")
-            .add_filter("G-code", &["nc"])
-            .set_file_name(format!("{stem} - controle brut.nc"));
+            .set_title(t!("Programme de contrôle du brut"))
+            .add_filter(t!("G-code"), &["nc"])
+            .set_file_name(tf!("{stem} - controle brut.nc"));
         if let Some(dir) = self.path.as_ref().and_then(|p| p.parent()) {
             d = d.set_directory(dir);
         }
         let Some(path) = d.save_file() else { return };
         req.push(super::Request::Status(match std::fs::write(&path, code) {
-            Ok(()) => format!("Contrôle du brut écrit : {} (broche arrêtée, pause à chaque coin)", path.display()),
+            Ok(()) => tf!("Contrôle du brut écrit : {} (broche arrêtée, pause à chaque coin)", path.display()),
             Err(e) => format!("{} : {e}", path.display()),
         }));
     }

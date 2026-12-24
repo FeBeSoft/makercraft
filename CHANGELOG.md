@@ -9,6 +9,58 @@ short English summary.*
 
 Rubriques : **Ajouté**, **Modifié**, **Corrigé**, **Retiré**, **Amont** (projets greffés ou portés).
 
+## Non publié
+
+## v0.4.0 bêta 20261224
+
+### Ajouté
+
+- Interface en anglais, au choix dans Options > Général > Interface. « Automatique » suit la langue
+  de Windows. L'aide s'ouvre dans la même langue.
+- Fichiers de langue : poser un `langues/<code>.tsv` à côté de l'exe ajoute une langue, sans
+  recompiler. `langues/modele.tsv` est le fichier à remplir, il s'ouvre dans Excel. Un texte pas
+  encore traduit s'affiche en anglais.
+- Banque d'outils : 6 fraises à chanfreiner Ferrex 90°, Ø 6,3 à 20,5 mm, et vitesse maxi par outil :
+  les vitesses proposées ne la dépassent pas, et la vérification avant envoi la contrôle.
+- Fiches PDF (outil, accessoire, gamme, gabarit, guide du Nuage) et étiquettes dans la langue choisie,
+  comme les noms des outils, matières et machines fournis. Un nom saisi à la main n'est jamais traduit.
+- Affichage et saisie en pouces (Options > Général) : dessin et ligne de commande, cotes, outils, avances,
+  machines, fiches PDF. Un champ accepte `1/8`, `3mm` ou `0.5in`. Les projets restent enregistrés en mm.
+- G-code en pouces (G20) pour Grbl et l'ISO réglable, choisi au moment d'écrire et retenu par machine.
+  G21 reste le réglage d'origine.
+- Monnaie des prix au choix : celle de Windows, une liste ou un symbole saisi. Les prix déjà saisis ne
+  sont pas convertis.
+- Changement d'outil dans un seul fichier (Grbl) : à la pause `M0`, broche coupée, l'outil monte à 20 mm au
+  moins au-dessus du martyr et va au coin de table. La machine peut bouger, on refait le Z, et
+  « Reprendre » ramène l'outil à sa place.
+
+### Modifié
+
+- Options : la page « Classe » s'appelle maintenant « Mode d'utilisation ».
+- Arrêt en deux temps (Grbl) : la machine freine avant le reset, le zéro table est gardé. Un second appui
+  coupe net.
+- Déconnecter est refusé pendant un programme, et quitter MakerCraft arrête d'abord la machine.
+
+### Corrigé
+
+- Classe : un poste protégé par un mot de passe ne pouvait plus revenir en mode maker. Le prof le fait depuis
+  le menu « Mode prof » ou Options > Mode d'utilisation ; la liste et le journal sont gardés.
+- Envoi Grbl : une ligne refusée met la machine en pause et demande quoi faire, au lieu de continuer.
+- Envoi Grbl : si la carte ne répond plus ou si des réponses se perdent, l'envoi se fige. Avant, des lignes
+  étaient comptées comme reçues au bout de 10 s et d'autres partaient.
+- Redémarrage inattendu de la carte : position déclarée perdue, même hors programme.
+- Équerrage ou pente impossibles à corriger : le programme ne part plus sans le demander.
+- Programme en pouces : la reprise ne descend plus à 10 pouces par minute au moins (254 mm/min), l'équerrage et
+  la pente de la table se corrigent, et l'unité est redite après une pause.
+- Reprise à une ligne : arrosage (M7, M8) rétabli ; refusée si la broche tourne sans vitesse connue.
+
+Envoi Grbl et G20 : essayés sur l'émulateur seulement.
+
+*English interface, chosen in Options or following Windows. Other languages are plain TSV files placed
+next to the program. Safer Grbl streaming: refused lines, silent boards and lost replies now stop the job;
+two-stage stop that keeps the position; tool changes with jogging and Z reset during M0.
+Inches on screen, optional G20 output, and a choice of currency.*
+
 ## v0.3.0 bêta 20261223
 
 Rien de cette liste n'a encore servi sur une vraie machine, sauf mention contraire.

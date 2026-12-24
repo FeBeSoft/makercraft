@@ -2,6 +2,7 @@
 //! redemandée), lues dans un fil à part. Une simple requête HTTP, sans rien envoyer d'autre.
 //! Une adresse `usb:...` désigne une caméra branchée sur le poste, voir `camera_usb`.
 
+use makercraft_langue::{t, tf};
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, TrySendError, sync_channel};
@@ -38,7 +39,7 @@ impl Camera {
         let url = url.trim();
         if url.is_empty() {
             *self = Self::default();
-            ecrire("Choisir la caméra dans la fiche de la machine", pal.weak);
+            ecrire(t!("Choisir la caméra dans la fiche de la machine"), pal.weak);
             return;
         }
         if self.url != url {
@@ -72,9 +73,9 @@ impl Camera {
                 let k = (r.width() / s.x).min(r.height() / s.y);
                 p.image(t.id(), Rect::from_center_size(r.center(), s * k), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
             }
-            (None, Some(e)) => ecrire(&format!("Caméra : {e}"), pal.warn),
+            (None, Some(e)) => ecrire(&tf!("Caméra : {e}"), pal.warn),
             (None, None) => {
-                p.text(r.center(), Align2::CENTER_CENTER, "Connexion à la caméra...", theme::regular(14.0), pal.weak);
+                p.text(r.center(), Align2::CENTER_CENTER, t!("Connexion à la caméra..."), theme::regular(14.0), pal.weak);
             }
         }
     }
@@ -89,10 +90,10 @@ pub fn choix(ui: &mut Ui, pal: &Palette, r: Rect) -> Option<String> {
     let id = c.scope_id().with("usb");
     let v = c.data_mut(|d| d.get_temp::<Result<Vec<String>, String>>(id)).unwrap_or_else(super::camera_usb::noms);
     let mut choisie = None;
-    c.label(egui::RichText::new("Quelle caméra regarde cette machine ?").font(theme::bold(15.0)));
+    c.label(egui::RichText::new(t!("Quelle caméra regarde cette machine ?")).font(theme::bold(15.0)));
     c.add_space(6.0);
     match &v {
-        Ok(l) if l.is_empty() => drop(c.label("Aucune caméra branchée sur ce poste.")),
+        Ok(l) if l.is_empty() => drop(c.label(t!("Aucune caméra branchée sur ce poste."))),
         Ok(l) => {
             for n in l {
                 if c.button(n).clicked() {
@@ -103,8 +104,8 @@ pub fn choix(ui: &mut Ui, pal: &Palette, r: Rect) -> Option<String> {
         Err(e) => drop(c.label(e)),
     }
     c.add_space(6.0);
-    let relire = c.button("Relire la liste").on_hover_text("Après avoir branché une caméra").clicked();
-    c.add(egui::Label::new(egui::RichText::new("Une caméra du réseau se déclare dans la fiche de la machine, par son adresse.").color(pal.weak)).wrap());
+    let relire = c.button(t!("Relire la liste")).on_hover_text(t!("Après avoir branché une caméra")).clicked();
+    c.add(egui::Label::new(egui::RichText::new(t!("Une caméra du réseau se déclare dans la fiche de la machine, par son adresse.")).color(pal.weak)).wrap());
     let v = if relire { super::camera_usb::noms() } else { v };
     c.data_mut(|d| {
         d.insert_temp(id, v);
@@ -136,10 +137,10 @@ pub(super) fn donner(tx: &SyncSender<Image>, i: Image) -> bool {
 
 /// `http://hôte[:port]/chemin` en (hôte:port, hôte, chemin).
 fn adresse(url: &str) -> Result<(String, String, String), String> {
-    let u = url.strip_prefix("http://").ok_or("l'adresse doit commencer par http://")?;
+    let u = url.strip_prefix("http://").ok_or(t!("l'adresse doit commencer par http://"))?;
     let (hote, chemin) = u.split_once('/').map_or((u, String::new()), |(h, c)| (h, c.to_owned()));
     if hote.is_empty() || hote.contains(char::is_whitespace) || chemin.contains(char::is_whitespace) || hote.contains('@') {
-        return Err("adresse illisible".to_owned());
+        return Err(t!("adresse illisible").to_owned());
     }
     let cible = if hote.contains(':') { hote.to_owned() } else { format!("{hote}:80") };
     Ok((cible, hote.to_owned(), format!("/{chemin}")))
@@ -148,8 +149,8 @@ fn adresse(url: &str) -> Result<(String, String, String), String> {
 /// Une connexion : toutes les images d'un flux, ou une seule. Faux si l'affichage est parti.
 fn lire(url: &str, tx: &SyncSender<Image>) -> Result<bool, String> {
     let (cible, hote, chemin) = adresse(url)?;
-    let ip = cible.to_socket_addrs().ok().and_then(|mut a| a.next()).ok_or("appareil introuvable")?;
-    let mut s = TcpStream::connect_timeout(&ip, ATTENTE).map_err(|_| "pas de réponse".to_owned())?;
+    let ip = cible.to_socket_addrs().ok().and_then(|mut a| a.next()).ok_or(t!("appareil introuvable"))?;
+    let mut s = TcpStream::connect_timeout(&ip, ATTENTE).map_err(|_| t!("pas de réponse").to_owned())?;
     let _ = s.set_read_timeout(Some(ATTENTE));
     s.write_all(format!("GET {chemin} HTTP/1.0\r\nHost: {hote}\r\nAccept: image/jpeg, multipart/x-mixed-replace\r\n\r\n").as_bytes())
         .map_err(|e| e.to_string())?;
@@ -162,13 +163,13 @@ fn lire(url: &str, tx: &SyncSender<Image>) -> Result<bool, String> {
             Ok(0) => break,
             Ok(n) => n,
             Err(_) if vues > 0 => break,
-            Err(_) => return Err("la caméra ne répond plus".to_owned()),
+            Err(_) => return Err(t!("la caméra ne répond plus").to_owned()),
         };
         tampon.extend_from_slice(&bloc[..n]);
         if entete {
             let Some(f) = trouver(&tampon, b"\r\n\r\n", 0) else {
                 if tampon.len() > 64 * 1024 {
-                    return Err("ce n'est pas une caméra".to_owned());
+                    return Err(t!("ce n'est pas une caméra").to_owned());
                 }
                 continue;
             };
@@ -176,9 +177,9 @@ fn lire(url: &str, tx: &SyncSender<Image>) -> Result<bool, String> {
             let code = premiere.split_whitespace().nth(1).unwrap_or("").to_owned();
             if code != "200" {
                 return Err(if code == "401" {
-                    "elle demande un mot de passe, ce qui n'est pas pris en charge".to_owned()
+                    t!("elle demande un mot de passe, ce qui n'est pas pris en charge").to_owned()
                 } else {
-                    format!("réponse {code}")
+                    tf!("réponse {code}")
                 });
             }
             tampon.drain(..f + 4);
@@ -191,10 +192,10 @@ fn lire(url: &str, tx: &SyncSender<Image>) -> Result<bool, String> {
             }
         }
         if tampon.len() > MAX {
-            return Err("image trop grosse, ou ce n'est pas une caméra".to_owned());
+            return Err(t!("image trop grosse, ou ce n'est pas une caméra").to_owned());
         }
     }
-    if vues == 0 { Err("aucune image JPEG à cette adresse".to_owned()) } else { Ok(true) }
+    if vues == 0 { Err(t!("aucune image JPEG à cette adresse").to_owned()) } else { Ok(true) }
 }
 
 /// Une image JPEG entière.

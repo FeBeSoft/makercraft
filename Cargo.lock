@@ -969,7 +969,7 @@ checksum = "fc652a48c352aef3ea3aed32080501cf3ef6ed5da78602a020c991775b0aff04"
 
 [[package]]
 name = "c2d_to_nc"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "eframe",
  "makercraft-c2d",
@@ -5313,7 +5313,7 @@ dependencies = [
 
 [[package]]
 name = "makercraft"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "eframe",
  "image",
@@ -5330,6 +5330,7 @@ dependencies = [
  "makercraft-ext-machine",
  "makercraft-fiches",
  "makercraft-geom",
+ "makercraft-langue",
  "makercraft-mkc",
  "makercraft-nest",
  "makercraft-tooldb",
@@ -5338,40 +5339,44 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "sys-locale",
  "winresource",
  "zip",
 ]
 
 [[package]]
 name = "makercraft-assistant-outils"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "eframe",
  "image",
  "makercraft-assistant-ui",
+ "makercraft-langue",
  "makercraft-tooldb",
  "rfd",
 ]
 
 [[package]]
 name = "makercraft-assistant-parcours"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "eframe",
  "makercraft-assistant-ui",
+ "makercraft-langue",
  "makercraft-mkc",
  "serde",
 ]
 
 [[package]]
 name = "makercraft-assistant-reception"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "eframe",
  "image",
  "keyring",
  "makercraft-assistant-ui",
  "makercraft-fiches",
+ "makercraft-langue",
  "makercraft-tooldb",
  "rfd",
  "serde",
@@ -5382,19 +5387,21 @@ dependencies = [
 
 [[package]]
 name = "makercraft-assistant-ui"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "eframe",
+ "makercraft-langue",
  "serde",
 ]
 
 [[package]]
 name = "makercraft-c2d"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "flate2",
  "makercraft-ext-api",
  "makercraft-geom",
+ "makercraft-langue",
  "rusqlite",
  "serde_json",
  "thiserror 2.0.21",
@@ -5402,7 +5409,7 @@ dependencies = [
 
 [[package]]
 name = "makercraft-c2d-tool"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "makercraft-cam",
  "winresource",
@@ -5410,23 +5417,25 @@ dependencies = [
 
 [[package]]
 name = "makercraft-cam"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "boostvoronoi",
  "geo",
  "makercraft-c2d",
  "makercraft-ext-api",
  "makercraft-geom",
+ "makercraft-langue",
  "serde",
 ]
 
 [[package]]
 name = "makercraft-cao"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "makercraft-c2d",
  "makercraft-cam",
  "makercraft-ext-api",
+ "makercraft-langue",
  "solidcore-record",
  "solidcore-tess",
  "solidcraft-design-preview",
@@ -5437,11 +5446,12 @@ dependencies = [
 
 [[package]]
 name = "makercraft-classe"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
  "keyring",
+ "makercraft-langue",
  "pbkdf2",
  "roxmltree 0.21.2",
  "serde",
@@ -5452,7 +5462,7 @@ dependencies = [
 
 [[package]]
 name = "makercraft-cli"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "makercraft-cam",
  "makercraft-ext-api",
@@ -5463,7 +5473,7 @@ dependencies = [
 
 [[package]]
 name = "makercraft-dao"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "cadcraft-color",
  "cadcraft-doc",
@@ -5476,6 +5486,7 @@ dependencies = [
  "geo",
  "makercraft-ext-api",
  "makercraft-geom",
+ "makercraft-langue",
  "serde_json",
  "thiserror 2.0.21",
  "usvg",
@@ -5483,26 +5494,29 @@ dependencies = [
 
 [[package]]
 name = "makercraft-ext-api"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
+ "makercraft-langue",
  "serde_json",
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "makercraft-ext-machine"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "makercraft-ext-api",
  "makercraft-geom",
+ "makercraft-langue",
  "serialport",
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "makercraft-fiches"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
+ "makercraft-langue",
  "qrcode",
  "serde",
  "serde_json",
@@ -5515,13 +5529,41 @@ dependencies = [
 
 [[package]]
 name = "makercraft-geom"
-version = "0.3.0"
+version = "0.4.0"
+
+[[package]]
+name = "makercraft-langue"
+version = "0.4.0"
+dependencies = [
+ "makercraft-langue-macros",
+ "windows-registry",
+]
+
+[[package]]
+name = "makercraft-langue-macros"
+version = "0.4.0"
+dependencies = [
+ "makercraft-langue-modele",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "makercraft-langue-modele"
+version = "0.4.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
 
 [[package]]
 name = "makercraft-mkc"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "makercraft-ext-api",
+ "makercraft-langue",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -5530,18 +5572,19 @@ dependencies = [
 
 [[package]]
 name = "makercraft-nest"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "geo",
  "jagua-rs",
  "makercraft-geom",
+ "makercraft-langue",
  "rand 0.10.3",
  "sparrow",
 ]
 
 [[package]]
 name = "makercraft-send"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "ctrlc",
  "makercraft-ext-machine",
@@ -5550,8 +5593,9 @@ dependencies = [
 
 [[package]]
 name = "makercraft-tooldb"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
+ "makercraft-langue",
  "rusqlite",
  "serde",
  "serde_json",
@@ -6470,7 +6514,7 @@ dependencies = [
 
 [[package]]
 name = "outils-dev"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "eframe",
  "makercraft-assistant-outils",
@@ -11621,8 +11665,10 @@ checksum = "9440ea3e5aeabb0ac63af70daf835274065238cdd0cec83418f417eae38bacee"
 
 [[package]]
 name = "xtask"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
+ "makercraft-langue",
+ "makercraft-langue-modele",
  "serde",
  "toml 1.1.8+spec-1.1.0",
  "zip",

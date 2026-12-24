@@ -9,6 +9,7 @@
 use std::sync::{Arc, Mutex};
 
 use eframe::egui::{self, Color32, ColorImage, CornerRadius, Order, Pos2, Rect, Sense, TextureHandle, TextureOptions, pos2};
+use makercraft_langue::t;
 use serde::{Deserialize, Serialize};
 
 use crate::Style;
@@ -30,9 +31,9 @@ impl ModeFond {
 
     pub fn libelle(self) -> &'static str {
         match self {
-            Self::Flou => "Flouté",
-            Self::Voile => "Voilé",
-            Self::Aucun => "Net",
+            Self::Flou => t!("Flouté"),
+            Self::Voile => t!("Voilé"),
+            Self::Aucun => t!("Net"),
         }
     }
 }

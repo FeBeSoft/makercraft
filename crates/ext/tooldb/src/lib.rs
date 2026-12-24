@@ -13,6 +13,7 @@ use std::f64::consts::PI;
 use std::fs;
 use std::path::Path;
 
+use makercraft_langue::{t, tf, unites};
 use rusqlite::{Connection, OptionalExtension, params};
 
 pub mod bibliotheque;
@@ -29,15 +30,15 @@ pub static EMBEDDED_DB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/tools.
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("base d'outils : {0}")]
+    #[error("{}", tf!("base d'outils : {v0}", v0 = .0))]
     Sql(#[from] rusqlite::Error),
-    #[error("fichier : {0}")]
+    #[error("{}", tf!("fichier : {v0}", v0 = .0))]
     Io(#[from] std::io::Error),
-    #[error("introuvable : {0}")]
+    #[error("{}", tf!("introuvable : {v0}", v0 = .0))]
     NotFound(String),
-    #[error("magasin : {0}")]
+    #[error("{}", tf!("magasin : {v0}", v0 = .0))]
     Stock(String),
-    #[error("bibliothèque d'outils illisible : {0}")]
+    #[error("{}", tf!("bibliothèque d'outils illisible : {v0}", v0 = .0))]
     Bibliotheque(String),
 }
 pub type Result<T> = std::result::Result<T, Error>;
@@ -53,6 +54,8 @@ pub struct Tool {
     pub tip_diameter_mm: Option<f64>,
     pub flute_length_mm: Option<f64>,
     pub shank_mm: Option<f64>,
+    /// Vitesse à ne pas dépasser, donnée par le fabricant (tr/min).
+    pub rpm_max: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -202,12 +205,18 @@ pub fn compute(tool: &Tool, machine: &Machine, r: &MaterialRef, depth_x_d: f64) 
     let mut fz = r.fz_at(d_eff) * machine.fz_factor;
     if tool.kind == "drill" {
         fz *= 0.5;
-        notes.push("perçage : fz réduit de moitié (règle prudente)".into());
+        notes.push(t!("perçage : fz réduit de moitié (règle prudente)").into());
     }
     let n_ideal = r.vc_m_min * 1000.0 / (PI * d_eff);
-    let rpm = n_ideal.clamp(machine.rpm_min, machine.rpm_max);
-    if n_ideal > machine.rpm_max * 1.05 {
-        notes.push(format!(
+    let mut rpm = n_ideal.clamp(machine.rpm_min, machine.rpm_max);
+    if let Some(max) = tool.rpm_max.filter(|m| rpm > *m) {
+        rpm = max;
+        notes.push(note_rpm_max(max));
+        if max < machine.rpm_min {
+            notes.push(tf!("la broche ne descend pas sous {:.0} tr/min : outil à éviter sur cette machine", machine.rpm_min));
+        }
+    } else if n_ideal > machine.rpm_max * 1.05 {
+        notes.push(tf!(
             "vitesse idéale {:.0} tr/min, broche limitée à {:.0} : avance réduite d'autant",
             n_ideal, machine.rpm_max
         ));
@@ -224,7 +233,7 @@ pub fn compute(tool: &Tool, machine: &Machine, r: &MaterialRef, depth_x_d: f64) 
         _ => None,
     };
     if d > machine.max_diameter_mm {
-        notes.push(format!("Ø{d} supérieur au Ø conseillé pour cette machine ({})", machine.max_diameter_mm));
+        notes.push(tf!("Ø{} supérieur au Ø conseillé pour cette machine ({})", unites::nombre(d), unites::nombre(machine.max_diameter_mm)));
     }
     CutParams {
         origin: Origin::Computed,
@@ -236,6 +245,23 @@ pub fn compute(tool: &Tool, machine: &Machine, r: &MaterialRef, depth_x_d: f64) 
         fz_mm: (fz * 10000.0).round() / 10000.0,
         notes,
     }
+}
+
+fn note_rpm_max(max: f64) -> String {
+    tf!("outil limité à {max:.0} tr/min par son fabricant : avance réduite d'autant")
+}
+
+/// Ramène une proposition sous la vitesse maxi de l'outil, l'avance et la plongée dans la même
+/// proportion. Même des valeurs saisies ou relevées à l'atelier ne la dépassent pas.
+fn limiter(tool: &Tool, mut p: CutParams) -> CutParams {
+    if let Some(max) = tool.rpm_max.filter(|m| p.rpm > *m) {
+        let k = max / p.rpm;
+        p.rpm = max;
+        p.feed_mm_min *= k;
+        p.plunge_mm_min *= k;
+        p.notes.push(note_rpm_max(max));
+    }
+    p
 }
 
 /// Recouvre `base` (calcul, éventuellement absent) par des valeurs saisies.
@@ -288,7 +314,15 @@ fn overlay(base: Option<CutParams>, u: &UserCut, flutes: u32, full: Origin, part
 
 fn range_text(label: &str, lo: Option<f64>, hi: Option<f64>, unit: &str) -> Option<String> {
     match (lo, hi) {
-        (Some(a), Some(b)) if (b - a).abs() > 1e-9 => Some(format!("{label} {a}-{b} {unit}")),
+        (Some(a), Some(b)) if (b - a).abs() > 1e-9 => {
+            // les deux bornes gardent l'unité écrite une fois
+            let n = |v: f64| match unit {
+                "mm" => unites::nombre(v),
+                "mm/min" if unites::pouces() => unites::net(v / unites::POUCE, 1),
+                _ => v.to_string(),
+            };
+            Some(format!("{label} {}-{} {}", n(a), n(b), unites::unite(unit)))
+        },
         _ => None,
     }
 }
@@ -340,6 +374,12 @@ impl ToolDb {
                  tool_id TEXT NOT NULL, n INTEGER NOT NULL, radius_mm REAL NOT NULL, height_mm REAL NOT NULL,
                  PRIMARY KEY(tool_id, n));",
         )?;
+        // colonne ajoutée après la 0.3.0 : vitesse maxi de l'outil
+        let has: bool =
+            conn.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('user_tool', 'perso') WHERE name='rpm_max')", [], |r| r.get(0))?;
+        if !has {
+            conn.execute_batch("ALTER TABLE perso.user_tool ADD COLUMN rpm_max REAL")?;
+        }
         let db = Self { conn };
         db.init_magasin()?;
         Ok(db)
@@ -348,10 +388,10 @@ impl ToolDb {
     /// Outils de la banque et outils personnels (un outil perso masque l'outil de même id).
     pub fn tools(&self) -> Result<Vec<Tool>> {
         let mut st = self.conn.prepare(
-            "SELECT id,name,type,diameter_mm,flutes,angle_deg,tip_diameter_mm,flute_length_mm,shank_mm
+            "SELECT id,name,type,diameter_mm,flutes,angle_deg,tip_diameter_mm,flute_length_mm,shank_mm,rpm_max
                FROM perso.user_tool
              UNION ALL
-             SELECT id,name,type,diameter_mm,flutes,angle_deg,tip_diameter_mm,flute_length_mm,shank_mm
+             SELECT id,name,type,diameter_mm,flutes,angle_deg,tip_diameter_mm,flute_length_mm,shank_mm,rpm_max
                FROM main.tool WHERE id NOT IN (SELECT id FROM perso.user_tool)
              ORDER BY 3, 4, 5",
         )?;
@@ -360,14 +400,14 @@ impl ToolDb {
     }
 
     pub fn tool(&self, id: &str) -> Result<Tool> {
-        const COLS: &str = "id,name,type,diameter_mm,flutes,angle_deg,tip_diameter_mm,flute_length_mm,shank_mm";
+        const COLS: &str = "id,name,type,diameter_mm,flutes,angle_deg,tip_diameter_mm,flute_length_mm,shank_mm,rpm_max";
         for table in ["perso.user_tool", "main.tool"] {
             let sql = format!("SELECT {COLS} FROM {table} WHERE id=?1");
             if let Some(t) = self.conn.query_row(&sql, [id], row_tool).optional()? {
                 return Ok(t);
             }
         }
-        Err(Error::NotFound(format!("outil {id}")))
+        Err(Error::NotFound(tf!("outil {id}")))
     }
 
     /// `true` si l'outil vient de la base personnelle.
@@ -382,9 +422,11 @@ impl ToolDb {
     /// Ajoute ou remplace un outil personnel.
     pub fn save_user_tool(&self, t: &Tool) -> Result<()> {
         self.conn.execute(
-            "INSERT OR REPLACE INTO perso.user_tool VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+            "INSERT OR REPLACE INTO perso.user_tool
+               (id,name,type,diameter_mm,flutes,angle_deg,tip_diameter_mm,flute_length_mm,shank_mm,rpm_max)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
             params![t.id, t.name, t.kind, t.diameter_mm, t.flutes, t.angle_deg,
-                    t.tip_diameter_mm, t.flute_length_mm, t.shank_mm],
+                    t.tip_diameter_mm, t.flute_length_mm, t.shank_mm, t.rpm_max],
         )?;
         Ok(())
     }
@@ -477,7 +519,7 @@ impl ToolDb {
     /// (id, libellé) des matériaux.
     pub fn materials(&self) -> Result<Vec<(String, String)>> {
         let mut st = self.conn.prepare("SELECT id,name FROM material ORDER BY id")?;
-        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let rows = st.query_map([], |r| Ok((r.get(0)?, makercraft_langue::banque(&r.get::<_, String>(1)?).to_owned())))?;
         Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
@@ -524,8 +566,9 @@ impl ToolDb {
         let Some(u) = self.user_cut(tool_id, material, machine_id)? else {
             return Ok(computed);
         };
-        let flutes = self.tool(tool_id)?.flutes;
-        Ok(overlay(computed, &u, flutes, Origin::User, Origin::Mixed, "valeurs perso complétées par le calcul"))
+        let tool = self.tool(tool_id)?;
+        let p = overlay(computed, &u, tool.flutes, Origin::User, Origin::Mixed, t!("valeurs perso complétées par le calcul"));
+        Ok(p.map(|p| limiter(&tool, p)))
     }
 
     /// Profils de machines réelles.
@@ -607,12 +650,12 @@ impl ToolDb {
             )
             .optional()?;
         let Some((sd0, sd1, n0, n1, f0, f1, p0, p1, note)) = row else { return Ok(None) };
-        let mut text = vec!["valeurs de l'atelier".to_string()];
+        let mut text = vec![t!("valeurs de l'atelier").to_string()];
         text.extend(note);
-        text.extend(range_text("broche", n0, n1, "tr/min"));
-        text.extend(range_text("avance", f0, f1, "mm/min"));
-        text.extend(range_text("plongée", p0, p1, "mm/min"));
-        text.extend(range_text("passe", sd0, sd1, "mm"));
+        text.extend(range_text(t!("broche"), n0, n1, t!("tr/min")));
+        text.extend(range_text(t!("avance"), f0, f1, "mm/min"));
+        text.extend(range_text(t!("plongée"), p0, p1, "mm/min"));
+        text.extend(range_text(t!("passe"), sd0, sd1, "mm"));
         Ok(Some(UserCut {
             rpm: n0.zip(n1).map(|(a, b)| ((a + b) / 2.0).round()),
             feed_mm_min: f0,
@@ -627,14 +670,18 @@ impl ToolDb {
     /// profil), puis valeurs de l'atelier, puis calcul avec la classe de machine du profil.
     pub fn suggest_in(&self, tool_id: &str, material: &str, profile_id: &str) -> Result<Option<CutParams>> {
         let profile = self.profile(profile_id)?;
-        let flutes = self.tool(tool_id)?.flutes;
+        let tool = self.tool(tool_id)?;
+        let flutes = tool.flutes;
         let computed = self.compute_for(tool_id, material, &profile.class)?;
         let base = match self.atelier_cut(profile_id, tool_id, material)? {
-            Some(a) => overlay(computed, &a, flutes, Origin::Atelier, Origin::Atelier, "complétées par le calcul"),
+            Some(a) => overlay(computed, &a, flutes, Origin::Atelier, Origin::Atelier, t!("complétées par le calcul")),
             None => computed,
         };
-        let Some(u) = self.user_cut(tool_id, material, profile_id)? else { return Ok(base) };
-        Ok(overlay(base, &u, flutes, Origin::User, Origin::Mixed, "valeurs perso complétées par l'atelier ou le calcul"))
+        let Some(u) = self.user_cut(tool_id, material, profile_id)? else {
+            return Ok(base.map(|p| limiter(&tool, p)));
+        };
+        let p = overlay(base, &u, flutes, Origin::User, Origin::Mixed, t!("valeurs perso complétées par l'atelier ou le calcul"));
+        Ok(p.map(|p| limiter(&tool, p)))
     }
 
     /// Accès direct pour les requêtes personnalisées.
@@ -654,6 +701,7 @@ fn row_tool(r: &rusqlite::Row<'_>) -> rusqlite::Result<Tool> {
         tip_diameter_mm: r.get(6)?,
         flute_length_mm: r.get(7)?,
         shank_mm: r.get(8)?,
+        rpm_max: r.get(9)?,
     })
 }
 
@@ -712,7 +760,7 @@ mod tests {
         let db = db();
         let t = Tool { id: "perso-pcb-20".into(), name: "Ma pointe PCB".into(), kind: "engraver".into(),
                        diameter_mm: 3.175, flutes: 1, angle_deg: Some(20.0), tip_diameter_mm: Some(0.1),
-                       flute_length_mm: None, shank_mm: Some(3.175) };
+                       flute_length_mm: None, shank_mm: Some(3.175), rpm_max: None };
         db.save_user_tool(&t).unwrap();
         assert!(db.is_user_tool("perso-pcb-20").unwrap());
         assert!(db.tools().unwrap().iter().any(|x| x.id == "perso-pcb-20"));
@@ -754,7 +802,7 @@ mod tests {
     fn exemple_sorotec_alu_8mm() {
         // Exemple du document Sorotec : alu corroyé, Ø8, 2 dents -> ~19 900 tr/min, ~2 550 mm/min
         let t = Tool { id: "t".into(), name: "t".into(), kind: "flat".into(), diameter_mm: 8.0, flutes: 2,
-                       angle_deg: None, tip_diameter_mm: None, flute_length_mm: None, shank_mm: None };
+                       angle_deg: None, tip_diameter_mm: None, flute_length_mm: None, shank_mm: None, rpm_max: None };
         let m = Machine { id: "m".into(), name: "m".into(), rpm_min: 0.0, rpm_max: 1e6,
                           fz_factor: 1.0, depth_factor: 1.0, max_diameter_mm: 20.0 };
         let (r, depth) = db().material_ref("alu").unwrap().unwrap();
@@ -772,6 +820,51 @@ mod tests {
         assert_eq!(p3018.rpm, 10000.0);
         assert!(p3018.feed_mm_min < pro.feed_mm_min / 3.0);
         assert!(!p3018.notes.is_empty());
+    }
+
+    #[test]
+    fn vitesse_maxi_de_l_outil() {
+        let db = db();
+        let max = [("6.3", 400.0), ("8.3", 300.0), ("10.4", 240.0), ("12.4", 200.0), ("16.5", 150.0), ("20.5", 120.0)];
+        for (d, n) in max {
+            let id = format!("ferrex-90-{d}");
+            let t = db.tool(&id).unwrap();
+            assert_eq!((t.kind.as_str(), t.angle_deg, t.flutes, t.rpm_max), ("vbit", Some(90.0), 3, Some(n)));
+            for m in ["cnc3018", "defonceuse", "broche_pro"] {
+                let p = db.suggest(&id, "bois_tendre", m).unwrap().unwrap();
+                assert_eq!(p.rpm, n, "{id} sur {m}");
+                assert!(p.notes.iter().any(|x| x.contains("fabricant")) && p.feed_mm_min > 0.0, "{p:?}");
+            }
+            assert_eq!(db.suggest_in(&id, "bois_tendre", P3018).unwrap().unwrap().rpm, n);
+        }
+        // des valeurs saisies au-dessus sont ramenées à la limite, l'avance avec
+        let u = UserCut { rpm: Some(4000.0), feed_mm_min: Some(1000.0), plunge_mm_min: Some(300.0), stepdown_mm: Some(1.0), ..Default::default() };
+        db.save_user_cut("ferrex-90-6.3", "bois_tendre", "cnc3018", &u).unwrap();
+        let p = db.suggest("ferrex-90-6.3", "bois_tendre", "cnc3018").unwrap().unwrap();
+        assert_eq!((p.rpm, p.feed_mm_min, p.plunge_mm_min), (400.0, 100.0, 30.0));
+        // un outil personnel garde sa limite
+        let t = Tool { id: "perso-x".into(), ..db.tool("ferrex-90-6.3").unwrap() };
+        db.save_user_tool(&t).unwrap();
+        assert_eq!(db.tool("perso-x").unwrap(), t);
+    }
+
+    #[test]
+    fn base_perso_d_avant_la_vitesse_maxi() {
+        let d = dir();
+        fs::create_dir_all(&d).unwrap();
+        Connection::open(d.join("user_tools.db"))
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE user_tool(id TEXT PRIMARY KEY, name TEXT NOT NULL, type TEXT NOT NULL,
+                     diameter_mm REAL NOT NULL, flutes INTEGER NOT NULL, angle_deg REAL,
+                     tip_diameter_mm REAL, flute_length_mm REAL, shank_mm REAL);
+                 INSERT INTO user_tool VALUES('vieux','Vieux','flat',3.0,2,NULL,NULL,12.0,3.175);",
+            )
+            .unwrap();
+        for _ in 0..2 {
+            let t = ToolDb::open(&d).unwrap().tool("vieux").unwrap();
+            assert_eq!((t.shank_mm, t.rpm_max), (Some(3.175), None));
+        }
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! Ce que l'application sait du projet et de ses outils, et le choix de l'outil proposé.
 
 use eframe::egui::{self, Align2, CornerRadius, FontFamily, FontId, Sense, Stroke, StrokeKind, Ui, vec2};
+use makercraft_langue::{t, tf};
 use makercraft_assistant_ui::Style;
 use makercraft_mkc::{PathKind, PathTool};
 
@@ -49,6 +50,8 @@ pub struct OutilDispo {
     /// Trop gros pour la broche, et aucune pince de l'atelier ne prend sa queue : il ne peut pas
     /// se monter (sans pince adaptée, un outil au-dessus du Ø conseillé reste permis).
     pub sans_pince: bool,
+    /// Le seul souci est sa vitesse maxi, sous le minimum de la broche.
+    pub lent: bool,
     /// Longueur de coupe (mm), si la banque la connaît.
     pub longueur: Option<f64>,
     pub coupe: Option<Coupe>,
@@ -165,17 +168,17 @@ fn choisir(kind: PathKind, liste: &[&str], au_trou: bool, ctx: &Contexte, calque
     let (i, note) = best?;
     let o = &ctx.outils[i];
     let pourquoi = if note[0] > 1.0 {
-        "il a le diamètre des trous".to_owned()
+        t!("il a le diamètre des trous").to_owned()
     } else if o.utilise {
-        "il sert déjà à un autre parcours : pas de changement d'outil".to_owned()
+        t!("il sert déjà à un autre parcours : pas de changement d'outil").to_owned()
     } else if interieur && largeur.is_some() {
-        format!("c'est le plus gros qui entre dans des contours de {:.1} mm", largeur.unwrap_or_default())
+        tf!("c'est le plus gros qui entre dans des contours de {:.1} mm", largeur.unwrap_or_default())
     } else if o.retenu {
-        "il fait partie des outils retenus pour la pièce".to_owned()
+        t!("il fait partie des outils retenus pour la pièce").to_owned()
     } else if o.atelier {
-        "il est à l'atelier et convient à ce type de parcours".to_owned()
+        t!("il est à l'atelier et convient à ce type de parcours").to_owned()
     } else {
-        "il convient à ce type de parcours, mais il n'est pas au magasin".to_owned()
+        t!("il convient à ce type de parcours, mais il n'est pas au magasin").to_owned()
     };
     Some((i, pourquoi))
 }
@@ -183,18 +186,18 @@ fn choisir(kind: PathKind, liste: &[&str], au_trou: bool, ctx: &Contexte, calque
 /// Genre d'outil en clair.
 pub(crate) fn genre(kind: &str) -> &'static str {
     match kind {
-        "flat" => "fraise droite",
-        "ballnose" => "fraise boule",
-        "tapered_ballnose" => "boule conique",
-        "vbit" => "fraise en V",
-        "engraver" => "pointe à graver",
-        "form" => "outil de forme",
-        "drill" => "foret",
-        "counterbore" => "fraise à lamer",
-        "thread" => "fraise à fileter",
-        "keyhole" => "fraise en T (trou de serrure)",
-        "bowl" => "fraise à bol",
-        _ => "fraise de forme",
+        "flat" => t!("fraise droite"),
+        "ballnose" => t!("fraise boule"),
+        "tapered_ballnose" => t!("boule conique"),
+        "vbit" => t!("fraise en V"),
+        "engraver" => t!("pointe à graver"),
+        "form" => t!("outil de forme"),
+        "drill" => t!("foret"),
+        "counterbore" => t!("fraise à lamer"),
+        "thread" => t!("fraise à fileter"),
+        "keyhole" => t!("fraise en T (trou de serrure)"),
+        "bowl" => t!("fraise à bol"),
+        _ => t!("fraise de forme"),
     }
 }
 
@@ -203,7 +206,7 @@ pub(crate) fn ligne_outil(ui: &mut Ui, st: &Style, o: &OutilDispo, choisi: bool)
     let t = &o.outil;
     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::click());
     let numero = t.number.map(|n| format!("T{n}"));
-    let nom = format!("{} {}", numero.as_deref().unwrap_or("Sans numéro"), t.name);
+    let nom = format!("{} {}", numero.as_deref().unwrap_or(t!("Sans numéro")), makercraft_langue::banque(&t.name));
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, choisi, &nom));
     if !ui.is_rect_visible(r) {
         return resp;
@@ -221,8 +224,8 @@ pub(crate) fn ligne_outil(ui: &mut Ui, st: &Style, o: &OutilDispo, choisi: bool)
     p.text(egui::pos2(x, r.center().y), Align2::LEFT_CENTER, numero.as_deref().unwrap_or("-"), gras.clone(), st.accent);
     let zone = egui::Rect::from_min_max(egui::pos2(x + 44.0, r.top()), egui::pos2(r.right() - 96.0, r.bottom()));
     let p2 = p.with_clip_rect(zone);
-    p2.text(egui::pos2(zone.left(), r.center().y - 8.0), Align2::LEFT_CENTER, &t.name, FontId::new(13.5, FontFamily::Proportional), st.texte);
-    let mut d = format!("{}, {} dent(s)", genre(&t.kind), t.flutes);
+    p2.text(egui::pos2(zone.left(), r.center().y - 8.0), Align2::LEFT_CENTER, makercraft_langue::banque(&t.name), FontId::new(13.5, FontFamily::Proportional), st.texte);
+    let mut d = tf!("{}, {} dent(s)", genre(&t.kind), t.flutes);
     if t.angle > 0.0 {
         d.push_str(&format!(", {:.0}°", t.angle));
     }
@@ -233,20 +236,20 @@ pub(crate) fn ligne_outil(ui: &mut Ui, st: &Style, o: &OutilDispo, choisi: bool)
         }
         None => {
             if !o.atelier {
-                d.push_str(" - pas au magasin");
+                d.push_str(t!(" - pas au magasin"));
             }
             st.faible
         }
     };
     p2.text(egui::pos2(zone.left(), r.center().y + 9.0), Align2::LEFT_CENTER, d, petit, coul);
-    p.text(egui::pos2(r.right() - 10.0, r.center().y), Align2::RIGHT_CENTER, format!("Ø {} mm", cote(t.diameter)), gras, st.texte);
-    resp.on_hover_text(&t.name)
+    p.text(egui::pos2(r.right() - 10.0, r.center().y), Align2::RIGHT_CENTER, tf!("Ø {} mm", cote(t.diameter)), gras, st.texte);
+    resp.on_hover_text(makercraft_langue::banque(&t.name))
 }
 
 /// Nombre sans zéros inutiles, à la française.
 pub(crate) fn cote(v: f64) -> String {
     let s = format!("{v:.3}");
-    s.trim_end_matches('0').trim_end_matches('.').replace('.', ",")
+    makercraft_langue::decimale(s.trim_end_matches('0').trim_end_matches('.'))
 }
 
 #[cfg(test)]

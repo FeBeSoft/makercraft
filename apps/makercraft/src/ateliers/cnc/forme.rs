@@ -2,6 +2,7 @@
 //! rangée dans la banque et retenue pour la pièce.
 
 use eframe::egui::{ComboBox, Ui, Vec2, vec2};
+use makercraft_langue::{t, tf};
 use makercraft_assistant_ui::{Aide, Assistant, Etape, Style, champs};
 use makercraft_c2d::{Contour, Profil};
 use makercraft_cam::gcode::num;
@@ -35,7 +36,7 @@ pub(super) struct OutilForme {
 
 impl OutilForme {
     fn new(contours: Vec<(String, Vec<Contour>)>, choisi: usize) -> Self {
-        let mut o = Self { contours, choisi, axe: Axe::Gauche, nom: "Fraise de forme".into(), dents: 2, queue: 6.0, lu: Err(String::new()) };
+        let mut o = Self { contours, choisi, axe: Axe::Gauche, nom: t!("Fraise de forme").into(), dents: 2, queue: 6.0, lu: Err(String::new()) };
         // un contour fermé est plutôt la silhouette entière
         if o.contours.get(choisi).is_some_and(|c| c.1.iter().any(|c| c.closed)) {
             o.axe = Axe::Milieu;
@@ -46,7 +47,7 @@ impl OutilForme {
 
     fn lire(&mut self) {
         let Some((_, v)) = self.contours.get(self.choisi) else {
-            self.lu = Err("Dessiner d'abord le demi-profil de la fraise".into());
+            self.lu = Err(t!("Dessiner d'abord le demi-profil de la fraise").into());
             return;
         };
         let xs = || v.iter().flat_map(|c| &c.points).map(|p| p.x);
@@ -77,49 +78,49 @@ fn cotes(p: &[[f64; 2]]) -> (f64, f64, f64) {
 
 impl Assistant for OutilForme {
     fn titre(&self) -> String {
-        "Outil de forme".to_owned()
+        t!("Outil de forme").to_owned()
     }
 
     fn etapes(&self) -> Vec<Etape> {
-        vec![Etape::new("profil", "Profil", true)]
+        vec![Etape::new("profil", t!("Profil"), true)]
     }
 
     fn consigne(&self, _etape: &str) -> String {
-        "Dessiner la partie coupante à l'échelle, debout, la pointe en bas : une moitié à partir de l'axe, ou la silhouette entière.".to_owned()
+        t!("Dessiner la partie coupante à l'échelle, debout, la pointe en bas : une moitié à partir de l'axe, ou la silhouette entière.").to_owned()
     }
 
     fn contenu(&mut self, ui: &mut Ui, _etape: &str, st: &Style) {
         let avant = (self.choisi, self.axe);
-        champs::ligne(ui, st, "Contour du profil", |ui| {
-            let nom = |i: usize| self.contours.get(i).map_or("aucun", |c| c.0.as_str());
+        champs::ligne(ui, st, t!("Contour du profil"), |ui| {
+            let nom = |i: usize| self.contours.get(i).map_or(t!("aucun"), |c| c.0.as_str());
             ComboBox::from_id_salt("forme-contour").width(240.0).selected_text(nom(self.choisi)).show_ui(ui, |ui| {
                 for i in 0..self.contours.len() {
                     ui.selectable_value(&mut self.choisi, i, nom(i));
                 }
             });
         });
-        champs::ligne(ui, st, "Axe de la fraise", |ui| {
-            ui.selectable_value(&mut self.axe, Axe::Gauche, "Bord gauche");
-            ui.selectable_value(&mut self.axe, Axe::Droite, "Bord droit");
-            ui.selectable_value(&mut self.axe, Axe::Milieu, "Milieu");
+        champs::ligne(ui, st, t!("Axe de la fraise"), |ui| {
+            ui.selectable_value(&mut self.axe, Axe::Gauche, t!("Bord gauche"));
+            ui.selectable_value(&mut self.axe, Axe::Droite, t!("Bord droit"));
+            ui.selectable_value(&mut self.axe, Axe::Milieu, t!("Milieu"));
         });
         if avant != (self.choisi, self.axe) {
             self.lire();
         }
-        champs::ligne(ui, st, "Nom", |ui| champs::texte(ui, &mut self.nom, "nom de la fraise", 240.0));
-        champs::ligne(ui, st, "Dents", |ui| champs::entier(ui, &mut self.dents, 1, 8, ""));
-        champs::ligne(ui, st, "Queue", |ui| champs::nombre(ui, &mut self.queue, 1.0, 20.0, "mm"));
+        champs::ligne(ui, st, t!("Nom"), |ui| champs::texte(ui, &mut self.nom, t!("nom de la fraise"), 240.0));
+        champs::ligne(ui, st, t!("Dents"), |ui| champs::entier(ui, &mut self.dents, 1, 8, ""));
+        champs::ligne(ui, st, t!("Queue"), |ui| champs::nombre(ui, &mut self.queue, 1.0, 20.0, "mm"));
         ui.add_space(6.0);
         match &self.lu {
             Ok((p, perdu)) => {
                 let (bout, r, h) = cotes(p);
                 apercu(ui, st, 190.0, &[Self::silhouette(p)], None);
-                champs::note(ui, st, &format!("Ø {} mm au plus large, Ø {} mm au bout, {} mm de haut.", num(2.0 * r), num(2.0 * bout), num(h)));
+                champs::note(ui, st, &tf!("Ø {} mm au plus large, Ø {} mm au bout, {} mm de haut.", num(2.0 * r), num(2.0 * bout), num(h)));
                 if *perdu > 0.05 {
                     champs::alerte(
                         ui,
                         st,
-                        &format!(
+                        &tf!(
                             "Une partie passe sous une plus large, comme dans une queue d'aronde ({} mm). Le calcul et la simulation la voient pleine.",
                             num(*perdu)
                         ),
@@ -132,21 +133,21 @@ impl Assistant for OutilForme {
 
     fn bloque(&self, _etape: &str) -> Option<String> {
         if self.nom.trim().is_empty() {
-            return Some("Donner un nom à la fraise".into());
+            return Some(t!("Donner un nom à la fraise").into());
         }
         self.lu.as_ref().err().cloned()
     }
 
     fn aide(&self, _etape: &str) -> Aide {
         Aide {
-            texte: "Un contour usiné avec cette fraise est à la cote au bout de l'outil ; la moulure mord au-dessus. Les vitesses sont à saisir : aucune table ne les donne pour une forme particulière."
+            texte: t!("Un contour usiné avec cette fraise est à la cote au bout de l'outil ; la moulure mord au-dessus. Les vitesses sont à saisir : aucune table ne les donne pour une forme particulière.")
                 .to_owned(),
             page: Some(aide::url("cnc.forme")),
         }
     }
 
     fn libelle_fin(&self) -> String {
-        "Ajouter aux outils".to_owned()
+        t!("Ajouter aux outils").to_owned()
     }
 
     fn terminer(&mut self) -> Result<(), String> {
@@ -182,6 +183,7 @@ impl Cnc {
             tip_diameter_mm: Some(arrondi(2.0 * bout)),
             flute_length_mm: Some(arrondi(h)),
             shank_mm: Some(f.queue),
+            rpm_max: None,
         };
         let fait = self.tooldb().and_then(|db| {
             let e = |e: makercraft_tooldb::Error| e.to_string();
@@ -192,10 +194,10 @@ impl Cnc {
             db.save_tool_profile(&t.id, profil).map_err(e)
         });
         if let Err(e) = fait {
-            req.push(Request::Status(format!("Banque d'outils : {e}")));
+            req.push(Request::Status(tf!("Banque d'outils : {e}")));
             return;
         }
-        self.retenir("Outil de forme");
+        self.retenir(t!("Outil de forme"));
         self.project.tools.push(PathTool {
             id: t.id.clone(),
             name: t.name.clone(),
@@ -207,7 +209,7 @@ impl Cnc {
             ..PathTool::default()
         });
         self.step = Step::Outils;
-        req.push(Request::Status(format!("« {} » ajoutée à la banque et aux outils de la pièce", t.name)));
+        req.push(Request::Status(tf!("« {} » ajoutée à la banque et aux outils de la pièce", t.name)));
     }
 }
 

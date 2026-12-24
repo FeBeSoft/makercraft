@@ -1,6 +1,7 @@
 //! Choix de la machine du projet : celles de l'atelier d'abord, puis les modèles courants.
 
 use eframe::egui::{self, CornerRadius, RichText, Sense, Stroke, StrokeKind, Ui, Vec2, vec2};
+use makercraft_langue::t;
 use makercraft_assistant_ui::{Aide, Assistant, Etape, Style, champs};
 
 /// Une machine proposée.
@@ -53,30 +54,30 @@ fn ligne(ui: &mut Ui, st: &Style, m: &MachineDispo, choisie: bool) -> bool {
 
 impl Assistant for ChoixMachine {
     fn titre(&self) -> String {
-        "Choisir la machine".to_owned()
+        t!("Choisir la machine").to_owned()
     }
 
     fn etapes(&self) -> Vec<Etape> {
-        vec![Etape::new("machine", "Machine du projet", true)]
+        vec![Etape::new("machine", t!("Machine du projet"), true)]
     }
 
     fn consigne(&self, _etape: &str) -> String {
-        "Elle fixe les courses, les limites de la broche et les vitesses proposées.".to_owned()
+        t!("Elle fixe les courses, les limites de la broche et les vitesses proposées.").to_owned()
     }
 
     fn contenu(&mut self, ui: &mut Ui, _etape: &str, st: &Style) {
         if self.machines.is_empty() {
-            champs::alerte(ui, st, "La banque ne contient aucune machine.");
+            champs::alerte(ui, st, t!("La banque ne contient aucune machine."));
         }
         let mut prise = None;
-        for (titre, atelier) in [("Machines de l'atelier", true), ("Modèles courants", false)] {
+        for (titre, atelier) in [(t!("Machines de l'atelier"), true), (t!("Modèles courants"), false)] {
             let mut v = self.machines.iter().filter(|m| m.atelier == atelier).peekable();
             if v.peek().is_none() {
                 continue;
             }
             ui.label(RichText::new(titre).strong().color(st.accent));
             if !atelier {
-                champs::note(ui, st, "Un modèle donne les vitesses. Les courses du projet ne changent pas : vérifie-les ensuite.");
+                champs::note(ui, st, t!("Un modèle donne les vitesses. Les courses du projet ne changent pas : vérifie-les ensuite."));
             }
             for m in v {
                 if ligne(ui, st, m, self.choisie.as_deref() == Some(m.id.as_str())) {
@@ -91,15 +92,15 @@ impl Assistant for ChoixMachine {
     }
 
     fn bloque(&self, _etape: &str) -> Option<String> {
-        self.choisie.is_none().then(|| "Choisir une machine".to_owned())
+        self.choisie.is_none().then(|| t!("Choisir une machine").to_owned())
     }
 
     fn aide(&self, _etape: &str) -> Aide {
-        crate::aide("Les machines de l'atelier ont une fiche dans l'atelier Machines : courses, pinces, équipements, outils numérotés.", &self.page_aide)
+        crate::aide(t!("Les machines de l'atelier ont une fiche dans l'atelier Machines : courses, pinces, équipements, outils numérotés."), &self.page_aide)
     }
 
     fn libelle_fin(&self) -> String {
-        "Choisir".to_owned()
+        t!("Choisir").to_owned()
     }
 
     fn terminer(&mut self) -> Result<(), String> {

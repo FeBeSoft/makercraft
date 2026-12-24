@@ -7,10 +7,12 @@
 //! La coche « Affichage compact », en bas à gauche de l'atelier, choisit la variante ; le choix
 //! est gardé dans les préférences.
 
+use makercraft_langue::unites;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use eframe::egui::{self, Align2, CornerRadius, RichText, Sense, Stroke, Ui, vec2};
+use makercraft_langue::{n, t, tc, tf};
 use makercraft_assistant_reception::dessin;
 use makercraft_assistant_reception::formes::Formes;
 use makercraft_assistant_reception::magasin::longueur_totale;
@@ -26,7 +28,7 @@ use crate::theme::{self, Palette};
 use crate::widgets::{self, Kind};
 
 /// Onglets de la fiche A.
-const ONGLETS: [&str; 3] = ["Généralités", "Paramètres d'usinage", "Historique"];
+const ONGLETS: [&str; 3] = [n!("Généralités"), n!("Paramètres d'usinage"), n!("Historique")];
 
 /// Paramètres de coupe calculés pour un outil et une machine, par matière.
 pub(super) struct Params {
@@ -93,7 +95,7 @@ impl Outils {
     /// Fiche de l'outil choisi, variante A ou B.
     pub(super) fn fiche_ui(&mut self, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>, compacte: bool) {
         let Some(it) = self.selected().cloned() else {
-            ui.label(RichText::new("Aucun outil choisi.").color(pal.weak));
+            ui.label(RichText::new(t!("Aucun outil choisi.")).color(pal.weak));
             return;
         };
         let tool = self.tool_of(&it).cloned();
@@ -106,17 +108,17 @@ impl Outils {
 
     fn geometrie(t: Option<&Tool>) -> String {
         let Some(t) = t else { return String::new() };
-        let mut g = format!("Ø {} · {} dent(s)", mm(t.diameter_mm), t.flutes);
+        let mut g = tf!("Ø {} · {} dent(s)", unites::nombre(t.diameter_mm), t.flutes);
         if let Some(q) = t.shank_mm {
-            g.push_str(&format!(" · queue {}", mm(q)));
+            g.push_str(&tf!(" · queue {}", unites::nombre(q)));
         }
         g
     }
 
     fn fin_de_stock(ui: &mut Ui, pal: &Palette, it: &StockItem) {
         if it.end_of_stock {
-            let rep = it.replaced_by.map(|n| format!(" Remplacé par T{n}.")).unwrap_or_default();
-            widgets::status_line(ui, pal, Icon::Warn, pal.warn, &format!("Fin de stock : plus réapprovisionné, numéro jamais redonné.{rep}"));
+            let rep = it.replaced_by.map(|n| tf!(" Remplacé par T{n}.")).unwrap_or_default();
+            widgets::status_line(ui, pal, Icon::Warn, pal.warn, &tf!("Fin de stock : plus réapprovisionné, numéro jamais redonné.{rep}"));
             ui.add_space(6.0);
         }
     }
@@ -141,13 +143,13 @@ impl Outils {
         egui::Grid::new(("outils-kv", it.number)).num_columns(2).spacing([16.0, 4.0]).show(ui, |ui| {
             let tiret = |s: &str| if s.is_empty() { "-".to_owned() } else { s.to_owned() };
             let rows = [
-                ("Numéro personnel", tiret(&it.perso_no)),
-                ("Seuil de réappro", format!("{} neuf(s) minimum{}", it.threshold, if it.below_threshold() { " · à commander" } else { "" })),
-                ("Référence", tiret(&it.maker_ref)),
-                ("Fournisseur", tiret(&it.supplier)),
-                ("Prix", format!("{} €", mm(it.price_eur))),
-                ("Pince requise", it.collet_mm.map_or("-".to_owned(), |c| format!("ER11 {} mm", mm(c)))),
-                ("Remarque", tiret(&it.note)),
+                (t!("Numéro personnel"), tiret(&it.perso_no)),
+                (t!("Seuil de réappro"), tf!("{} neuf(s) minimum{}", it.threshold, if it.below_threshold() { t!(" · à commander") } else { "" })),
+                (t!("Référence"), tiret(&it.maker_ref)),
+                (t!("Fournisseur"), tiret(&it.supplier)),
+                (t!("Prix"), makercraft_langue::monnaie::prix_court(it.price_eur)),
+                (t!("Pince requise"), it.collet_mm.map_or("-".to_owned(), |c| unites::texte(format!("ER11 {} mm", mm(c))))),
+                (t!("Remarque"), tiret(&it.note)),
             ];
             for (k, v) in rows {
                 ui.label(RichText::new(k).color(pal.weak));
@@ -170,7 +172,7 @@ impl Outils {
         ui.add_space(6.0);
         wear_bar(ui, pal, it.wear(), ui.available_width(), 9.0);
         ui.label(
-            RichText::new(format!(
+            RichText::new(tf!(
                 "Usure probable de l'exemplaire en service : {:.0} % ({} sur {} estimées) · {} de coupe en tout",
                 it.wear() * 100.0,
                 hours(it.service_min),
@@ -181,7 +183,7 @@ impl Outils {
             .color(pal.weak),
         );
         ui.label(
-            RichText::new(format!("Reste environ {} à la vitesse conseillée ; couper 20 % plus vite use deux fois plus.", hours(it.left())))
+            RichText::new(tf!("Reste environ {} à la vitesse conseillée ; couper 20 % plus vite use deux fois plus.", hours(it.left())))
                 .size(12.0)
                 .color(pal.weak),
         );
@@ -190,7 +192,7 @@ impl Outils {
     fn historique(&self, ui: &mut Ui, pal: &Palette, n: u32) {
         let moves: Vec<&Move> = self.moves.iter().filter(|m| m.number == n).collect();
         if moves.is_empty() {
-            ui.label(RichText::new("Aucun mouvement récent.").color(pal.weak));
+            ui.label(RichText::new(t!("Aucun mouvement récent.")).color(pal.weak));
         }
         for m in moves {
             ui.label(move_line(m));
@@ -207,46 +209,46 @@ impl Outils {
             }
             ui.label(RichText::new(format!("T{}", it.number)).font(theme::bold(26.0)).color(pal.orange));
             ui.vertical(|ui| {
-                let mut job = egui::text::LayoutJob::simple_singleline(it.name.clone(), theme::bold(18.0), pal.text);
+                let mut job = egui::text::LayoutJob::simple_singleline(makercraft_langue::banque(&it.name).to_owned(), theme::bold(18.0), pal.text);
                 job.wrap.max_width = (ui.available_width() - 580.0).max(120.0);
                 job.wrap.max_rows = 1;
                 job.wrap.break_anywhere = true;
-                ui.label(job).on_hover_text(&it.name);
+                ui.label(job).on_hover_text(makercraft_langue::banque(&it.name));
                 let mut g = Self::geometrie(tool);
                 if !it.perso_no.is_empty() {
-                    g.push_str(&format!(" · n° perso {}", it.perso_no));
+                    g.push_str(&tf!(" · n° perso {}", it.perso_no));
                 }
                 ui.label(RichText::new(g).color(pal.weak));
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
-                if widgets::button(ui, pal, Some(Icon::Export), "Étiquette", Kind::Plain, true)
-                    .on_hover_text("Étiquette de 50 x 25 mm, à imprimer ou enregistrer en PDF")
+                if widgets::button(ui, pal, Some(Icon::Export), t!("Étiquette"), Kind::Plain, true)
+                    .on_hover_text(t!("Étiquette de 50 x 25 mm, à imprimer ou enregistrer en PDF"))
                     .clicked()
                 {
                     self.doc_voulu = Some(Voulu::Etiquette(it.number));
                 }
-                if widgets::button(ui, pal, Some(Icon::Export), "Fiche PDF", Kind::Plain, true)
-                    .on_hover_text("Aperçu de la fiche, à imprimer ou enregistrer")
+                if widgets::button(ui, pal, Some(Icon::Export), t!("Fiche PDF"), Kind::Plain, true)
+                    .on_hover_text(t!("Aperçu de la fiche, à imprimer ou enregistrer"))
                     .clicked()
                 {
                     self.doc_voulu = Some(Voulu::Fiche(it.number));
                 }
                 let vivants = it.count(State::Service) + it.count(State::Use) + it.count(State::Neuf);
-                if widgets::button(ui, pal, Some(Icon::Warn), "Casse...", Kind::Danger, vivants > 0).on_hover_text("Casse ou remplacement").clicked()
+                if widgets::button(ui, pal, Some(Icon::Warn), t!("Casse..."), Kind::Danger, vivants > 0).on_hover_text(t!("Casse ou remplacement")).clicked()
                 {
                     self.ouvrir_casse(it.number);
                 }
-                if widgets::button(ui, pal, Some(Icon::IdCard), "Modifier", Kind::Plain, true).clicked() {
+                if widgets::button(ui, pal, Some(Icon::IdCard), t!("Modifier"), Kind::Plain, true).clicked() {
                     self.ouvrir_fiche(it.clone());
                 }
                 ui.add_space(4.0);
                 let mut on = it.pupils;
-                if widgets::switch(ui, pal, &mut on, "Accessible aux élèves").on_hover_text(PUPILS_TIP).changed() {
+                if widgets::switch(ui, pal, &mut on, t!("Accessible aux élèves")).on_hover_text(t!(PUPILS_TIP)).changed() {
                     self.set_pupils(req, it.number, on);
                 }
-                ui.label(RichText::new(if it.pupils { "Accessible" } else { "Réservé" }).color(if it.pupils { pal.text } else { pal.weak }))
-                    .on_hover_text(PUPILS_TIP);
+                ui.label(RichText::new(if it.pupils { t!("Accessible") } else { t!("Réservé") }).color(if it.pupils { pal.text } else { pal.weak }))
+                    .on_hover_text(t!(PUPILS_TIP));
             });
         });
         let r = ui.available_rect_before_wrap();
@@ -271,25 +273,25 @@ impl Outils {
         let tw = ((ui.available_width() - 4.0 * 8.0) / 5.0).max(60.0);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
-            tuile(ui, pal, "Stock", &format!("{} / {}", it.count(State::Neuf), it.usable()), "neufs / utilisables", it.below_threshold(), tw);
-            tuile(ui, pal, "Usure", &format!("{:.0} %", it.wear() * 100.0), "exemplaire en service", it.wear() > 0.85, tw);
-            tuile(ui, pal, "Coupe", &hours(it.total_min), "en tout", false, tw);
+            tuile(ui, pal, t!("Stock"), &format!("{} / {}", it.count(State::Neuf), it.usable()), t!("neufs / utilisables"), it.below_threshold(), tw);
+            tuile(ui, pal, t!("Usure"), &format!("{:.0} %", it.wear() * 100.0), t!("exemplaire en service"), it.wear() > 0.85, tw);
+            tuile(ui, pal, tc!("durée", "Coupe"), &hours(it.total_min), t!("en tout"), false, tw);
             tuile(
                 ui,
                 pal,
-                "Seuil",
+                t!("Seuil"),
                 &it.threshold.to_string(),
-                if it.below_threshold() { "à commander" } else { "neufs minimum" },
+                if it.below_threshold() { t!("à commander") } else { t!("neufs minimum") },
                 it.below_threshold(),
                 tw,
             );
-            tuile(ui, pal, "Prix", &format!("{} €", mm(it.price_eur)), "unitaire TTC", false, tw);
+            tuile(ui, pal, t!("Prix"), &makercraft_langue::monnaie::prix_court(it.price_eur), t!("unitaire TTC"), false, tw);
         });
         ui.add_space(10.0);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
             for (k, t) in ONGLETS.iter().enumerate() {
-                if onglet(ui, pal, t, self.fiche_tab == k) {
+                if onglet(ui, pal, t!(t), self.fiche_tab == k) {
                     self.fiche_tab = k;
                 }
             }
@@ -306,7 +308,7 @@ impl Outils {
                 let gauche = egui::Rect::from_min_max(zone.min, egui::pos2(zone.right() - img_w - marge, zone.bottom()));
                 let mut g = z.new_child(egui::UiBuilder::new().max_rect(gauche));
                 egui::ScrollArea::both().id_salt("fiche-generalites").auto_shrink([false, false]).show(&mut g, |ui| {
-                    widgets::card(ui, pal, Some("Magasin"), |ui| {
+                    widgets::card(ui, pal, Some(t!("Magasin")), |ui| {
                         Self::compteurs(ui, pal, it);
                         ui.add_space(6.0);
                         Self::infos(ui, pal, it);
@@ -322,7 +324,7 @@ impl Outils {
             }
             _ => {
                 egui::ScrollArea::both().id_salt("fiche-historique").auto_shrink([false, false]).show(&mut z, |ui| {
-                    widgets::card(ui, pal, Some("Historique"), |ui| self.historique(ui, pal, it.number));
+                    widgets::card(ui, pal, Some(t!("Historique")), |ui| self.historique(ui, pal, it.number));
                 });
             }
         }
@@ -333,13 +335,13 @@ impl Outils {
         self.entete(ui, pal, req, it, tool, true);
         let (_, mut z) = Self::reste(ui);
         egui::ScrollArea::both().id_salt("fiche-compacte").auto_shrink([false, false]).show(&mut z, |ui| {
-            widgets::card(ui, pal, Some("Magasin"), |ui| {
+            widgets::card(ui, pal, Some(t!("Magasin")), |ui| {
                 Self::compteurs(ui, pal, it);
                 ui.add_space(6.0);
                 Self::infos(ui, pal, it);
             });
             ui.add_space(10.0);
-            widgets::card(ui, pal, Some("Historique"), |ui| self.historique(ui, pal, it.number));
+            widgets::card(ui, pal, Some(t!("Historique")), |ui| self.historique(ui, pal, it.number));
         });
     }
 
@@ -360,41 +362,41 @@ impl Outils {
                 .collect();
             self.params = Some(Params { numero: it.number, machine: self.fiche_machine.clone(), lignes });
         }
-        widgets::card(ui, pal, Some("Paramètres d'usinage"), |ui| {
+        widgets::card(ui, pal, Some(t!("Paramètres d'usinage")), |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Classe de machine").color(pal.weak));
-                let nom = machines.iter().find(|m| m.id == self.fiche_machine).map_or("-", |m| m.name.as_str());
+                ui.label(RichText::new(t!("Classe de machine")).color(pal.weak));
+                let nom = machines.iter().find(|m| m.id == self.fiche_machine).map_or("-", |m| makercraft_langue::banque(&m.name));
                 egui::ComboBox::from_id_salt("fiche-machine").width(260.0).selected_text(nom).show_ui(ui, |ui| {
                     for m in &machines {
-                        ui.selectable_value(&mut self.fiche_machine, m.id.clone(), &m.name);
+                        ui.selectable_value(&mut self.fiche_machine, m.id.clone(), makercraft_langue::banque(&m.name));
                     }
                 });
             });
             ui.add_space(6.0);
             let Some(p) = &self.params else { return };
             if p.lignes.iter().all(|(_, c)| c.is_none()) {
-                ui.label(RichText::new("Pas de calcul pour ce type d'outil : les valeurs se règlent dans la bibliothèque d'outils.").color(pal.weak));
+                ui.label(RichText::new(t!("Pas de calcul pour ce type d'outil : les valeurs se règlent dans la bibliothèque d'outils.")).color(pal.weak));
                 return;
             }
             egui::Grid::new("fiche-params").num_columns(6).striped(true).spacing([14.0, 5.0]).show(ui, |ui| {
-                for h in ["Matière", "Rotation", "Avance", "Plongée", "Passe", "Recouvrement"] {
+                for h in [t!("Matière"), tc!("broche", "Rotation"), t!("Avance"), t!("Plongée"), t!("Passe"), t!("Recouvrement")] {
                     ui.label(RichText::new(h).size(12.0).color(pal.weak));
                 }
                 ui.end_row();
                 for (nom, c) in &p.lignes {
                     let Some(c) = c else { continue };
                     ui.label(nom);
-                    ui.label(format!("{:.0} tr/min", c.rpm));
-                    ui.label(format!("{:.0} mm/min", c.feed_mm_min));
-                    ui.label(format!("{:.0} mm/min", c.plunge_mm_min));
-                    ui.label(format!("{} mm", mm(c.stepdown_mm)));
-                    ui.label(c.stepover_mm.map_or("-".to_owned(), |s| format!("{} mm", mm(s))));
+                    ui.label(tf!("{:.0} tr/min", c.rpm));
+                    ui.label(unites::texte(format!("{:.0} mm/min", c.feed_mm_min)));
+                    ui.label(unites::texte(format!("{:.0} mm/min", c.plunge_mm_min)));
+                    ui.label(unites::texte(format!("{} mm", mm(c.stepdown_mm))));
+                    ui.label(c.stepover_mm.map_or("-".to_owned(), |s| unites::texte(format!("{} mm", mm(s)))));
                     ui.end_row();
                 }
             });
             ui.add_space(4.0);
             ui.label(
-                RichText::new("Valeurs proposées par la banque (vos valeurs éprouvées d'abord, sinon le calcul). À ajuster au premier essai.")
+                RichText::new(t!("Valeurs proposées par la banque (vos valeurs éprouvées d'abord, sinon le calcul). À ajuster au premier essai."))
                     .size(12.0)
                     .color(pal.weak),
             );

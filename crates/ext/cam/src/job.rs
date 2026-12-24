@@ -1,5 +1,7 @@
 //! Travail complet : les parcours d'un projet regroupés par outil, prêts à écrire en G-code.
 
+use makercraft_langue::unites;
+use makercraft_langue::{t, tf};
 use makercraft_c2d::{Contour, Project, Tool, ToolKind, ToolpathKind};
 use makercraft_geom::{Vec2, Vec3};
 
@@ -43,6 +45,8 @@ pub struct Job {
     pub park: Park,
     /// Écrire les arcs en `G2` / `G3` (sinon en petits segments).
     pub arcs: bool,
+    /// Écrire le G-code en pouces (`G20`), sorties Grbl et ISO ; le travail reste en mm.
+    pub pouces: bool,
     /// Jeu des vis rattrapé : chaque plongée est abordée depuis l'avant gauche, de cette distance
     /// (t257) ; 0 pour aller au plus court.
     pub approach: f64,
@@ -130,13 +134,13 @@ impl Park {
 /// Description française d'un outil.
 pub fn tool_label(t: &Tool) -> String {
     let kind = match t.kind {
-        ToolKind::Flat => "fraise droite".to_owned(),
-        ToolKind::Ball => "fraise boule".to_owned(),
-        ToolKind::VBit => format!("fraise en V {:.0} deg", t.angle),
-        ToolKind::Forme(_) => "outil de forme".to_owned(),
-        ToolKind::Other(k) => format!("outil type {k}"),
+        ToolKind::Flat => t!("fraise droite").to_owned(),
+        ToolKind::Ball => t!("fraise boule").to_owned(),
+        ToolKind::VBit => tf!("fraise en V {:.0} deg", t.angle),
+        ToolKind::Forme(_) => t!("outil de forme").to_owned(),
+        ToolKind::Other(k) => tf!("outil type {k}"),
     };
-    format!("T{} {} - {} D{:.3} mm", t.number, t.name, kind, t.diameter)
+    unites::texte(format!("T{} {} - {} D{:.3} mm", t.number, makercraft_langue::banque(&t.name), kind, t.diameter))
 }
 
 /// Construit le travail à partir d'un projet Carbide Create. `only` : ne garder que les parcours
@@ -145,7 +149,7 @@ pub fn job_from_c2d(pr: &Project, title: &str, only: Option<&str>) -> Job {
     let h = Heights::new(pr.stock.retract.clamp(2.0, 50.0), 1.0);
     let mut warnings = Vec::new();
     if pr.stock.zero_z.abs() > 1e-9 {
-        warnings.push(format!("zéro Z du projet = {} : le G-code suppose le zéro sur le DESSUS du brut", pr.stock.zero_z));
+        warnings.push(tf!("zéro Z du projet = {} : le G-code suppose le zéro sur le DESSUS du brut", pr.stock.zero_z));
     }
     let mut groups: Vec<ToolGroup> = Vec::new();
     for tp in &pr.toolpaths {
@@ -155,17 +159,17 @@ pub fn job_from_c2d(pr: &Project, title: &str, only: Option<&str>) -> Job {
             continue;
         }
         if !tp.enabled {
-            warnings.push(format!("« {} » désactivé dans Carbide Create : ignoré", tp.name));
+            warnings.push(tf!("« {} » désactivé dans Carbide Create : ignoré", tp.name));
             continue;
         }
         let elements = pr.elements_for(tp);
         if elements.is_empty() {
-            warnings.push(format!("« {} » : aucune forme à usiner", tp.name));
+            warnings.push(tf!("« {} » : aucune forme à usiner", tp.name));
             continue;
         }
         let r = tp.tool.diameter / 2.0;
         if r <= 1e-6 {
-            warnings.push(format!("« {} » : diamètre d'outil nul, ignoré", tp.name));
+            warnings.push(tf!("« {} » : diamètre d'outil nul, ignoré", tp.name));
             continue;
         }
         let cut = Cut {
@@ -183,7 +187,7 @@ pub fn job_from_c2d(pr: &Project, title: &str, only: Option<&str>) -> Job {
         op.steps = match &tp.kind {
             ToolpathKind::Cutout => {
                 if elements.iter().any(|e| e.has_tabs) && !tp.ignore_tabs {
-                    op.warnings.push("attaches dessinées non reproduites : bien brider les pièces".into());
+                    op.warnings.push(t!("attaches dessinées non reproduites : bien brider les pièces").into());
                 }
                 let closed: Vec<&Contour> = contours.iter().copied().filter(|c| c.closed).collect();
                 let items: Vec<(&Contour, Side)> = contours
@@ -205,7 +209,7 @@ pub fn job_from_c2d(pr: &Project, title: &str, only: Option<&str>) -> Job {
                 let from = items.last().map(first).unwrap_or(Vec2::ZERO);
                 items.extend(ops::nearest_order(outer, from, first));
                 if tp.end_depth >= pr.stock.thickness - 1e-6 && !elements.iter().any(|e| e.has_tabs) {
-                    op.warnings.push("aucune attache : les pièces seront libres à la dernière passe (bien les maintenir)".into());
+                    op.warnings.push(t!("aucune attache : les pièces seront libres à la dernière passe (bien les maintenir)").into());
                 }
                 ops::profile(h, &items, &cut, &mut op.warnings)
             }
@@ -236,24 +240,24 @@ pub fn job_from_c2d(pr: &Project, title: &str, only: Option<&str>) -> Job {
                     }
                 }
                 if wide > 0 {
-                    op.warnings.push(format!("{wide} trou(s) plus large(s) que l'outil : percé(s) au centre seulement"));
+                    op.warnings.push(tf!("{wide} trou(s) plus large(s) que l'outil : percé(s) au centre seulement"));
                 }
                 let pts = ops::nearest_order(pts, Vec2::ZERO, |p| *p);
                 ops::drill(h, &pts, 0.0, tp.end_depth, tp.peck, tp.speeds.plunge)
             }
             ToolpathKind::VCarve => {
-                op.kind = "Gravure (V-carve approché)".into();
-                op.warnings.push(format!("V-carve approché : gravure SUR le trait à {:.2} mm (pas de V à profondeur variable)", tp.end_depth));
+                op.kind = t!("Gravure (V-carve approché)").into();
+                op.warnings.push(tf!("V-carve approché : gravure SUR le trait à {:.2} mm (pas de V à profondeur variable)", tp.end_depth));
                 let contours = ops::nearest_order(contours, Vec2::ZERO, |c| c.points.first().copied().unwrap_or(Vec2::ZERO));
                 ops::engrave(h, &contours, &cut)
             }
             ToolpathKind::Other(t) => {
-                warnings.push(format!("« {} » : type de parcours « {t} » pas encore géré, ignoré", tp.name));
+                warnings.push(tf!("« {} » : type de parcours « {t} » pas encore géré, ignoré", tp.name));
                 continue;
             }
         };
         if op.steps.is_empty() {
-            warnings.push(format!("« {} » : aucune trajectoire produite", tp.name));
+            warnings.push(tf!("« {} » : aucune trajectoire produite", tp.name));
             continue;
         }
         let same_tool = groups.last().is_some_and(|g| g.tool.number == tp.tool.number && (g.tool.diameter - tp.tool.diameter).abs() < 1e-6);
@@ -276,6 +280,7 @@ pub fn job_from_c2d(pr: &Project, title: &str, only: Option<&str>) -> Job {
         warnings,
         park: Park::default(),
         arcs: false,
+        pouces: false,
         approach: 0.0,
         z0_under: pr.stock.zero_z > 1e-6,
         trial: Trial::default(),

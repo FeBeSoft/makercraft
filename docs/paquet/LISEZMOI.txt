@@ -8,13 +8,15 @@ Le logiciel est fonctionnel de bout en bout, du dessin au pilotage de la
 machine. Il reste en bêta jusqu'à la 1.0.0, et vos avis sont les bienvenus.
 
 EN COURS DE TEST :
-Les nouveautés de cette version (sonde, calibrage guidé, corrections à
-l'envoi, reprise d'un programme, Isel IMC4, relief, incrustation...) n'ont
-pas encore servi sur une vraie machine. Les arcs, les ponts, la fraisure et
-l'imbrication non plus. Émulateur d'abord, puis passage à vide, puis une chute,
-la main près de l'arrêt d'urgence.
-Avec plusieurs outils, écrivez un fichier par outil (décochez les autres
-parcours) : Grbl ne permet pas de refaire le Z pendant la pause M0.
+L'envoi Grbl a été repris dans cette version et n'a tourné que sur
+l'émulateur. La sonde, le calibrage, les corrections à l'envoi, la reprise d'un
+programme, l'Isel IMC4, le relief, l'incrustation et le G-code en pouces n'ont
+pas encore servi sur une vraie machine. Émulateur d'abord, puis passage à vide,
+puis une chute, la main près de l'arrêt d'urgence.
+Avec plusieurs outils, un seul fichier suffit maintenant : à la pause, l'outil
+va au coin de la table, vous changez la fraise, vous refaites le Z, puis
+Reprendre. C'est un déplacement que la machine fait seule : essayez-le d'abord
+sans fraise ni pièce.
 
 
 Contenu
@@ -22,15 +24,19 @@ Contenu
   makercraft.exe            l'application (ateliers CNC, Machines et Outils)
   exemple-porte-cles.mkc    un projet d'exemple (porte-clés en OSB 9 mm)
   aide                      l'aide, à lire sans connexion (touche F1 dans l'application)
+  aide-en                   the help in English (F1 when the interface is in English)
+  langues                   les fichiers de langue ; modele.tsv sert à en ajouter une
   LICENSE                   la licence GPL-3.0
 
 
 Premier lancement
 -----------------
   1. Décompressez le zip où vous voulez (rien n'est installé ailleurs).
-  2. Lancez makercraft.exe. L'exécutable n'est pas encore signé : si Windows
-     SmartScreen affiche un avertissement, cliquez sur « Informations
+  2. Lancez makercraft.exe. L'exécutable n'est pas encore signé, le
+     certificat est en cours de vérification chez Certum. Si Windows SmartScreen affiche un avertissement, cliquez sur « Informations
      complémentaires », puis « Exécuter quand même ».
+     In English: click "More info", then "Run anyway". The interface follows the
+     language of Windows (Options > Général > Interface to change it).
   3. Ouvrez exemple-porte-cles.mkc (Fichier > Ouvrir, ou glissez-le sur la fenêtre).
   4. Étape Usinage : « Vers Machines » ouvre le programme dans l'atelier Machines.
      Le port « Émulateur » y est choisi par défaut : Connecter, puis Démarrer,
@@ -49,7 +55,7 @@ l'assistant de réception.
 
 Modes maker / prof / élève
 --------------------------
-Le mode se choisit dans Options > Classe. En mode élève, la fiche machine est en
+Le mode se choisit dans Options > Mode d'utilisation. En mode élève, la fiche machine est en
 lecture seule, les vitesses sont verrouillées et le lancement d'un programme
 demande le mot de passe du prof. Sans mot de passe posé, chacun peut changer de
 mode. La protection suppose que le prof et les élèves ont chacun leur session

@@ -5,12 +5,15 @@
 //! par rapport à la broche est déduit) ou à la pointe de l'outil, puis Z à la cale (feuille ou
 //! lame, épaisseur déduite). On peut ensuite aller vérifier les trois autres coins.
 
+use makercraft_langue::unites;
+use makercraft_assistant_ui::champs::Unite as _;
 use eframe::egui::{self, Color32, RichText, ScrollArea, Ui};
+use makercraft_langue::{t, tf};
 use makercraft_ext_machine::Pilote;
 
 use super::equip::{Procedure, Reference};
 use super::fiche::badge;
-use super::pilotage::step_label;
+use super::pilotage::{pas_rond, step_label};
 use super::{Machines, Request, Run};
 use crate::icons::Icon;
 use crate::theme::Palette;
@@ -50,7 +53,7 @@ impl Machines {
         let m = self.status.mpos;
         let off = self.laser_offset();
         let xy = [m.x + off[0], m.y + off[1]];
-        self.log(format!("Zéro table guidé : coin avant gauche retenu en X {:.3}, Y {:.3} (machine)", xy[0], xy[1]));
+        self.log(tf!("Zéro table guidé : coin avant gauche retenu en X {}, Y {} (machine)", unites::pres(xy[0], 3), unites::pres(xy[1], 3)));
         self.zero_step = Some(ZeroStep::Z { xy });
     }
 
@@ -58,8 +61,8 @@ impl Machines {
     pub(super) fn zero_validate_z(&mut self, req: &mut Vec<Request>) {
         let Some(ZeroStep::Z { xy }) = self.zero_step else { return };
         let z = self.status.mpos.z - self.shim_mm;
-        let how = if self.equipment.laser_cross { "XY au laser croix (décalage déduit)" } else { "XY à la pointe de l'outil" };
-        let measure = format!("{how}, Z à la cale de {} mm (déduite)", step_label(self.shim_mm));
+        let how = if self.equipment.laser_cross { t!("XY au laser croix (décalage déduit)") } else { t!("XY à la pointe de l'outil") };
+        let measure = tf!("{how}, Z à la cale de {} mm (déduite)", step_label(self.shim_mm));
         self.set_table_zero([xy[0], xy[1], z], measure, req);
         self.zero_step = Some(ZeroStep::Corners);
     }
@@ -68,7 +71,7 @@ impl Machines {
     /// du martyr, puis déplacement X Y en coordonnées machine (G53). Avec le laser croix, c'est
     /// le laser qui vient sur le coin.
     pub(super) fn zero_goto_corner(&mut self, name: &str, at: [f64; 2]) {
-        if self.reference != Reference::TableZero || self.run == Run::Running {
+        if self.reference != Reference::TableZero || self.run == Run::Running || self.occupe() {
             return;
         }
         let o = self.table_origin;
@@ -78,7 +81,7 @@ impl Machines {
         let Some(c) = &self.ctrl else { return };
         // Z d'abord (dégagement), puis X et Y, en coordonnées machine
         c.jog_to_machine(Some(x), Some(y), Some(z), feed);
-        self.log(format!("Vérification du coin {} : X {:.1}, Y {:.1} sur la table", name.to_lowercase(), at[0], at[1]));
+        self.log(tf!("Vérification du coin {} : X {}, Y {} sur la table", name.to_lowercase(), unites::pres(at[0], 1), unites::pres(at[1], 1)));
     }
 
     /// Badge d'une procédure dans la carte Calibrage de la Fiche et dans l'onglet Calibrage.
@@ -86,23 +89,23 @@ impl Machines {
     pub(super) fn cal_badge(&self, p: Procedure, pal: &Palette) -> CalBadge {
         let last = self.equipment.result(p);
         let detail = last.map(|r| {
-            let fix = r.correction.as_ref().map(|c| format!(" Correction : {c}.")).unwrap_or_default();
-            format!("Le {} : {}.{fix}", r.date_fr(), r.measure)
+            let fix = r.correction.as_ref().map(|c| tf!(" Correction : {c}.")).unwrap_or_default();
+            tf!("Le {} : {}.{fix}", r.date_fr(), r.measure)
         });
         if p == Procedure::TableZero {
             let (text, bg, fg) = match self.reference {
                 // jamais pris sur cette machine, ou perdu depuis (alarme, arrêt, liaison coupée)
-                Reference::None if last.is_none() => ("jamais fait", pal.bad, Color32::WHITE),
-                Reference::None => ("à refaire", pal.bad, Color32::WHITE),
+                Reference::None if last.is_none() => (t!("jamais fait"), pal.bad, Color32::WHITE),
+                Reference::None => (t!("à refaire"), pal.bad, Color32::WHITE),
                 Reference::TableZero => ("valable", pal.ok, Color32::BLACK),
-                Reference::Homed => ("référencé", pal.ok, Color32::BLACK),
+                Reference::Homed => (t!("référencé"), pal.ok, Color32::BLACK),
             };
-            let hover = detail.map(|d| format!("{d} À refaire à chaque séance."));
+            let hover = detail.map(|d| tf!("{d} À refaire à chaque séance."));
             return CalBadge { text: text.to_owned(), bg, fg, hover };
         }
         match last {
-            Some(r) => CalBadge { text: format!("fait le {}", r.date_fr()), bg: pal.ok, fg: Color32::BLACK, hover: detail },
-            None => CalBadge { text: "à faire".to_owned(), bg: pal.line2, fg: pal.text, hover: None },
+            Some(r) => CalBadge { text: tf!("fait le {}", r.date_fr()), bg: pal.ok, fg: Color32::BLACK, hover: detail },
+            None => CalBadge { text: t!("à faire").to_owned(), bg: pal.line2, fg: pal.text, hover: None },
         }
     }
 
@@ -113,7 +116,7 @@ impl Machines {
 
     /// Onglet Calibrage : chaque procédure, son dernier résultat et le bouton qui l'ouvre.
     pub(super) fn calibrage_ui(&mut self, ui: &mut Ui, pal: &Palette) {
-        let can = self.run != Run::Running && self.rights().edit_fiche;
+        let can = self.run != Run::Running && !self.occupe() && self.rights().edit_fiche;
         ScrollArea::vertical().id_salt("mach-calib").auto_shrink([false, false]).show(ui, |ui| {
             let mut ouvrir = None;
             // une, deux ou trois colonnes selon la largeur ; chaque carte va dans la plus courte
@@ -124,14 +127,14 @@ impl Machines {
                 widgets::card(ui, pal, Some(p.label()), |ui| {
                     ui.horizontal(|ui| {
                         let fait = self.equipment.result(p).is_some();
-                        if widgets::button(ui, pal, None, if fait { "Refaire" } else { "Commencer" }, Kind::Component, can).clicked() {
+                        if widgets::button(ui, pal, None, if fait { t!("Refaire") } else { t!("Commencer") }, Kind::Component, can).clicked() {
                             ouvrir = Some(p);
                         }
                         badge(ui, &b.text, b.bg, b.fg, false);
                     });
                     let line = match self.equipment.result(p) {
                         Some(r) => {
-                            let fix = r.correction.as_ref().map(|c| format!(". Correction : {c}")).unwrap_or_default();
+                            let fix = r.correction.as_ref().map(|c| tf!(". Correction : {c}")).unwrap_or_default();
                             format!("{} : {}{fix}", r.date_fr(), r.measure)
                         }
                         None => p.purpose().to_owned(),
@@ -149,26 +152,27 @@ impl Machines {
     /// Choix de la cale : feuille de papier ou lame du jeu de cales (épaisseur déduite du Z).
     pub(super) fn shim_row(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
-            ui.label("Cale utilisée :");
-            egui::ComboBox::from_id_salt("cale-zero-table").selected_text(format!("{} mm", step_label(self.shim_mm))).show_ui(ui, |ui| {
-                ui.selectable_value(&mut self.shim_mm, 0.10, "Papier 80-90 g/m² (0,10 mm)");
-                ui.selectable_value(&mut self.shim_mm, 0.08, "Papier fin (0,08 mm)");
+            ui.label(t!("Cale utilisée :"));
+            egui::ComboBox::from_id_salt("cale-zero-table").selected_text(unites::texte(format!("{} mm", step_label(self.shim_mm)))).show_ui(ui, |ui| {
+                ui.selectable_value(&mut self.shim_mm, 0.10, t!("Papier 80-90 g/m² (0,10 mm)"));
+                ui.selectable_value(&mut self.shim_mm, 0.08, t!("Papier fin (0,08 mm)"));
             });
-            ui.add(egui::DragValue::new(&mut self.shim_mm).custom_parser(makercraft_assistant_ui::champs::lire_nombre).range(0.04..=0.88).speed(0.01).suffix(" mm").custom_formatter(|v, _| step_label(v))).on_hover_text("Feuille de 0,08 à 0,11 mm, ou lame du jeu de cales (0,04 à 0,88 mm)");
+            ui.add(egui::DragValue::new(&mut self.shim_mm).custom_parser(makercraft_assistant_ui::champs::lire_nombre).range(0.04..=0.88).speed(0.01).custom_formatter(|v, _| step_label(v)).unite(" mm")).on_hover_text(t!("Feuille de 0,08 à 0,11 mm, ou lame du jeu de cales (0,04 à 0,88 mm)"));
         });
     }
 
     /// Déplacements manuels de l'assistant : choix du pas, puis X / Y (si `xy`) et Z.
     pub(super) fn wizard_jog(&mut self, ui: &mut Ui, pal: &Palette, steps: &[f64], xy: bool) {
+        let steps: Vec<f64> = steps.iter().map(|s| pas_rond(*s)).collect();
         if !steps.iter().any(|s| (s - self.zero_jog).abs() < 1e-9) {
             self.zero_jog = steps[0];
         }
-        let on = self.connected() && self.run != Run::Running;
+        let on = self.connected() && self.run != Run::Running && !self.occupe();
         ui.horizontal(|ui| {
-            ui.label("Pas :");
-            for &s in steps {
+            ui.label(t!("Pas :"));
+            for s in steps {
                 let k = if (self.zero_jog - s).abs() < 1e-9 { Kind::Primary } else { Kind::Plain };
-                if widgets::button(ui, pal, None, &format!("{} mm", step_label(s)), k, true).clicked() {
+                if widgets::button(ui, pal, None, &unites::texte(format!("{} mm", step_label(s))), k, true).clicked() {
                     self.zero_jog = s;
                 }
             }

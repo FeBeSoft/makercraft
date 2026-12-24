@@ -2,6 +2,7 @@
 //! avec les mêmes angles arrondis et un jeu réglable.
 
 use eframe::egui::{ComboBox, Ui, Vec2, vec2};
+use makercraft_langue::{t, tf, unites};
 use makercraft_assistant_parcours::OutilDispo;
 use makercraft_assistant_ui::{Aide, Assistant, Etape, Style, champs};
 use makercraft_c2d::Contour;
@@ -79,20 +80,20 @@ impl Marqueterie {
 
     fn souci(&self) -> Option<String> {
         if self.outils.is_empty() {
-            return Some("Il faut une fraise droite dans la banque d'outils".into());
+            return Some(t!("Il faut une fraise droite dans la banque d'outils").into());
         }
         if self.fait.1.piece.is_empty() {
-            return Some("La fraise est trop grosse pour ce motif".into());
+            return Some(t!("La fraise est trop grosse pour ce motif").into());
         }
         if !self.r.traverse && self.r.profondeur > self.epaisseur {
-            return Some(format!("Le brut ne fait que {} mm d'épaisseur", num(self.epaisseur)));
+            return Some(tf!("Le brut ne fait que {} mm d'épaisseur", num(self.epaisseur)));
         }
         if self.r.traverse && !self.fait.1.ajours.is_empty() {
-            return Some("Le motif a un îlot, qui tomberait si l'empreinte traverse".into());
+            return Some(t!("Le motif a un îlot, qui tomberait si l'empreinte traverse").into());
         }
         // au-delà, une bande resterait debout entre les deux passages
         if self.epaule() > 1.8 * self.rayon() {
-            return Some(format!("Épaulement de {} mm au plus avec cette fraise", num(1.8 * self.rayon())));
+            return Some(tf!("Épaulement de {} mm au plus avec cette fraise", num(1.8 * self.rayon())));
         }
         None
     }
@@ -122,20 +123,20 @@ impl Marqueterie {
         let (e, h) = (&self.fait.1, self.epaisseur);
         let mut v = Vec::new();
         if self.r.traverse {
-            v.push(regler(contour, "Empreinte", PathKind::ContourInterieur, calques[0], 0.0, h, true));
+            v.push(regler(contour, t!("Empreinte"), PathKind::ContourInterieur, calques[0], 0.0, h, true));
         } else {
-            v.push(regler(poche, "Empreinte", PathKind::Poche, calques[0], 0.0, self.r.profondeur, false));
+            v.push(regler(poche, t!("Empreinte"), PathKind::Poche, calques[0], 0.0, self.r.profondeur, false));
         }
         if !e.ajours.is_empty() {
-            v.push(regler(contour, "Pièce, ajours", PathKind::ContourInterieur, calques[2], 0.0, h, false));
+            v.push(regler(contour, t!("Pièce, ajours"), PathKind::ContourInterieur, calques[2], 0.0, h, false));
         }
         if e.epaulement.is_empty() {
-            v.push(regler(contour, "Pièce, tour", PathKind::ContourExterieur, calques[1], 0.0, h, true));
+            v.push(regler(contour, t!("Pièce, tour"), PathKind::ContourExterieur, calques[1], 0.0, h, true));
         } else {
             // le haut entre dans la plaque ; le pied garde un tiers de l'épaisseur, 1 mm au moins
             let haut = h - (h / 3.0).max(1.0);
-            v.push(regler(contour, "Pièce, tour", PathKind::ContourExterieur, calques[1], 0.0, haut, false));
-            v.push(regler(contour, "Pièce, épaulement", PathKind::ContourExterieur, calques[3], haut, h, true));
+            v.push(regler(contour, t!("Pièce, tour"), PathKind::ContourExterieur, calques[1], 0.0, haut, false));
+            v.push(regler(contour, t!("Pièce, épaulement"), PathKind::ContourExterieur, calques[3], haut, h, true));
         }
         v
     }
@@ -143,20 +144,20 @@ impl Marqueterie {
 
 impl Assistant for Marqueterie {
     fn titre(&self) -> String {
-        "Incrustation à la fraise droite".to_owned()
+        t!("Incrustation à la fraise droite").to_owned()
     }
 
     fn etapes(&self) -> Vec<Etape> {
-        vec![Etape::new("marqueterie", "Réglages", true)]
+        vec![Etape::new("marqueterie", t!("Réglages"), true)]
     }
 
     fn consigne(&self, _etape: &str) -> String {
-        "Une empreinte et la pièce qui s'y loge, faites avec la même fraise.".to_owned()
+        t!("Une empreinte et la pièce qui s'y loge, faites avec la même fraise.").to_owned()
     }
 
     fn contenu(&mut self, ui: &mut Ui, _etape: &str, st: &Style) {
-        champs::ligne(ui, st, "Fraise", |ui| {
-            let nom = |o: &OutilDispo| format!("{} (Ø {})", o.outil.name, num(o.outil.diameter));
+        champs::ligne(ui, st, t!("Fraise"), |ui| {
+            let nom = |o: &OutilDispo| format!("{} (Ø {})", makercraft_langue::banque(&o.outil.name), unites::nombre(o.outil.diameter));
             let montre = self.outils.get(self.r.choisi).map(nom).unwrap_or_default();
             ComboBox::from_id_salt("marqueterie-outil").width(300.0).selected_text(montre).show_ui(ui, |ui| {
                 for (i, o) in self.outils.iter().enumerate() {
@@ -164,24 +165,24 @@ impl Assistant for Marqueterie {
                 }
             });
         });
-        champs::ligne(ui, st, "Jeu entre les bords", |ui| champs::nombre(ui, &mut self.r.jeu, 0.0, 2.0, "mm"));
-        champs::ligne(ui, st, "Ce jeu", |ui| champs::coche(ui, st, &mut self.r.sur_piece, "Se retire de la pièce", "Agrandit l'empreinte"));
-        champs::ligne(ui, st, "Empreinte", |ui| champs::coche(ui, st, &mut self.r.traverse, "Traverse la plaque", "En poche"));
+        champs::ligne(ui, st, t!("Jeu entre les bords"), |ui| champs::nombre(ui, &mut self.r.jeu, 0.0, 2.0, "mm"));
+        champs::ligne(ui, st, t!("Ce jeu"), |ui| champs::coche(ui, st, &mut self.r.sur_piece, t!("Se retire de la pièce"), t!("Agrandit l'empreinte")));
+        champs::ligne(ui, st, t!("Empreinte"), |ui| champs::coche(ui, st, &mut self.r.traverse, t!("Traverse la plaque"), t!("En poche")));
         if self.r.traverse {
-            champs::ligne(ui, st, "Épaulement au pied", |ui| champs::nombre(ui, &mut self.r.epaule, 0.0, 20.0, "mm, 0 : aucun"));
+            champs::ligne(ui, st, t!("Épaulement au pied"), |ui| champs::nombre(ui, &mut self.r.epaule, 0.0, 20.0, t!("mm, 0 : aucun")));
         } else {
-            champs::ligne(ui, st, "Profondeur", |ui| champs::nombre(ui, &mut self.r.profondeur, 0.2, 100.0, "mm"));
+            champs::ligne(ui, st, t!("Profondeur"), |ui| champs::nombre(ui, &mut self.r.profondeur, 0.2, 100.0, "mm"));
         }
         if self.fait.0 != self.r {
             self.refaire();
         }
         if self.epaule() > 0.0 {
             let haut = self.epaisseur - (self.epaisseur / 3.0).max(1.0);
-            let note = format!("La pièce entre par-dessous sur {} mm : la plaque qui reçoit doit avoir cette épaisseur.", num(haut));
+            let note = tf!("La pièce entre par-dessous sur {} mm : la plaque qui reçoit doit avoir cette épaisseur.", num(haut));
             champs::note(ui, st, &note);
         }
         if !self.fait.1.perdu.is_empty() {
-            champs::alerte(ui, st, &format!("{} endroit(s) du motif plus étroits que la fraise seront perdus.", self.fait.1.perdu.len()));
+            champs::alerte(ui, st, &tf!("{} endroit(s) du motif plus étroits que la fraise seront perdus.", self.fait.1.perdu.len()));
         }
         if let Some(e) = self.souci() {
             champs::alerte(ui, st, &e);
@@ -190,7 +191,7 @@ impl Assistant for Marqueterie {
         let mut v = tracer(&e.empreinte, P2::ZERO);
         [&e.piece, &e.ajours, &e.epaulement].iter().for_each(|c| v.extend(tracer(c, d)));
         apercu(ui, st, 230.0, &v, None);
-        champs::note(ui, st, "À gauche l'empreinte, à droite la pièce. Dans un autre bois, n'activez que les parcours de l'une à la fois.");
+        champs::note(ui, st, t!("À gauche l'empreinte, à droite la pièce. Dans un autre bois, n'activez que les parcours de l'une à la fois."));
     }
 
     fn bloque(&self, _etape: &str) -> Option<String> {
@@ -198,12 +199,12 @@ impl Assistant for Marqueterie {
     }
 
     fn aide(&self, _etape: &str) -> Aide {
-        let texte = "Les angles sont arrondis au rayon de la fraise sur les deux pièces, pour qu'elles s'emboîtent sans retouche.".to_owned();
+        let texte = t!("Les angles sont arrondis au rayon de la fraise sur les deux pièces, pour qu'elles s'emboîtent sans retouche.").to_owned();
         Aide { texte, page: Some(aide::url("cnc.marqueterie")) }
     }
 
     fn libelle_fin(&self) -> String {
-        "Créer".to_owned()
+        t!("Créer").to_owned()
     }
 
     fn terminer(&mut self) -> Result<(), String> {
@@ -220,7 +221,7 @@ impl Cnc {
     pub(super) fn ouvrir_marqueterie(&mut self, req: &mut Vec<Request>) {
         let motif: Vec<Contour> = self.motif().1.into_iter().map(|s| Contour { points: s.points, closed: true }).collect();
         if motif.is_empty() {
-            req.push(Request::Status("Incrustation : sélectionnez d'abord le motif, en formes fermées".into()));
+            req.push(Request::Status(t!("Incrustation : sélectionnez d'abord le motif, en formes fermées").into()));
             return;
         }
         let mut b = Bounds2::default();
@@ -237,7 +238,7 @@ impl Cnc {
         let mut dehors = false;
         let r = self.stock_rect();
         let poses =
-            [("Empreinte", &e.empreinte, P2::ZERO), ("Pièce", &e.piece, d), ("Pièce ajours", &e.ajours, d), ("Pièce épaulement", &e.epaulement, d)];
+            [(t!("Empreinte"), &e.empreinte, P2::ZERO), (t!("Pièce"), &e.piece, d), (t!("Pièce ajours"), &e.ajours, d), (t!("Pièce épaulement"), &e.epaulement, d)];
         for (nom, (base, v, d)) in noms.iter_mut().zip(poses) {
             if v.is_empty() {
                 continue;
@@ -245,7 +246,7 @@ impl Cnc {
             *nom = self.sketch.free_layer_name(base);
             let v = tracer(v, d);
             dehors |= v.iter().flat_map(|s| &s.points).any(|p| p.x < r[0] || p.y < r[1] || p.x > r[2] || p.y > r[3]);
-            if let Err(e) = self.sketch.add_strokes("Incrustation droite", nom, &v) {
+            if let Err(e) = self.sketch.add_strokes(t!("Incrustation droite"), nom, &v) {
                 req.push(Request::Status(e));
                 return;
             }
@@ -259,8 +260,8 @@ impl Cnc {
         }
         self.selected_path = Some(self.project.toolpaths.len() - 1);
         self.step = Step::Parcours;
-        let suite = if dehors { ". La pièce sort du brut : déplacez-la ou agrandissez la plaque" } else { "" };
-        req.push(Request::Status(format!("Incrustation droite : parcours de l'empreinte et de la pièce ajoutés{suite}")));
+        let suite = if dehors { t!(". La pièce sort du brut : déplacez-la ou agrandissez la plaque") } else { "" };
+        req.push(Request::Status(tf!("Incrustation droite : parcours de l'empreinte et de la pièce ajoutés{suite}")));
     }
 }
 

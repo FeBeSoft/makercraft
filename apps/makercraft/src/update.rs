@@ -7,6 +7,7 @@
 use std::sync::mpsc::{Receiver, channel};
 
 use eframe::egui::{self, RichText, ScrollArea};
+use makercraft_langue::{t, tf};
 use serde_json::Value;
 
 use crate::about;
@@ -125,16 +126,16 @@ fn repo_path(url: &str) -> Option<String> {
 /// Lit la réponse JSON de l'API GitHub : la liste des versions (la plus récente d'abord,
 /// préversions comprises) ou une seule version.
 pub fn parse_release(text: &str) -> Result<Release, String> {
-    let v: Value = serde_json::from_str(text).map_err(|e| format!("réponse de GitHub illisible : {e}"))?;
+    let v: Value = serde_json::from_str(text).map_err(|e| tf!("réponse de GitHub illisible : {e}"))?;
     let v = match v {
-        Value::Array(list) => list.into_iter().find(|r| !r.get("draft").and_then(Value::as_bool).unwrap_or(false)).ok_or_else(|| "aucune version publiée".to_owned())?,
+        Value::Array(list) => list.into_iter().find(|r| !r.get("draft").and_then(Value::as_bool).unwrap_or(false)).ok_or_else(|| t!("aucune version publiée").to_owned())?,
         other => other,
     };
     let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
     let tag = s("tag_name");
     if tag.is_empty() {
         let m = s("message");
-        return Err(if m.is_empty() { "aucune version publiée".to_owned() } else { format!("GitHub : {m}") });
+        return Err(if m.is_empty() { t!("aucune version publiée").to_owned() } else { format!("GitHub : {m}") });
     }
     Ok(Release { name: s("name"), date: s("published_at").chars().take(10).collect(), notes: s("body"), url: s("html_url"), tag })
 }
@@ -150,9 +151,9 @@ fn fetch(repo: &str) -> Result<Release, String> {
         // pas de fenêtre de console
         cmd.creation_flags(0x0800_0000);
     }
-    let out = cmd.output().map_err(|e| format!("curl introuvable ({e})"))?;
+    let out = cmd.output().map_err(|e| tf!("curl introuvable ({e})"))?;
     if !out.status.success() {
-        return Err("pas de réponse de GitHub (connexion internet ?)".to_owned());
+        return Err(t!("pas de réponse de GitHub (connexion internet ?)").to_owned());
     }
     parse_release(&String::from_utf8_lossy(&out.stdout))
 }
@@ -175,7 +176,7 @@ impl Updater {
         self.interfaces = interfaces;
         self.interfaces.iter_mut().for_each(Interface::lancer);
         let Some(repo) = repo_path(about::GITHUB_REPO) else {
-            self.state = State::Done(Err("Le dépôt GitHub de MakerCraft n'est pas encore publié : pas de vérification possible pour l'instant.".to_owned()));
+            self.state = State::Done(Err(t!("Le dépôt GitHub de MakerCraft n'est pas encore publié : pas de vérification possible pour l'instant.").to_owned()));
             return;
         };
         let (tx, rx) = channel();
@@ -211,22 +212,22 @@ impl Updater {
         let mut close = false;
         let mut installer = false;
         let current = current_tag();
-        egui::Window::new("Mettre à jour MakerCraft").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+        egui::Window::new(t!("Mettre à jour MakerCraft")).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
             ui.set_width(420.0);
-            ui.label(RichText::new(format!("Version installée : MakerCraft {}", about::version_label())).color(pal.weak));
+            ui.label(RichText::new(tf!("Version installée : MakerCraft {}", about::version_label())).color(pal.weak));
             for i in &self.interfaces {
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new(format!("{} {} installée :", i.nom, i.version)).color(pal.weak));
+                    ui.label(RichText::new(tf!("{} {} installée :", i.nom, i.version)).color(pal.weak));
                     match (&i.publiee, i.nouvelle()) {
                         (_, Some(v)) => {
-                            ui.label(RichText::new(format!("version {v} disponible")).color(pal.orange));
-                            installer |= ui.button("Mettre à jour").on_hover_text("Télécharge et contrôle la nouvelle version, puis demande votre accord avant de l'installer").clicked();
+                            ui.label(RichText::new(tf!("version {v} disponible")).color(pal.orange));
+                            installer |= ui.button(t!("Mettre à jour")).on_hover_text(t!("Télécharge et contrôle la nouvelle version, puis demande votre accord avant de l'installer")).clicked();
                         }
                         (None, _) => {
-                            ui.label("recherche en cours...");
+                            ui.label(t!("recherche en cours..."));
                         }
                         (Some(Ok(_)), _) => {
-                            ui.label(RichText::new("à jour").color(pal.ok));
+                            ui.label(RichText::new(t!("à jour")).color(pal.ok));
                         }
                         (Some(Err(e)), _) => {
                             ui.label(e);
@@ -239,37 +240,37 @@ impl Updater {
                 State::Idle | State::Running(_) => {
                     ui.horizontal(|ui| {
                         ui.spinner();
-                        ui.label("Recherche de la dernière version sur GitHub...");
+                        ui.label(t!("Recherche de la dernière version sur GitHub..."));
                     });
                     ctx.request_repaint_after(std::time::Duration::from_millis(200));
                     ui.add_space(6.0);
-                    if ui.button("Annuler").clicked() {
+                    if ui.button(t!("Annuler")).clicked() {
                         close = true;
                     }
                 }
                 State::Done(Err(e)) => {
                     ui.label(e);
                     ui.add_space(6.0);
-                    if ui.button("Fermer").clicked() {
+                    if ui.button(t!("Fermer")).clicked() {
                         close = true;
                     }
                 }
                 // la dernière version publiée n'est pas plus récente que celle installée
                 State::Done(Ok(r)) if !is_newer(&r.tag, &current) => {
-                    ui.label(RichText::new("MakerCraft est à jour.").font(theme::bold(14.0)).color(pal.ok));
+                    ui.label(RichText::new(t!("MakerCraft est à jour.")).font(theme::bold(14.0)).color(pal.ok));
                     ui.add_space(6.0);
-                    if ui.button("Fermer").clicked() {
+                    if ui.button(t!("Fermer")).clicked() {
                         close = true;
                     }
                 }
                 State::Done(Ok(r)) => {
                     let title = if r.name.is_empty() { r.tag.clone() } else { r.name.clone() };
-                    ui.label(RichText::new(format!("Nouvelle version : {title}")).font(theme::bold(14.0)).color(pal.orange));
+                    ui.label(RichText::new(tf!("Nouvelle version : {title}")).font(theme::bold(14.0)).color(pal.orange));
                     if !r.date.is_empty() {
-                        ui.label(RichText::new(format!("Publiée le {}", r.date)).color(pal.weak));
+                        ui.label(RichText::new(tf!("Publiée le {}", r.date)).color(pal.weak));
                     }
                     if r.tag == prefs.skipped_version {
-                        ui.label(RichText::new("Vous aviez choisi de passer cette version.").color(pal.weak));
+                        ui.label(RichText::new(t!("Vous aviez choisi de passer cette version.")).color(pal.weak));
                     }
                     if !r.notes.is_empty() {
                         ui.add_space(4.0);
@@ -278,18 +279,18 @@ impl Updater {
                         });
                     }
                     ui.add_space(8.0);
-                    ui.label(RichText::new("Valider ouvre la page de téléchargement dans le navigateur.").size(12.0).color(pal.weak));
+                    ui.label(RichText::new(t!("Valider ouvre la page de téléchargement dans le navigateur.")).size(12.0).color(pal.weak));
                     ui.horizontal(|ui| {
-                        if ui.button("Valider").clicked() {
+                        if ui.button(t!("Valider")).clicked() {
                             ctx.open_url(egui::OpenUrl::new_tab(&r.url));
                             close = true;
                         }
-                        if ui.button("Passer cette version").clicked() {
+                        if ui.button(t!("Passer cette version")).clicked() {
                             prefs.skipped_version = r.tag.clone();
                             changed = true;
                             close = true;
                         }
-                        if ui.button("Annuler").clicked() {
+                        if ui.button(t!("Annuler")).clicked() {
                             close = true;
                         }
                     });

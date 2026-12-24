@@ -8,9 +8,12 @@
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, Align2, Color32, CornerRadius, Rect, RichText, ScrollArea, Sense, Stroke, TextureHandle, Ui, UiBuilder, pos2, vec2};
+use makercraft_langue::monnaie::{self, Monnaie};
+use makercraft_langue::{n, t, tc, tf};
 use makercraft_ext_api::{CommandSpec, Host};
 
 use crate::about;
+use crate::classe::Protection;
 use crate::icons::{self, Icon};
 use crate::interface_charly::{Demande, InterfaceCharly};
 use crate::prefs::{Mode, Prefs, ThemeChoice, Units};
@@ -41,13 +44,13 @@ pub enum Page {
 impl Page {
     fn tabs(self) -> &'static [&'static str] {
         match self {
-            Self::General => &["Interface", "Dessin", "Démarrage"],
-            Self::Files => &["Dossiers", "Récents"],
-            Self::Assistants => &["Assistants", "IA", "Fiches et documents"],
-            Self::Machines => &["Modules"],
-            Self::Classe => &["Mode d'utilisation"],
-            Self::Extension(_) => &["Commandes"],
-            Self::About => &["Le logiciel", "L'Auteur", "Droits d'auteur", "RGPD", "Sources", "Mises à jour", "Contact"],
+            Self::General => &[n!("Interface"), n!("Dessin"), n!("Démarrage")],
+            Self::Files => &[n!("Dossiers"), n!("Récents")],
+            Self::Assistants => &[n!("Assistants"), n!("IA"), n!("Fiches et documents")],
+            Self::Machines => &[n!("Modules")],
+            Self::Classe => &[n!("Mode d'utilisation")],
+            Self::Extension(_) => &[n!("Commandes")],
+            Self::About => &[n!("Le logiciel"), n!("L'Auteur"), n!("Droits d'auteur"), n!("RGPD"), n!("Sources"), n!("Mises à jour"), n!("Contact")],
         }
     }
 }
@@ -63,6 +66,8 @@ pub enum Outcome {
     CheckUpdates,
     /// Ouvrir la fenêtre de la classe, ou demander le mot de passe du prof.
     Classe,
+    /// Revenir au mode maker (mot de passe demandé si le poste est protégé).
+    ModeMaker,
     /// Installer, ouvrir ou retirer l'Interface Charly.
     Charly(Demande),
 }
@@ -83,6 +88,8 @@ pub struct Options {
     cle_msg: String,
     /// Résultat de la copie ou du rétablissement des modèles de fiches.
     modeles_msg: String,
+    /// Langues trouvées, relues à chaque ouverture.
+    langues: Option<Vec<makercraft_langue::Langue>>,
 }
 
 impl Default for Options {
@@ -97,6 +104,7 @@ impl Default for Options {
             cle: String::new(),
             cle_msg: String::new(),
             modeles_msg: String::new(),
+            langues: None,
         }
     }
 }
@@ -118,12 +126,13 @@ impl Options {
         self.page = page;
         self.tab = 0;
         self.open = true;
+        self.langues = None;
     }
 
-    pub fn ui(&mut self, ctx: &egui::Context, pal: &Palette, host: &Host, logo: Option<&TextureHandle>, charly: &mut InterfaceCharly, verrou: bool) -> Outcome {
+    pub fn ui(&mut self, ctx: &egui::Context, pal: &Palette, host: &Host, logo: Option<&TextureHandle>, charly: &mut InterfaceCharly, protection: Protection) -> Outcome {
         let mut out = Outcome::None;
         let mut close = false;
-        egui::Window::new("Options")
+        egui::Window::new(t!("Options"))
             .title_bar(false)
             .collapsible(false)
             .resizable(false)
@@ -141,10 +150,10 @@ impl Options {
                 p.rect_filled(head, CornerRadius { nw: 10, ne: 10, sw: 0, se: 0 }, pal.bar);
                 p.hline(head.x_range(), head.bottom() - 0.5, Stroke::new(1.0, pal.card_line));
                 icons::paint(&p, Rect::from_min_size(pos2(head.left() + 16.0, head.center().y - 8.0), vec2(16.0, 16.0)), Icon::Machines, pal.weak);
-                p.text(pos2(head.left() + 42.0, head.center().y), Align2::LEFT_CENTER, "Options", theme::bold(14.5), pal.text);
+                p.text(pos2(head.left() + 42.0, head.center().y), Align2::LEFT_CENTER, t!("Options"), theme::bold(14.5), pal.text);
                 let xr = Rect::from_center_size(pos2(head.right() - 24.0, head.center().y), vec2(30.0, 26.0));
                 let x = ui.interact(xr, ui.scope_id().with("fermer"), Sense::click());
-                x.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Fermer"));
+                x.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, t!("Fermer")));
                 if x.hovered() {
                     p.rect_filled(xr, CornerRadius::same(6), Color32::from_rgb(0xC4, 0x2B, 0x1C));
                 }
@@ -162,7 +171,7 @@ impl Options {
                 ScrollArea::vertical().id_salt("options-nav").auto_shrink([false, false]).show(&mut nui, |ui| self.nav(ui, pal, host));
                 // contenu
                 let mut bui = ui.new_child(UiBuilder::new().max_rect(body.shrink2(vec2(24.0, 14.0))));
-                if let Some(o) = self.body(&mut bui, pal, host, logo, charly, verrou) {
+                if let Some(o) = self.body(&mut bui, pal, host, logo, charly, protection) {
                     out = o;
                 }
                 // pied
@@ -173,24 +182,26 @@ impl Options {
                     // pages en lecture seule : un seul bouton ; les réglages modifiés ailleurs
                     // avant d'arriver ici sont enregistrés
                     fui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if widgets::button(ui, pal, None, "Fermer", Kind::Primary, true).clicked() {
+                        if widgets::button(ui, pal, None, t!("Fermer"), Kind::Primary, true).clicked() {
                             if self.draft != self.orig {
                                 out = Outcome::Apply(Box::new(self.draft.clone()));
                             }
                             close = true;
                         }
-                        if widgets::button(ui, pal, None, "Copier les informations de version", Kind::Plain, true).clicked() {
+                        if widgets::button(ui, pal, None, t!("Copier les informations de version"), Kind::Plain, true).clicked() {
                             ui.ctx().copy_text(about::version_info());
                         }
                     });
                 } else {
-                    if widgets::button(&mut fui, pal, None, "Réinitialiser", Kind::Plain, self.page == Page::General)
-                        .on_hover_text("Remet les réglages de cette page à leur valeur d'origine")
+                    if widgets::button(&mut fui, pal, None, t!("Réinitialiser"), Kind::Plain, self.page == Page::General)
+                        .on_hover_text(t!("Remet les réglages de cette page à leur valeur d'origine"))
                         .clicked()
                     {
                         let d = Prefs::default();
                         self.draft.theme = d.theme;
+                        self.draft.langue = d.langue;
                         self.draft.units = d.units;
+                        self.draft.monnaie = d.monnaie;
                         self.draft.extensions_menu = d.extensions_menu;
                         self.draft.accueil = d.accueil;
                         self.draft.remember_atelier = d.remember_atelier;
@@ -202,11 +213,11 @@ impl Options {
                         self.draft.keep_gcode = d.keep_gcode;
                     }
                     fui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if widgets::button(ui, pal, None, "Appliquer", Kind::Primary, true).clicked() {
+                        if widgets::button(ui, pal, None, t!("Appliquer"), Kind::Primary, true).clicked() {
                             out = Outcome::Apply(Box::new(self.draft.clone()));
                             close = true;
                         }
-                        if widgets::button(ui, pal, None, "Annuler", Kind::Plain, true).clicked() {
+                        if widgets::button(ui, pal, None, t!("Annuler"), Kind::Plain, true).clicked() {
                             close = true;
                         }
                     });
@@ -229,27 +240,27 @@ impl Options {
             ui.add_space(2.0);
         };
         let mut pick = None;
-        group(ui, "APPLICATION");
+        group(ui, t!("APPLICATION"));
         for (page, icon, label) in [
-            (Page::General, Icon::Machines, "Général"),
-            (Page::Files, Icon::Open, "Fichiers et dossiers"),
-            (Page::Assistants, Icon::File, "Assistants et documents"),
-            (Page::Machines, Icon::Gantry, "Machines"),
-            (Page::Classe, Icon::Lock, "Classe"),
+            (Page::General, Icon::Machines, t!("Général")),
+            (Page::Files, Icon::Open, t!("Fichiers et dossiers")),
+            (Page::Assistants, Icon::File, t!("Assistants et documents")),
+            (Page::Machines, Icon::Gantry, t!("Machines")),
+            (Page::Classe, Icon::Lock, t!("Mode d'utilisation")),
         ] {
             if nav_item(ui, pal, icon, label, None, self.page == page) {
                 pick = Some(page);
             }
         }
-        group(ui, "EXTENSIONS");
+        group(ui, t!("EXTENSIONS"));
         for (i, (id, label)) in host.extensions().iter().enumerate() {
             let short = label.split(" (").next().unwrap_or(label);
             if nav_item(ui, pal, Icon::Plug, short, Some(id), self.page == Page::Extension(i)) {
                 pick = Some(Page::Extension(i));
             }
         }
-        group(ui, "AIDE");
-        if nav_item(ui, pal, Icon::Info, "À propos", None, self.page == Page::About) {
+        group(ui, t!("AIDE"));
+        if nav_item(ui, pal, Icon::Info, t!("À propos"), None, self.page == Page::About) {
             pick = Some(Page::About);
         }
         if let Some(p) = pick {
@@ -258,24 +269,24 @@ impl Options {
         }
     }
 
-    fn body(&mut self, ui: &mut Ui, pal: &Palette, host: &Host, logo: Option<&TextureHandle>, charly: &mut InterfaceCharly, verrou: bool) -> Option<Outcome> {
+    fn body(&mut self, ui: &mut Ui, pal: &Palette, host: &Host, logo: Option<&TextureHandle>, charly: &mut InterfaceCharly, protection: Protection) -> Option<Outcome> {
         let (title, desc) = match self.page {
-            Page::General => ("Général", "Apparence et démarrage de MakerCraft."),
-            Page::Files => ("Fichiers et dossiers", "Emplacements utilisés par MakerCraft et fichiers récents."),
+            Page::General => (t!("Général"), t!("Apparence et démarrage de MakerCraft.")),
+            Page::Files => (t!("Fichiers et dossiers"), t!("Emplacements utilisés par MakerCraft et fichiers récents.")),
             Page::Assistants => (
-                "Assistants et documents",
-                "Fenêtres d'assistant, IA de préremplissage et fiches PDF. Les fournisseurs se gèrent dans les achats de l'atelier Outils.",
+                t!("Assistants et documents"),
+                t!("Fenêtres d'assistant, IA de préremplissage et fiches PDF. Les fournisseurs se gèrent dans les achats de l'atelier Outils."),
             ),
             Page::Machines => (
-                "Machines",
-                "Modules facultatifs pour des machines que MakerCraft ne pilote pas lui-même. Rien n'est installé ni téléchargé sans un clic.",
+                t!("Machines"),
+                t!("Modules facultatifs pour des machines que MakerCraft ne pilote pas lui-même. Rien n'est installé ni téléchargé sans un clic."),
             ),
-            Page::Classe => ("Classe", "Maker, prof ou élève. Les données de la classe restent sur ce poste et dans votre espace de rangement."),
+            Page::Classe => (t!("Mode d'utilisation"), t!("Maker, prof ou élève. En classe, les données restent sur ce poste et dans votre espace de rangement.")),
             Page::Extension(i) => (
-                host.extensions().get(i).map_or("Extension", |e| e.1),
-                "Commandes de l'extension, utilisables aussi en ligne de commande et par script.",
+                host.extensions().get(i).map_or(t!("Extension"), |e| e.1),
+                t!("Commandes de l'extension, utilisables aussi en ligne de commande et par script."),
             ),
-            Page::About => ("À propos", ""),
+            Page::About => (t!("À propos"), ""),
         };
         ui.label(RichText::new(title).font(theme::bold(19.0)).color(pal.text));
         if !desc.is_empty() {
@@ -284,7 +295,7 @@ impl Options {
         if let Page::Extension(i) = self.page
             && let Some((id, _)) = host.extensions().get(i)
         {
-            banner(ui, pal, &format!("Page fournie par l'extension « {id} » : elle décrit ses commandes, MakerCraft les affiche."));
+            banner(ui, pal, &tf!("Page fournie par l'extension « {id} » : elle décrit ses commandes, MakerCraft les affiche."));
         }
         // onglets
         let tabs = self.page.tabs();
@@ -293,7 +304,7 @@ impl Options {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
                 for (k, t) in tabs.iter().enumerate() {
-                    if tab(ui, pal, t, self.tab == k) {
+                    if tab(ui, pal, t!(t), self.tab == k) {
                         self.tab = k;
                     }
                 }
@@ -329,34 +340,34 @@ impl Options {
                 (Page::General, 0) => self.general_interface(ui, pal),
                 (Page::General, 1) => {
                     let d = &mut self.draft;
-                    widgets::option_row(ui, pal, "Commandes de CadCraft", "Taper les commandes (ligne, cercle, décaler...) dans la ligne de commande du dessin. Sinon elle ne sert qu'aux valeurs demandées par les commandes du ruban.", |ui| {
-                        widgets::switch(ui, pal, &mut d.cadcraft_commands, "Commandes de CadCraft");
+                    widgets::option_row(ui, pal, t!("Commandes de CadCraft"), t!("Taper les commandes (ligne, cercle, décaler...) dans la ligne de commande du dessin. Sinon elle ne sert qu'aux valeurs demandées par les commandes du ruban."), |ui| {
+                        widgets::switch(ui, pal, &mut d.cadcraft_commands, t!("Commandes de CadCraft"));
                     });
-                    widgets::option_row(ui, pal, "Origine dans la vue 2D", "Axes X (rouge) et Y (vert) au zéro pièce.", |ui| {
-                        widgets::switch(ui, pal, &mut d.origin_2d, "Origine dans la vue 2D");
+                    widgets::option_row(ui, pal, t!("Origine dans la vue 2D"), t!("Axes X (rouge) et Y (vert) au zéro pièce."), |ui| {
+                        widgets::switch(ui, pal, &mut d.origin_2d, t!("Origine dans la vue 2D"));
                     });
-                    widgets::option_row(ui, pal, "Origine dans la vue 3D", "Axes X, Y et Z au zéro pièce.", |ui| {
-                        widgets::switch(ui, pal, &mut d.origin_3d, "Origine dans la vue 3D");
+                    widgets::option_row(ui, pal, t!("Origine dans la vue 3D"), t!("Axes X, Y et Z au zéro pièce."), |ui| {
+                        widgets::switch(ui, pal, &mut d.origin_3d, t!("Origine dans la vue 3D"));
                     });
-                    widgets::option_row(ui, pal, "Garder le G-code dans le projet", "Le G-code est refait et rangé dans le .mkc à chaque enregistrement (fiche de gamme, dépôt d'un élève). S'il ne correspond plus aux parcours, il est signalé « périmé » à l'ouverture.", |ui| {
-                        widgets::switch(ui, pal, &mut d.keep_gcode, "Garder le G-code dans le projet");
+                    widgets::option_row(ui, pal, t!("Garder le G-code dans le projet"), t!("Le G-code est refait et rangé dans le .mkc à chaque enregistrement (fiche de gamme, dépôt d'un élève). S'il ne correspond plus aux parcours, il est signalé « périmé » à l'ouverture."), |ui| {
+                        widgets::switch(ui, pal, &mut d.keep_gcode, t!("Garder le G-code dans le projet"));
                     });
                 }
                 (Page::General, _) => {
                     let d = &mut self.draft;
-                    widgets::option_row(ui, pal, "Écran d'ouverture", "Au démarrage : nouveau projet, ouvrir, fichiers récents. Il revient aussi par le menu Fichier.", |ui| {
-                        widgets::switch(ui, pal, &mut d.accueil, "Écran d'ouverture");
+                    widgets::option_row(ui, pal, t!("Écran d'ouverture"), t!("Au démarrage : nouveau projet, ouvrir, fichiers récents. Il revient aussi par le menu Fichier."), |ui| {
+                        widgets::switch(ui, pal, &mut d.accueil, t!("Écran d'ouverture"));
                     });
-                    widgets::option_row(ui, pal, "Rouvrir le dernier atelier", "Sinon MakerCraft démarre dans l'atelier CNC - DAO / CAO.", |ui| {
-                        widgets::switch(ui, pal, &mut d.remember_atelier, "Rouvrir le dernier atelier");
+                    widgets::option_row(ui, pal, t!("Rouvrir le dernier atelier"), t!("Sinon MakerCraft démarre dans l'atelier CNC - DAO / CAO."), |ui| {
+                        widgets::switch(ui, pal, &mut d.remember_atelier, t!("Rouvrir le dernier atelier"));
                     });
-                    widgets::option_row(ui, pal, "Aide contextuelle", "Le début de l'aide de l'écran s'affiche sous son titre ; un clic ou Maj+F1 ouvre la page entière. L'ampoule après le titre la masque écran par écran (« Je maîtrise ») ou la fait revenir.", |ui| {
-                        widgets::switch(ui, pal, &mut d.aide_contextuelle, "Aide contextuelle");
+                    widgets::option_row(ui, pal, t!("Aide contextuelle"), t!("Le début de l'aide de l'écran s'affiche sous son titre ; un clic ou Maj+F1 ouvre la page entière. L'ampoule après le titre la masque écran par écran (« Je maîtrise ») ou la fait revenir."), |ui| {
+                        widgets::switch(ui, pal, &mut d.aide_contextuelle, t!("Aide contextuelle"));
                     });
                     let n = d.aide_maitrisee.len();
-                    let resume = if n == 0 { "Aucune aide masquée.".to_owned() } else { format!("{n} écran(s) où l'aide est masquée. « Retirer » la fait revenir sur cet écran.") };
-                    widgets::option_row(ui, pal, "Aides masquées (Je maîtrise)", &resume, |ui| {
-                        if ui.add_enabled(n > 0, egui::Button::new("Tout réafficher")).on_hover_text("Remise à zéro : l'aide revient sur tous les écrans").clicked() {
+                    let resume = if n == 0 { t!("Aucune aide masquée.").to_owned() } else { tf!("{n} écran(s) où l'aide est masquée. « Retirer » la fait revenir sur cet écran.") };
+                    widgets::option_row(ui, pal, t!("Aides masquées (Je maîtrise)"), &resume, |ui| {
+                        if ui.add_enabled(n > 0, egui::Button::new(t!("Tout réafficher"))).on_hover_text(t!("Remise à zéro : l'aide revient sur tous les écrans")).clicked() {
                             d.aide_maitrisee.clear();
                         }
                     });
@@ -365,7 +376,7 @@ impl Options {
                         ui.horizontal(|ui| {
                             ui.add_space(24.0);
                             ui.label(crate::aide_contexte::titre(topic));
-                            if ui.small_button("Retirer").clicked() {
+                            if ui.small_button(t!("Retirer")).clicked() {
                                 retirer = Some(topic.clone());
                             }
                         });
@@ -373,8 +384,8 @@ impl Options {
                     if let Some(t) = retirer {
                         d.aide_maitrisee.remove(&t);
                     }
-                    widgets::option_row(ui, pal, "Vérifier les mises à jour au démarrage", "Demande à GitHub la dernière version publiée ; le bouton « Mettre à jour » passe en orange s'il y en a une. Seule l'adresse IP de l'ordinateur est transmise à GitHub. Non coché : aucune connexion, sauf clic sur « Mettre à jour ».", |ui| {
-                        widgets::switch(ui, pal, &mut d.check_updates, "Vérifier les mises à jour au démarrage");
+                    widgets::option_row(ui, pal, t!("Vérifier les mises à jour au démarrage"), t!("Demande à GitHub la dernière version publiée ; le bouton « Mettre à jour » passe en orange s'il y en a une. Seule l'adresse IP de l'ordinateur est transmise à GitHub. Non coché : aucune connexion, sauf clic sur « Mettre à jour »."), |ui| {
+                        widgets::switch(ui, pal, &mut d.check_updates, t!("Vérifier les mises à jour au démarrage"));
                     });
                 }
                 (Page::Files, 0) => self.files(ui, pal),
@@ -383,7 +394,7 @@ impl Options {
                 (Page::Assistants, 1) => self.ia(ui, pal),
                 (Page::Assistants, _) => self.fiches(ui, pal),
                 (Page::Machines, _) => out = self.machines(ui, pal, charly),
-                (Page::Classe, _) => out = self.classe(ui, pal, verrou),
+                (Page::Classe, _) => out = self.classe(ui, pal, protection),
                 (Page::Extension(i), _) => out = extension(ui, pal, host, i),
                 (Page::About, 0) => about_software(ui, pal, host, logo),
                 (Page::About, 4) => about_sources(ui, pal),
@@ -415,45 +426,124 @@ impl Options {
         widgets::option_row(
             ui,
             pal,
-            "Menu « Extensions »",
-            "Dans la barre de titre : les commandes internes des extensions (machine, .c2d, FAO, dessin, 3D, projet), avec leurs paramètres en JSON. Pour les essais et les scripts ; inutile au quotidien.",
+            t!("Menu « Extensions »"),
+            t!("Dans la barre de titre : les commandes internes des extensions (machine, .c2d, FAO, dessin, 3D, projet), avec leurs paramètres en JSON. Pour les essais et les scripts ; inutile au quotidien."),
             |ui| {
-                widgets::switch(ui, pal, &mut d.extensions_menu, "Menu « Extensions »");
+                widgets::switch(ui, pal, &mut d.extensions_menu, t!("Menu « Extensions »"));
             },
         );
-        widgets::option_row(ui, pal, "Thème", "Sombre par défaut. Appliqué avec « Appliquer ».", |ui| {
-            egui::ComboBox::from_id_salt("theme").width(180.0).selected_text(if d.theme == ThemeChoice::Dark { "Sombre" } else { "Clair" }).show_ui(
+        widgets::option_row(ui, pal, t!("Thème"), t!("Sombre par défaut. Appliqué avec « Appliquer »."), |ui| {
+            egui::ComboBox::from_id_salt("theme").width(180.0).selected_text(if d.theme == ThemeChoice::Dark { t!("Sombre") } else { t!("Clair") }).show_ui(
                 ui,
                 |ui| {
-                    ui.selectable_value(&mut d.theme, ThemeChoice::Dark, "Sombre");
-                    ui.selectable_value(&mut d.theme, ThemeChoice::Light, "Clair");
+                    ui.selectable_value(&mut d.theme, ThemeChoice::Dark, t!("Sombre"));
+                    ui.selectable_value(&mut d.theme, ThemeChoice::Light, t!("Clair"));
                 },
             );
         });
-        widgets::option_row(ui, pal, "Unités d'affichage", "Cotes, positions et grille. Les fichiers gardent leurs unités.", |ui| {
-            egui::ComboBox::from_id_salt("unites").width(180.0).selected_text(if d.units == Units::Mm { "Millimètres" } else { "Pouces" }).show_ui(
+        self.langue(ui, pal);
+        let d = &mut self.draft;
+        widgets::option_row(ui, pal, t!("Unités d'affichage"), t!("Saisie et affichage : cotes, outils, avances, positions. Une valeur peut porter son unité (3mm, 0.5in) ou être une fraction (1/8). Les fichiers restent en mm ; le G-code en pouces (G20) se choisit à part, au moment d'écrire le programme."), |ui| {
+            egui::ComboBox::from_id_salt("unites").width(180.0).selected_text(if d.units == Units::Mm { t!("Millimètres") } else { t!("Pouces") }).show_ui(
                 ui,
                 |ui| {
-                    ui.selectable_value(&mut d.units, Units::Mm, "Millimètres");
-                    ui.selectable_value(&mut d.units, Units::Inch, "Pouces");
+                    ui.selectable_value(&mut d.units, Units::Mm, t!("Millimètres"));
+                    ui.selectable_value(&mut d.units, Units::Inch, t!("Pouces"));
                 },
             );
+        });
+        self.monnaie(ui, pal);
+    }
+
+    /// Monnaie des prix : liste ou symbole saisi, place du symbole, décimales, avec un exemple.
+    fn monnaie(&mut self, ui: &mut Ui, pal: &Palette) {
+        let r = &mut self.draft.monnaie;
+        let aide = t!("Symbole affiché avec les prix : outils, accessoires, achats, budget, coût. Les prix déjà saisis gardent leur valeur, sans conversion.");
+        widgets::option_row(ui, pal, t!("Monnaie"), aide, |ui| {
+            let avant = r.choix.clone();
+            let texte = match r.choix.as_str() {
+                monnaie::AUTO => tf!("Celle de Windows ({})", Monnaie::du_systeme().symbole),
+                monnaie::AUTRE => t!("Autre symbole").to_owned(),
+                code => Monnaie::de_code(code).map_or_else(|| code.to_owned(), |m| format!("{code} ({})", m.symbole)),
+            };
+            egui::ComboBox::from_id_salt("monnaie").width(180.0).selected_text(texte).show_ui(ui, |ui| {
+                ui.selectable_value(&mut r.choix, monnaie::AUTO.to_owned(), t!("Celle de Windows"));
+                for (code, symbole, ..) in monnaie::LISTE {
+                    ui.selectable_value(&mut r.choix, (*code).to_owned(), format!("{code} ({symbole})"));
+                }
+                ui.selectable_value(&mut r.choix, monnaie::AUTRE.to_owned(), t!("Autre symbole"));
+            });
+            if r.choix != avant {
+                // une autre monnaie reprend ses propres usages
+                (r.avant, r.decimales) = (None, None);
+            }
+            if r.choix == monnaie::AUTRE {
+                ui.add(egui::TextEdit::singleline(&mut r.symbole).hint_text(t!("symbole")).char_limit(8).desired_width(70.0));
+            }
+        });
+        let m = r.monnaie();
+        widgets::option_row(ui, pal, t!("Écriture des prix"), &tf!("Exemple : {}", m.ecrire(1234.5)), |ui| {
+            let place = |a: bool| if a { t!("Symbole devant") } else { t!("Symbole derrière") };
+            let mut a = m.avant;
+            egui::ComboBox::from_id_salt("monnaie_place").width(140.0).selected_text(place(a)).show_ui(ui, |ui| {
+                for v in [true, false] {
+                    ui.selectable_value(&mut a, v, place(v));
+                }
+            });
+            if a != m.avant {
+                r.avant = Some(a);
+            }
+            let mut d = m.decimales;
+            if ui.add(egui::DragValue::new(&mut d).range(0..=monnaie::DECIMALES_MAX).speed(0.05).suffix(t!(" décimales"))).changed() {
+                r.decimales = Some(d);
+            }
         });
     }
 
-    fn classe(&mut self, ui: &mut Ui, pal: &Palette, verrou: bool) -> Option<Outcome> {
+    fn langue(&mut self, ui: &mut Ui, pal: &Palette) {
+        let langues = self.langues.get_or_insert_with(|| makercraft_langue::langues(&makercraft_langue::dossiers(&Prefs::dir())));
+        let code = &mut self.draft.langue;
+        let auto = t!("Celle de Windows");
+        let choisie = langues.iter().find(|l| l.code == *code);
+        let aide = t!("Une langue est un fichier du dossier « langues », placé à côté de l'exe ou dans les données de MakerCraft. Appliqué avec « Appliquer ».");
+        widgets::option_row(ui, pal, t!("Langue"), aide, |ui| {
+            // un code sans fichier (langue retirée) reste affiché tel quel
+            let texte = choisie.map_or(if code == makercraft_langue::AUTO { auto } else { code.as_str() }, |l| l.nom.as_str()).to_owned();
+            egui::ComboBox::from_id_salt("langue").width(180.0).selected_text(texte).show_ui(ui, |ui| {
+                ui.selectable_value(code, makercraft_langue::AUTO.to_owned(), auto);
+                for l in langues.iter() {
+                    ui.selectable_value(code, l.code.clone(), &l.nom);
+                }
+            });
+        });
+        let Some(l) = choisie else { return };
+        if !l.auteur.is_empty() {
+            ui.label(RichText::new(tf!("Traduction de la communauté : {}", l.auteur)).size(12.5).color(pal.weak));
+        }
+        if let Some((ligne, raison)) = l.refus.first() {
+            let n = l.refus.len();
+            ui.label(RichText::new(tf!("{n} ligne(s) du fichier laissée(s) de côté, dont la ligne {ligne} : {raison}")).size(12.5).color(pal.warn));
+        }
+    }
+
+    fn classe(&mut self, ui: &mut Ui, pal: &Palette, protection: Protection) -> Option<Outcome> {
         let mut out = None;
         let d = &mut self.draft;
-        if verrou {
-            widgets::option_row(ui, pal, "Mode protégé", "Un mot de passe est posé sur ce poste : MakerCraft s'ouvre en mode élève. Le mode prof se demande ici ou dans la barre du haut.", |ui| {
-                if widgets::button(ui, pal, None, if d.mode == Mode::Prof { "Ma classe..." } else { "Passer en mode prof..." }, Kind::Component, true).clicked() {
+        if protection == Protection::Posee {
+            widgets::option_row(ui, pal, t!("Mode protégé"), t!("Un mot de passe est posé sur ce poste : MakerCraft s'ouvre en mode élève. Le mode prof se demande ici ou dans la barre du haut."), |ui| {
+                if widgets::button(ui, pal, None, if d.mode == Mode::Prof { t!("Ma classe...") } else { t!("Passer en mode prof...") }, Kind::Component, true).clicked() {
                     out = Some(Outcome::Classe);
+                }
+            });
+            widgets::option_row(ui, pal, t!("Mode maker"), t!("Suspend la protection de ce poste, avec le mot de passe du prof. La liste des élèves et le journal sont gardés."), |ui| {
+                if widgets::button(ui, pal, None, t!("Revenir en mode maker..."), Kind::Component, true).clicked() {
+                    out = Some(Outcome::ModeMaker);
                 }
             });
             return out;
         }
-        widgets::option_row(ui, pal, "Maker seulement", "Retire de l'interface tout ce qui concerne le prof et les élèves.", |ui| {
-            widgets::switch(ui, pal, &mut d.maker_seul, "Maker seulement");
+        widgets::option_row(ui, pal, t!("Maker seulement"), t!("Retire de l'interface tout ce qui concerne le prof et les élèves."), |ui| {
+            widgets::switch(ui, pal, &mut d.maker_seul, t!("Maker seulement"));
         });
         if d.maker_seul {
             d.mode = Mode::Maker;
@@ -462,13 +552,13 @@ impl Options {
         widgets::option_row(
             ui,
             pal,
-            "Mode d'utilisation",
-            "Maker et prof : tout est permis. Élève : outils ouverts aux élèves, vitesses de la banque, fiche machine en lecture seule, lancement réservé au prof. Sans mot de passe, chacun peut changer ce choix.",
+            t!("Mode choisi"),
+            t!("Maker et prof : tout est permis. Élève : outils ouverts aux élèves, vitesses de la banque, fiche machine en lecture seule, lancement réservé au prof. Sans mot de passe, chacun peut changer ce choix."),
             |ui| {
                 let label = |m: Mode| match m {
-                    Mode::Maker => "Maker",
-                    Mode::Prof => "Prof",
-                    Mode::Eleve => "Élève",
+                    Mode::Maker => t!("Maker"),
+                    Mode::Prof => t!("Prof"),
+                    Mode::Eleve => t!("Élève"),
                 };
                 egui::ComboBox::from_id_salt("mode").width(180.0).selected_text(label(d.mode)).show_ui(ui, |ui| {
                     for m in [Mode::Maker, Mode::Prof, Mode::Eleve] {
@@ -477,8 +567,8 @@ impl Options {
                 });
             },
         );
-        widgets::option_row(ui, pal, "Mot de passe du professeur", "Réserve le mode prof, et donne accès à la liste des élèves, à la file d'attente et au journal.", |ui| {
-            if widgets::button(ui, pal, None, "Poser un mot de passe...", Kind::Component, true).clicked() {
+        widgets::option_row(ui, pal, t!("Mot de passe du professeur"), t!("Réserve le mode prof, et donne accès à la liste des élèves, à la file d'attente et au journal."), |ui| {
+            if widgets::button(ui, pal, None, if protection == Protection::Suspendue { t!("Remettre la protection...") } else { t!("Poser un mot de passe...") }, Kind::Component, true).clicked() {
                 out = Some(Outcome::Classe);
             }
         });
@@ -489,23 +579,23 @@ impl Options {
         let mut d = None;
         let i = charly.installee(&self.draft.dossier_modules).cloned();
         let etat = match &i {
-            None => "Non installée.".to_owned(),
-            Some(i) => format!(
+            None => t!("Non installée.").to_owned(),
+            Some(i) => tf!(
                 "Version {} installée{}.",
-                if i.version.is_empty() { "inconnue" } else { &i.version },
-                if i.commun { " dans le dossier commun" } else { "" }
+                if i.version.is_empty() { t!("inconnue") } else { &i.version },
+                if i.commun { t!(" dans le dossier commun") } else { "" }
             ),
         };
-        let aide = format!(
+        let aide = tf!(
             "{etat} Programme séparé et gratuit, pour les Charly Robot à carte CNR1 ou CNR2. Mode expérimental : fichiers .cao, .fao et .pcb, écoute de la liaison avec GPilote, journal et essai sans machine. Il n'envoie pas encore de programme."
         );
         let (texte, actif) = charly.bouton(&self.draft.dossier_modules);
-        widgets::option_row(ui, pal, "Interface Charly", &aide, |ui| {
-            if i.is_some() && widgets::button(ui, pal, None, "Ouvrir", Kind::Component, true).clicked() {
+        widgets::option_row(ui, pal, t!("Interface Charly"), &aide, |ui| {
+            if i.is_some() && widgets::button(ui, pal, None, t!("Ouvrir"), Kind::Component, true).clicked() {
                 d = Some(Demande::Ouvrir);
             }
             if widgets::button(ui, pal, None, texte, Kind::Plain, actif)
-                .on_hover_text("Demande la dernière version à GitHub, vérifie son empreinte et affiche sa licence")
+                .on_hover_text(t!("Demande la dernière version à GitHub, vérifie son empreinte et affiche sa licence"))
                 .clicked()
             {
                 d = Some(Demande::Installer);
@@ -514,10 +604,10 @@ impl Options {
         widgets::option_row(
             ui,
             pal,
-            "Installer depuis un fichier",
-            "Pour un poste sans accès à GitHub : l'archive .zip téléchargée ailleurs, avec son fichier version.json à côté.",
+            t!("Installer depuis un fichier"),
+            t!("Pour un poste sans accès à GitHub : l'archive .zip téléchargée ailleurs, avec son fichier version.json à côté."),
             |ui| {
-                if ui.button("Choisir l'archive...").clicked() {
+                if ui.button(t!("Choisir l'archive...")).clicked() {
                     d = Some(Demande::Fichier);
                 }
             },
@@ -525,10 +615,10 @@ impl Options {
         widgets::option_row(
             ui,
             pal,
-            "Dossier commun",
-            "Dossier de l'établissement qui contient « charly-interface » : une seule installation pour tous les postes. Vide : ce poste seulement.",
+            t!("Dossier commun"),
+            t!("Dossier de l'établissement qui contient « charly-interface » : une seule installation pour tous les postes. Vide : ce poste seulement."),
             |ui| {
-                if ui.button("...").on_hover_text("Choisir le dossier").clicked()
+                if ui.button("...").on_hover_text(t!("Choisir le dossier")).clicked()
                     && let Some(f) = rfd::FileDialog::new().pick_folder()
                 {
                     self.draft.dossier_modules = f.display().to_string();
@@ -537,33 +627,33 @@ impl Options {
             },
         );
         if i.as_ref().is_some_and(|i| !i.commun) {
-            widgets::option_row(ui, pal, "Désinstaller", "Retire l'Interface Charly de ce poste.", |ui| {
-                if ui.button("Désinstaller...").clicked() {
+            widgets::option_row(ui, pal, t!("Désinstaller"), t!("Retire l'Interface Charly de ce poste."), |ui| {
+                if ui.button(t!("Désinstaller...")).clicked() {
                     d = Some(Demande::Desinstaller);
                 }
             });
         }
-        ui.hyperlink_to("Page de l'Interface Charly", crate::interface_charly::PAGE);
+        ui.hyperlink_to(t!("Page de l'Interface Charly"), crate::interface_charly::PAGE);
         d.map(Outcome::Charly)
     }
 
     fn files(&mut self, ui: &mut Ui, pal: &Palette) {
         let dir = Prefs::dir();
         let path_help = |p: &Path| p.display().to_string();
-        widgets::option_row(ui, pal, "Réglages de MakerCraft", &path_help(&dir.join("preferences.json")), |ui| {
-            if widgets::button(ui, pal, Some(Icon::Open), "Ouvrir le dossier", Kind::Plain, true).clicked() {
+        widgets::option_row(ui, pal, t!("Réglages de MakerCraft"), &path_help(&dir.join("preferences.json")), |ui| {
+            if widgets::button(ui, pal, Some(Icon::Open), t!("Ouvrir le dossier"), Kind::Plain, true).clicked() {
                 let _ = std::fs::create_dir_all(&dir);
                 open_folder(&dir);
             }
         });
         let dirs: Vec<PathBuf> = self.draft.recent_dirs.clone();
         if dirs.is_empty() {
-            widgets::option_row(ui, pal, "Dossiers récents", "Aucun pour l'instant : ils s'ajoutent à l'ouverture et à l'export.", |_| {});
+            widgets::option_row(ui, pal, t!("Dossiers récents"), t!("Aucun pour l'instant : ils s'ajoutent à l'ouverture et à l'export."), |_| {});
         }
         for (k, d) in dirs.iter().enumerate() {
-            let label = if k == 0 { "Dossier récent (proposé à l'ouverture)" } else { "Dossier récent" };
+            let label = if k == 0 { t!("Dossier récent (proposé à l'ouverture)") } else { t!("Dossier récent") };
             widgets::option_row(ui, pal, label, &path_help(d), |ui| {
-                if widgets::button(ui, pal, Some(Icon::Open), "Ouvrir", Kind::Plain, d.is_dir()).clicked() {
+                if widgets::button(ui, pal, Some(Icon::Open), t!("Ouvrir"), Kind::Plain, d.is_dir()).clicked() {
                     open_folder(d);
                 }
             });
@@ -576,8 +666,8 @@ impl Options {
         widgets::option_row(
             ui,
             pal,
-            "Fond pendant un assistant",
-            "Flouté : l'image de MakerCraft est floutée sous la fenêtre. Voilé : simple assombrissement. Net : l'appli reste visible telle quelle.",
+            t!("Fond pendant un assistant"),
+            t!("Flouté : l'image de MakerCraft est floutée sous la fenêtre. Voilé : simple assombrissement. Net : l'appli reste visible telle quelle."),
             |ui| {
                 egui::ComboBox::from_id_salt("as-fond").width(180.0).selected_text(a.fond.libelle()).show_ui(ui, |ui| {
                     for m in ModeFond::TOUS {
@@ -586,22 +676,22 @@ impl Options {
                 });
             },
         );
-        widgets::option_row(ui, pal, "Ampoule d'aide", "Bulle d'aide de l'étape, avec un lien vers la page d'aide.", |ui| {
-            widgets::switch(ui, pal, &mut a.aide, "Ampoule d'aide");
+        widgets::option_row(ui, pal, t!("Ampoule d'aide"), t!("Bulle d'aide de l'étape, avec un lien vers la page d'aide."), |ui| {
+            widgets::switch(ui, pal, &mut a.aide, t!("Ampoule d'aide"));
         });
         widgets::option_row(
             ui,
             pal,
-            "Retenir les dernières valeurs",
-            "Nature, forme, fournisseur et seuil repris à la réception suivante.",
+            t!("Retenir les dernières valeurs"),
+            t!("Nature, forme, fournisseur et seuil repris à la réception suivante."),
             |ui| {
-                widgets::switch(ui, pal, &mut a.memoire, "Retenir les dernières valeurs");
+                widgets::switch(ui, pal, &mut a.memoire, t!("Retenir les dernières valeurs"));
             },
         );
-        widgets::option_row(ui, pal, "Prix hors taxes", "Saisir les prix HT au lieu de TTC (par défaut).", |ui| {
-            widgets::switch(ui, pal, &mut a.prix_ht, "Prix hors taxes");
+        widgets::option_row(ui, pal, t!("Prix hors taxes"), t!("Saisir les prix HT au lieu de TTC (par défaut)."), |ui| {
+            widgets::switch(ui, pal, &mut a.prix_ht, t!("Prix hors taxes"));
         });
-        widgets::option_row(ui, pal, "Taux de TVA", "Sert à passer du HT au TTC.", |ui| {
+        widgets::option_row(ui, pal, t!("Taux de TVA"), t!("Sert à passer du HT au TTC."), |ui| {
             ui.add(
                 egui::DragValue::new(&mut a.tva_pct)
                     .custom_parser(makercraft_assistant_ui::champs::lire_nombre)
@@ -613,13 +703,13 @@ impl Options {
         widgets::option_row(
             ui,
             pal,
-            "Accessoire absent",
-            "Proposer d'ajouter à la liste d'achat la pince préconisée quand elle manque au magasin.",
+            t!("Accessoire absent"),
+            t!("Proposer d'ajouter à la liste d'achat la pince préconisée quand elle manque au magasin."),
             |ui| {
-                widgets::switch(ui, pal, &mut a.accessoire_absent, "Accessoire absent");
+                widgets::switch(ui, pal, &mut a.accessoire_absent, t!("Accessoire absent"));
             },
         );
-        widgets::option_row(ui, pal, "Seuil de réapprovisionnement", "Valeur proposée pour un nouvel outil.", |ui| {
+        widgets::option_row(ui, pal, t!("Seuil de réapprovisionnement"), t!("Valeur proposée pour un nouvel outil."), |ui| {
             ui.add(egui::DragValue::new(&mut a.seuil).custom_parser(makercraft_assistant_ui::champs::lire_nombre).range(0..=99));
         });
     }
@@ -630,8 +720,8 @@ impl Options {
         widgets::option_row(
             ui,
             pal,
-            "Mode",
-            "Copier-coller : la consigne est copiée, vous la collez dans le chat de l'IA, puis vous recollez sa réponse. Requête directe : MakerCraft interroge le service lui-même (clé nécessaire).",
+            t!("Mode"),
+            t!("Copier-coller : la consigne est copiée, vous la collez dans le chat de l'IA, puis vous recollez sa réponse. Requête directe : MakerCraft interroge le service lui-même (clé nécessaire)."),
             |ui| {
                 egui::ComboBox::from_id_salt("ia-mode").width(180.0).selected_text(d.mode.libelle()).show_ui(ui, |ui| {
                     for m in ModeIa::TOUS {
@@ -641,28 +731,28 @@ impl Options {
             },
         );
         let directe = d.mode == ModeIa::Directe;
-        widgets::option_row(ui, pal, "Adresse du service", "Service compatible « chat/completions » (Mistral, OpenAI, Ollama local...).", |ui| {
+        widgets::option_row(ui, pal, t!("Adresse du service"), t!("Service compatible « chat/completions » (Mistral, OpenAI, Ollama local...)."), |ui| {
             ui.add_enabled(directe, egui::TextEdit::singleline(&mut d.adresse).desired_width(260.0));
         });
-        widgets::option_row(ui, pal, "Modèle", "Nom du modèle demandé au service.", |ui| {
+        widgets::option_row(ui, pal, t!("Modèle"), t!("Nom du modèle demandé au service."), |ui| {
             ui.add_enabled(directe, egui::TextEdit::singleline(&mut d.modele).desired_width(260.0));
         });
         let deja = ia::cle().is_some();
         let help = if deja {
-            "Une clé est rangée dans le coffre de Windows. En saisir une autre la remplace ; champ vide puis Ranger l'efface."
+            t!("Une clé est rangée dans le coffre de Windows. En saisir une autre la remplace ; champ vide puis Ranger l'efface.")
         } else {
-            "Rangée dans le coffre de Windows, jamais dans les préférences."
+            t!("Rangée dans le coffre de Windows, jamais dans les préférences.")
         };
         let (cle, cle_msg) = (&mut self.cle, &mut self.cle_msg);
-        widgets::option_row(ui, pal, "Clé du service", help, |ui| {
+        widgets::option_row(ui, pal, t!("Clé du service"), help, |ui| {
             ui.add_enabled(
                 directe,
                 egui::TextEdit::singleline(cle).password(true).desired_width(180.0).hint_text(if deja { "••••••••" } else { "" }),
             );
-            if widgets::button(ui, pal, None, "Ranger", Kind::Plain, directe).clicked() {
+            if widgets::button(ui, pal, None, t!("Ranger"), Kind::Plain, directe).clicked() {
                 *cle_msg = match ia::ranger_cle(cle.trim()) {
-                    Ok(()) if cle.trim().is_empty() => "Clé effacée.".to_owned(),
-                    Ok(()) => "Clé rangée.".to_owned(),
+                    Ok(()) if cle.trim().is_empty() => t!("Clé effacée.").to_owned(),
+                    Ok(()) => t!("Clé rangée.").to_owned(),
                     Err(e) => e,
                 };
                 cle.clear();
@@ -671,23 +761,23 @@ impl Options {
         if !self.cle_msg.is_empty() {
             ui.label(RichText::new(&self.cle_msg).size(12.0).color(pal.weak));
         }
-        widgets::option_row(ui, pal, "Lien du chat (copier-coller)", "Page ouverte par le bouton « Ouvrir l'IA » de l'assistant.", |ui| {
+        widgets::option_row(ui, pal, t!("Lien du chat (copier-coller)"), t!("Page ouverte par le bouton « Ouvrir l'IA » de l'assistant."), |ui| {
             ui.add(egui::TextEdit::singleline(&mut d.lien_web).desired_width(260.0));
         });
-        widgets::option_row(ui, pal, "Lire la page du fournisseur", "Le texte de la page (lien glissé ou collé) est joint à la consigne.", |ui| {
-            widgets::switch(ui, pal, &mut d.lire_page, "Lire la page du fournisseur");
+        widgets::option_row(ui, pal, t!("Lire la page du fournisseur"), t!("Le texte de la page (lien glissé ou collé) est joint à la consigne."), |ui| {
+            widgets::switch(ui, pal, &mut d.lire_page, t!("Lire la page du fournisseur"));
         });
         widgets::option_row(
             ui,
             pal,
-            "Photo proposée par l'IA",
-            "L'IA peut indiquer le lien d'une photo de l'outil, téléchargée après accord.",
+            t!("Photo proposée par l'IA"),
+            t!("L'IA peut indiquer le lien d'une photo de l'outil, téléchargée après accord."),
             |ui| {
-                widgets::switch(ui, pal, &mut d.photo, "Photo proposée par l'IA");
+                widgets::switch(ui, pal, &mut d.photo, t!("Photo proposée par l'IA"));
             },
         );
         ui.add_space(6.0);
-        ui.label(RichText::new("Consigne ajoutée à celle de MakerCraft (facultative)").size(12.5).color(pal.weak));
+        ui.label(RichText::new(t!("Consigne ajoutée à celle de MakerCraft (facultative)")).size(12.5).color(pal.weak));
         ui.add(egui::TextEdit::multiline(&mut d.consigne).desired_rows(5).desired_width(f32::INFINITY));
     }
 
@@ -698,47 +788,47 @@ impl Options {
         widgets::option_row(
             ui,
             pal,
-            "Dossier des modèles",
+            t!("Dossier des modèles"),
             &chemin(
                 &f.dossier_modeles,
-                "Modèles livrés avec MakerCraft. Un fichier du même nom (fiche-outil.typ, etiquette.typ, fiche-accessoire.typ) dans le dossier choisi le remplace.",
+                t!("Modèles livrés avec MakerCraft. Un fichier du même nom (fiche-outil.typ, etiquette.typ, fiche-accessoire.typ) dans le dossier choisi le remplace."),
             ),
             |ui| {
-                if widgets::button(ui, pal, Some(Icon::Open), "Choisir...", Kind::Plain, true).clicked()
+                if widgets::button(ui, pal, Some(Icon::Open), t!("Choisir..."), Kind::Plain, true).clicked()
                     && let Some(d) = rfd::FileDialog::new().pick_folder()
                 {
                     f.dossier_modeles = d;
                 }
-                if widgets::button(ui, pal, None, "Par défaut", Kind::Plain, !f.dossier_modeles.as_os_str().is_empty()).clicked() {
+                if widgets::button(ui, pal, None, t!("Par défaut"), Kind::Plain, !f.dossier_modeles.as_os_str().is_empty()).clicked() {
                     f.dossier_modeles = PathBuf::new();
                 }
             },
         );
         let perso = !f.dossier_modeles.as_os_str().is_empty();
         let aide = if perso {
-            "Pose les modèles livrés dans le dossier ; ceux qui y sont déjà ne sont pas touchés."
+            t!("Pose les modèles livrés dans le dossier ; ceux qui y sont déjà ne sont pas touchés.")
         } else {
-            "Choisissez d'abord un dossier des modèles."
+            t!("Choisissez d'abord un dossier des modèles.")
         };
         let mut msg = None;
-        widgets::option_row(ui, pal, "Adapter les modèles", aide, |ui| {
-            if widgets::button(ui, pal, None, "Copier les modèles livrés", Kind::Plain, perso).clicked() {
+        widgets::option_row(ui, pal, t!("Adapter les modèles"), aide, |ui| {
+            if widgets::button(ui, pal, None, t!("Copier les modèles livrés"), Kind::Plain, perso).clicked() {
                 msg = Some(match makercraft_fiches::copier_modeles(&f.dossier_modeles) {
-                    Ok(v) if v.is_empty() => "Les modèles étaient déjà dans le dossier.".to_owned(),
-                    Ok(v) => format!("Copié : {}.", v.join(", ")),
-                    Err(e) => format!("Modèles non copiés : {e}"),
+                    Ok(v) if v.is_empty() => t!("Les modèles étaient déjà dans le dossier.").to_owned(),
+                    Ok(v) => tf!("Copié : {}.", v.join(", ")),
+                    Err(e) => tf!("Modèles non copiés : {e}"),
                 });
             }
         });
         for nom in makercraft_fiches::modeles_modifies(&f.dossier_modeles) {
-            widgets::option_row(ui, pal, nom, "Modifié par rapport au modèle livré.", |ui| {
-                if widgets::button(ui, pal, None, "Revenir au modèle d'origine", Kind::Plain, true)
-                    .on_hover_text("Votre version est gardée à côté, avec l'extension .ancien")
+            widgets::option_row(ui, pal, nom, t!("Modifié par rapport au modèle livré."), |ui| {
+                if widgets::button(ui, pal, None, t!("Revenir au modèle d'origine"), Kind::Plain, true)
+                    .on_hover_text(t!("Votre version est gardée à côté, avec l'extension .ancien"))
                     .clicked()
                 {
                     msg = Some(match makercraft_fiches::retablir_modele(&f.dossier_modeles, nom) {
-                        Ok(p) => format!("{nom} rétabli ; votre version est dans {}.", p.display()),
-                        Err(e) => format!("{nom} non rétabli : {e}"),
+                        Ok(p) => tf!("{nom} rétabli ; votre version est dans {}.", p.display()),
+                        Err(e) => tf!("{nom} non rétabli : {e}"),
                     });
                 }
             });
@@ -749,53 +839,53 @@ impl Options {
         if !self.modeles_msg.is_empty() {
             ui.label(RichText::new(&self.modeles_msg).size(12.0).color(pal.weak));
         }
-        widgets::option_row(ui, pal, "Papier", "Format des fiches outil et accessoire ; l'étiquette garde sa taille de 50 x 25 mm.", |ui| {
+        widgets::option_row(ui, pal, t!("Papier"), t!("Format des fiches outil et accessoire ; l'étiquette garde sa taille de 50 x 25 mm."), |ui| {
             egui::ComboBox::from_id_salt("fi-papier").width(120.0).selected_text(f.papier.libelle()).show_ui(ui, |ui| {
                 for p in Papier::TOUS {
                     ui.selectable_value(&mut f.papier, p, p.libelle());
                 }
             });
-            widgets::switch(ui, pal, &mut f.paysage, "Paysage");
+            widgets::switch(ui, pal, &mut f.paysage, t!("Paysage"));
         });
         widgets::option_row(
             ui,
             pal,
-            "Enregistrer le PDF à la réception",
-            "La fiche est rangée dans le dossier ci-dessous quand l'assistant se termine.",
+            t!("Enregistrer le PDF à la réception"),
+            t!("La fiche est rangée dans le dossier ci-dessous quand l'assistant se termine."),
             |ui| {
-                widgets::switch(ui, pal, &mut f.pdf_auto, "Enregistrer le PDF à la réception");
+                widgets::switch(ui, pal, &mut f.pdf_auto, t!("Enregistrer le PDF à la réception"));
             },
         );
         let defaut = f.dossier_fiches().display().to_string();
-        widgets::option_row(ui, pal, "Dossier des fiches", &chemin(&f.dossier_pdf, &defaut), |ui| {
-            if widgets::button(ui, pal, Some(Icon::Open), "Choisir...", Kind::Plain, true).clicked()
+        widgets::option_row(ui, pal, t!("Dossier des fiches"), &chemin(&f.dossier_pdf, &defaut), |ui| {
+            if widgets::button(ui, pal, Some(Icon::Open), t!("Choisir..."), Kind::Plain, true).clicked()
                 && let Some(d) = rfd::FileDialog::new().pick_folder()
             {
                 f.dossier_pdf = d;
             }
         });
-        widgets::option_row(ui, pal, "Nom du fichier", "{T} : numéro de l'outil, {perso} : numéro personnel, {nom} : désignation.", |ui| {
+        widgets::option_row(ui, pal, t!("Nom du fichier"), t!("{T} : numéro de l'outil, {perso} : numéro personnel, {nom} : désignation."), |ui| {
             ui.add(egui::TextEdit::singleline(&mut f.motif).desired_width(200.0));
         });
         widgets::option_row(
             ui,
             pal,
-            "Effacer l'aperçu",
-            "Le PDF temporaire de « Prévisualiser » est effacé s'il n'est ni enregistré ni imprimé.",
+            t!("Effacer l'aperçu"),
+            t!("Le PDF temporaire de « Prévisualiser » est effacé s'il n'est ni enregistré ni imprimé."),
             |ui| {
-                widgets::switch(ui, pal, &mut f.effacer_apercu, "Effacer l'aperçu");
+                widgets::switch(ui, pal, &mut f.effacer_apercu, t!("Effacer l'aperçu"));
             },
         );
-        widgets::option_row(ui, pal, "QR code", "Imprimé sur la fiche : numéro, désignation et cotes.", |ui| {
-            widgets::switch(ui, pal, &mut f.qr, "QR code");
+        widgets::option_row(ui, pal, t!("QR code"), t!("Imprimé sur la fiche : numéro, désignation et cotes."), |ui| {
+            widgets::switch(ui, pal, &mut f.qr, t!("QR code"));
         });
     }
 
     fn recents(&mut self, ui: &mut Ui, pal: &Palette) {
         let n = self.draft.recents.len();
         let d = &mut self.draft;
-        widgets::option_row(ui, pal, "Fichiers récents", &format!("{n} fichier(s) dans Fichier > Fichiers récents."), |ui| {
-            if widgets::button(ui, pal, None, "Vider les listes", Kind::Plain, n > 0 || !d.recent_dirs.is_empty()).clicked() {
+        widgets::option_row(ui, pal, t!("Fichiers récents"), &tf!("{n} fichier(s) dans Fichier > Fichiers récents."), |ui| {
+            if widgets::button(ui, pal, None, t!("Vider les listes"), Kind::Plain, n > 0 || !d.recent_dirs.is_empty()).clicked() {
                 d.recents.clear();
                 d.recent_dirs.clear();
             }
@@ -865,9 +955,9 @@ fn extension(ui: &mut Ui, pal: &Palette, host: &Host, i: usize) -> Option<Outcom
     let prefix = format!("{id}.");
     let mut out = None;
     for c in host.commands().iter().filter(|c| c.id.starts_with(&prefix)) {
-        let help = format!("{}   ·   menu {}", c.id, c.menu.replace('/', " > "));
+        let help = tf!("{}   ·   menu {}", c.id, c.menu.replace('/', " > "));
         widgets::option_row(ui, pal, c.label, &help, |ui| {
-            if widgets::button(ui, pal, Some(Icon::Play), "Exécuter...", Kind::Plain, true).clicked() {
+            if widgets::button(ui, pal, Some(Icon::Play), t!("Exécuter..."), Kind::Plain, true).clicked() {
                 out = Some(Outcome::Run(c.clone()));
             }
         });
@@ -949,20 +1039,20 @@ fn about_software(ui: &mut Ui, pal: &Palette, host: &Host, logo: Option<&Texture
                     if let Some(u) = about::lien("Facebook") {
                         link_icon(ui, pal, Icon::People, "Facebook", u);
                     }
-                    link_icon(ui, pal, Icon::Globe, "Site", about::SITE);
-                    link_icon(ui, pal, Icon::Mail, "Contact", &format!("mailto:{}?subject=MakerCraft", about::CONTACT));
+                    link_icon(ui, pal, Icon::Globe, t!("Site"), about::SITE);
+                    link_icon(ui, pal, Icon::Mail, t!("Contact"), &format!("mailto:{}?subject=MakerCraft", about::CONTACT));
                 });
             });
             ui.add_space(4.0);
-            let tip = format!("Déclaration RGPD FeBe : version {}", about::rgpd_version());
+            let tip = tf!("Déclaration RGPD FeBe : version {}", about::rgpd_version());
             let lib = about::main_library();
             egui::Grid::new("fiche-logiciel").num_columns(2).min_row_height(0.0).spacing(vec2(16.0, 3.0)).show(ui, |ui| {
                 for (k, v, t) in [
-                    ("Auteur", about::AUTHOR, None),
-                    ("Droits", about::COPYRIGHT, None),
-                    ("Licence", about::LICENSE, None),
-                    ("RGPD", about::rgpd_reference(), Some(tip.as_str())),
-                    ("Bibliothèque", lib.as_str(), None),
+                    (t!("Auteur"), about::AUTHOR, None),
+                    (tc!("licence", "Droits"), about::COPYRIGHT, None),
+                    (t!("Licence"), t!(about::LICENSE), None),
+                    (t!("RGPD"), about::rgpd_reference(), Some(tip.as_str())),
+                    (t!("Bibliothèque"), lib.as_str(), None),
                 ] {
                     ui.label(RichText::new(k).size(13.0).color(pal.weak));
                     let r = ui.label(RichText::new(v).size(13.5));
@@ -975,10 +1065,10 @@ fn about_software(ui: &mut Ui, pal: &Palette, host: &Host, logo: Option<&Texture
         });
     });
     ui.add_space(10.0);
-    ui.label(RichText::new(about::TAGLINE).strong());
-    text_box(ui, pal, about::PRESENTATION);
+    ui.label(RichText::new(t!(about::TAGLINE)).strong());
+    text_box(ui, pal, t!(about::PRESENTATION));
     let exts: Vec<&str> = host.extensions().iter().map(|e| e.0).collect();
-    ui.label(RichText::new(format!("Extensions chargées : {}", exts.join(", "))).size(12.5).color(pal.weak));
+    ui.label(RichText::new(tf!("Extensions chargées : {}", exts.join(", "))).size(12.5).color(pal.weak));
 }
 
 /// Onglet « L'Auteur » : la photo reste en place, la bio défile à côté.
@@ -995,7 +1085,7 @@ fn about_author(ui: &mut Ui, pal: &Palette, photo: Option<&TextureHandle>) {
             ui.label(RichText::new(about::AUTHOR).font(theme::bold(19.0)));
             ScrollArea::vertical().id_salt("a-propos-bio").auto_shrink([false, false]).show(ui, |ui| {
                 ui.set_width(ui.available_width() - 6.0);
-                text_box_lie(ui, pal, &format!("{}\n\n{}", about::BIO.trim(), about::ORIGIN));
+                text_box_lie(ui, pal, &format!("{}\n\n{}", about::BIO.trim(), t!(about::ORIGIN)));
             });
         });
     });
@@ -1004,10 +1094,10 @@ fn about_author(ui: &mut Ui, pal: &Palette, photo: Option<&TextureHandle>) {
 /// Onglet « RGPD » : règlement et version de la déclaration sur une ligne fixe, le texte défile.
 fn about_rgpd(ui: &mut Ui, pal: &Palette) {
     ui.horizontal_wrapped(|ui| {
-        ui.label(RichText::new("Règlement").size(13.0).color(pal.weak));
+        ui.label(RichText::new(t!("Règlement")).size(13.0).color(pal.weak));
         ui.label(RichText::new(about::rgpd_reference()).size(13.5));
         ui.add_space(14.0);
-        ui.label(RichText::new("Déclaration FeBe").size(13.0).color(pal.weak));
+        ui.label(RichText::new(t!("Déclaration FeBe")).size(13.0).color(pal.weak));
         ui.label(RichText::new(about::rgpd_version()).size(13.5));
     });
     ui.add_space(6.0);
@@ -1020,13 +1110,13 @@ fn about_rgpd(ui: &mut Ui, pal: &Palette) {
 fn about_sources(ui: &mut Ui, pal: &Palette) {
     for (name, lib, what, url) in about::SOURCES {
         let title = if lib.is_empty() { (*name).to_owned() } else { format!("{name} {}", about::version_of(lib)) };
-        widgets::option_row(ui, pal, &title, what, |ui| {
+        widgets::option_row(ui, pal, &title, t!(what), |ui| {
             ui.hyperlink_to(RichText::new(short(url)).font(theme::mono(12.0)).color(pal.blue), *url);
         });
     }
     ui.add_space(8.0);
-    ui.label(RichText::new("Remerciements").font(theme::bold(15.0)));
-    text_box(ui, pal, about::THANKS);
+    ui.label(RichText::new(t!("Remerciements")).font(theme::bold(15.0)));
+    text_box(ui, pal, t!(about::THANKS));
 }
 
 /// Onglet « Droits d'auteur » : nom et droits fixes en haut, le texte défile.
@@ -1036,7 +1126,7 @@ fn about_rights(ui: &mut Ui, pal: &Palette) {
         ui.label(RichText::new(about::COPYRIGHT).size(14.0));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.hyperlink_to(RichText::new("gnu.org/licenses/gpl-3.0").size(12.5).color(pal.blue), "https://www.gnu.org/licenses/gpl-3.0.html");
-            ui.label(RichText::new("Texte intégral : fichier LICENSE ·").size(12.5).color(pal.weak));
+            ui.label(RichText::new(t!("Texte intégral : fichier LICENSE ·")).size(12.5).color(pal.weak));
         });
     });
     ui.add_space(6.0);
@@ -1067,12 +1157,12 @@ fn version_badge(ui: &mut Ui, pal: &Palette, name: &str, version: &str) {
 fn about_updates(ui: &mut Ui, pal: &Palette, prefs: &Prefs) -> bool {
     let mut check = false;
     widgets::option_row(ui, pal, "MakerCraft", &about::version_label(), |_| {});
-    let demarrage = if prefs.check_updates { "activée" } else { "désactivée (par défaut)" };
-    let help = format!(
+    let demarrage = if prefs.check_updates { t!("activée") } else { t!("désactivée (par défaut)") };
+    let help = tf!(
         "MakerCraft demande à GitHub (FeBeSoft/makercraft) la dernière version publiée, préversions comprises : quand on clique sur « Mettre à jour » dans la barre du haut, ou sur « Vérifier maintenant ». Au démarrage : {demarrage}, à régler dans Options > Général > Démarrage. Seule l'adresse IP de l'ordinateur est transmise à GitHub ; aucune autre donnée."
     );
-    widgets::option_row(ui, pal, "Vérification des mises à jour", &help, |ui| {
-        if widgets::button(ui, pal, None, "Vérifier maintenant", Kind::Plain, true).clicked() {
+    widgets::option_row(ui, pal, t!("Vérification des mises à jour"), &help, |ui| {
+        if widgets::button(ui, pal, None, t!("Vérifier maintenant"), Kind::Plain, true).clicked() {
             check = true;
         }
     });
@@ -1080,14 +1170,14 @@ fn about_updates(ui: &mut Ui, pal: &Palette, prefs: &Prefs) -> bool {
         widgets::option_row(
             ui,
             pal,
-            "Version passée",
-            &format!("{} : vous avez choisi de ne plus la proposer. Une version plus récente sera proposée normalement.", prefs.skipped_version),
+            t!("Version passée"),
+            &tf!("{} : vous avez choisi de ne plus la proposer. Une version plus récente sera proposée normalement.", prefs.skipped_version),
             |_| {},
         );
     }
     ui.add_space(8.0);
-    ui.label(RichText::new("Versions des sources utilisées").font(theme::bold(14.0)));
-    ui.label(RichText::new("Lues dans Cargo.lock à la compilation.").size(12.0).color(pal.weak));
+    ui.label(RichText::new(t!("Versions des sources utilisées")).font(theme::bold(14.0)));
+    ui.label(RichText::new(t!("Lues dans Cargo.lock à la compilation.")).size(12.0).color(pal.weak));
     ui.add_space(4.0);
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
@@ -1103,14 +1193,14 @@ fn about_contact(ui: &mut Ui, pal: &Palette) {
     text_box(
         ui,
         pal,
-        "Pour une idée, un atelier à ajouter ou un problème, écris à l'adresse de MakerCraft en joignant les informations de version. Les autres contacts FeBe sont sur le site de MakerCraft.",
+        t!("Pour une idée, un atelier à ajouter ou un problème, écris à l'adresse de MakerCraft en joignant les informations de version. Les autres contacts FeBe sont sur le site de MakerCraft."),
     );
     ui.add_space(8.0);
     ui.horizontal(|ui| {
         if widgets::button(ui, pal, None, about::CONTACT, Kind::Primary, true).clicked() {
             ui.ctx().open_url(egui::OpenUrl::new_tab(format!("mailto:{}?subject=MakerCraft", about::CONTACT)));
         }
-        if widgets::button(ui, pal, None, "Copier les informations de version", Kind::Plain, true).clicked() {
+        if widgets::button(ui, pal, None, t!("Copier les informations de version"), Kind::Plain, true).clicked() {
             ui.ctx().copy_text(about::version_info());
         }
     });

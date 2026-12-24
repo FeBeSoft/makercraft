@@ -26,11 +26,33 @@ Après un changement d'outil, seul le Z est à refaire.
 
 La fenêtre **Machine en direct** garde la position, l'avancement et l'arrêt visibles pendant que vous travaillez dans un autre atelier.
 
+## Changer d'outil en cours de programme
+
+À la pause, la broche s'arrête, l'outil monte à 20 mm au moins au-dessus du martyr, puis va au coin de la table. Il ne redescend jamais tout seul. Ce retour demande un zéro table valable : sans lui, la machine reste où elle est et vous l'écartez avec les flèches.
+
+Montez l'outil, revenez au-dessus de la pièce, puis **Refaire le Z**. X et Y sont gardés. **Reprendre** ramène l'outil à sa place, en hauteur d'abord, et le programme continue.
+
+Si le programme est écrit en coordonnées relatives, MakerCraft ne saurait pas revenir au bon endroit : le bandeau demande alors de ne pas bouger la machine.
+
+## Arrêter
+
+**ARRÊT** freine la machine, attend qu'elle soit immobile, puis coupe la broche et vide la carte. La position est gardée. Un second appui coupe net, sans attendre : le zéro table est alors à refaire.
+
+Tant qu'un programme tourne, **Déconnecter** est grisé, et fermer MakerCraft propose d'arrêter la machine avant de quitter.
+
+## Quand quelque chose ne va pas
+
+- **Ligne refusée** : la machine se met en pause et la fenêtre montre la ligne. Le plus sûr est d'arrêter. Continuer saute la ligne, et la suite peut passer au mauvais endroit.
+- **La carte ne répond plus** : plus rien n'est envoyé. La machine peut encore finir ce qu'elle a reçu, coupez son alimentation.
+- **Réponses perdues** : l'envoi se fige, car on ne sait plus ce que la carte a reçu. Appuyez sur ARRÊT, vérifiez le câble USB et ce qui peut le parasiter (broche, aspirateur), puis reprenez à la ligne voulue.
+- **La carte a redémarré** : sa position est perdue, refaites les zéros.
+- **Correction de calibrage impossible** : le programme ne part pas. En mode élève, seul le prof peut le lancer sans correction.
+
 ## Reprendre un programme arrêté
 
 **Reprendre à...** repart d'une ligne choisie. Avant de continuer, MakerCraft relit tout ce qui précède pour retrouver la position, l'avance et la rotation. **Début de la passe** remonte au dernier déplacement rapide, ce qui évite une marque sur la pièce.
 
-Lisez la phrase qui décrit ce que la machine va faire. Un arrêt en plein mouvement peut avoir fait perdre des pas : vérifiez le zéro pièce avant de repartir.
+L'arrosage et la broche sont remis en marche s'ils tournaient à cet endroit. Lisez la phrase qui décrit ce que la machine va faire. Un arrêt net peut avoir fait perdre des pas : vérifiez le zéro pièce avant de repartir.
 
 ## La caméra
 

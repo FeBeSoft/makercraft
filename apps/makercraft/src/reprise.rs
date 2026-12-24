@@ -12,6 +12,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+use makercraft_langue::{t, tf};
 use serde::{Deserialize, Serialize};
 
 /// Intervalle entre deux copies d'un projet modifié.
@@ -48,7 +49,7 @@ pub struct Recovery {
 
 impl Recovery {
     pub fn name(&self) -> String {
-        self.original.as_ref().and_then(|p| p.file_name()).map_or_else(|| "Sans titre.mkc".to_owned(), |n| n.to_string_lossy().into_owned())
+        self.original.as_ref().and_then(|p| p.file_name()).map_or_else(|| t!("Sans titre.mkc").to_owned(), |n| n.to_string_lossy().into_owned())
     }
 }
 
@@ -86,10 +87,10 @@ pub fn clear(original: Option<&Path>) {
 fn age(path: &Path) -> String {
     let secs = std::fs::metadata(path).and_then(|m| m.modified()).ok().and_then(|t| SystemTime::now().duration_since(t).ok()).map_or(0, |d| d.as_secs());
     match secs / 60 {
-        0 => "il y a moins d'une minute".to_owned(),
-        m if m < 60 => format!("il y a {m} min"),
-        m if m < 48 * 60 => format!("il y a {} h", m / 60),
-        m => format!("il y a {} jours", m / 1440),
+        0 => t!("il y a moins d'une minute").to_owned(),
+        m if m < 60 => tf!("il y a {m} min"),
+        m if m < 48 * 60 => tf!("il y a {} h", m / 60),
+        m => tf!("il y a {} jours", m / 1440),
     }
 }
 

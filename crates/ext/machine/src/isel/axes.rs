@@ -2,6 +2,7 @@
 //! 99,5), sens, courses, vitesses. Les conversions mm vers impulsions partent toujours d'une cible
 //! absolue en mm : l'arrondi ne s'accumule pas d'un mouvement à l'autre.
 
+use makercraft_langue::{t, tf};
 use super::protocol::{Axis, MAX_PULSES, MAX_SPEED};
 
 /// Un axe.
@@ -42,7 +43,7 @@ impl IselMachine {
     /// la sortie 2 (valeur 1), rapides à 15 mm/s (1840 imp/s essayés en jog).
     pub fn cpm_2018() -> Self {
         Self {
-            name: "Isel CPM 2018-TS".to_owned(),
+            name: t!("Isel CPM 2018-TS").to_owned(),
             axes: [
                 IselAxis { pulses_per_mm: 100.0, inverted: false, min_mm: 0.0, max_mm: 200.0 },
                 IselAxis { pulses_per_mm: 100.0, inverted: true, min_mm: -172.0, max_mm: 0.0 },
@@ -98,15 +99,15 @@ impl IselMachine {
         for a in Axis::ALL {
             let ax = self.axis(a);
             if !(ax.pulses_per_mm > 0.0 && ax.pulses_per_mm.is_finite() && ax.pulses_per_mm <= 2000.0) {
-                v.push(format!("{} : impulsions par mm invalides ({})", a.name(), ax.pulses_per_mm));
+                v.push(tf!("{} : impulsions par mm invalides ({})", a.name(), ax.pulses_per_mm));
             }
             if ax.min_mm >= ax.max_mm {
-                v.push(format!("{} : course basse supérieure ou égale à la course haute", a.name()));
+                v.push(tf!("{} : course basse supérieure ou égale à la course haute", a.name()));
             }
         }
-        for (name, s) in [("rapides", self.rapid_mm_s), ("avance maxi", self.max_feed_mm_s)] {
+        for (name, s) in [(t!("rapides"), self.rapid_mm_s), (t!("avance maxi"), self.max_feed_mm_s)] {
             if !(s > 0.0 && s.is_finite()) {
-                v.push(format!("vitesse des {name} invalide"));
+                v.push(tf!("vitesse des {name} invalide"));
             }
         }
         v

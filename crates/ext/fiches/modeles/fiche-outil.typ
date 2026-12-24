@@ -1,19 +1,21 @@
 // Fiche outil de MakerCraft (modèle livré). Les données arrivent en JSON dans sys.inputs ;
 // copiez ce fichier dans le dossier des modèles (Options > Fiches et documents) pour l'adapter.
 #let d = json(bytes(sys.inputs.donnees))
+// texte dans la langue choisie ; les mots entre accolades sont remplacés par leur valeur
+#let t(s, ..v) = v.named().pairs().fold(d.textes.at(s, default: s), (r, x) => r.replace("{" + x.at(0) + "}", str(x.at(1))))
 #let orange = rgb("#E87A14")
 #let gris = rgb("#6B717C")
 
-#set document(title: "Fiche outil T" + str(d.numero), author: "MakerCraft")
+#set document(title: t("Fiche outil T{numero}", numero: d.numero), author: "MakerCraft")
 #set page(paper: d.papier, flipped: d.paysage, margin: 12mm)
-#set text(font: ("Segoe UI", "Libertinus Serif"), size: 10pt, lang: "fr")
+#set text(font: ("Segoe UI", "Libertinus Serif"), size: 10pt, lang: d.langue)
 
 #grid(
   columns: (1fr, auto),
   align: (left + horizon, right + horizon),
   [
     #text(28pt, weight: "bold", fill: orange)[T#d.numero]
-    #if d.perso != "" [ #h(6pt) #text(13pt, fill: gris)[n° #d.perso] ]
+    #if d.perso != "" [ #h(6pt) #text(13pt, fill: gris, t("n° {perso}", perso: d.perso)) ]
     #linebreak()
     #text(15pt, weight: "bold")[#d.nom]
     #linebreak()
@@ -27,7 +29,7 @@
   columns: (1fr, 1fr),
   gutter: 10mm,
   [
-    #text(11pt, weight: "bold", fill: orange)[Cotes]
+    #text(11pt, weight: "bold", fill: orange, t("Cotes"))
     #table(
       columns: (auto, 1fr, auto),
       stroke: none,
@@ -35,7 +37,7 @@
       ..d.cotes.map(c => (text(weight: "bold")[#c.code], text(fill: gris)[#c.nom], [#c.valeur])).flatten()
     )
     #v(4mm)
-    #text(11pt, weight: "bold", fill: orange)[Achat et stock]
+    #text(11pt, weight: "bold", fill: orange, t("Achat et stock"))
     #table(
       columns: (auto, 1fr),
       stroke: none,
@@ -47,15 +49,15 @@
     #if d.photo {
       align(center, image(d.photo_fichier, width: 100%, height: 60mm, fit: "contain"))
     } else {
-      align(center + horizon, box(width: 100%, height: 60mm, stroke: 0.6pt + gris, radius: 4pt)[#text(fill: gris)[Pas de photo]])
+      align(center + horizon, box(width: 100%, height: 60mm, stroke: 0.6pt + gris, radius: 4pt)[#text(fill: gris, t("Pas de photo"))])
     }
     #if d.remarque != "" [
       #v(4mm)
-      #text(11pt, weight: "bold", fill: orange)[Remarque]
+      #text(11pt, weight: "bold", fill: orange, t("Remarque"))
       #linebreak()
       #d.remarque
     ]
   ],
 )
 
-#place(bottom + left, text(8pt, fill: gris)[Fiche éditée le #d.date par #d.logiciel])
+#place(bottom + left, text(8pt, fill: gris, t("Fiche éditée le {date} par {logiciel}", date: d.date, logiciel: d.logiciel)))

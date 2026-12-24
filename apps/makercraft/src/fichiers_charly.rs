@@ -6,6 +6,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use makercraft_langue::{n, t, tf};
 use makercraft_cam::job::{Job, Trial, tool_label};
 use makercraft_cam::{Move, Park, Step};
 use makercraft_dao::text::Stroke as Trace;
@@ -22,7 +23,7 @@ const DEPUIS: [u32; 2] = [0, 2];
 const DELAI: Duration = Duration::from_secs(30);
 
 /// Réponse affichée quand un de ces fichiers arrive sans l'Interface.
-pub const ABSENTE: &str = "ce fichier s'ouvre avec l'Interface Charly 0.2 ou plus récente, à installer dans Options > Machines";
+pub const ABSENTE: &str = n!("ce fichier s'ouvre avec l'Interface Charly 0.2 ou plus récente, à installer dans Options > Machines");
 
 /// L'Interface de cette version sait-elle le faire ? Une version inconnue est essayée : le
 /// programme répondra.
@@ -79,7 +80,7 @@ impl Lu {
                 points: (0..24).map(|i| f64::from(i) * std::f64::consts::TAU / 24.0).map(|a| c + Vec2::new(a.cos(), a.sin()) * 0.5).collect(),
                 closed: true,
             };
-            v.push(("Points".to_owned(), self.points.iter().map(point).map(rond).collect()));
+            v.push((t!("Points").to_owned(), self.points.iter().map(point).map(rond).collect()));
         }
         v
     }
@@ -94,7 +95,7 @@ impl Lecteur {
 
     pub fn lire(&self, path: &Path) -> Result<Lu, String> {
         let r = self.demander("lire", json!({"fichier": path.display().to_string()}))?;
-        serde_json::from_value(r).map_err(|e| format!("réponse de l'Interface Charly illisible : {e}"))
+        serde_json::from_value(r).map_err(|e| tf!("réponse de l'Interface Charly illisible : {e}"))
     }
 
     /// `entete` : inscrire aussi le brut et la matière dans le fichier.
@@ -108,11 +109,11 @@ impl Lecteur {
 fn programme(job: &Job) -> Value {
     let (x, y, z) = job.stock_size;
     let dz = job.trial.lift() + if job.z0_under { z } else { 0.0 };
-    let mut notes = vec![format!("Brut {x} x {y} x {z} mm, Z0 = {}", if job.z0_under { "dessus du martyr" } else { "dessus du brut" })];
+    let mut notes = vec![tf!("Brut {x} x {y} x {z} mm, Z0 = {}", if job.z0_under { t!("dessus du martyr") } else { t!("dessus du brut") })];
     match job.trial {
         Trial::None => {}
-        Trial::Dry(d) => notes.push(format!("PASSAGE A VIDE : broche arretee, tout est releve de {d} mm")),
-        Trial::Foam(d) => notes.push(format!("ESSAI DANS UNE MOUSSE de {d} mm posee sur le brut")),
+        Trial::Dry(d) => notes.push(tf!("PASSAGE A VIDE : broche arretee, tout est releve de {d} mm")),
+        Trial::Foam(d) => notes.push(tf!("ESSAI DANS UNE MOUSSE de {d} mm posee sur le brut")),
     }
     let fin = match job.park {
         Park::Work { x, y } => [x, y],
@@ -127,7 +128,7 @@ fn programme(job: &Job) -> Value {
     };
     let operation = |o: &makercraft_cam::Operation| {
         let mut n = vec![format!("{} : {}", o.kind, o.name)];
-        n.extend(o.warnings.iter().map(|a| format!("ATTENTION : {a}")));
+        n.extend(o.warnings.iter().map(|a| tf!("ATTENTION : {a}")));
         json!({
             "notes": n,
             "tr_min": (o.rpm > 0.0 && !job.trial.spindle_off()).then_some(o.rpm),
@@ -188,6 +189,7 @@ pub(crate) mod tests {
             warnings: vec![],
             park: Park::default(),
             arcs: false,
+            pouces: false,
             approach: 0.0,
             z0_under: false,
             trial: Trial::default(),

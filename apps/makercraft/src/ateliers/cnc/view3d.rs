@@ -3,6 +3,7 @@
 //! s'y modifie. L'image n'est recalculée que si la scène, le point de vue ou la taille changent.
 
 use eframe::egui::{self, Align2, ColorImage, CornerRadius, Rect, Sense, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui, pos2, vec2};
+use makercraft_langue::t;
 use makercraft_cao::view3d::{Orbit, Scene3, render};
 
 use crate::theme::{self, Palette};
@@ -69,7 +70,7 @@ impl View3d {
         }
         p.text(rect.left_top() + vec2(12.0, 10.0), Align2::LEFT_TOP, "3D", theme::bold(12.0), pal.weak);
         p.text(rect.left_top() + vec2(36.0, 10.0), Align2::LEFT_TOP, caption, theme::regular(12.0), pal.dim);
-        p.text(rect.right_bottom() - vec2(12.0, 10.0), Align2::RIGHT_BOTTOM, "glisser : tourner  ·  molette : zoom  ·  double-clic : vue de départ", theme::regular(11.0), pal.dim);
+        p.text(rect.right_bottom() - vec2(12.0, 10.0), Align2::RIGHT_BOTTOM, t!("glisser : tourner  ·  molette : zoom  ·  double-clic : vue de départ"), theme::regular(11.0), pal.dim);
         p.rect_stroke(rect, CornerRadius::same(10), Stroke::new(1.0, pal.card_line), StrokeKind::Inside);
     }
 }

@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+use makercraft_langue::t;
 use makercraft_ext_api::{CommandSpec, ExtError, Extension, Registry, Value, json};
 
 use crate::Project;
@@ -15,11 +16,11 @@ impl Extension for C2dExtension {
     }
 
     fn label(&self) -> &'static str {
-        "Projets Carbide Create (.c2d)"
+        t!("Projets Carbide Create (.c2d)")
     }
 
     fn register(&self, r: &mut Registry) -> Result<(), ExtError> {
-        r.add_command(CommandSpec { id: "c2d.info", label: "Contenu d'un projet Carbide Create", menu: "Carbide Create", run: info })
+        r.add_command(CommandSpec { id: "c2d.info", label: t!("Contenu d'un projet Carbide Create"), menu: t!("Carbide Create"), run: info })
     }
 }
 

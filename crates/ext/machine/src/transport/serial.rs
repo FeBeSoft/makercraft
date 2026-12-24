@@ -1,5 +1,6 @@
 //! Port série USB (crate `serialport`). Équivalent de LaserGRBL `ComWrapper/UsbSerial.cs`.
 
+use makercraft_langue::t;
 use std::io::{ErrorKind, Read, Write};
 use std::time::{Duration, Instant};
 
@@ -65,7 +66,7 @@ pub fn list_ports() -> Result<Vec<PortInfo>, TransportError> {
                     parts.push(format!("{:04X}:{:04X}", u.vid, u.pid));
                     parts.join(" — ")
                 }
-                serialport::SerialPortType::BluetoothPort => "Bluetooth".to_owned(),
+                serialport::SerialPortType::BluetoothPort => t!("Bluetooth").to_owned(),
                 serialport::SerialPortType::PciPort => "PCI".to_owned(),
                 serialport::SerialPortType::Unknown => String::new(),
             };

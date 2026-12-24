@@ -11,6 +11,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use makercraft_langue::{t, tf};
 use geo::{BoundingRect, Coord, Distance, Euclidean, LineString, Polygon, Validation};
 use jagua_rs::Instant;
 use jagua_rs::io::ext_repr::{ExtItem, ExtOrientation, ExtRotation, ExtSPolygon, ExtShape};
@@ -178,7 +179,7 @@ impl Job<'_> {
         let mut placements = Vec::with_capacity(e.layout.placed_items.len());
         for i in &e.layout.placed_items {
             let part = usize::try_from(i.item_id).map_err(|e| e.to_string())?;
-            let a = *self.anchors.get(part).ok_or("pièce inconnue")?;
+            let a = *self.anchors.get(part).ok_or(t!("pièce inconnue"))?;
             let raw = f64::from(i.transformation.rotation).rem_euclid(360.0);
             // angle exact, sans l'arrondi du moteur
             let angle = if self.o.turn == Turn::Free { raw } else { (raw / 90.0).round().rem_euclid(4.0) * 90.0 };
@@ -204,14 +205,14 @@ fn finish(parts: &[Part], placements: Vec<Placement>, o: &Options) -> Result<Pla
 pub fn in_rows(parts: &[Part], o: &Options, rows: u32) -> Result<Plan, String> {
     let count: u32 = parts.iter().map(|p| p.quantity).fold(0, u32::saturating_add);
     if count == 0 {
-        return Err("aucune pièce à ranger".to_owned());
+        return Err(t!("aucune pièce à ranger").to_owned());
     }
     if count > MAX_PIECES {
-        return Err(format!("{count} pièces : {MAX_PIECES} au plus"));
+        return Err(tf!("{count} pièces : {MAX_PIECES} au plus"));
     }
     let valid = |v: f64| v.is_finite() && v >= 0.0;
     if rows == 0 || !(valid(o.gap) && valid(o.margin) && o.sheet.iter().all(|v| v.is_finite() && *v > 0.0)) {
-        return Err("plaque, écart, bord ou rangées invalides".to_owned());
+        return Err(t!("plaque, écart, bord ou rangées invalides").to_owned());
     }
     let rows = rows.min(count);
     let cols = count.div_ceil(rows);
@@ -219,7 +220,7 @@ pub fn in_rows(parts: &[Part], o: &Options, rows: u32) -> Result<Plan, String> {
     let mut cell = [0.0_f64; 2];
     for (i, p) in parts.iter().enumerate() {
         if p.outline.len() < 3 || area(&p.outline) < 1e-3 {
-            return Err(format!("pièce {} : contour sans surface", i + 1));
+            return Err(tf!("pièce {} : contour sans surface", i + 1));
         }
         let (lo, hi) = p.outline.iter().fold((Vec2::new(f64::MAX, f64::MAX), Vec2::new(f64::MIN, f64::MIN)), |(l, h), q| (Vec2::new(l.x.min(q.x), l.y.min(q.y)), Vec2::new(h.x.max(q.x), h.y.max(q.y))));
         lows.push(lo);
@@ -227,7 +228,7 @@ pub fn in_rows(parts: &[Part], o: &Options, rows: u32) -> Result<Plan, String> {
     }
     let depth = f64::from(rows) * cell[1] + f64::from(rows - 1) * o.gap + 2.0 * o.margin;
     if depth > o.sheet[1] + 0.02 {
-        return Err(format!("{rows} rangée(s) demandent {depth:.0} mm de profondeur, la plaque en fait {:.0}", o.sheet[1]));
+        return Err(tf!("{rows} rangée(s) demandent {depth:.0} mm de profondeur, la plaque en fait {}", makercraft_langue::unites::pres(o.sheet[1], 0)));
     }
     let copies = parts.iter().enumerate().flat_map(|(i, p)| std::iter::repeat_n(i, p.quantity as usize));
     let placements = copies
@@ -256,22 +257,22 @@ fn check(parts: &[Part], placements: &[Placement], o: &Options) -> Result<(), St
     const TOL: f64 = 0.01;
     for (i, p) in parts.iter().enumerate() {
         if placements.iter().filter(|q| q.part == i).count() != p.quantity as usize {
-            return Err("il manque des pièces dans le rangement".to_owned());
+            return Err(t!("il manque des pièces dans le rangement").to_owned());
         }
     }
     let v: Vec<Polygon<f64>> = placements.iter().map(|p| polygon(parts[p.part].outline.iter().map(|q| p.apply(*q)))).collect();
     let boxes: Vec<_> = v.iter().filter_map(BoundingRect::bounding_rect).collect();
     if boxes.len() != v.len() {
-        return Err("pièce vide".to_owned());
+        return Err(t!("pièce vide").to_owned());
     }
     for (i, a) in boxes.iter().enumerate() {
         if a.min().x < o.margin - TOL || a.min().y < o.margin - TOL || a.max().y > o.sheet[1] - o.margin + TOL {
-            return Err("une pièce dépasse du bord".to_owned());
+            return Err(t!("une pièce dépasse du bord").to_owned());
         }
         for (j, b) in boxes.iter().enumerate().skip(i + 1) {
             let apart = a.min().x - b.max().x > o.gap || b.min().x - a.max().x > o.gap || a.min().y - b.max().y > o.gap || b.min().y - a.max().y > o.gap;
             if !apart && Euclidean.distance(&v[i], &v[j]) < o.gap - TOL {
-                return Err("deux pièces trop proches".to_owned());
+                return Err(t!("deux pièces trop proches").to_owned());
             }
         }
     }
@@ -296,14 +297,14 @@ fn least_height(p: &Part, turn: Turn) -> f64 {
 pub fn nest(parts: &[Part], o: &Options, progress: &Progress) -> Result<Plan, String> {
     let count: u32 = parts.iter().map(|p| p.quantity).fold(0, u32::saturating_add);
     if count == 0 {
-        return Err("aucune pièce à ranger".to_owned());
+        return Err(t!("aucune pièce à ranger").to_owned());
     }
     if count > MAX_PIECES {
-        return Err(format!("{count} pièces : {MAX_PIECES} au plus"));
+        return Err(tf!("{count} pièces : {MAX_PIECES} au plus"));
     }
     let valid = |v: f64| v.is_finite() && v >= 0.0;
     if !(valid(o.gap) && valid(o.margin) && o.sheet.iter().all(|v| v.is_finite() && *v > 0.0)) {
-        return Err("plaque, écart ou bord invalide".to_owned());
+        return Err(t!("plaque, écart ou bord invalide").to_owned());
     }
     let sep = o.gap + SLACK;
     let free = o.sheet[1] - 2.0 * o.margin;
@@ -311,10 +312,10 @@ pub fn nest(parts: &[Part], o: &Options, progress: &Progress) -> Result<Plan, St
     let mut items = Vec::with_capacity(parts.len());
     for (i, p) in parts.iter().enumerate() {
         if p.outline.len() < 3 || area(&p.outline) < 1e-3 || !polygon(p.outline.iter().copied()).is_valid() {
-            return Err(format!("pièce {} : contour qui se croise ou sans surface", i + 1));
+            return Err(tf!("pièce {} : contour qui se croise ou sans surface", i + 1));
         }
         if least_height(p, o.turn) + SLACK > free {
-            return Err(format!("pièce {} : trop grande pour la plaque avec ce bord et ces rotations", i + 1));
+            return Err(tf!("pièce {} : trop grande pour la plaque avec ce bord et ces rotations", i + 1));
         }
         let a = p.outline.iter().fold(Vec2::new(f64::MAX, f64::MAX), |a, q| Vec2::new(a.x.min(q.x), a.y.min(q.y)));
         anchors.push(a);
@@ -328,17 +329,17 @@ pub fn nest(parts: &[Part], o: &Options, progress: &Progress) -> Result<Plan, St
     c.cmpr_cfg.time_limit = o.time.mul_f64(0.2);
     let input = ExtSPInstance { name: "MakerCraft".to_owned(), min_item_separation: sep as f32, items, strip_height: (free + sep) as f32 };
     let importer = Importer::new(c.cde_config, c.poly_simpl_tolerance, c.narrow_concavity_cutoff_ratio);
-    let instance = import_instance(&importer, &input).map_err(|e| format!("pièces refusées par le moteur : {e}"))?;
+    let instance = import_instance(&importer, &input).map_err(|e| tf!("pièces refusées par le moteur : {e}"))?;
     let mut stop = Stop { progress, until: None };
     let mut keep = Keep { job: &job, progress };
     let rng = Xoshiro256PlusPlus::seed_from_u64(1);
-    let end = sparrow::optimizer::optimize(instance, rng, &mut keep, &mut stop, &c.expl_cfg, &c.cmpr_cfg, None).map_err(|e| format!("pas de rangement trouvé : {e}"))?;
+    let end = sparrow::optimizer::optimize(instance, rng, &mut keep, &mut stop, &c.expl_cfg, &c.cmpr_cfg, None).map_err(|e| tf!("pas de rangement trouvé : {e}"))?;
     let last = job.plan(&end);
     // le meilleur rangement contrôlé, même si le dernier ne l'est pas
     match (progress.best(), last) {
         (Some(b), Ok(l)) => Ok(if l.length < b.length { l } else { b }),
         (Some(p), Err(_)) | (None, Ok(p)) => Ok(p),
-        (None, Err(e)) => Err(format!("rangement refusé au contrôle : {e}")),
+        (None, Err(e)) => Err(tf!("rangement refusé au contrôle : {e}")),
     }
 }
 

@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, ScrollArea, Ui, Vec2, vec2};
+use makercraft_langue::{t, tf};
 use makercraft_assistant_parcours::Parcours;
 use makercraft_assistant_ui::{Aide, Assistant, Etape, Style, champs};
 use makercraft_dao::text::{Align, Font, Stroke, Support, TextSpec, trace};
@@ -39,8 +40,8 @@ enum Choix {
 impl Choix {
     fn nom(&self) -> String {
         match self {
-            Self::PorteCles => "Porte-clés".into(),
-            Self::Badge => "Badge".into(),
+            Self::PorteCles => t!("Porte-clés").into(),
+            Self::Badge => t!("Badge").into(),
             Self::Fichier(p) => p.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
         }
     }
@@ -86,7 +87,7 @@ impl ProjetModele {
         });
         f.sort_by_key(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()));
         let choix = [Choix::PorteCles, Choix::Badge].into_iter().chain(f.into_iter().map(Choix::Fichier)).collect();
-        Self { choix, choisi: 0, texte: "Prénom".into(), epaisseur: 3.0, perdre: modifie.then_some(false) }
+        Self { choix, choisi: 0, texte: t!("Prénom").into(), epaisseur: 3.0, perdre: modifie.then_some(false) }
     }
 
     fn actuel(&self) -> &Choix {
@@ -112,7 +113,7 @@ impl ProjetModele {
             lift: 0.0,
         };
         if spec.text.is_empty() {
-            return Err("écris un texte à graver".into());
+            return Err(t!("écris un texte à graver").into());
         }
         let largeur = |v: &[Stroke]| {
             let x = || v.iter().flat_map(|s| &s.points).map(|p| p.x);
@@ -120,13 +121,13 @@ impl ProjetModele {
         };
         let (mut v, manque) = trace(&spec)?;
         if !manque.is_empty() {
-            return Err(format!("la police n'a pas ces caractères : {manque}"));
+            return Err(tf!("la police n'a pas ces caractères : {manque}"));
         }
         let l = largeur(&v);
         if l > place {
             spec.height *= place / l;
             if spec.height < 3.0 {
-                return Err("texte trop long pour cette pièce".into());
+                return Err(t!("texte trop long pour cette pièce").into());
             }
             v = trace(&spec)?.0;
         }
@@ -135,9 +136,9 @@ impl ProjetModele {
         Ok((
             brut,
             vec![
-                Trait { calque: "Gravure", traces: v, kind: PathKind::Gravure, profondeur: (e / 6.0).clamp(0.2, 0.5) },
-                Trait { calque: if porte_cles { "Trou" } else { "Fente" }, traces: vec![trou], kind: PathKind::ContourInterieur, profondeur: e },
-                Trait { calque: "Contour", traces: vec![arrondi(taille[0], taille[1], rayon, c)], kind: PathKind::ContourExterieur, profondeur: e },
+                Trait { calque: t!("Gravure"), traces: v, kind: PathKind::Gravure, profondeur: (e / 6.0).clamp(0.2, 0.5) },
+                Trait { calque: if porte_cles { t!("Trou") } else { t!("Fente") }, traces: vec![trou], kind: PathKind::ContourInterieur, profondeur: e },
+                Trait { calque: t!("Contour"), traces: vec![arrondi(taille[0], taille[1], rayon, c)], kind: PathKind::ContourExterieur, profondeur: e },
             ],
         ))
     }
@@ -145,15 +146,15 @@ impl ProjetModele {
 
 impl Assistant for ProjetModele {
     fn titre(&self) -> String {
-        "Projet depuis un modèle".into()
+        t!("Projet depuis un modèle").into()
     }
 
     fn etapes(&self) -> Vec<Etape> {
-        vec![Etape::new("modele", "Modèle", true)]
+        vec![Etape::new("modele", t!("Modèle"), true)]
     }
 
     fn consigne(&self, _etape: &str) -> String {
-        "Brut, outils et parcours sont déjà réglés ; tout reste modifiable ensuite.".into()
+        t!("Brut, outils et parcours sont déjà réglés ; tout reste modifiable ensuite.").into()
     }
 
     fn contenu(&mut self, ui: &mut Ui, _etape: &str, st: &Style) {
@@ -164,10 +165,10 @@ impl Assistant for ProjetModele {
         });
         ui.add_space(6.0);
         if let Choix::Fichier(p) = self.actuel() {
-            champs::note(ui, st, &format!("Projet de l'atelier : {}. Il s'ouvre comme un projet neuf, le modèle n'est pas modifié.", p.display()));
+            champs::note(ui, st, &tf!("Projet de l'atelier : {}. Il s'ouvre comme un projet neuf, le modèle n'est pas modifié.", p.display()));
         } else {
-            champs::ligne(ui, st, "Texte gravé", |ui| champs::texte(ui, &mut self.texte, "Prénom", 240.0));
-            champs::ligne(ui, st, "Épaisseur de la plaque", |ui| champs::nombre(ui, &mut self.epaisseur, 1.0, 12.0, "mm"));
+            champs::ligne(ui, st, t!("Texte gravé"), |ui| champs::texte(ui, &mut self.texte, t!("Prénom"), 240.0));
+            champs::ligne(ui, st, t!("Épaisseur de la plaque"), |ui| champs::nombre(ui, &mut self.epaisseur, 1.0, 12.0, "mm"));
             match self.traits() {
                 Ok((_, t)) => {
                     let fond = t.last().and_then(|t| t.traces.first()).cloned();
@@ -176,16 +177,16 @@ impl Assistant for ProjetModele {
                 }
                 Err(e) => champs::alerte(ui, st, &e),
             }
-            champs::note(ui, st, "Prévu pour du contreplaqué : change la matière à l'étape Brut, puis demande les vitesses, si la plaque est autre.");
+            champs::note(ui, st, t!("Prévu pour du contreplaqué : change la matière à l'étape Brut, puis demande les vitesses, si la plaque est autre."));
         }
         if let Some(p) = &mut self.perdre {
-            champs::ligne(ui, st, "Le projet ouvert est modifié", |ui| champs::coche(ui, st, p, "Le fermer sans enregistrer", "Le garder"));
+            champs::ligne(ui, st, t!("Le projet ouvert est modifié"), |ui| champs::coche(ui, st, p, t!("Le fermer sans enregistrer"), t!("Le garder")));
         }
     }
 
     fn bloque(&self, _etape: &str) -> Option<String> {
         if self.perdre == Some(false) {
-            return Some("enregistre d'abord le projet ouvert, ou accepte de le fermer".into());
+            return Some(t!("enregistre d'abord le projet ouvert, ou accepte de le fermer").into());
         }
         match self.actuel() {
             Choix::Fichier(_) => None,
@@ -195,7 +196,7 @@ impl Assistant for ProjetModele {
 
     fn aide(&self, _etape: &str) -> Aide {
         Aide {
-            texte: format!(
+            texte: tf!(
                 "Un projet .mkc posé dans {} ou dans le dossier des modèles de la classe apparaît dans cette liste.",
                 dossier_projets().display()
             ),
@@ -204,7 +205,7 @@ impl Assistant for ProjetModele {
     }
 
     fn libelle_fin(&self) -> String {
-        "Créer le projet".into()
+        t!("Créer le projet").into()
     }
 
     fn terminer(&mut self) -> Result<(), String> {
@@ -243,7 +244,7 @@ fn lire(texte: &str) -> Result<Vec<Toolpath>, String> {
     let v = match (f.modele_parcours, f.parcours) {
         (1, Some(p)) => vec![Toolpath { layers: Vec::new(), link: None, ..p }],
         (2, _) if !f.groupe.is_empty() => f.groupe,
-        _ => return Err("fichier vide, ou écrit par une version plus récente de MakerCraft".into()),
+        _ => return Err(t!("fichier vide, ou écrit par une version plus récente de MakerCraft").into()),
     };
     Ok(v)
 }
@@ -264,11 +265,11 @@ impl Cnc {
             Choix::Fichier(p) => self.open(p).map(|_| {
                 // le modèle ne doit pas être écrasé par « Enregistrer »
                 self.path = None;
-                format!("Projet créé d'après « {} » : enregistrez-le sous son nom", m.actuel().nom())
+                tf!("Projet créé d'après « {} » : enregistrez-le sous son nom", m.actuel().nom())
             }),
             _ => self.projet_livre(m),
         };
-        req.push(Request::Status(r.unwrap_or_else(|e| format!("Modèle non ouvert : {e}"))));
+        req.push(Request::Status(r.unwrap_or_else(|e| tf!("Modèle non ouvert : {e}"))));
     }
 
     fn projet_livre(&mut self, m: &ProjetModele) -> Result<String, String> {
@@ -295,9 +296,9 @@ impl Cnc {
         self.selected_path = Some(0);
         self.step = Step::Parcours;
         Ok(if sans_outil.is_empty() {
-            format!("{} créé : vérifiez les parcours, puis la simulation", m.actuel().nom())
+            tf!("{} créé : vérifiez les parcours, puis la simulation", m.actuel().nom())
         } else {
-            format!("{} créé, sans outil proposé pour : {}. Choisissez-le dans les réglages du parcours", m.actuel().nom(), sans_outil.join(", "))
+            tf!("{} créé, sans outil proposé pour : {}. Choisissez-le dans les réglages du parcours", m.actuel().nom(), sans_outil.join(", "))
         })
     }
 
@@ -306,16 +307,16 @@ impl Cnc {
         let d = dossier_projets();
         let _ = std::fs::create_dir_all(&d);
         let Some(p) = rfd::FileDialog::new()
-            .set_title("Enregistrer comme modèle de projet")
+            .set_title(t!("Enregistrer comme modèle de projet"))
             .set_directory(&d)
-            .add_filter("Projet MakerCraft", &["mkc"])
+            .add_filter(t!("Projet MakerCraft"), &["mkc"])
             .save_file()
         else {
             return;
         };
         let r = self.octets().and_then(|b| std::fs::write(&p, b).map_err(|e| e.to_string()));
         req.push(Request::Status(
-            r.map_or_else(|e| format!("Modèle non enregistré : {e}"), |()| format!("Modèle de projet enregistré : {}", p.display())),
+            r.map_or_else(|e| tf!("Modèle non enregistré : {e}"), |()| tf!("Modèle de projet enregistré : {}", p.display())),
         ));
     }
 
@@ -327,21 +328,21 @@ impl Cnc {
             self.selected_path.and_then(|i| self.project.toolpaths.get(i)).cloned().into_iter().collect()
         };
         let Some(premier) = v.first() else { return };
-        let nom = if tous { "Tous les parcours".to_owned() } else { premier.name.clone() };
+        let nom = if tous { t!("Tous les parcours").to_owned() } else { premier.name.clone() };
         let d = dossier_parcours();
         let _ = std::fs::create_dir_all(&d);
         let Some(p) = rfd::FileDialog::new()
-            .set_title("Enregistrer comme modèle de parcours")
+            .set_title(t!("Enregistrer comme modèle de parcours"))
             .set_directory(&d)
             .set_file_name(format!("{nom}{SUFFIXE}"))
-            .add_filter("Modèle de parcours", &["json"])
+            .add_filter(t!("Modèle de parcours"), &["json"])
             .save_file()
         else {
             return;
         };
         req.push(Request::Status(match ecrire(&v).and_then(|t| std::fs::write(&p, t).map_err(|e| e.to_string())) {
-            Ok(()) => format!("Modèle enregistré : {} parcours", v.len()),
-            Err(e) => format!("Modèle non enregistré : {e}"),
+            Ok(()) => tf!("Modèle enregistré : {} parcours", v.len()),
+            Err(e) => tf!("Modèle non enregistré : {e}"),
         }));
     }
 
@@ -354,7 +355,7 @@ impl Cnc {
             l.retain(|p| p.to_string_lossy().ends_with(SUFFIXE));
             l.sort();
             if l.is_empty() {
-                req.push(Request::Status("Le professeur n'a pas encore préparé de modèle de parcours".into()));
+                req.push(Request::Status(t!("Le professeur n'a pas encore préparé de modèle de parcours").into()));
             } else {
                 self.ouvrir(Ouverte::ModeleParcours(Box::new(ListeModeles { l, choisi: 0 })), "cnc-modele-parcours");
             }
@@ -362,7 +363,7 @@ impl Cnc {
         }
         let d = dossier_parcours();
         if let Some(p) =
-            rfd::FileDialog::new().set_title("Parcours depuis un modèle").set_directory(&d).add_filter("Modèle de parcours", &["json"]).pick_file()
+            rfd::FileDialog::new().set_title(t!("Parcours depuis un modèle")).set_directory(&d).add_filter(t!("Modèle de parcours"), &["json"]).pick_file()
         {
             self.charger_modele(&p, req);
         }
@@ -372,7 +373,7 @@ impl Cnc {
         let v = match std::fs::read_to_string(p).map_err(|e| e.to_string()).and_then(|t| lire(&t)) {
             Ok(v) => v,
             Err(e) => {
-                req.push(Request::Status(format!("Modèle illisible : {e}")));
+                req.push(Request::Status(tf!("Modèle illisible : {e}")));
                 return;
             }
         };
@@ -394,10 +395,10 @@ impl Cnc {
         if let [un] = libre.as_slice() {
             let ctx = self.contexte();
             self.ouvrir(Ouverte::Parcours(Box::new(Parcours::nouveau_modele(un.clone(), ctx))), "cnc-parcours");
-            return "Modèle chargé : choisissez les contours dans l'assistant".into();
+            return t!("Modèle chargé : choisissez les contours dans l'assistant").into();
         }
         let calques: Vec<String> = self.sketch.layers().into_iter().map(|l| l.name).collect();
-        self.retenir("modèle de parcours");
+        self.retenir(t!("modèle de parcours"));
         let (total, mut vides) = (libre.len(), Vec::new());
         for mut tp in libre {
             tp.layers.retain(|l| calques.contains(l));
@@ -411,9 +412,9 @@ impl Cnc {
         }
         self.selected_path = Some(self.project.toolpaths.len() - total);
         if vides.is_empty() {
-            format!("{total} parcours ajoutés, sur les contours du même nom")
+            tf!("{total} parcours ajoutés, sur les contours du même nom")
         } else {
-            format!("{total} parcours ajoutés ; à compléter (double-clic pour choisir le contour, puis cocher) : {}", vides.join(", "))
+            tf!("{total} parcours ajoutés ; à compléter (double-clic pour choisir le contour, puis cocher) : {}", vides.join(", "))
         }
     }
 }
@@ -432,15 +433,15 @@ impl ListeModeles {
 
 impl Assistant for ListeModeles {
     fn titre(&self) -> String {
-        "Parcours depuis un modèle".into()
+        t!("Parcours depuis un modèle").into()
     }
 
     fn etapes(&self) -> Vec<Etape> {
-        vec![Etape::new("liste", "Modèle", true)]
+        vec![Etape::new("liste", t!("Modèle"), true)]
     }
 
     fn consigne(&self, _etape: &str) -> String {
-        "Les réglages préparés par le professeur ; il reste à choisir les contours.".into()
+        t!("Les réglages préparés par le professeur ; il reste à choisir les contours.").into()
     }
 
     fn contenu(&mut self, ui: &mut Ui, _etape: &str, _st: &Style) {
@@ -453,11 +454,11 @@ impl Assistant for ListeModeles {
     }
 
     fn aide(&self, _etape: &str) -> Aide {
-        Aide { texte: "Outil, profondeurs, vitesses et ponts viennent du modèle.".into(), page: Some(aide::url("cnc.modeles")) }
+        Aide { texte: t!("Outil, profondeurs, vitesses et ponts viennent du modèle.").into(), page: Some(aide::url("cnc.modeles")) }
     }
 
     fn libelle_fin(&self) -> String {
-        "Prendre".into()
+        t!("Prendre").into()
     }
 
     fn terminer(&mut self) -> Result<(), String> {

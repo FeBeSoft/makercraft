@@ -4,6 +4,7 @@
 //! pour vis à tête conique) se fait de la même façon, avec la même fraise : l'hélice de finition
 //! y descend à petit pas, chaque tour laissant une marche plus fine.
 
+use makercraft_langue::{t, tf};
 use makercraft_geom::{Vec2, Vec3};
 
 use crate::{Heights, Pen, Step, depth_levels, equal_step};
@@ -84,15 +85,15 @@ pub fn bore(h: Heights, holes: &[Hole], b: &Bore, warnings: &mut Vec<String>) ->
         }
         rough(&mut pen, hole, b, r, leave);
         if leave > 0.0 {
-            pen.steps.push(Step::Comment("finition".to_owned()));
+            pen.steps.push(Step::Comment(t!("finition").to_owned()));
             finish(&mut pen, hole, b, r);
         }
     }
     if small > 0 {
-        warnings.push(format!("{small} trou(s) plus petit(s) que la fraise : ignoré(s)"));
+        warnings.push(tf!("{small} trou(s) plus petit(s) que la fraise : ignoré(s)"));
     }
     if stock {
-        warnings.push("surépaisseur de finition plus large que le jeu entre la fraise et le trou : l'ébauche plonge au centre".to_owned());
+        warnings.push(t!("surépaisseur de finition plus large que le jeu entre la fraise et le trou : l'ébauche plonge au centre").to_owned());
     }
     pen.lift();
     pen.steps
@@ -254,12 +255,12 @@ pub fn thread_mill(h: Heights, centers: &[Vec2], t: &Thread, warnings: &mut Vec<
     let mut pen = Pen::new(h);
     let rho = t.path_radius();
     if rho < 0.05 {
-        warnings.push("fraise à fileter trop grosse pour ce filetage : rien n'est usiné".to_owned());
+        warnings.push(t!("fraise à fileter trop grosse pour ce filetage : rien n'est usiné").to_owned());
         return pen.steps;
     }
     let (s, e) = (t.start_depth.max(0.0), t.end_depth);
     if e <= s + 1e-6 || t.pitch <= 1e-6 {
-        warnings.push("longueur filetée nulle : rien n'est usiné".to_owned());
+        warnings.push(t!("longueur filetée nulle : rien n'est usiné").to_owned());
         return pen.steps;
     }
     let feed = t.center_feed();
@@ -306,11 +307,11 @@ pub struct Keyhole {
 pub fn keyhole(h: Heights, centers: &[Vec2], k: &Keyhole, warnings: &mut Vec<String>) -> Vec<Step> {
     let mut pen = Pen::new(h);
     if k.depth <= 1e-6 {
-        warnings.push("trou de serrure sans profondeur : rien n'est usiné".to_owned());
+        warnings.push(t!("trou de serrure sans profondeur : rien n'est usiné").to_owned());
         return pen.steps;
     }
     if k.length <= 1e-6 {
-        warnings.push("fente de longueur nulle : seule la plongée est faite".to_owned());
+        warnings.push(t!("fente de longueur nulle : seule la plongée est faite").to_owned());
     }
     let a = k.angle.to_radians();
     let dir = Vec2::new(a.cos(), a.sin());

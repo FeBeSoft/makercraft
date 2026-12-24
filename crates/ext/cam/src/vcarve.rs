@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 
+use makercraft_langue::{t, tf};
 use boostvoronoi::prelude::*;
 use geo::MultiPolygon;
 use makercraft_c2d::Contour;
@@ -85,7 +86,7 @@ fn skeleton(edges: &[Vec<Vec2>]) -> Result<(Vec<Vec<Node>>, Option<Node>), Strin
     if segments.is_empty() {
         return Ok((Vec::new(), None));
     }
-    let fail = |e: BvError| format!("milieu de la forme introuvable ({e})");
+    let fail = |e: BvError| tf!("milieu de la forme introuvable ({e})");
     let d = Builder::<i32>::default().with_segments(segments.iter()).map_err(fail)?.build().map_err(fail)?;
     let mm = |x: i32, y: i32| Vec2::new(f64::from(x) / UNITS, f64::from(y) / UNITS);
     let source = |cell: CellIndex| -> Result<(Vec2, Vec2), BvError> {
@@ -231,7 +232,7 @@ pub fn vcarve(h: Heights, regions: &[MultiPolygon<f64>], v: &VCut, warnings: &mu
     let tan = v.tan();
     let reach = v.reach();
     if reach <= 1e-3 {
-        warnings.push("profondeur nulle : rien à graver".to_owned());
+        warnings.push(t!("profondeur nulle : rien à graver").to_owned());
         return Vec::new();
     }
     let end = v.start_depth + reach / tan;
@@ -303,7 +304,7 @@ pub fn vcarve(h: Heights, regions: &[MultiPolygon<f64>], v: &VCut, warnings: &mu
         }
     }
     if wide > 0 {
-        warnings.push(format!("{wide} forme(s) trop large(s) pour la profondeur : le milieu reste en relief"));
+        warnings.push(tf!("{wide} forme(s) trop large(s) pour la profondeur : le milieu reste en relief"));
     }
     pen.lift();
     pen.steps
@@ -348,7 +349,7 @@ pub fn chamfer(h: Heights, contours: &[&Contour], side: Option<Side>, c: &Chamfe
     let items: Vec<(&Contour, Side)> = closed.iter().enumerate().map(|(i, c)| (*c, side.unwrap_or_else(|| auto(i)))).collect();
     let away = c.tip * c.tan();
     if c.width + away > c.radius + 1e-6 {
-        warnings.push(format!("chanfrein de {:.2} mm trop large pour cette fraise : {:.2} mm au plus", c.width, (c.radius - away).max(0.0)));
+        warnings.push(tf!("chanfrein de {:.2} mm trop large pour cette fraise : {:.2} mm au plus", c.width, (c.radius - away).max(0.0)));
     }
     let cut = Cut { tool_radius: away, start_depth: c.start_depth, end_depth: c.depth(), stepdown: c.stepdown, feed: c.feed, plunge: c.plunge, climb: false, leave: 0.0 };
     profile(h, &items, &cut, warnings)

@@ -3,6 +3,7 @@
 //! contour ouvert là où un parcours demande une forme fermée, trait commun à deux formes (la fraise
 //! y passerait deux fois). Ce qui peut l'être se répare d'un clic.
 
+use makercraft_langue::{t, tf};
 use makercraft_c2d::Contour;
 use makercraft_geom::Vec2;
 use makercraft_mkc::{PathKind, Toolpath};
@@ -27,11 +28,11 @@ impl Genre {
 
     pub fn texte(self) -> &'static str {
         match self {
-            Self::SegmentNul => "segment de longueur nulle",
-            Self::Doublon => "tracé en double, superposé à un autre",
-            Self::Recoupe => "le contour se recoupe",
-            Self::Ouvert => "contour ouvert, alors que le parcours demande une forme fermée",
-            Self::Commun => "trait commun à deux formes, il serait coupé deux fois",
+            Self::SegmentNul => t!("segment de longueur nulle"),
+            Self::Doublon => t!("tracé en double, superposé à un autre"),
+            Self::Recoupe => t!("le contour se recoupe"),
+            Self::Ouvert => t!("contour ouvert, alors que le parcours demande une forme fermée"),
+            Self::Commun => t!("trait commun à deux formes, il serait coupé deux fois"),
         }
     }
 }
@@ -180,7 +181,7 @@ pub(super) fn reparer(s: &mut makercraft_dao::Sketch, defauts: &[Defaut]) -> Res
         let Some(h) = s.objet_pres(&d.calque, d.ou, 0.05) else { continue };
         // un contour fait d'un seul objet s'enlève ; sinon CadCraft retire les traits superposés
         if s.path_of(h, 0.1).is_some_and(|p| p.closed) {
-            s.retirer("Doublon", &[h])?;
+            s.retirer(t!("Doublon"), &[h])?;
         } else {
             let hs: Vec<String> = s.objects_on(&d.calque).iter().map(|h| h.hex()).collect();
             s.session.execute("overkill", &serde_json::json!({ "handles": hs })).map_err(|e| e.to_string())?;
@@ -195,7 +196,7 @@ pub(super) fn reparer(s: &mut makercraft_dao::Sketch, defauts: &[Defaut]) -> Res
         nuls += s.nettoyer(&s.objects_on(c))?;
         fermes += s.repair(&s.objects_on(c), TROU)?;
     }
-    Ok(format!("Réparé : {doubles} doublon(s) retiré(s), {nuls} point(s) en trop, {fermes} contour(s) refermé(s)"))
+    Ok(tf!("Réparé : {doubles} doublon(s) retiré(s), {nuls} point(s) en trop, {fermes} contour(s) refermé(s)"))
 }
 
 #[cfg(test)]

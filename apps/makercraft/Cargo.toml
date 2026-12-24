@@ -7,6 +7,9 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+makercraft-langue.workspace = true
+# langue de Windows
+sys-locale = "0.3"
 makercraft-geom.workspace = true
 makercraft-ext-api.workspace = true
 makercraft-c2d.workspace = true

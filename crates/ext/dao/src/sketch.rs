@@ -12,6 +12,7 @@ pub use cadcraft_geom as cgeom;
 pub use cadcraft_io::dwg_worker;
 pub use cadcraft_render as render;
 
+use makercraft_langue::{t, tf};
 use cadcraft_engine::Session;
 use makercraft_geom::{Bounds2, Vec2};
 
@@ -49,8 +50,8 @@ impl Sketch {
         let mut session = Session::empty();
         session.new_drawing(true);
         let mut s = Self { session };
-        s.add_layer("Contour 1");
-        s.set_current_layer("Contour 1");
+        s.add_layer(t!("Contour 1"));
+        s.set_current_layer(t!("Contour 1"));
         s
     }
 
@@ -88,19 +89,19 @@ impl Sketch {
         let b = self.display(0.05).bounds;
         let (w, h) = (b.max.x - b.min.x, b.max.y - b.min.y);
         if !(w.is_finite() && h.is_finite()) || w < 0.0 || h < 0.0 || self.objects() == 0 {
-            return Err("le dessin est vide".to_owned());
+            return Err(t!("le dessin est vide").to_owned());
         }
         let landscape = w > h;
         let fits = |short: f64, long: f64| w.min(h) <= short - 2.0 * MARGIN && w.max(h) <= long - 2.0 * MARGIN;
         let k = echelle.unwrap_or(1.0);
         if !(k > 0.0 && k.is_finite()) {
-            return Err("échelle positive attendue".to_owned());
+            return Err(t!("échelle positive attendue").to_owned());
         }
         let tient = |s: &f64, l: &f64| fits((s - 2.0 * MARGIN) / k + 2.0 * MARGIN, (l - 2.0 * MARGIN) / k + 2.0 * MARGIN);
         let real = PAGES.iter().filter(|(n, ..)| page.is_none_or(|p| p == *n)).find(|(_, s, l)| tient(s, l)).map(|(n, ..)| *n);
         if let (None, Some(k)) = (real, echelle) {
-            let ou = page.unwrap_or("une page A2");
-            return Err(format!("à l'échelle {k}, le dessin ({w:.0} x {h:.0} mm) ne tient pas sur {ou}"));
+            let ou = page.unwrap_or(t!("une page A2"));
+            return Err(tf!("à l'échelle {k}, le dessin ({w:.0} x {h:.0} mm) ne tient pas sur {ou}"));
         }
         let o = cadcraft_io::pdf::PdfOptions {
             paper: Some(real.or(page).unwrap_or("A4").to_owned()),
@@ -113,8 +114,8 @@ impl Sketch {
             title: title.to_owned(),
             ..cadcraft_io::pdf::PdfOptions::default()
         };
-        let bytes = cadcraft_io::pdf::pdf(d, &doc::Space::Model, &o).map_err(|e| e.to_string())?;
-        Ok((bytes, real.map_or_else(|| format!("réduit pour tenir sur une page {}", page.unwrap_or("A4")), |n| format!("échelle {k} sur {n}"))))
+        let bytes = cadcraft_io::pdf::pdf(en_pouces(d).as_ref().unwrap_or(d), &doc::Space::Model, &o).map_err(|e| e.to_string())?;
+        Ok((bytes, real.map_or_else(|| tf!("réduit pour tenir sur une page {}", page.unwrap_or("A4")), |n| tf!("échelle {k} sur {n}"))))
     }
 
     /// Millimètres par unité du dessin, d'après le fichier ; `None` s'il ne le dit pas.
@@ -132,7 +133,7 @@ impl Sketch {
     /// Met tout le dessin à l'échelle `k` autour de l'origine puis le déplace de `d` (mm).
     pub fn poser(&mut self, k: f64, d: Vec2) -> Result<(), String> {
         if !(k > 0.0 && k.is_finite() && d.is_finite()) {
-            return Err("échelle ou position invalide".into());
+            return Err(t!("échelle ou position invalide").into());
         }
         let m = cgeom::Mat3::translate(cgeom::Vec2::new(d.x, d.y)).then_before(cgeom::Mat3::scale(k, k));
         let doc = self.session.doc_mut().map_err(|e| e.to_string())?;
@@ -169,11 +170,11 @@ impl Sketch {
     /// Ajoute les objets de `autre`, en une seule étape d'annulation. Un calque qui existe déjà
     /// ici reçoit un autre nom. Renvoie les objets posés.
     pub fn absorber(&mut self, autre: &Self, label: &str) -> Result<Vec<doc::Handle>, String> {
-        let src = autre.drawing().ok_or("pas de dessin")?;
+        let src = autre.drawing().ok_or(t!("pas de dessin"))?;
         let mut noms: Vec<(String, String)> = Vec::new();
         for e in src.model.iter() {
             if !noms.iter().any(|(a, _)| *a == e.common.layer) {
-                let voulu = if e.common.layer == "0" { "Import" } else { &e.common.layer };
+                let voulu = if e.common.layer == "0" { t!("Import") } else { &e.common.layer };
                 noms.push((e.common.layer.clone(), self.free_layer_name(voulu)));
             }
         }
@@ -216,7 +217,7 @@ impl Sketch {
     pub fn nettoyer(&mut self, hs: &[doc::Handle]) -> Result<usize, String> {
         let mut n = 0;
         let mut vides = Vec::new();
-        self.edit_entities("Nettoyer", hs, |k| {
+        self.edit_entities(t!("Nettoyer"), hs, |k| {
             if let doc::EntityKind::LwPolyline(p) = k {
                 let avant = p.vertices.len();
                 let proche = |a: &cgeom::PolyVertex, b: &cgeom::PolyVertex| (a.p.x - b.p.x).hypot(a.p.y - b.p.y) < 1e-4;
@@ -248,7 +249,7 @@ impl Sketch {
         }
         if !vides.is_empty() {
             n += vides.len();
-            self.retirer("Nettoyer", &vides)?;
+            self.retirer(t!("Nettoyer"), &vides)?;
         }
         Ok(n)
     }
@@ -327,11 +328,11 @@ impl Sketch {
         // un facteur nul aplatit : permis pour des traits seulement, sur un seul axe
         let flat = sx.max(sy) > 0.0 && sx.min(sy) >= 0.0 && hs.iter().all(|h| self.is_line(*h));
         if !((sx > 0.0 && sy > 0.0 || flat) && sx.is_finite() && sy.is_finite()) {
-            return Err("facteurs d'échelle invalides".to_owned());
+            return Err(t!("facteurs d'échelle invalides").to_owned());
         }
         let selection = self.session.selection();
         let st = self.session.state_mut().map_err(|e| e.to_string())?;
-        let snap = cadcraft_engine::Snapshot { label: "Étirer".into(), doc: st.doc.clone(), selection };
+        let snap = cadcraft_engine::Snapshot { label: t!("Étirer").into(), doc: st.doc.clone(), selection };
         let m = cgeom::Mat3::translate(base)
             .then_before(cgeom::Mat3::scale(sx, sy))
             .then_before(cgeom::Mat3::translate(cgeom::Vec2::new(-base.x, -base.y)));
@@ -378,7 +379,7 @@ impl Sketch {
     pub fn free_layer_name(&self, wish: &str) -> String {
         let clean: String = wish.chars().map(|c| if c.is_control() || "<>/\\\":;?*|=`,".contains(c) { ' ' } else { c }).take(40).collect();
         let clean = clean.split_whitespace().collect::<Vec<_>>().join(" ");
-        let clean = if clean.is_empty() { "Contour".to_owned() } else { clean };
+        let clean = if clean.is_empty() { t!("Contour").to_owned() } else { clean };
         let names: Vec<String> = self.layers().into_iter().map(|l| l.name.to_lowercase()).collect();
         let free = |n: &String| !names.contains(&n.to_lowercase());
         std::iter::once(clean.clone()).chain((2..).map(|i| format!("{clean} {i}"))).find(free).unwrap_or(clean)
@@ -401,9 +402,9 @@ impl Sketch {
     /// Opération sur le sommet d'une polyligne situé en `at` (édition des nœuds). Un point qui
     /// n'est pas un sommet (milieu d'un segment) reçoit un nouveau sommet avec `VertexOp::Insert`.
     pub fn vertex_op(&mut self, h: doc::Handle, at: cgeom::Vec2, op: VertexOp) -> Result<(), String> {
-        let d = self.drawing().ok_or("pas de dessin")?;
-        let e = d.model.get(h).ok_or("objet introuvable")?;
-        let doc::EntityKind::LwPolyline(p) = &e.kind else { return Err("seulement sur une polyligne (Décomposer, puis Joindre)".into()) };
+        let d = self.drawing().ok_or(t!("pas de dessin"))?;
+        let e = d.model.get(h).ok_or(t!("objet introuvable"))?;
+        let doc::EntityKind::LwPolyline(p) = &e.kind else { return Err(t!("seulement sur une polyligne (Décomposer, puis Joindre)").into()) };
         let near = |q: cgeom::Vec2| (q.x - at.x).hypot(q.y - at.y) < 1e-6;
         let idx = p.vertices.iter().position(|v| near(v.p));
         let (n, closed) = (p.vertices.len(), p.closed);
@@ -413,16 +414,16 @@ impl Sketch {
             near(cgeom::Vec2::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0))
         });
         match (op, idx, seg) {
-            (VertexOp::Delete, Some(i), _) if n > 2 => self.edit_entities("Supprimer le sommet", &[h], |k| {
+            (VertexOp::Delete, Some(i), _) if n > 2 => self.edit_entities(t!("Supprimer le sommet"), &[h], |k| {
                 if let doc::EntityKind::LwPolyline(p) = k {
                     p.vertices.remove(i);
                 }
             }),
-            (VertexOp::Delete, Some(_), _) => Err("une polyligne garde au moins deux sommets".into()),
+            (VertexOp::Delete, Some(_), _) => Err(t!("une polyligne garde au moins deux sommets").into()),
             (VertexOp::Arc | VertexOp::Straight, Some(i), _) => {
                 // tan(90° / 4) : quart de cercle
                 let bulge = if op == VertexOp::Arc { (std::f64::consts::FRAC_PI_2 / 4.0).tan() } else { 0.0 };
-                self.edit_entities("Segment suivant", &[h], |k| {
+                self.edit_entities(t!("Segment suivant"), &[h], |k| {
                     if let doc::EntityKind::LwPolyline(p) = k
                         && let Some(v) = p.vertices.get_mut(i)
                     {
@@ -430,7 +431,7 @@ impl Sketch {
                     }
                 })
             }
-            (VertexOp::Insert, None, Some(i)) => self.edit_entities("Ajouter un sommet", &[h], |k| {
+            (VertexOp::Insert, None, Some(i)) => self.edit_entities(t!("Ajouter un sommet"), &[h], |k| {
                 if let doc::EntityKind::LwPolyline(p) = k
                     && let Some(v) = p.vertices.get_mut(i)
                 {
@@ -438,14 +439,14 @@ impl Sketch {
                     p.vertices.insert(i + 1, cgeom::PolyVertex { p: at, bulge: 0.0, start_width: 0.0, end_width: 0.0 });
                 }
             }),
-            _ => Err("pas de sommet à cet endroit".into()),
+            _ => Err(t!("pas de sommet à cet endroit").into()),
         }
     }
 
     /// Réparer : ferme les polylignes presque fermées (extrémités à moins de `tol` mm) et
     /// joint les tracés qui se touchent (`join` de CadCraft). Renvoie le nombre de fermetures.
     pub fn repair(&mut self, hs: &[doc::Handle], tol: f64) -> Result<usize, String> {
-        let d = self.drawing().ok_or("pas de dessin")?;
+        let d = self.drawing().ok_or(t!("pas de dessin"))?;
         let to_close: Vec<doc::Handle> = hs
             .iter()
             .copied()
@@ -457,7 +458,7 @@ impl Sketch {
             })
             .collect();
         if !to_close.is_empty() {
-            self.edit_entities("Réparer", &to_close, |k| {
+            self.edit_entities(t!("Réparer"), &to_close, |k| {
                 if let doc::EntityKind::LwPolyline(p) = k {
                     p.vertices.pop();
                     p.closed = true;
@@ -479,10 +480,10 @@ impl Sketch {
     /// entre dans la paroi du segment qui part). Renvoie le nombre de coins traités.
     pub fn relieve_corners(&mut self, hs: &[doc::Handle], r: f64, tbone: bool) -> Result<usize, String> {
         if !(r > 0.0 && r.is_finite()) {
-            return Err("rayon de fraise positif attendu".into());
+            return Err(t!("rayon de fraise positif attendu").into());
         }
         let mut count = 0;
-        self.edit_entities(if tbone { "T-bone" } else { "Dogbone" }, hs, |k| {
+        self.edit_entities(if tbone { t!("T-bone") } else { t!("Dogbone") }, hs, |k| {
             if let doc::EntityKind::LwPolyline(p) = k
                 && p.closed
                 && p.vertices.iter().all(|v| v.bulge.abs() < 1e-12)
@@ -556,8 +557,8 @@ impl Sketch {
 
     /// Refait les coins de `h` (une étape d'annulation).
     pub fn changer_coins(&mut self, h: doc::Handle, t: crate::coins::Taille) -> Result<(), String> {
-        let v = self.coins_de(h).ok_or("cette forme n'a pas de coins réglables")?.sommets(t)?;
-        self.edit_entities("Coins", &[h], |k| {
+        let v = self.coins_de(h).ok_or(t!("cette forme n'a pas de coins réglables"))?.sommets(t)?;
+        self.edit_entities(t!("Coins"), &[h], |k| {
             if let doc::EntityKind::LwPolyline(p) = k {
                 p.vertices.clone_from(&v);
             }
@@ -603,14 +604,14 @@ impl Sketch {
     /// Premier nom libre « Contour n ».
     pub fn next_contour_name(&self) -> String {
         let names: Vec<String> = self.layers().into_iter().map(|l| l.name).collect();
-        (1..).map(|i| format!("Contour {i}")).find(|n| !names.contains(n)).unwrap_or_else(|| "Contour".into())
+        (1..).map(|i| tf!("Contour {i}")).find(|n| !names.contains(n)).unwrap_or_else(|| t!("Contour").into())
     }
 
     /// Liste d'affichage de l'espace objet (polylignes et triangles en coordonnées monde).
     pub fn display(&self, tolerance: f64) -> render::DisplayList {
         let Some(d) = self.drawing() else { return render::DisplayList::default() };
         let opts = render::Options { tolerance, ..render::Options::default() };
-        render::build(d, &doc::Space::Model, &opts)
+        render::build(en_pouces(d).as_ref().unwrap_or(d), &doc::Space::Model, &opts)
     }
 
     /// Tracés d'un calque, en polylignes (arcs et courbes découpés à `tolerance` mm).
@@ -716,6 +717,21 @@ pub(crate) fn chain_open(paths: Vec<Path2>, tol: f64) -> Vec<Path2> {
 }
 
 /// Un tracé dont les extrémités se rejoignent est fermé (le dernier point est retiré).
+/// Le dessin dont les cotes s'écrivent en pouces, quand l'affichage l'est. C'est une copie pour
+/// l'écran ou le papier : le fichier garde des cotes en mm.
+fn en_pouces(d: &doc::Drawing) -> Option<doc::Drawing> {
+    let cote = |e: &doc::Entity| matches!(e.kind, doc::EntityKind::Dimension(_));
+    if !makercraft_langue::unites::pouces() || !d.model.iter().any(|e| cote(e.as_ref())) {
+        return None;
+    }
+    let mut d = d.clone();
+    for s in d.dim_styles.iter_mut() {
+        s.linear_factor /= makercraft_langue::unites::POUCE;
+        s.decimals = s.decimals.max(3);
+    }
+    Some(d)
+}
+
 fn close_path(layer: &str, mut pts: Vec<Vec2>) -> Path2 {
     let closed = pts.len() > 2 && pts.first().zip(pts.last()).is_some_and(|(a, b)| (*a - *b).length() < 1e-6);
     if closed {

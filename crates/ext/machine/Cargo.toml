@@ -12,6 +12,7 @@ default = ["serial"]
 serial = ["dep:serialport"]
 
 [dependencies]
+makercraft-langue.workspace = true
 makercraft-ext-api.workspace = true
 makercraft-geom.workspace = true
 thiserror.workspace = true

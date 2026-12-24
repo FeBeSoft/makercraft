@@ -9,6 +9,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use eframe::egui::{self, Align2, CornerRadius, FontId, Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2};
+use makercraft_langue::{t, tf};
 use makercraft_dao::sketch::Sketch;
 
 use crate::icons::{self, Icon};
@@ -57,13 +58,13 @@ pub struct Accueil {
 /// Genre du fichier, en clair.
 fn genre(p: &Path) -> &'static str {
     match p.extension().map(|e| e.to_string_lossy().to_lowercase()).as_deref() {
-        Some("mkc") => "Projet MakerCraft",
-        Some("c2d") => "Projet Carbide Create",
-        Some("dxf" | "dwg") => "Dessin CadCraft",
-        Some("svg") => "Dessin SVG",
-        Some("step" | "stp" | "sc") => "Pièce 3D",
-        Some("nc" | "gcode" | "ngc" | "tap") => "Programme G-code",
-        _ => "Fichier",
+        Some("mkc") => t!("Projet MakerCraft"),
+        Some("c2d") => t!("Projet Carbide Create"),
+        Some("dxf" | "dwg") => t!("Dessin CadCraft"),
+        Some("svg") => t!("Dessin SVG"),
+        Some("step" | "stp" | "sc") => t!("Pièce 3D"),
+        Some("nc" | "gcode" | "ngc" | "tap") => t!("Programme G-code"),
+        _ => t!("Fichier"),
     }
 }
 
@@ -150,31 +151,31 @@ impl Accueil {
         m.label(RichText::new(crate::about::version_label()).size(12.0).color(pal.weak));
         m.add_space(14.0);
         for (icone, nom, actif, c) in [
-            (Icon::Home, "Début", true, None),
-            (Icon::New, "Nouveau", true, Some(Choix::Nouveau)),
-            (Icon::Open, "Ouvrir...", true, Some(Choix::Ouvrir)),
-            (Icon::Undo, "Récupérer", recuperable, Some(Choix::Recuperer)),
+            (Icon::Home, t!("Début"), true, None),
+            (Icon::New, t!("Nouveau"), true, Some(Choix::Nouveau)),
+            (Icon::Open, t!("Ouvrir..."), true, Some(Choix::Ouvrir)),
+            (Icon::Undo, t!("Récupérer"), recuperable, Some(Choix::Recuperer)),
         ] {
             if entree(&mut m, pal, icone, nom, actif, c.is_none()) {
                 choix = c.or(choix);
             }
         }
         m.add_space(14.0);
-        if entree(&mut m, pal, Icon::Right, "Aller à l'atelier", true, false) {
+        if entree(&mut m, pal, Icon::Right, t!("Aller à l'atelier"), true, false) {
             choix = Some(Choix::Atelier);
         }
 
         let zone = Rect::from_min_max(pos2(menu.right(), tout.top()), tout.max).shrink2(vec2(32.0, 22.0));
         let mut z = ui.new_child(UiBuilder::new().max_rect(zone).id_salt("accueil-corps"));
-        z.label(RichText::new("Nouveau").font(theme::bold(17.0)).color(pal.text));
+        z.label(RichText::new(t!("Nouveau")).font(theme::bold(17.0)).color(pal.text));
         z.add_space(8.0);
         z.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(12.0, 12.0);
             for (icone, nom, aide, c) in [
-                (Icon::Cnc, "Projet vide", "Machine, brut, dessin, parcours", Choix::Nouveau),
-                (Icon::Layers, "Depuis un modèle", "Un projet type déjà réglé", Choix::Modele),
-                (Icon::Gantry, "Machines", "Piloter, calibrer, régler", Choix::Machines),
-                (Icon::Library, "Outils", "Fraises, magasin, achats", Choix::Outils),
+                (Icon::Cnc, t!("Projet vide"), t!("Machine, brut, dessin, parcours"), Choix::Nouveau),
+                (Icon::Layers, t!("Depuis un modèle"), t!("Un projet type déjà réglé"), Choix::Modele),
+                (Icon::Gantry, t!("Machines"), t!("Piloter, calibrer, régler"), Choix::Machines),
+                (Icon::Library, t!("Outils"), t!("Fraises, magasin, achats"), Choix::Outils),
             ] {
                 if carte(ui, pal, icone, nom, aide) {
                     choix = Some(c);
@@ -182,10 +183,10 @@ impl Accueil {
             }
         });
         z.add_space(20.0);
-        z.label(RichText::new("Récents").font(theme::bold(17.0)).color(pal.text));
+        z.label(RichText::new(t!("Récents")).font(theme::bold(17.0)).color(pal.text));
         z.add_space(6.0);
         if recents.is_empty() {
-            z.label(RichText::new("Les fichiers ouverts ou enregistrés apparaîtront ici.").color(pal.weak));
+            z.label(RichText::new(t!("Les fichiers ouverts ou enregistrés apparaîtront ici.")).color(pal.weak));
         }
         ScrollArea::vertical().id_salt("accueil-recents").auto_shrink([false, false]).show(&mut z, |ui| {
             ui.spacing_mut().item_spacing.y = 4.0;
@@ -210,7 +211,7 @@ fn entree(ui: &mut Ui, pal: &Palette, icone: Icon, nom: &str, actif: bool, ici: 
     let c = if ici { pal.orange } else if actif { pal.text } else { pal.dim };
     icons::paint(p, Rect::from_center_size(pos2(r.left() + 20.0, r.center().y), vec2(18.0, 18.0)), icone, c);
     p.text(pos2(r.left() + 40.0, r.center().y), Align2::LEFT_CENTER, nom, FontId::proportional(14.0), c);
-    let rep = if actif { rep } else { rep.on_hover_text("Aucun travail non enregistré à reprendre") };
+    let rep = if actif { rep } else { rep.on_hover_text(t!("Aucun travail non enregistré à reprendre")) };
     rep.clicked()
 }
 
@@ -252,7 +253,7 @@ fn ligne(ui: &mut Ui, pal: &Palette, chemin: &Path, f: Option<&Fiche>) -> bool {
     let x = v.right() + 14.0;
     p.text(pos2(x, r.center().y - 10.0), Align2::LEFT_CENTER, nom, theme::bold(14.0), if present { pal.text } else { pal.dim });
     let dossier = chemin.parent().map(|d| d.display().to_string()).unwrap_or_default();
-    let dessous = if present { dossier } else { format!("Fichier absent : {dossier}") };
+    let dessous = if present { dossier } else { tf!("Fichier absent : {dossier}") };
     p.with_clip_rect(Rect::from_min_max(r.min, pos2(r.right() - 270.0, r.bottom())).intersect(ui.clip_rect())).text(
         pos2(x, r.center().y + 11.0),
         Align2::LEFT_CENTER,

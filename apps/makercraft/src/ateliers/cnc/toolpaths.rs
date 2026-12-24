@@ -4,6 +4,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
+use makercraft_langue::{t, tf, unites};
 use makercraft_c2d::{Contour, Tool, ToolKind};
 use makercraft_cam::bore::{self, Bore, Hole};
 use makercraft_cam::job::{Job, ToolGroup};
@@ -108,8 +109,8 @@ impl Pass {
     fn comment(self) -> Option<Step> {
         match self {
             Self::Rough => None,
-            Self::Floor => Some(Step::Comment("finition du fond".to_owned())),
-            Self::Side => Some(Step::Comment("finition des flancs".to_owned())),
+            Self::Floor => Some(Step::Comment(t!("finition du fond").to_owned())),
+            Self::Side => Some(Step::Comment(t!("finition des flancs").to_owned())),
         }
     }
 }
@@ -128,18 +129,18 @@ fn passes(cut: &Cut, f: &FinishSettings, warnings: &mut Vec<String>) -> Vec<(Pas
         if floor > 0.0 {
             out.push((Pass::Floor, Cut { leave: side, start_depth: rough_end, stepdown: floor, feed: f.floor_feed.unwrap_or(cut.feed), ..*cut }));
         } else {
-            warnings.push("finition du fond sans surépaisseur de fond : rien à enlever".to_owned());
+            warnings.push(t!("finition du fond sans surépaisseur de fond : rien à enlever").to_owned());
         }
     }
     if f.side {
         let end = if f.floor { cut.end_depth } else { rough_end };
         if side > cut.tool_radius / 2.0 {
-            warnings.push(format!("{side:.2} mm à enlever sur toute la hauteur en finition des flancs : beaucoup pour cette fraise"));
+            warnings.push(tf!("{side:.2} mm à enlever sur toute la hauteur en finition des flancs : beaucoup pour cette fraise"));
         }
         out.push((Pass::Side, Cut { leave: 0.0, end_depth: end, stepdown: end - cut.start_depth, feed: f.side_feed.unwrap_or(cut.feed), ..*cut }));
     }
     if !f.roughing && !f.floor && !f.side {
-        warnings.push("ni ébauche ni finition : rien à usiner".to_owned());
+        warnings.push(t!("ni ébauche ni finition : rien à usiner").to_owned());
     }
     out
 }
@@ -254,7 +255,7 @@ fn suivis(project: &Project, drawing: &Drawing, tp: &Toolpath) -> Vec<Contour> {
 /// Ébauche ou finition du relief du projet (t200).
 fn relief(project: &Project, cs: &[Contour], tp: &Toolpath, warnings: &mut Vec<String>, suivi: &Avancement) -> Vec<Step> {
     let Some(r) = &project.relief else {
-        warnings.push("pas de relief dans ce projet : en créer un à l'étape Dessin".to_owned());
+        warnings.push(t!("pas de relief dans ce projet : en créer un à l'étape Dessin").to_owned());
         return Vec::new();
     };
     let (x, y) = stock_offset(project);
@@ -279,11 +280,11 @@ fn relief(project: &Project, cs: &[Contour], tp: &Toolpath, warnings: &mut Vec<S
     };
     let zone = if tp.layers.is_empty() { &[] } else { cs };
     if !tp.layers.is_empty() && !cs.iter().any(|c| c.closed) {
-        warnings.push("aucun contour fermé dans les calques choisis : rien n'est usiné".to_owned());
+        warnings.push(t!("aucun contour fermé dans les calques choisis : rien n'est usiné").to_owned());
         return Vec::new();
     }
     if tp.depth.abs() + 0.01 < r.depth() {
-        warnings.push(format!("le relief descend à {} mm, plus bas que ce parcours", makercraft_cam::gcode::num(r.depth())));
+        warnings.push(tf!("le relief descend à {} mm, plus bas que ce parcours", makercraft_cam::gcode::num(r.depth())));
     }
     makercraft_cam::carte::usiner(heights_of(project, tp), &carte, zone, &tool_of(tp, 0), &reglage, &|| suivi.arrete())
 }
@@ -310,27 +311,27 @@ fn prepare(project: &Project, cs: &[Contour], tp: &Toolpath, warnings: &mut Vec<
         return Prepared::Steps(relief(project, cs, tp, warnings, suivi));
     }
     if tp.kind.needs_angle() && tp.half_angle_tan().is_none() {
-        warnings.push("il faut une fraise en V, avec son angle : rien n'est usiné".to_owned());
+        warnings.push(t!("il faut une fraise en V, avec son angle : rien n'est usiné").to_owned());
         return Prepared::Steps(Vec::new());
     }
     if tp.layers.is_empty() {
-        warnings.push("aucun calque choisi".to_owned());
+        warnings.push(t!("aucun calque choisi").to_owned());
     } else if cs.is_empty() {
-        warnings.push("les calques choisis sont vides".to_owned());
+        warnings.push(t!("les calques choisis sont vides").to_owned());
     }
     let closed: Vec<&Contour> = refs.iter().copied().filter(|c| c.closed).collect();
     let tabs = tabs_of(project, tp);
     if let Some(t) = &tabs
         && t.top_depth <= 0.0
     {
-        warnings.push("ponts aussi hauts que la découpe : rien ne sera coupé à leur place".to_owned());
+        warnings.push(t!("ponts aussi hauts que la découpe : rien ne sera coupé à leur place").to_owned());
     }
     match tp.kind {
         PathKind::ContourExterieur | PathKind::ContourInterieur => {
             let side = if tp.kind == PathKind::ContourExterieur { Side::Outside } else { Side::Inside };
             let items: Vec<(&Contour, Side)> = closed.iter().map(|c| (*c, side)).collect();
             if items.len() < refs.len() {
-                warnings.push("contours ouverts ignorés (utiliser « Sur le trait »)".to_owned());
+                warnings.push(t!("contours ouverts ignorés (utiliser « Sur le trait »)").to_owned());
             }
             cutout(&items, &passes(&cut, &finish, warnings), tabs.as_ref(), warnings)
         }
@@ -342,11 +343,11 @@ fn prepare(project: &Project, cs: &[Contour], tp: &Toolpath, warnings: &mut Vec<
             let mut regions = ops::regions(&closed);
             if let Some(d) = tp.rest {
                 if d <= tp.tool.diameter + 1e-6 {
-                    warnings.push(format!("reprise après une fraise de {} mm : celle-ci doit être plus petite", makercraft_cam::gcode::num(d)));
+                    warnings.push(tf!("reprise après une fraise de {} mm : celle-ci doit être plus petite", makercraft_cam::gcode::num(d)));
                 }
                 regions = regions.iter().map(|r| ops::rest(r, d / 2.0, tp.tool.diameter / 2.0)).filter(|r| !r.0.is_empty()).collect();
                 if regions.is_empty() && !closed.is_empty() {
-                    warnings.push("la fraise précédente a tout vidé : rien à reprendre".to_owned());
+                    warnings.push(t!("la fraise précédente a tout vidé : rien à reprendre").to_owned());
                     return Prepared::Steps(Vec::new());
                 }
             }
@@ -371,7 +372,7 @@ fn prepare(project: &Project, cs: &[Contour], tp: &Toolpath, warnings: &mut Vec<
             let chosen = |c: &&&Contour| d.only.is_none_or(|x| super::outillage::diametre(&c.points).is_some_and(|y| (x - y).abs() < 0.03));
             let pts: Vec<Vec2> = closed.iter().filter(chosen).map(|c| center(c)).collect();
             if let Some(x) = d.only.filter(|_| pts.is_empty() && !closed.is_empty()) {
-                warnings.push(format!("aucun cercle de {} mm dans les calques choisis", makercraft_cam::gcode::num(x)));
+                warnings.push(tf!("aucun cercle de {} mm dans les calques choisis", makercraft_cam::gcode::num(x)));
             }
             let levels = d.levels(cut.start_depth, tp.depth.abs() + tp.tip(), tp.stepdown.abs());
             let retreat = if d.chip_break { ops::Retreat::Break { back: d.back } } else { ops::Retreat::Clear { above: d.back } };
@@ -427,7 +428,7 @@ fn prepare(project: &Project, cs: &[Contour], tp: &Toolpath, warnings: &mut Vec<
         }
         PathKind::Chanfrein => {
             if closed.len() < refs.len() {
-                warnings.push("contours ouverts ignorés : un chanfrein demande des contours fermés".to_owned());
+                warnings.push(t!("contours ouverts ignorés : un chanfrein demande des contours fermés").to_owned());
             }
             let side = match tp.chamfer.side {
                 EdgeSide::Auto => None,
@@ -493,10 +494,10 @@ fn interpolate(
         }
     }
     if odd > 0 {
-        warnings.push(format!("{odd} contour(s) qui ne sont pas des cercles : la fraise y plonge au centre"));
+        warnings.push(tf!("{odd} contour(s) qui ne sont pas des cercles : la fraise y plonge au centre"));
     }
     if cone.is_some_and(|(top, _)| holes.iter().any(|h| top <= h.radius + 1e-6)) {
-        warnings.push("fraisure pas plus large que le trou : seul le trou droit est fait".to_owned());
+        warnings.push(t!("fraisure pas plus large que le trou : seul le trou droit est fait").to_owned());
     }
     let holes = ops::nearest_order(holes, Vec2::ZERO, |h| h.center);
     let b = Bore {
@@ -681,9 +682,10 @@ impl Layout {
             return out;
         }
         if self.gap < self.margin - 0.01 {
-            out.push(format!(
-                "Copies trop serrées : {:.2} mm d'écart pour un outil qui en demande {:.2}, il entamerait la pièce voisine",
-                self.gap, self.margin
+            out.push(tf!(
+                "Copies trop serrées : {:.2} mm d'écart pour un outil qui en demande {}, il entamerait la pièce voisine",
+                self.gap,
+                unites::pres(self.margin, 2)
             ));
         }
         let (ox, oy) = stock_offset(project);
@@ -696,7 +698,7 @@ impl Layout {
             .flat_map(|o| coins.iter().map(move |c| o.apply(*c)))
             .any(|q| q.x < ox - 1e-6 || q.y < oy - 1e-6 || q.x > ox + s[0] + 1e-6 || q.y > oy + s[1] + 1e-6);
         if dehors {
-            out.push("Des copies dépassent du brut".to_owned());
+            out.push(t!("Des copies dépassent du brut").to_owned());
         }
         out
     }
@@ -744,6 +746,7 @@ impl Built {
             warnings: Vec::new(),
             park: makercraft_cam::Park::default(),
             arcs: true,
+            pouces: false,
             approach: 0.0,
             z0_under: p.stock.z_origin == makercraft_mkc::ZOrigin::Dessous,
             trial: makercraft_cam::job::Trial::default(),
@@ -853,7 +856,7 @@ fn repeat(ops: &[Repeated], offsets: &[Place], piece_by_piece: bool) -> Vec<Oper
             .enumerate()
             .flat_map(|(k, o)| {
                 ops.iter().filter(move |r| k == 0 || !r.once).map(move |r| Operation {
-                    name: if r.once { r.op.name.clone() } else { format!("{} - pièce {}/{n}", r.op.name, k + 1) },
+                    name: if r.once { r.op.name.clone() } else { tf!("{} - pièce {}/{n}", r.op.name, k + 1) },
                     steps: r.copy(k, *o).collect(),
                     warnings: if k == 0 { r.op.warnings.clone() } else { Vec::new() },
                     stop: r.op.stop.clone().filter(|_| k == 0),
@@ -869,7 +872,7 @@ fn repeat(ops: &[Repeated], offsets: &[Place], piece_by_piece: bool) -> Vec<Oper
             }
             let mut steps = Vec::new();
             for (k, o) in offsets.iter().enumerate() {
-                steps.push(Step::Comment(format!("pièce {}/{n}", k + 1)));
+                steps.push(Step::Comment(tf!("pièce {}/{n}", k + 1)));
                 steps.extend(r.copy(k, *o));
             }
             Operation { steps, ..r.op.clone() }
@@ -1062,7 +1065,7 @@ pub fn build_from(project: &Project, drawing: &Drawing, title: &str, reserved: &
     };
     if !sorties.is_empty() {
         let v: Vec<String> = sorties.iter().take(6).map(|k| (k + 1).to_string()).collect();
-        textes.push(format!("Texte plus large que la pièce : copie(s) {}{}", v.join(", "), if sorties.len() > 6 { "..." } else { "" }));
+        textes.push(tf!("Texte plus large que la pièce : copie(s) {}{}", v.join(", "), if sorties.len() > 6 { "..." } else { "" }));
     }
 
     let mut groups: Vec<(ToolGroup, Vec<Repeated>)> = Vec::new();
@@ -1081,7 +1084,7 @@ pub fn build_from(project: &Project, drawing: &Drawing, title: &str, reserved: &
         let mut propres: Vec<Vec<Step>> = Vec::new();
         if tp.kind != PathKind::Surfacage && variantes.touche(&tp.layers) {
             if tp.kind.is_cutout() && !variantes.seulement(&tp.layers) {
-                info.warnings.push("le texte qui change d'une copie à l'autre doit avoir son propre parcours : ici, les ponts des pièces voisines ne sont pas contournés".to_owned());
+                info.warnings.push(t!("le texte qui change d'une copie à l'autre doit avoir son propre parcours : ici, les ponts des pièces voisines ne sont pas contournés").to_owned());
             }
             for k in 1..layout.offsets.len() {
                 if suivi.arrete() {
@@ -1148,15 +1151,16 @@ pub fn build_from(project: &Project, drawing: &Drawing, title: &str, reserved: &
         warnings: layout.checks(project),
         park: makercraft_cam::Park::Stock { margin: behind.clamp(0.0, 10.0) },
         arcs: true,
+        pouces: false,
         approach: 0.0,
         z0_under: project.stock.z_origin == makercraft_mkc::ZOrigin::Dessous,
         trial: makercraft_cam::job::Trial::default(),
         material: project.stock.material.clone(),
     };
     if !contact.is_empty() {
-        let paires: Vec<String> = contact.iter().take(4).map(|(a, b)| format!("{} et {}", a + 1, b + 1)).collect();
+        let paires: Vec<String> = contact.iter().take(4).map(|(a, b)| tf!("{} et {}", a + 1, b + 1)).collect();
         let suite = if contact.len() > 4 { "..." } else { "" };
-        job.warnings.push(format!("Copies trop proches, la fraise entamerait la voisine : {}{suite}", paires.join(", ")));
+        job.warnings.push(tf!("Copies trop proches, la fraise entamerait la voisine : {}{suite}", paires.join(", ")));
     }
     job.warnings.extend(textes);
     vue.poser(&mut job);
@@ -1315,9 +1319,9 @@ fn consigne(s: &makercraft_mkc::Stop) -> String {
         v.push(format!("poser {}", s.add.join(", ")));
     }
     if !s.remove.is_empty() {
-        v.push(format!("puis retirer {}", s.remove.join(", ")));
+        v.push(tf!("puis retirer {}", s.remove.join(", ")));
     }
-    if v.is_empty() { "verifier avant de continuer".to_owned() } else { v.join(" ; ") }
+    if v.is_empty() { t!("verifier avant de continuer").to_owned() } else { v.join(" ; ") }
 }
 
 /// Le segment `a`-`b` passe-t-il au-dessus du rectangle (x0, y0, x1, y1) plus bas que `height` ?

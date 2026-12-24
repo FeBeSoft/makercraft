@@ -1,5 +1,6 @@
 //! Travail remis par un élève : le projet `.mkc`, tel quel, et sa fiche `.depot.json` à côté.
 
+use makercraft_langue::t;
 use serde::{Deserialize, Serialize};
 
 use crate::eleves::Liste;
@@ -64,9 +65,9 @@ impl Depot {
     /// le projet posé à côté, et les textes sont bornés.
     pub fn lire(b: &[u8], nom_fiche: &str) -> Result<Self, String> {
         let mut d: Self = serde_json::from_slice(b).map_err(|e| e.to_string())?;
-        let base = nom_fiche.strip_suffix(FICHE).ok_or("ce n'est pas une fiche de dépôt")?;
+        let base = nom_fiche.strip_suffix(FICHE).ok_or(t!("ce n'est pas une fiche de dépôt"))?;
         if d.fichier != format!("{base}.mkc") || base.contains(['/', '\\', ':']) || base.starts_with('.') {
-            return Err("la fiche ne correspond pas au projet".into());
+            return Err(t!("la fiche ne correspond pas au projet").into());
         }
         let court = |s: &mut String| *s = s.chars().filter(|c| !c.is_control()).take(80).collect();
         for s in [&mut d.session, &mut d.nom, &mut d.classe, &mut d.projet, &mut d.machine, &mut d.matiere] {

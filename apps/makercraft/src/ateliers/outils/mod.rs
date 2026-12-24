@@ -16,6 +16,7 @@ mod reception;
 mod stats;
 
 use eframe::egui::{self, Align2, Color32, CornerRadius, RichText, ScrollArea, Sense, Ui, vec2};
+use makercraft_langue::{n, t, tc, tf};
 use makercraft_tooldb::{Accessory, AccessoryLine, Move, Order, PurchaseLine, State, StockItem, Supplier, Tool, ToolDb, ACCESSORY_FAMILIES};
 
 use self::dialogs::Dialog;
@@ -53,12 +54,12 @@ impl Page {
 
     pub(crate) fn label(self) -> &'static str {
         match self {
-            Self::Accueil => "Accueil",
-            Self::Outils => "Outils",
-            Self::Accessoires => "Accessoires",
-            Self::Magasin => "Magasin",
-            Self::Achats => "Achats",
-            Self::Statistiques => "Statistiques",
+            Self::Accueil => t!("Accueil"),
+            Self::Outils => t!("Outils"),
+            Self::Accessoires => t!("Accessoires"),
+            Self::Magasin => t!("Magasin"),
+            Self::Achats => t!("Achats"),
+            Self::Statistiques => t!("Statistiques"),
         }
     }
 }
@@ -164,7 +165,7 @@ fn hours(min: f64) -> String {
 /// Nombre avec virgule, sans zéros inutiles.
 pub(super) fn mm(v: f64) -> String {
     let t = format!("{v:.3}");
-    t.trim_end_matches('0').trim_end_matches('.').replace('.', ",")
+    makercraft_langue::decimale(t.trim_end_matches('0').trim_end_matches('.'))
 }
 
 fn wear_color(pal: &Palette, w: f64) -> Color32 {
@@ -245,7 +246,7 @@ impl Outils {
                 true
             }
             Err(e) => {
-                req.push(Request::Status(format!("Magasin : {e}")));
+                req.push(Request::Status(tf!("Magasin : {e}")));
                 false
             }
         }
@@ -254,10 +255,10 @@ impl Outils {
     /// Opération sur la base, puis relecture du magasin ; l'erreur revient en texte, pour le
     /// pied de l'assistant ouvert.
     fn essayer(&mut self, f: impl FnOnce(&ToolDb) -> makercraft_tooldb::Result<()>) -> Result<(), String> {
-        let Some(db) = &self.db else { return Err("banque d'outils fermée".to_owned()) };
+        let Some(db) = &self.db else { return Err(t!("banque d'outils fermée").to_owned()) };
         let res = f(db);
         self.reload();
-        res.map_err(|e| format!("Non enregistré : {e}"))
+        res.map_err(|e| tf!("Non enregistré : {e}"))
     }
 
     fn eleve(&self) -> bool {
@@ -269,7 +270,7 @@ impl Outils {
     fn set_pupils(&mut self, req: &mut Vec<Request>, number: u32, on: bool) {
         let Some(mut it) = self.items.iter().find(|i| i.number == number).cloned() else { return };
         it.pupils = on;
-        let msg = format!("T{number} : {}", if on { "accessible aux élèves" } else { "réservé au prof" });
+        let msg = format!("T{number} : {}", if on { t!("accessible aux élèves") } else { t!("réservé au prof") });
         self.apply(req, msg, |db| db.update_stock_item(&it));
     }
 
@@ -283,62 +284,62 @@ impl Outils {
                 let groups = match p {
                     Page::Accueil => vec![
                         Group {
-                            label: "Réception",
+                            label: t!("Réception"),
                             items: {
                                 let mut v = vec![
-                                    Item::large("outils.reception", "Nouvel outil", Icon::New).tone(Tone::Component).enabled(on).tip("Assistant de réception d'un outil acheté"),
-                                    Item::large("outils.accessoire", "Nouvel accessoire", Icon::Stock).tone(Tone::Component).enabled(on),
-                                    Item::large("outils.import_biblio", "Importer une bibliothèque", Icon::Open)
+                                    Item::large("outils.reception", t!("Nouvel outil"), Icon::New).tone(Tone::Component).enabled(on).tip(t!("Assistant de réception d'un outil acheté")),
+                                    Item::large("outils.accessoire", t!("Nouvel accessoire"), Icon::Stock).tone(Tone::Component).enabled(on),
+                                    Item::large("outils.import_biblio", t!("Importer une bibliothèque"), Icon::Open)
                                         .enabled(on)
-                                        .tip("Outils d'une bibliothèque Fusion (.tools, .json) ou Vectric (.vtdb), avec leurs groupes et leurs valeurs de coupe"),
+                                        .tip(t!("Outils d'une bibliothèque Fusion (.tools, .json) ou Vectric (.vtdb), avec leurs groupes et leurs valeurs de coupe")),
                                 ];
                                 if self.import_restant > 0 {
                                     v.push(
-                                        Item::large("outils.import_atelier", "Importer l'atelier 3018", Icon::Open)
+                                        Item::large("outils.import_atelier", t!("Importer l'atelier 3018"), Icon::Open)
                                             .enabled(on)
-                                            .tip("Les 11 fraises de l'atelier 3018, avec leurs numéros 1 à 11 (T du G-code)"),
+                                            .tip(t!("Les 11 fraises de l'atelier 3018, avec leurs numéros 1 à 11 (T du G-code)")),
                                     );
                                 }
                                 v
                             },
                         },
-                        Group { label: "Incident", items: vec![Item::large("outils.casse", "Casse ou remplacement", Icon::Warn).tone(Tone::Danger).enabled(sel).tip("Saisie en direct par le prof")] },
+                        Group { label: t!("Incident"), items: vec![Item::large("outils.casse", t!("Casse ou remplacement"), Icon::Warn).tone(Tone::Danger).enabled(sel).tip(t!("Saisie en direct par le prof"))] },
                     ],
                     Page::Outils => vec![
                         Group {
-                            label: "Fiche",
+                            label: t!("Fiche"),
                             items: vec![
-                                Item::large("outils.modifier", "Modifier", Icon::IdCard).enabled(sel),
-                                Item::small("outils.fiche_pdf", "Fiche PDF", Icon::Export).enabled(sel).tip("Aperçu de la fiche, à imprimer ou enregistrer"),
-                                Item::small("outils.etiquette", "Étiquette", Icon::Export).enabled(sel).tip("Étiquette de 50 x 25 mm, à imprimer ou enregistrer en PDF"),
-                                Item::small("outils.service", "Monter un neuf", Icon::Play).enabled(sel),
+                                Item::large("outils.modifier", t!("Modifier"), Icon::IdCard).enabled(sel),
+                                Item::small("outils.fiche_pdf", t!("Fiche PDF"), Icon::Export).enabled(sel).tip(t!("Aperçu de la fiche, à imprimer ou enregistrer")),
+                                Item::small("outils.etiquette", t!("Étiquette"), Icon::Export).enabled(sel).tip(t!("Étiquette de 50 x 25 mm, à imprimer ou enregistrer en PDF")),
+                                Item::small("outils.service", t!("Monter un neuf"), Icon::Play).enabled(sel),
                             ],
                         },
                     ],
                     Page::Accessoires => vec![
                         Group {
-                            label: "Familles",
-                            items: ACCESSORY_FAMILIES.iter().enumerate().map(|(i, f)| Item::small(FAMILY_IDS[i], f, Icon::Stock).checked(self.family == i)).collect(),
+                            label: t!("Familles"),
+                            items: ACCESSORY_FAMILIES.iter().enumerate().map(|(i, f)| Item::small(FAMILY_IDS[i], t!(f), Icon::Stock).checked(self.family == i)).collect(),
                         },
                         Group {
-                            label: "Accessoire",
+                            label: t!("Accessoire"),
                             items: vec![
-                                Item::large("outils.accessoire", "Nouvel accessoire", Icon::New).tone(Tone::Component).enabled(on),
-                                Item::large("outils.acc.modifier", "Modifier", Icon::IdCard).enabled(acc),
-                                Item::large("outils.acc.pdf", "Fiche PDF", Icon::Export).enabled(acc).tip("Aperçu de la fiche, à imprimer ou enregistrer"),
+                                Item::large("outils.accessoire", t!("Nouvel accessoire"), Icon::New).tone(Tone::Component).enabled(on),
+                                Item::large("outils.acc.modifier", t!("Modifier"), Icon::IdCard).enabled(acc),
+                                Item::large("outils.acc.pdf", t!("Fiche PDF"), Icon::Export).enabled(acc).tip(t!("Aperçu de la fiche, à imprimer ou enregistrer")),
                             ],
                         },
                         Group {
-                            label: "Stock",
+                            label: t!("Stock"),
                             items: vec![
-                                Item::small("outils.acc.plus", "Entrée (+1)", Icon::New).enabled(acc),
-                                Item::small("outils.acc.moins", "Sortie (-1)", Icon::Warn).enabled(acc && self.acc_choisi().is_some_and(|a| a.qty > 0)),
-                                Item::small("outils.acc.achat", "À la liste d'achat", Icon::Cart).enabled(acc).tip("Ajoute un exemplaire à la liste d'achat"),
+                                Item::small("outils.acc.plus", t!("Entrée (+1)"), Icon::New).enabled(acc),
+                                Item::small("outils.acc.moins", t!("Sortie (-1)"), Icon::Warn).enabled(acc && self.acc_choisi().is_some_and(|a| a.qty > 0)),
+                                Item::small("outils.acc.achat", t!("À la liste d'achat"), Icon::Cart).enabled(acc).tip(t!("Ajoute un exemplaire à la liste d'achat")),
                             ],
                         },
                     ],
-                    Page::Magasin => vec![Group { label: "Inventaire", items: vec![Item::large("outils.inventaire", "Lancer un inventaire", Icon::Journal).enabled(on && !self.items.is_empty())] }],
-                    Page::Achats => vec![Group { label: "Liste d'achat", items: vec![Item::large("outils.commander", "Commander", Icon::Cart).tone(Tone::Component).enabled(on && !self.purchase.is_empty()).tip("Une commande par fournisseur, d'après la liste")] }],
+                    Page::Magasin => vec![Group { label: t!("Inventaire"), items: vec![Item::large("outils.inventaire", t!("Lancer un inventaire"), Icon::Journal).enabled(on && !self.items.is_empty())] }],
+                    Page::Achats => vec![Group { label: t!("Liste d'achat"), items: vec![Item::large("outils.commander", t!("Commander"), Icon::Cart).tone(Tone::Component).enabled(on && !self.purchase.is_empty()).tip(t!("Une commande par fournisseur, d'après la liste"))] }],
                     Page::Statistiques => self.stats_ribbon(on),
                 };
                 // boutons en relief dans tout le ruban de l'atelier (demande de Manu, 06/12)
@@ -381,7 +382,7 @@ impl Outils {
             }
             "outils.service" => {
                 if let Some(n) = self.sel {
-                    self.apply(req, format!("T{n} : un neuf est monté"), |db| db.record_move(n, makercraft_tooldb::MoveKind::MiseEnService, 1, "", &today()));
+                    self.apply(req, tf!("T{n} : un neuf est monté"), |db| db.record_move(n, makercraft_tooldb::MoveKind::MiseEnService, 1, "", &today()));
                 }
             }
             "outils.import_atelier" => self.import_workshop(req),
@@ -404,26 +405,26 @@ impl Outils {
                 if let Some(a) = self.acc_choisi() {
                     let qty = if id == "outils.acc.plus" { a.qty + 1 } else { a.qty.saturating_sub(1) };
                     let b = Accessory { qty, ..a };
-                    self.apply(req, format!("{} : {} en stock", b.name, b.qty), |db| db.save_accessory(&b).map(|_| ()));
+                    self.apply(req, tf!("{} : {} en stock", b.name, b.qty), |db| db.save_accessory(&b).map(|_| ()));
                 }
             }
             "outils.acc.achat" => {
                 if let Some(a) = self.acc_choisi() {
-                    self.apply(req, format!("{} ajouté à la liste d'achat", a.name), |db| db.want_accessory(a.id, 1));
+                    self.apply(req, tf!("{} ajouté à la liste d'achat", a.name), |db| db.want_accessory(a.id, 1));
                 }
             }
             "outils.inventaire" => self.ouvrir_inventaire(),
             "outils.commander" => {
                 let mut by: Vec<(String, Vec<(u32, u32)>)> = Vec::new();
                 for l in &self.purchase {
-                    let s = if l.supplier.is_empty() { "Fournisseur à choisir".to_owned() } else { l.supplier.clone() };
+                    let s = if l.supplier.is_empty() { t!("Fournisseur à choisir").to_owned() } else { l.supplier.clone() };
                     match by.iter_mut().find(|(k, _)| *k == s) {
                         Some((_, v)) => v.push((l.number, l.qty)),
                         None => by.push((s, vec![(l.number, l.qty)])),
                     }
                 }
                 let n = by.len();
-                self.apply(req, format!("{n} commande(s) préparée(s) d'après la liste d'achat"), |db| {
+                self.apply(req, tf!("{n} commande(s) préparée(s) d'après la liste d'achat"), |db| {
                     for (s, lines) in &by {
                         db.place_order(s, lines, &today())?;
                     }
@@ -449,8 +450,8 @@ impl Outils {
         if ok {
             req.pop();
             req.push(Request::Status(match added {
-                0 => "Atelier 3018 : ses outils sont déjà au magasin".to_owned(),
-                n => format!("Atelier 3018 : {n} outil(s) ajouté(s), un exemplaire en service chacun ; prix et seuils à compléter"),
+                0 => t!("Atelier 3018 : ses outils sont déjà au magasin").to_owned(),
+                n => tf!("Atelier 3018 : {n} outil(s) ajouté(s), un exemplaire en service chacun ; prix et seuils à compléter"),
             }));
         }
     }
@@ -462,7 +463,7 @@ impl Outils {
             return;
         }
         if let Some(e) = &self.error {
-            widgets::status_line(ui, pal, Icon::Error, pal.bad, &format!("Banque d'outils illisible : {e}"));
+            widgets::status_line(ui, pal, Icon::Error, pal.bad, &tf!("Banque d'outils illisible : {e}"));
             return;
         }
         widgets::titre_page(ui, pal, Icon::Library, self.page.label(), &format!("outils.{}", self.page.label().to_lowercase()), |_| {});
@@ -492,7 +493,7 @@ impl Outils {
         let left = egui::Rect::from_min_max(left.min, egui::pos2(left.right(), coche.top() - 6.0));
         let mut cu = ui.new_child(egui::UiBuilder::new().max_rect(coche.shrink2(vec2(8.0, 0.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
         let mut c = compacte;
-        if cu.checkbox(&mut c, "Affichage compact").on_hover_text("Fiche outil réduite : vignette, case Élèves dans le titre").changed() {
+        if cu.checkbox(&mut c, t!("Affichage compact")).on_hover_text(t!("Fiche outil réduite : vignette, case Élèves dans le titre")).changed() {
             req.push(Request::FicheCompacte(c));
         }
         let mut l = ui.new_child(egui::UiBuilder::new().max_rect(left));
@@ -500,7 +501,7 @@ impl Outils {
         l.add_space(8.0);
         l.horizontal(|ui| {
             ui.add_space(8.0);
-            ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text("Rechercher un outil, une référence...").desired_width(left.width() - 24.0));
+            ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text(t!("Rechercher un outil, une référence...")).desired_width(left.width() - 24.0));
         });
         l.add_space(6.0);
         let f = self.filter.to_lowercase();
@@ -508,11 +509,11 @@ impl Outils {
         ScrollArea::vertical().id_salt("outils-liste").auto_shrink([false, false]).show(&mut l, |ui| {
             if self.items.is_empty() {
                 ui.add_space(10.0);
-                ui.label(RichText::new("  Magasin vide : « Nouvel outil » pour réceptionner le premier,").color(pal.weak));
+                ui.label(RichText::new(t!("  Magasin vide : « Nouvel outil » pour réceptionner le premier,")).color(pal.weak));
                 if self.import_restant > 0 {
                     ui.horizontal(|ui| {
                         ui.add_space(8.0);
-                        if ui.button("ou importer l'atelier 3018").on_hover_text("Les 11 fraises de l'atelier, numéros 1 à 11").clicked() {
+                        if ui.button(t!("ou importer l'atelier 3018")).on_hover_text(t!("Les 11 fraises de l'atelier, numéros 1 à 11")).clicked() {
                             import = true;
                         }
                     });
@@ -520,7 +521,7 @@ impl Outils {
             }
             let mut clicked = None;
             for it in &self.items {
-                let text = format!("t{} {} {} {}", it.number, it.name, it.maker_ref, it.supplier).to_lowercase();
+                let text = format!("t{} {} {} {} {}", it.number, it.name, makercraft_langue::banque(&it.name), it.maker_ref, it.supplier).to_lowercase();
                 if !f.is_empty() && !text.contains(&f) {
                     continue;
                 }
@@ -536,20 +537,20 @@ impl Outils {
                 let c = if dim { pal.dim } else { pal.text };
                 p.text(r.left_center() + vec2(10.0, 0.0), Align2::LEFT_CENTER, format!("T{}", it.number), theme::bold(13.0), pal.weak);
                 // nom coupé avant la barre d'usure (il débordait sur elle et sur la ligne du dessous)
-                let mut job = egui::text::LayoutJob::simple_singleline(it.name.clone(), theme::regular(13.0), c);
+                let mut job = egui::text::LayoutJob::simple_singleline(makercraft_langue::banque(&it.name).to_owned(), theme::regular(13.0), c);
                 job.wrap.max_width = (r.width() - 52.0 - 66.0).max(20.0);
                 job.wrap.max_rows = 1;
                 job.wrap.break_anywhere = true;
                 p.galley(r.left_top() + vec2(52.0, 6.0), p.layout_job(job), c);
-                let sub = if dim { "fin de stock".to_owned() } else { format!("{} neuf(s) / {}", it.count(State::Neuf), it.usable()) };
+                let sub = if dim { t!("fin de stock").to_owned() } else { tf!("{} neuf(s) / {}", it.count(State::Neuf), it.usable()) };
                 p.text(r.left_top() + vec2(52.0, 23.0), Align2::LEFT_TOP, sub, theme::regular(11.5), if it.below_threshold() { pal.warn } else { pal.weak });
                 let bar = egui::Rect::from_min_size(egui::pos2(r.right() - 56.0, r.center().y - 3.0), vec2(44.0, 6.0));
                 p.rect_filled(bar, CornerRadius::same(3), pal.line2);
                 let mut b = bar;
                 b.set_width(bar.width() * it.wear() as f32);
                 p.rect_filled(b, CornerRadius::same(3), wear_color(pal, it.wear()));
-                resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("T{} {}", it.number, it.name)));
-                let resp = resp.on_hover_text(&it.name);
+                resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("T{} {}", it.number, makercraft_langue::banque(&it.name))));
+                let resp = resp.on_hover_text(makercraft_langue::banque(&it.name));
                 if resp.clicked() {
                     clicked = Some(it.number);
                 }
@@ -569,22 +570,22 @@ impl Outils {
     /// Stock de l'atelier : le stock en haut (trois quarts de la hauteur), les derniers
     /// mouvements dessous, séparation réglable ; chaque volet remplit sa part et défile seul.
     fn stock_page(&mut self, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>) {
-        ui.label(RichText::new("Stock de l'atelier").font(theme::bold(20.0)).color(pal.orange));
+        ui.label(RichText::new(t!("Stock de l'atelier")).font(theme::bold(20.0)).color(pal.orange));
         ui.add_space(8.0);
         let zone = ui.available_rect_before_wrap();
         ui.allocate_rect(zone, Sense::hover());
         let (gauche, droite) = widgets::vsplit(ui, pal, zone, &mut self.stock_split, "outils-stock");
         let mut pupils = None;
-        widgets::panel(ui, pal, gauche, Some("Stock"), "outils-stock", |ui| {
+        widgets::panel(ui, pal, gauche, Some(t!("Stock")), "outils-stock", |ui| {
             egui::Grid::new("outils-stock-g").num_columns(10).striped(true).spacing([14.0, 5.0]).show(ui, |ui| {
-                for h in ["T", "Outil", "Neufs", "En service", "Usés", "Rebut", "Seuil", "Coupe", "Usure"] {
+                for h in ["T", t!("Outil"), t!("Neufs"), t!("En service"), t!("Usés"), t!("Rebut"), t!("Seuil"), tc!("durée", "Coupe"), t!("Usure")] {
                     ui.label(RichText::new(h).size(12.0).color(pal.weak));
                 }
-                ui.label(RichText::new("Élèves").size(12.0).color(pal.weak)).on_hover_text(PUPILS_TIP);
+                ui.label(RichText::new(t!("Élèves")).size(12.0).color(pal.weak)).on_hover_text(t!(PUPILS_TIP));
                 ui.end_row();
                 for it in self.items.iter().filter(|i| !i.end_of_stock) {
                     ui.label(format!("T{}", it.number));
-                    ui.label(&it.name);
+                    ui.label(makercraft_langue::banque(&it.name));
                     let n = RichText::new(it.count(State::Neuf).to_string());
                     ui.label(if it.below_threshold() { n.color(pal.warn).strong() } else { n });
                     ui.label(it.count(State::Service).to_string());
@@ -594,8 +595,8 @@ impl Outils {
                     ui.label(hours(it.total_min));
                     wear_bar(ui, pal, it.wear(), 120.0, 8.0);
                     let mut on = it.pupils;
-                    let r = ui.checkbox(&mut on, "").on_hover_text(PUPILS_TIP);
-                    r.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, format!("T{} accessible aux élèves", it.number)));
+                    let r = ui.checkbox(&mut on, "").on_hover_text(t!(PUPILS_TIP));
+                    r.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, tf!("T{} accessible aux élèves", it.number)));
                     if r.changed() {
                         pupils = Some((it.number, on));
                     }
@@ -603,9 +604,9 @@ impl Outils {
                 }
             });
         });
-        widgets::panel(ui, pal, droite, Some("Derniers mouvements"), "outils-mouvements", |ui| {
+        widgets::panel(ui, pal, droite, Some(t!("Derniers mouvements")), "outils-mouvements", |ui| {
             if self.moves.is_empty() {
-                ui.label(RichText::new("Aucun mouvement.").color(pal.weak));
+                ui.label(RichText::new(t!("Aucun mouvement.")).color(pal.weak));
             }
             for m in &self.moves {
                 ui.label(move_line(m));
@@ -618,35 +619,35 @@ impl Outils {
 
     fn purchase_page(&mut self, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>) {
         ScrollArea::vertical().id_salt("outils-achats").auto_shrink([false, false]).show(ui, |ui| {
-            ui.label(RichText::new("Liste d'achat").font(theme::bold(20.0)).color(pal.orange));
-            ui.label(RichText::new("Calculée d'après les seuils et l'usure ; les outils en fin de stock n'y sont pas.").size(12.0).color(pal.weak));
+            ui.label(RichText::new(t!("Liste d'achat")).font(theme::bold(20.0)).color(pal.orange));
+            ui.label(RichText::new(t!("Calculée d'après les seuils et l'usure ; les outils en fin de stock n'y sont pas.")).size(12.0).color(pal.weak));
             ui.add_space(8.0);
             widgets::card(ui, pal, None, |ui| {
                 if self.purchase.is_empty() {
-                    ui.label(RichText::new("Rien à commander : tout est au-dessus des seuils.").color(pal.weak));
+                    ui.label(RichText::new(t!("Rien à commander : tout est au-dessus des seuils.")).color(pal.weak));
                 }
                 egui::Grid::new("outils-achat-g").num_columns(5).striped(true).spacing([14.0, 5.0]).show(ui, |ui| {
                     for l in &self.purchase {
-                        ui.label(format!("T{} {}", l.number, l.name));
+                        ui.label(format!("T{} {}", l.number, makercraft_langue::banque(&l.name)));
                         ui.label(format!("x {}", l.qty));
                         ui.label(RichText::new(&l.reason).color(pal.weak));
-                        ui.label(if l.supplier.is_empty() { "fournisseur à choisir".to_owned() } else { l.supplier.clone() });
-                        ui.label(if l.price_eur > 0.0 { format!("{} €", mm(l.price_eur * f64::from(l.qty))) } else { "prix à renseigner".to_owned() });
+                        ui.label(if l.supplier.is_empty() { t!("fournisseur à choisir").to_owned() } else { l.supplier.clone() });
+                        ui.label(if l.price_eur > 0.0 { makercraft_langue::monnaie::prix_court(l.price_eur * f64::from(l.qty)) } else { t!("prix à renseigner").to_owned() });
                         ui.end_row();
                     }
                 });
             });
             ui.add_space(10.0);
-            widgets::card(ui, pal, Some("Accessoires"), |ui| {
+            widgets::card(ui, pal, Some(t!("Accessoires")), |ui| {
                 if self.acc_purchase.is_empty() {
-                    ui.label(RichText::new("Aucun accessoire à acheter.").color(pal.weak));
+                    ui.label(RichText::new(t!("Aucun accessoire à acheter.")).color(pal.weak));
                 }
                 self.lignes_achat_acc(ui, pal, req);
             });
             ui.add_space(10.0);
-            widgets::card(ui, pal, Some("Commandes"), |ui| {
+            widgets::card(ui, pal, Some(tc!("achats", "Commandes")), |ui| {
                 if self.orders.is_empty() {
-                    ui.label(RichText::new("Aucune commande.").color(pal.weak));
+                    ui.label(RichText::new(t!("Aucune commande.")).color(pal.weak));
                 }
                 let mut receive = None;
                 for o in &self.orders {
@@ -655,10 +656,10 @@ impl Outils {
                         ui.label(format!("{} · {} · {}", fr_date(&o.date), o.supplier, lines.join(", ")));
                         match &o.received {
                             Some(d) => {
-                                ui.label(RichText::new(format!("reçue le {}", fr_date(d))).color(pal.ok));
+                                ui.label(RichText::new(tf!("reçue le {}", fr_date(d))).color(pal.ok));
                             }
                             None => {
-                                if widgets::button(ui, pal, Some(Icon::Ok), "Réceptionner", Kind::Component, true).clicked() {
+                                if widgets::button(ui, pal, Some(Icon::Ok), t!("Réceptionner"), Kind::Component, true).clicked() {
                                     receive = Some(o.id);
                                 }
                             }
@@ -666,7 +667,7 @@ impl Outils {
                     });
                 }
                 if let Some(id) = receive {
-                    self.apply(req, format!("Commande {id} reçue : stock mis à jour"), |db| db.receive_order(id, &today()));
+                    self.apply(req, tf!("Commande {id} reçue : stock mis à jour"), |db| db.receive_order(id, &today()));
                 }
             });
         });
@@ -695,16 +696,16 @@ fn move_line(m: &Move) -> String {
     format!("{} · T{} : {}{qty}{note}", fr_date(&m.date), m.number, m.kind.label())
 }
 
-const PUPILS_TIP: &str = "L'outil pourra être proposé aux élèves dans l'atelier Tutorat (t169)";
+const PUPILS_TIP: &str = n!("L'outil pourra être proposé aux élèves dans l'atelier Tutorat (t169)");
 
 /// Écran du mode élève : l'atelier est réservé au prof.
 fn closed(ui: &mut Ui, pal: &Palette) {
     ui.vertical_centered(|ui| {
         ui.add_space(80.0);
-        ui.label(RichText::new("Atelier réservé au prof").font(theme::bold(22.0)).color(pal.orange));
+        ui.label(RichText::new(t!("Atelier réservé au prof")).font(theme::bold(22.0)).color(pal.orange));
         ui.add_space(6.0);
-        ui.label("En mode élève, l'atelier Outils n'est pas accessible.");
-        ui.label(RichText::new("Les outils d'un projet tutoré sont choisis par le prof dans l'atelier Tutorat.").color(pal.weak));
+        ui.label(t!("En mode élève, l'atelier Outils n'est pas accessible."));
+        ui.label(RichText::new(t!("Les outils d'un projet tutoré sont choisis par le prof dans l'atelier Tutorat.")).color(pal.weak));
     });
 }
 

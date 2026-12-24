@@ -5,7 +5,8 @@
 use std::collections::BTreeMap;
 
 use eframe::egui::{self, CornerRadius, DragValue, Rect, RichText, Sense, Ui, pos2, vec2};
-use makercraft_assistant_ui::champs::lire_nombre;
+use makercraft_langue::{monnaie, t, tf};
+use makercraft_assistant_ui::champs::{Unite as _, lire_nombre, saisie_prix};
 use makercraft_cam::Job;
 use serde::{Deserialize, Serialize};
 
@@ -46,7 +47,7 @@ pub(super) struct Reglages {
     pub prix_m2: BTreeMap<String, f64>,
     /// Matières achetées à la plaque : leur prix au m² s'en déduit.
     pub plaques: BTreeMap<String, Plaque>,
-    /// Coût d'une heure de machine (électricité, amortissement...), en euros.
+    /// Coût d'une heure de machine (électricité, amortissement...).
     pub heure_machine: f64,
 }
 
@@ -72,8 +73,18 @@ impl Reglages {
 }
 
 /// Nom sous lequel le prix d'une matière est gardé.
+// la clé est enregistrée dans les réglages : jamais traduite
 fn cle(matiere: &str) -> &str {
     if matiere.is_empty() { "brut" } else { matiere }
+}
+
+/// Matière du brut en clair, dans la langue choisie ; le projet n'en garde que l'identifiant.
+pub(super) fn nom_matiere(c: &mut Cnc) -> String {
+    let id = c.project.stock.material.clone();
+    if id.is_empty() {
+        return t!("brut").to_owned();
+    }
+    c.tooldb().ok().and_then(|db| db.materials().ok()).and_then(|v| v.into_iter().find(|m| m.0 == id)).map_or(id, |m| m.1)
 }
 
 /// Usure d'un outil pour ce travail : prix, durée de vie et temps passé.
@@ -124,9 +135,9 @@ impl Cout {
         if self.total() <= 0.0 {
             return String::new();
         }
-        let detail = format!("matière {}, machine {}, outils {}", euros(self.matiere), euros(self.machine), euros(self.usure()));
+        let detail = tf!("matière {}, machine {}, outils {}", euros(self.matiere), euros(self.machine), euros(self.usure()));
         if self.pieces > 1 {
-            format!("{} ({detail}), soit {} par pièce", euros(self.total()), euros(self.par_piece()))
+            tf!("{} ({detail}), soit {} par pièce", euros(self.total()), euros(self.par_piece()))
         } else {
             format!("{} ({detail})", euros(self.total()))
         }
@@ -134,7 +145,7 @@ impl Cout {
 }
 
 fn euros(v: f64) -> String {
-    format!("{v:.2} €").replace('.', ",")
+    monnaie::prix(v)
 }
 
 impl Cnc {
@@ -147,7 +158,7 @@ impl Cnc {
             secondes += s;
             let item = u32::try_from(g.tool.number).ok().and_then(|n| self.tooldb().ok().and_then(|db| db.stock_item(n).ok()));
             let (prix, vie_min) = item.map_or((0.0, 0.0), |i| (i.price_eur, i.life()));
-            usures.push(Usure { nom: format!("T{} {}", g.tool.number, g.tool.name), prix, vie_min, minutes: s / 60.0 });
+            usures.push(Usure { nom: format!("T{} {}", g.tool.number, makercraft_langue::banque(&g.tool.name)), prix, vie_min, minutes: s / 60.0 });
         }
         let p = &self.project;
         Cout::calculer(p.stock.size, self.cout.au_m2(&p.stock.material), secondes, self.cout.heure_machine, usures, p.grid.count())
@@ -159,33 +170,34 @@ impl Cnc {
 pub(super) fn panneau(c: &mut Cnc, ui: &mut Ui, pal: &Palette) {
     let job = c.apercu().job.clone();
     if !c.parcours_a_jour() {
-        widgets::status_line(ui, pal, Icon::Info, pal.blue, "Calcul des parcours en cours : chiffres de la version d'avant");
+        widgets::status_line(ui, pal, Icon::Info, pal.blue, t!("Calcul des parcours en cours : chiffres de la version d'avant"));
     }
     let cout = c.chiffrer(&job);
-    super::onglets::carte(ui, pal, "Coût", "Coût de revient", |ui| resultat(ui, pal, &cout, job.groups.is_empty()));
-    super::onglets::carte(ui, pal, "Prix", "Prix", |ui| prix(ui, pal, &mut c.cout, &c.project.stock.material));
-    super::onglets::carte(ui, pal, "Durée", "Durée estimée", |ui| durees(ui, pal, &job, cout.secondes));
+    super::onglets::carte(ui, pal, t!("Coût"), t!("Coût de revient"), |ui| resultat(ui, pal, &cout, job.groups.is_empty()));
+    let matiere = nom_matiere(c);
+    super::onglets::carte(ui, pal, t!("Prix"), t!("Prix"), |ui| prix(ui, pal, &mut c.cout, &c.project.stock.material, &matiere));
+    super::onglets::carte(ui, pal, t!("Durée"), t!("Durée estimée"), |ui| durees(ui, pal, &job, cout.secondes));
 }
 
 fn resultat(ui: &mut Ui, pal: &Palette, c: &Cout, vide: bool) {
     if vide {
-        ui.label(RichText::new("Aucun parcours actif : seul le prix de la matière est compté.").size(12.5).color(pal.weak));
+        ui.label(RichText::new(t!("Aucun parcours actif : seul le prix de la matière est compté.")).size(12.5).color(pal.weak));
     }
     if c.total() <= 0.0 {
-        ui.label(RichText::new("Réglez le prix de la matière et le coût d'une heure de machine, juste en dessous.").size(13.0).color(pal.weak));
+        ui.label(RichText::new(t!("Réglez le prix de la matière et le coût d'une heure de machine, juste en dessous.")).size(13.0).color(pal.weak));
         return;
     }
     ui.horizontal(|ui| {
         ui.label(RichText::new(euros(c.par_piece())).font(theme::bold(24.0)));
-        ui.label(RichText::new(if c.pieces > 1 { "par pièce" } else { "la pièce" }).size(13.0).color(pal.dim));
+        ui.label(RichText::new(if c.pieces > 1 { t!("par pièce") } else { t!("la pièce") }).size(13.0).color(pal.dim));
     });
     if c.pieces > 1 {
-        ui.label(RichText::new(format!("{} pour la plaque de {} pièces", euros(c.total()), c.pieces)).size(13.0).color(pal.dim));
+        ui.label(RichText::new(tf!("{} pour la plaque de {} pièces", euros(c.total()), c.pieces)).size(13.0).color(pal.dim));
     }
     let parts = [
-        ("Matière", c.matiere, pal.orange, format!("{:.3} m² de brut", c.surface_m2).replace('.', ",")),
-        ("Machine", c.machine, pal.blue, super::panels::duration(c.secondes)),
-        ("Outils", c.usure(), pal.ok, format!("{} outil(s)", c.outils.len())),
+        (t!("Matière"), c.matiere, pal.orange, makercraft_langue::decimale(&tf!("{:.3} m² de brut", c.surface_m2))),
+        (t!("Machine"), c.machine, pal.blue, super::panels::duration(c.secondes)),
+        (t!("Outils"), c.usure(), pal.ok, tf!("{} outil(s)", c.outils.len())),
     ];
     // barre des trois parts, à l'échelle
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 12.0), Sense::hover());
@@ -207,7 +219,7 @@ fn resultat(ui: &mut Ui, pal: &Palette, c: &Cout, vide: bool) {
     });
     for u in &c.outils {
         if u.prix > 0.0 && u.vie_min > 0.0 {
-            let t = format!(
+            let t = tf!(
                 "{} : {} sur {:.0} min de vie, {} neuf, soit {}",
                 u.nom,
                 super::panels::duration(u.minutes * 60.0),
@@ -218,7 +230,7 @@ fn resultat(ui: &mut Ui, pal: &Palette, c: &Cout, vide: bool) {
             ui.label(RichText::new(t).size(12.0).color(pal.weak));
         } else {
             ui.label(
-                RichText::new(format!("{} : usure non comptée, prix ou durée de vie à renseigner dans l'atelier Outils", u.nom))
+                RichText::new(tf!("{} : usure non comptée, prix ou durée de vie à renseigner dans l'atelier Outils", u.nom))
                     .size(12.0)
                     .color(pal.warn),
             );
@@ -226,39 +238,43 @@ fn resultat(ui: &mut Ui, pal: &Palette, c: &Cout, vide: bool) {
     }
 }
 
-fn saisie(ui: &mut Ui, pal: &Palette, libelle: &str, v: &mut f64, max: f64, unite: &str) {
+fn saisie(ui: &mut Ui, pal: &Palette, libelle: &str, champ: DragValue<'_>) {
     ui.horizontal(|ui| {
         let (r, _) = ui.allocate_exact_size(vec2(118.0, 20.0), Sense::hover());
         ui.painter().text(r.left_center(), egui::Align2::LEFT_CENTER, libelle, theme::regular(13.0), pal.weak);
-        ui.add(DragValue::new(v).custom_parser(lire_nombre).range(0.0..=max).speed(0.5).max_decimals(2).suffix(unite));
+        ui.add(champ);
     });
 }
 
-fn prix(ui: &mut Ui, pal: &Palette, reglages: &mut Reglages, matiere: &str) {
+fn cote_plaque(v: &mut f64) -> DragValue<'_> {
+    DragValue::new(v).custom_parser(lire_nombre).range(0.0..=10_000.0).speed(0.5).max_decimals(2).unite(" mm")
+}
+
+fn prix(ui: &mut Ui, pal: &Palette, reglages: &mut Reglages, matiere: &str, affichee: &str) {
     let avant = reglages.clone();
     let nom = cle(matiere).to_owned();
-    ui.label(RichText::new(format!("Matière : {nom}")).strong());
+    ui.label(RichText::new(tf!("Matière : {affichee}")).strong());
     let mut plaque = reglages.plaques.contains_key(&nom);
     ui.horizontal(|ui| {
-        ui.radio_value(&mut plaque, false, "au m²");
-        ui.radio_value(&mut plaque, true, "à la plaque");
+        ui.radio_value(&mut plaque, false, t!("au m²"));
+        ui.radio_value(&mut plaque, true, t!("à la plaque"));
     });
     if plaque {
         let p = reglages.plaques.entry(nom.clone()).or_default();
-        saisie(ui, pal, "Longueur", &mut p.largeur, 10_000.0, " mm");
-        saisie(ui, pal, "Largeur", &mut p.hauteur, 10_000.0, " mm");
-        saisie(ui, pal, "Prix de la plaque", &mut p.prix, 10_000.0, " €");
-        ui.label(RichText::new(format!("Soit {} le m²", euros(p.au_m2()))).size(12.0).color(pal.weak));
+        saisie(ui, pal, t!("Longueur"), cote_plaque(&mut p.largeur));
+        saisie(ui, pal, t!("Largeur"), cote_plaque(&mut p.hauteur));
+        saisie(ui, pal, t!("Prix de la plaque"), saisie_prix(&mut p.prix, ""));
+        ui.label(RichText::new(tf!("Soit {} le m²", euros(p.au_m2()))).size(12.0).color(pal.weak));
     } else {
         // le prix à la plaque déjà saisi sert de départ au prix au m²
         if let Some(p) = reglages.plaques.remove(&nom) {
             reglages.prix_m2.insert(nom.clone(), (p.au_m2() * 100.0).round() / 100.0);
         }
-        saisie(ui, pal, "Prix de la matière", reglages.prix_m2.entry(nom).or_insert(0.0), 10_000.0, " €/m²");
+        saisie(ui, pal, t!("Prix de la matière"), saisie_prix(reglages.prix_m2.entry(nom).or_insert(0.0), "/m²"));
     }
-    saisie(ui, pal, "Heure de machine", &mut reglages.heure_machine, 500.0, " €/h");
+    saisie(ui, pal, t!("Heure de machine"), saisie_prix(&mut reglages.heure_machine, "/h"));
     ui.label(
-        RichText::new("L'heure de machine compte l'électricité et l'amortissement. Ces prix restent sur cet ordinateur.").size(12.0).color(pal.weak),
+        RichText::new(t!("L'heure de machine compte l'électricité et l'amortissement. Ces prix restent sur cet ordinateur.")).size(12.0).color(pal.weak),
     );
     if *reglages != avant {
         reglages.enregistrer();
@@ -274,7 +290,8 @@ fn durees(ui: &mut Ui, pal: &Palette, job: &Job, total: f64) {
         ui.horizontal(|ui| {
             widgets::pill(ui, &format!("T{}", g.tool.number), pal.orange_soft, pal.orange);
             ui.label(RichText::new(super::panels::duration(st.seconds)).size(13.0));
-            ui.label(RichText::new(format!("{:.0} mm usinés, {}", st.cut_length, part(st.seconds))).size(12.0).color(pal.weak));
+            let detail = RichText::new(tf!("{:.0} mm usinés, {}", st.cut_length, part(st.seconds))).size(12.0).color(pal.weak);
+            ui.add(egui::Label::new(detail).truncate());
         });
         let mut pos = makercraft_geom::Vec3::new(0.0, 0.0, job.heights.safe_z);
         for o in &g.ops {
@@ -283,7 +300,7 @@ fn durees(ui: &mut Ui, pal: &Palette, job: &Job, total: f64) {
                 pos = m.target();
             }
             ui.label(
-                RichText::new(format!("      {} : {} ({})", o.name, super::panels::duration(s.seconds), part(s.seconds))).size(12.0).color(pal.weak),
+                RichText::new(tf!("      {} : {} ({})", o.name, super::panels::duration(s.seconds), part(s.seconds))).size(12.0).color(pal.weak),
             );
         }
     }

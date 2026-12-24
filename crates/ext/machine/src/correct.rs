@@ -5,7 +5,8 @@
 //! se corrigent par la même transformation affine : les droites restent des droites, seuls les arcs
 //! deviennent des suites de petits segments.
 
-use crate::program::{ProgramText, words};
+use makercraft_langue::{t, tf};
+use crate::program::{ProgramText, ecrit, mm_par, unite_de, words};
 use crate::protocol::prepare_line;
 
 /// Défauts mesurés, en mm par mm. Nuls sur une machine juste.
@@ -42,14 +43,16 @@ impl Correction {
     }
 
     /// Le programme corrigé. Refusé, sans rien changer, s'il emploie ce qu'on ne sait pas suivre
-    /// (coordonnées relatives, pouces, zéro déplacé, arcs hors du plan X Y).
+    /// (coordonnées relatives, zéro déplacé, arcs hors du plan X Y).
     pub fn appliquer(&self, texte: &ProgramText) -> Result<Corrige, String> {
         if ![self.equerrage, self.pente[0], self.pente[1]].iter().all(|v| v.is_finite() && v.abs() <= LIMITE) {
-            return Err("défaut trop grand pour être corrigé, régler la machine".to_owned());
+            return Err(t!("défaut trop grand pour être corrigé, régler la machine").to_owned());
         }
         let mut out = Corrige { lines: Vec::new(), source: Vec::new() };
         let mut pos = [None::<f64>; 3];
         let mut mode = 0u8;
+        // positions suivies en mm, réécrites dans l'unité du programme
+        let mut unite = 21.0;
         for (k, brute) in texte.lines.iter().enumerate() {
             let mut garder = |l: String| {
                 out.lines.push(l);
@@ -62,7 +65,6 @@ impl Correction {
             let w = words(&clean);
             let g = |v: f64| w.contains(&('G', v));
             if g(91.0)
-                || g(20.0)
                 || g(18.0)
                 || g(19.0)
                 || g(92.0)
@@ -71,8 +73,10 @@ impl Correction {
                 || g(30.0)
                 || w.iter().any(|(l, v)| *l == 'G' && (38.0..39.0).contains(v))
             {
-                return Err(format!("la ligne {} ne peut pas être corrigée ({})", k + 1, clean.trim()));
+                return Err(tf!("la ligne {} ne peut pas être corrigée ({})", k + 1, clean.trim()));
             }
+            unite = unite_de(&w).unwrap_or(unite);
+            let k_mm = mm_par(unite);
             let bouge = w.iter().any(|(l, _)| matches!(l, 'X' | 'Y' | 'Z' | 'I' | 'J'));
             if g(53.0) {
                 // en coordonnées machine : laissé tel quel, la position pièce n'est plus connue
@@ -96,7 +100,7 @@ impl Correction {
             let avant = pos;
             for (l, v) in &w {
                 if let Some(i) = ['X', 'Y', 'Z'].iter().position(|a| a == l) {
-                    pos[i] = Some(*v);
+                    pos[i] = Some(*v * k_mm);
                 }
             }
             let reste: String = w
@@ -105,15 +109,15 @@ impl Correction {
                 .map(|(l, v)| format!("{l}{}", nombre(*v)))
                 .collect();
             if mode < 2 {
-                garder(format!("G{mode}{}{reste}", self.mots(pos, avant)));
+                garder(format!("G{mode}{}{reste}", self.mots(pos, avant, unite)));
                 continue;
             }
             let ([Some(x0), Some(y0), Some(z0)], [Some(x1), Some(y1), Some(z1)]) = (avant, pos) else {
-                return Err(format!("arc sans point de départ connu à la ligne {}", k + 1));
+                return Err(tf!("arc sans point de départ connu à la ligne {}", k + 1));
             };
-            let val = |a: char| w.iter().find(|(l, _)| *l == a).map(|(_, v)| *v);
+            let val = |a: char| w.iter().find(|(l, _)| *l == a).map(|(_, v)| *v * k_mm);
             if val('R').is_some() {
-                return Err(format!("arc donné par son rayon à la ligne {}", k + 1));
+                return Err(tf!("arc donné par son rayon à la ligne {}", k + 1));
             }
             let (cx, cy) = (x0 + val('I').unwrap_or(0.0), y0 + val('J').unwrap_or(0.0));
             let r = (x0 - cx).hypot(y0 - cy);
@@ -130,7 +134,7 @@ impl Correction {
                 let a = a0 + da * t;
                 let p = if i == n { [x1, y1, z1] } else { [cx + r * a.cos(), cy + r * a.sin(), z0 + (z1 - z0) * t] };
                 let debut = if i == 1 { reste.as_str() } else { "" };
-                garder(format!("G1{}{debut}", self.mots(p.map(Some), [None; 3])));
+                garder(format!("G1{}{debut}", self.mots(p.map(Some), [None; 3], unite)));
             }
         }
         Ok(out)
@@ -138,15 +142,15 @@ impl Correction {
 
     /// Axes à écrire : ceux qui changent, et ceux que la correction entraîne avec eux. Un axe dont
     /// la position n'est pas encore connue n'est pas inventé.
-    fn mots(&self, p: [Option<f64>; 3], avant: [Option<f64>; 3]) -> String {
+    fn mots(&self, p: [Option<f64>; 3], avant: [Option<f64>; 3], unite: f64) -> String {
         let c = self.point(p.map(|v| v.unwrap_or(0.0)));
         let a = avant.iter().all(Option::is_some).then(|| self.point(avant.map(|v| v.unwrap_or(0.0))));
         let mut out = String::new();
         for i in 0..3 {
-            let change = a.is_none_or(|a| nombre(a[i]) != nombre(c[i]));
+            let change = a.is_none_or(|a| ecrit(a[i], unite) != ecrit(c[i], unite));
             if p[i].is_some() && change {
                 out.push(['X', 'Y', 'Z'][i]);
-                out.push_str(&nombre(c[i]));
+                out.push_str(&ecrit(c[i], unite));
             }
         }
         out
@@ -205,6 +209,26 @@ mod tests {
     }
 
     #[test]
+    fn a_program_in_inches_is_corrected_like_the_same_in_mm() {
+        let c = Correction { equerrage: 0.004, pente: [0.001, -0.0005], z0: [5.0, 5.0] };
+        let mm = ok(c.appliquer(&ProgramText::parse("G21 G90\nG0 X0 Y0 Z5.08\nG1 Z-1.27 F254\nG1 X50.8 Y25.4\nG3 X76.2 Y50.8 I0 J25.4\nM5\n")));
+        let po = ok(c.appliquer(&ProgramText::parse("G20 G90\nG0 X0 Y0 Z0.2\nG1 Z-0.05 F10\nG1 X2 Y1\nG3 X3 Y2 I0 J1\nM5\n")));
+        assert_eq!(mm.source, po.source);
+        assert!(po.lines.len() > 20 && po.lines[2].ends_with("F10"), "{:?}", po.lines);
+        for (a, b) in mm.lines.iter().zip(&po.lines).skip(1) {
+            let (a, b) = (words(a), words(b));
+            let v = |w: &[(char, f64)], a: char| w.iter().find(|(l, _)| *l == a).map(|(_, v)| *v);
+            for axe in ['X', 'Y', 'Z', 'F'] {
+                match (v(&a, axe), v(&b, axe)) {
+                    (Some(x), Some(y)) => assert!((x - y * 25.4).abs() < 1e-3, "{axe} {x} {y}"),
+                    // un axe qui bouge de moins d'un pas d'écriture peut n'être écrit que d'un côté
+                    (x, y) => assert_eq!(x.or(y).filter(|_| axe != 'Z'), None, "{axe}"),
+                }
+            }
+        }
+    }
+
+    #[test]
     fn an_arc_becomes_segments_on_the_corrected_curve() {
         let c = Correction { equerrage: 0.005, ..Correction::default() };
         let t = ProgramText::parse("G90\nG0 X10 Y0 Z0\nG3 X10 Y0 I-10 J0 F300\nG0 Z5\n");
@@ -223,7 +247,7 @@ mod tests {
     #[test]
     fn unknown_things_are_refused() {
         let c = Correction { equerrage: 0.01, ..Correction::default() };
-        for p in ["G91\nG0 X1\n", "G20\nG0 X1\n", "G90\nG0 X0 Y0 Z0\nG2 X10 R5\n", "G92 X0\n"] {
+        for p in ["G91\nG0 X1\n", "G90\nG0 X0 Y0 Z0\nG2 X10 R5\n", "G92 X0\n"] {
             assert!(c.appliquer(&ProgramText::parse(p)).is_err(), "{p}");
         }
         let gros = Correction { equerrage: 0.05, ..Correction::default() };

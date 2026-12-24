@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use makercraft_langue::t;
 use serde::{Deserialize, Serialize};
 
 use crate::prefs::Mode;
@@ -121,30 +122,30 @@ impl Procedure {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Inputs => "Test des entrées",
-            Self::LaserOffset => "Décalage laser / outil",
-            Self::TableZero => "Zéro table",
-            Self::StepsPerMm => "Pas par mm",
-            Self::Squareness => "Équerrage X/Y",
-            Self::Flatness => "Planéité du martyr",
-            Self::SpindleSquare => "Perpendicularité de la broche",
-            Self::ProbeHeight => "Épaisseur de la sonde",
-            Self::Backlash => "Jeu à l'inversion",
+            Self::Inputs => t!("Test des entrées"),
+            Self::LaserOffset => t!("Décalage laser / outil"),
+            Self::TableZero => t!("Zéro table"),
+            Self::StepsPerMm => t!("Pas par mm"),
+            Self::Squareness => t!("Équerrage X/Y"),
+            Self::Flatness => t!("Planéité du martyr"),
+            Self::SpindleSquare => t!("Perpendicularité de la broche"),
+            Self::ProbeHeight => t!("Épaisseur de la sonde"),
+            Self::Backlash => t!("Jeu à l'inversion"),
         }
     }
 
     /// À quoi sert la procédure, en une phrase.
     pub fn purpose(self) -> &'static str {
         match self {
-            Self::Inputs => "Vérifier que chaque contact est vu par la carte.",
-            Self::LaserOffset => "Mesurer l'écart entre le laser croix et la broche.",
-            Self::TableZero => "Situer la broche par rapport au martyr, à chaque séance.",
-            Self::StepsPerMm => "Comparer la distance demandée et la distance parcourue.",
-            Self::Squareness => "Percer un rectangle et comparer ses diagonales.",
-            Self::Flatness => "Relever cinq hauteurs et suivre la pente du martyr.",
-            Self::SpindleSquare => "Noter au comparateur si la broche est droite.",
-            Self::ProbeHeight => "Mesurer la hauteur vraie de la sonde.",
-            Self::Backlash => "Mesurer le jeu des vis au changement de sens.",
+            Self::Inputs => t!("Vérifier que chaque contact est vu par la carte."),
+            Self::LaserOffset => t!("Mesurer l'écart entre le laser croix et la broche."),
+            Self::TableZero => t!("Situer la broche par rapport au martyr, à chaque séance."),
+            Self::StepsPerMm => t!("Comparer la distance demandée et la distance parcourue."),
+            Self::Squareness => t!("Percer un rectangle et comparer ses diagonales."),
+            Self::Flatness => t!("Relever cinq hauteurs et suivre la pente du martyr."),
+            Self::SpindleSquare => t!("Noter au comparateur si la broche est droite."),
+            Self::ProbeHeight => t!("Mesurer la hauteur vraie de la sonde."),
+            Self::Backlash => t!("Mesurer le jeu des vis au changement de sens."),
         }
     }
 }
@@ -205,7 +206,7 @@ pub const TABLE_MARGIN_MM: f64 = 5.0;
 /// course moins la marge de chaque côté, comptée depuis le coin de départ.
 pub fn check_corners(travel: [f64; 3]) -> [(&'static str, [f64; 2]); 3] {
     let [x, y] = table_zone(travel);
-    [("Avant droit", [x, 0.0]), ("Arrière droit", [x, y]), ("Arrière gauche", [0.0, y])]
+    [(t!("Avant droit"), [x, 0.0]), (t!("Arrière droit"), [x, y]), (t!("Arrière gauche"), [0.0, y])]
 }
 
 /// Zone permise en X et Y avec le zéro table, comptée depuis lui : de 0 à la course moins la
@@ -243,10 +244,10 @@ pub enum Plan {
 impl Plan {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Non => "non",
-            Self::AVenir => "à venir",
-            Self::ATester => "à tester",
-            Self::AImprimer => "support à imprimer",
+            Self::Non => t!("non"),
+            Self::AVenir => t!("à venir"),
+            Self::ATester => t!("à tester"),
+            Self::AImprimer => t!("support à imprimer"),
         }
     }
 

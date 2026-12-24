@@ -1,6 +1,9 @@
 //! Onglet Fiche, sur le modèle de l'image de référence du 16/11 : Identité (photo, contrôleur,
 //! liaison) | Caractéristiques et Équipements (présent, état) | Calibrage et Outils de la machine.
 
+use makercraft_langue::unites;
+use makercraft_assistant_ui::champs::Unite as _;
+use makercraft_langue::{t, tf};
 use std::path::PathBuf;
 
 use eframe::egui::{
@@ -17,7 +20,7 @@ use crate::widgets::{self, Kind};
 pub(super) fn mm(v: f64) -> String {
     let s = format!("{v:.3}");
     let s = s.trim_end_matches('0').trim_end_matches('.');
-    s.replace('.', ",")
+    makercraft_langue::decimale(s)
 }
 
 /// Titre de carte orange souligné (images de référence).
@@ -79,9 +82,9 @@ fn picture(cache: &mut Picture, path: Option<&PathBuf>, max: u32, ctx: &egui::Co
 impl Machines {
     pub(super) fn fiche_ui(&mut self, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>) {
         let Some(p) = self.profile().cloned() else {
-            widgets::card(ui, pal, Some("Fiche machine"), |ui| {
-                let why = self.db_error.clone().unwrap_or_else(|| "aucun profil de machine dans la banque".to_owned());
-                widgets::status_line(ui, pal, Icon::Warn, pal.warn, &format!("Banque d'outils et de machines illisible : {why}"));
+            widgets::card(ui, pal, Some(t!("Fiche machine")), |ui| {
+                let why = self.db_error.clone().unwrap_or_else(|| t!("aucun profil de machine dans la banque").to_owned());
+                widgets::status_line(ui, pal, Icon::Warn, pal.warn, &tf!("Banque d'outils et de machines illisible : {why}"));
             });
             return;
         };
@@ -101,7 +104,7 @@ impl Machines {
                 ui.vertical(|ui| {
                     ui.set_width(left_w);
                     widgets::card(ui, pal, None, |ui| {
-                        heading(ui, pal, "Identité");
+                        heading(ui, pal, t!("Identité"));
                         let w = ui.available_width();
                         let (r, _) = ui.allocate_exact_size(vec2(w, w * 0.82), Sense::hover());
                         match &photo {
@@ -114,22 +117,22 @@ impl Machines {
                             None => {
                                 ui.painter().rect_filled(r, CornerRadius::same(8), pal.panel);
                                 icons::paint(ui.painter(), Rect::from_center_size(r.center() - vec2(0.0, 12.0), vec2(64.0, 64.0)), Icon::Machines, pal.dim);
-                                ui.painter().text(r.center() + vec2(0.0, 36.0), Align2::CENTER_CENTER, "pas de photo", theme::regular(12.0), pal.weak);
+                                ui.painter().text(r.center() + vec2(0.0, 36.0), Align2::CENTER_CENTER, t!("pas de photo"), theme::regular(12.0), pal.weak);
                             }
                         }
                         ui.add_space(4.0);
-                        if widgets::button(ui, pal, Some(Icon::Open), "Changer la photo", Kind::Plain, edit).clicked() {
+                        if widgets::button(ui, pal, Some(Icon::Open), t!("Changer la photo"), Kind::Plain, edit).clicked() {
                             self.choose_photo();
                         }
                         ui.add_space(8.0);
-                        ui.label(RichText::new(&p.name).font(theme::bold(17.0)).color(pal.text));
-                        ui.label(RichText::new(format!("Contrôleur : {} par {}", p.controller, p.connection)).size(13.5));
+                        ui.label(RichText::new(makercraft_langue::banque(&p.name)).font(theme::bold(17.0)).color(pal.text));
+                        ui.label(RichText::new(tf!("Contrôleur : {} par {}", p.controller, p.connection)).size(13.5));
                         let link = if !self.connected() {
-                            "Liaison : déconnectée".to_owned()
+                            t!("Liaison : déconnectée").to_owned()
                         } else if self.emulator {
-                            "Liaison : émulateur".to_owned()
+                            t!("Liaison : émulateur").to_owned()
                         } else {
-                            format!("Port {} · {} bauds", self.port, self.baud)
+                            tf!("Port {} · {} bauds", self.port, self.baud)
                         };
                         ui.label(RichText::new(link).size(13.5));
                         if let Some(f) = &self.firmware {
@@ -142,15 +145,15 @@ impl Machines {
                             ui.add(egui::Image::new((t.id(), s * k)));
                         }
                         if !p.maker.is_empty() {
-                            ui.label(RichText::new(format!("Constructeur : {}", p.maker)).size(13.5));
+                            ui.label(RichText::new(tf!("Constructeur : {}", p.maker)).size(13.5));
                         }
-                        for (page, texte) in [(false, "Site du constructeur"), (true, "Page de la machine")] {
+                        for (page, texte) in [(false, t!("Site du constructeur")), (true, t!("Page de la machine"))] {
                             if let Some(u) = self.link(page) {
                                 ui.hyperlink_to(RichText::new(texte).size(13.5), &u).on_hover_text(&u);
                             }
                         }
                         if self.edit_links && edit {
-                            for (texte, v, banque) in [("Site du constructeur", &mut self.equipment.maker_url, &p.maker_url), ("Page de la machine", &mut self.equipment.page_url, &p.page_url)] {
+                            for (texte, v, banque) in [(t!("Site du constructeur"), &mut self.equipment.maker_url, &p.maker_url), (t!("Page de la machine"), &mut self.equipment.page_url, &p.page_url)] {
                                 ui.label(RichText::new(texte).size(12.0).color(pal.weak));
                                 ui.add(egui::TextEdit::singleline(v).hint_text(banque.as_str()).desired_width(f32::INFINITY));
                             }
@@ -161,32 +164,32 @@ impl Machines {
                 ui.vertical(|ui| {
                     ui.set_width(mid_w);
                     widgets::card(ui, pal, None, |ui| {
-                        heading(ui, pal, "Caractéristiques");
+                        heading(ui, pal, t!("Caractéristiques"));
                         ui.spacing_mut().item_spacing.y = 8.0;
-                        feature(ui, pal, Icon::Stock, "Mécanique", |ui| {
-                            ui.label(RichText::new(format!("Courses X {} / Y {} / Z {} mm", mm(p.travel_mm[0]), mm(p.travel_mm[1]), mm(p.travel_mm[2]))).size(13.5));
-                            ui.label(RichText::new(&p.table).size(13.5));
+                        feature(ui, pal, Icon::Stock, t!("Mécanique"), |ui| {
+                            ui.label(RichText::new(tf!("Courses X {} / Y {} / Z {} mm", mm(p.travel_mm[0]), mm(p.travel_mm[1]), mm(p.travel_mm[2]))).size(13.5));
+                            ui.label(RichText::new(makercraft_langue::banque(&p.table)).size(13.5));
                             ui.add_enabled_ui(edit, |ui| {
                                 ui.horizontal(|ui| {
-                                    ui.label(RichText::new("Planche martyr").size(13.5));
-                                    ui.add(DragValue::new(&mut self.equipment.spoilboard_mm).custom_parser(makercraft_assistant_ui::champs::lire_nombre).range(0.0..=40.0).speed(0.1).suffix(" mm"));
+                                    ui.label(RichText::new(t!("Planche martyr")).size(13.5));
+                                    ui.add(DragValue::new(&mut self.equipment.spoilboard_mm).custom_parser(makercraft_assistant_ui::champs::lire_nombre).range(0.0..=40.0).speed(0.1).unite(" mm"));
                                 });
                             });
                         });
-                        feature(ui, pal, Icon::Drill, "Broche", |ui| {
-                            ui.label(RichText::new(format!("{} - jusqu'à {} tr/min ({} W)", p.spindle, super::thousands(p.spindle_rpm_max), mm(p.spindle_power_w))).size(13.5));
+                        feature(ui, pal, Icon::Drill, t!("Broche"), |ui| {
+                            ui.label(RichText::new(tf!("{} - jusqu'à {} tr/min ({} W)", makercraft_langue::banque(&p.spindle), super::thousands(p.spindle_rpm_max), mm(p.spindle_power_w))).size(13.5));
                         });
-                        feature(ui, pal, Icon::Clamp, "Pinces ER11", |ui| {
+                        feature(ui, pal, Icon::Clamp, t!("Pinces ER11"), |ui| {
                             ui.horizontal(|ui| {
                                 for c in &p.collets_mm {
-                                    badge(ui, &format!("{} mm", mm(*c)), pal.line2, pal.text, false);
+                                    badge(ui, &unites::texte(format!("{} mm", mm(*c))), pal.line2, pal.text, false);
                                 }
                             });
                         });
                         ui.add_space(10.0);
-                        heading(ui, pal, "Équipements");
+                        heading(ui, pal, t!("Équipements"));
                         ui.add_enabled_ui(edit, |ui| self.equipment_table(ui, pal));
-                        ui.add(egui::Label::new(RichText::new("Les fonctions de l'onglet Pilotage s'activent selon les équipements cochés ; un clic sur l'état d'un équipement absent change ce qui est prévu.").size(12.0).color(pal.weak)).wrap());
+                        ui.add(egui::Label::new(RichText::new(t!("Les fonctions de l'onglet Pilotage s'activent selon les équipements cochés ; un clic sur l'état d'un équipement absent change ce qui est prévu.")).size(12.0).color(pal.weak)).wrap());
                     });
                 });
                 // Calibrage et outils
@@ -194,17 +197,17 @@ impl Machines {
                     ui.set_width(right_w);
                     self.calibration_card(ui, pal, edit);
                     widgets::card(ui, pal, None, |ui| {
-                        heading(ui, pal, "Outils de cette machine");
+                        heading(ui, pal, t!("Outils de cette machine"));
                         let mut collets: Vec<f64> = self.tools.iter().map(|t| t.collet_mm).collect();
                         collets.sort_by(f64::total_cmp);
                         collets.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
                         let list: Vec<String> = collets.iter().map(|c| mm(*c)).collect();
-                        ui.label(RichText::new(format!("{} outils de l'atelier", self.tools.len())).size(14.0));
+                        ui.label(RichText::new(tf!("{} outils de l'atelier", self.tools.len())).size(14.0));
                         if !list.is_empty() {
-                            ui.label(RichText::new(format!("Pinces ER11 {} mm", list.join(" et "))).size(14.0));
+                            ui.label(RichText::new(tf!("Pinces ER11 {} mm", list.join(t!(" et ")))).size(14.0));
                         }
                         ui.add_space(4.0);
-                        if ui.add_enabled(outils, egui::Link::new("Ouvrir l'atelier Outils")).clicked() {
+                        if ui.add_enabled(outils, egui::Link::new(t!("Ouvrir l'atelier Outils"))).clicked() {
                             req.push(Request::Outils);
                         }
                     });
@@ -217,7 +220,7 @@ impl Machines {
     }
 
     fn equipment_table(&mut self, ui: &mut Ui, pal: &Palette) {
-        let names = ["Arrêt d'urgence (STOP)", "Fins de course X / Y / Z", "Sonde Z", "Laser croix", "Caméra", "Module laser 12V PWM"];
+        let names = [t!("Arrêt d'urgence (STOP)"), t!("Fins de course X / Y / Z"), t!("Sonde Z"), t!("Laser croix"), t!("Caméra"), t!("Module laser 12V PWM")];
         let icon = [Icon::Stop, Icon::Home, Icon::Down, Icon::Zero, Icon::Info, Icon::Laser];
         egui::Frame::new()
             .stroke(Stroke::new(1.0, pal.card_line))
@@ -227,14 +230,14 @@ impl Machines {
                 ui.set_width(ui.available_width());
                 let w = ui.available_width();
                 egui::Grid::new("mach-equip").num_columns(3).min_col_width(70.0).spacing(vec2(12.0, 8.0)).striped(true).show(ui, |ui| {
-                    ui.label(RichText::new("Équipement").strong());
-                    ui.label(RichText::new("Présent").strong());
-                    ui.label(RichText::new("État").strong());
+                    ui.label(RichText::new(t!("Équipement")).strong());
+                    ui.label(RichText::new(t!("Présent")).strong());
+                    ui.label(RichText::new(t!("État")).strong());
                     ui.end_row();
                     for item in Item::ALL {
                         let i = item.index();
                         let name = if item == Item::Probe {
-                            format!("Sonde Z (Ø {} mm, h {} mm)", mm(self.equipment.probe_diameter_mm), mm(self.equipment.probe_height_mm))
+                            tf!("Sonde Z (Ø {} mm, h {} mm)", mm(self.equipment.probe_diameter_mm), mm(self.equipment.probe_height_mm))
                         } else {
                             names[i].to_owned()
                         };
@@ -250,10 +253,10 @@ impl Machines {
                         }
                         if on {
                             let t = match item {
-                                Item::Camera if self.equipment.camera_url.starts_with(super::camera_usb::PREFIXE) => "caméra USB",
-                                Item::Camera if !self.equipment.camera_url.trim().is_empty() => "caméra réseau",
-                                Item::Camera => "à choisir",
-                                _ => "installé",
+                                Item::Camera if self.equipment.camera_url.starts_with(super::camera_usb::PREFIXE) => t!("caméra USB"),
+                                Item::Camera if !self.equipment.camera_url.trim().is_empty() => t!("caméra réseau"),
+                                Item::Camera => t!("à choisir"),
+                                _ => t!("installé"),
                             };
                             badge(ui, t, pal.ok, Color32::BLACK, false);
                         } else {
@@ -262,7 +265,7 @@ impl Machines {
                                 Plan::ATester | Plan::AImprimer => (pal.orange, pal.on_orange),
                                 Plan::Non | Plan::AVenir => (pal.line2, pal.text),
                             };
-                            if badge(ui, plan.label(), bg, fg, true).on_hover_text("Cliquer pour changer ce qui est prévu").clicked() {
+                            if badge(ui, plan.label(), bg, fg, true).on_hover_text(t!("Cliquer pour changer ce qui est prévu")).clicked() {
                                 self.equipment.plans[i] = plan.next();
                             }
                         }
@@ -273,36 +276,36 @@ impl Machines {
         let e = &mut self.equipment;
         if e.probe {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Sonde : hauteur").size(13.0));
+                ui.label(RichText::new(t!("Sonde : hauteur")).size(13.0));
                 ui.add(
                     DragValue::new(&mut e.probe_height_mm)
                         .custom_parser(makercraft_assistant_ui::champs::lire_nombre)
                         .range(0.0..=60.0)
                         .speed(0.05)
-                        .suffix(" mm"),
+                        .unite(" mm"),
                 );
-                ui.label(RichText::new("diamètre").size(13.0));
+                ui.label(RichText::new(t!("diamètre")).size(13.0));
                 ui.add(
                     DragValue::new(&mut e.probe_diameter_mm)
                         .custom_parser(makercraft_assistant_ui::champs::lire_nombre)
                         .range(0.0..=100.0)
                         .speed(0.1)
-                        .suffix(" mm"),
+                        .unite(" mm"),
                 );
             });
         }
         if e.camera {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Caméra : adresse").size(13.0));
+                ui.label(RichText::new(t!("Caméra : adresse")).size(13.0));
                 ui.add(egui::TextEdit::singleline(&mut e.camera_url).hint_text("http://192.168.1.20:8080/video").desired_width(260.0)).on_hover_text(
-                    "Flux MJPEG ou image JPEG d'une caméra du réseau : ESP32-CAM, vieux téléphone avec une application de caméra IP, OctoPrint...",
+                    t!("Flux MJPEG ou image JPEG d'une caméra du réseau : ESP32-CAM, vieux téléphone avec une application de caméra IP, OctoPrint..."),
                 );
-                ui.menu_button("Caméra USB", |ui| {
+                ui.menu_button(t!("Caméra USB"), |ui| {
                     // la liste se lit à l'ouverture du menu, pas à chaque image
                     let id = ui.scope_id().with("usb");
                     let v = ui.data_mut(|d| d.get_temp::<Result<Vec<String>, String>>(id)).unwrap_or_else(super::camera_usb::noms);
                     match &v {
-                        Ok(v) if v.is_empty() => drop(ui.label("Aucune caméra branchée")),
+                        Ok(v) if v.is_empty() => drop(ui.label(t!("Aucune caméra branchée"))),
                         Ok(v) => {
                             for n in v {
                                 if ui.button(n).clicked() {
@@ -313,7 +316,7 @@ impl Machines {
                         }
                         Err(m) => drop(ui.label(m)),
                     }
-                    let relire = ui.button("Relire la liste").on_hover_text("Après avoir branché une caméra").clicked();
+                    let relire = ui.button(t!("Relire la liste")).on_hover_text(t!("Après avoir branché une caméra")).clicked();
                     let v = if relire { super::camera_usb::noms() } else { v };
                     ui.data_mut(|d| {
                         d.insert_temp(id, v);
@@ -323,13 +326,13 @@ impl Machines {
         }
         if e.laser_cross {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Laser croix : décalage X").size(13.0));
+                ui.label(RichText::new(t!("Laser croix : décalage X")).size(13.0));
                 ui.add(
                     DragValue::new(&mut e.laser_offset_mm[0])
                         .custom_parser(makercraft_assistant_ui::champs::lire_nombre)
                         .range(-100.0..=100.0)
                         .speed(0.05)
-                        .suffix(" mm"),
+                        .unite(" mm"),
                 );
                 ui.label(RichText::new("Y").size(13.0));
                 ui.add(
@@ -337,7 +340,7 @@ impl Machines {
                         .custom_parser(makercraft_assistant_ui::champs::lire_nombre)
                         .range(-100.0..=100.0)
                         .speed(0.05)
-                        .suffix(" mm"),
+                        .unite(" mm"),
                 );
             });
         }
@@ -346,7 +349,7 @@ impl Machines {
     fn calibration_card(&mut self, ui: &mut Ui, pal: &Palette, edit: bool) {
         let expert = self.rights().expert_tabs;
         widgets::card(ui, pal, None, |ui| {
-            heading(ui, pal, "Calibrage");
+            heading(ui, pal, t!("Calibrage"));
             for p in self.shown_procedures() {
                 let b = self.cal_badge(p, pal);
                 ui.horizontal(|ui| {
@@ -365,16 +368,16 @@ impl Machines {
             ui.add_enabled_ui(edit && available, |ui| {
                 ui.horizontal(|ui| {
                     let mut shown = self.equipment.corrections && available;
-                    let r = widgets::switch(ui, pal, &mut shown, "Corrections appliquées d'office");
+                    let r = widgets::switch(ui, pal, &mut shown, t!("Corrections appliquées d'office"));
                     if available && r.changed() {
                         self.equipment.corrections = shown;
                     }
                     let c = if available { pal.text } else { pal.dim };
-                    ui.label(RichText::new("Corrections appliquées d'office").size(13.5).color(c));
+                    ui.label(RichText::new(t!("Corrections appliquées d'office")).size(13.5).color(c));
                 })
                 .response
                 .on_disabled_hover_text(
-                    "Rien à corriger pour l'instant : l'équerrage X / Y et la planéité du martyr n'ont pas encore été mesurés, voir l'onglet Calibrage.",
+                    t!("Rien à corriger pour l'instant : l'équerrage X / Y et la planéité du martyr n'ont pas encore été mesurés, voir l'onglet Calibrage."),
                 );
             });
             ui.add_space(6.0);
@@ -383,8 +386,8 @@ impl Machines {
             let c = if expert { pal.blue } else { theme::alpha(pal.blue, 0.35) };
             ui.painter().rect_filled(r, CornerRadius::same(8), if expert && resp.hovered() { c.gamma_multiply(0.9) } else { c });
             ui.painter().rect_stroke(r, CornerRadius::same(8), Stroke::new(1.0, c), StrokeKind::Inside);
-            ui.painter().text(r.center(), Align2::CENTER_CENTER, "Ouvrir le calibrage", theme::bold(14.0), pal.on_blue);
-            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, expert, "Ouvrir le calibrage"));
+            ui.painter().text(r.center(), Align2::CENTER_CENTER, t!("Ouvrir le calibrage"), theme::bold(14.0), pal.on_blue);
+            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, expert, t!("Ouvrir le calibrage")));
             if resp.clicked() {
                 self.page = Page::Calibrage;
             }

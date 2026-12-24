@@ -2,6 +2,7 @@
 //! par usinage, avec l'outil proposé, à valider avant de créer contours et parcours.
 
 use eframe::egui::{ComboBox, RichText, ScrollArea, Ui, Vec2, vec2};
+use makercraft_langue::{t, tf, unites};
 use makercraft_assistant_parcours::{Calque, Contexte, OutilDispo, proposer};
 use makercraft_assistant_ui::{Aide, Assistant, Etape, Style, champs};
 use makercraft_c2d::Contour;
@@ -58,15 +59,17 @@ fn genre(u: &Usinage) -> PathKind {
 
 fn nom(u: &Usinage) -> String {
     let n = u.contours.len();
-    let s = if n > 1 { "s" } else { "" };
+    let plusieurs = n > 1;
     match u.genre {
-        Genre::Tour => "Tour de la pièce".into(),
-        Genre::Trou => format!("Trou{s} Ø {}", num(u.diametre)),
-        Genre::Poche if u.ouvert => "Poche ouverte".into(),
-        Genre::Poche => "Poche".into(),
-        Genre::Ajour => "Ajour".into(),
-        Genre::Chanfrein if u.interieur => format!("Fraisure{s} de {} mm", num(arrondi(u.largeur))),
-        Genre::Chanfrein => format!("Chanfrein de {} mm", num(arrondi(u.largeur))),
+        Genre::Tour => t!("Tour de la pièce").into(),
+        Genre::Trou if plusieurs => tf!("Trous Ø {}", unites::nombre(u.diametre)),
+        Genre::Trou => tf!("Trou Ø {}", unites::nombre(u.diametre)),
+        Genre::Poche if u.ouvert => t!("Poche ouverte").into(),
+        Genre::Poche => t!("Poche").into(),
+        Genre::Ajour => t!("Ajour").into(),
+        Genre::Chanfrein if u.interieur && plusieurs => tf!("Fraisures de {} mm", num(arrondi(u.largeur))),
+        Genre::Chanfrein if u.interieur => tf!("Fraisure de {} mm", num(arrondi(u.largeur))),
+        Genre::Chanfrein => tf!("Chanfrein de {} mm", num(arrondi(u.largeur))),
     }
 }
 
@@ -159,13 +162,13 @@ impl Usinages {
     fn annoter(&self, l: &mut Ligne) {
         let kind = genre(&l.usinage);
         l.note = match l.outil {
-            None if kind == PathKind::Chanfrein => format!("aucune fraise à {}° dans la banque", num(l.usinage.angle)),
-            None => "aucun outil assez petit".into(),
+            None if kind == PathKind::Chanfrein => tf!("aucune fraise à {}° dans la banque", num(l.usinage.angle)),
+            None => t!("aucun outil assez petit").into(),
             Some(i) if matches!(kind, PathKind::Poche | PathKind::ContourInterieur) && !self.passe(&l.usinage, i) => {
-                "des passages plus étroits que la fraise garderont de la matière".into()
+                t!("des passages plus étroits que la fraise garderont de la matière").into()
             }
             Some(i) if self.ctx.outils.get(i).and_then(|o| o.longueur).is_some_and(|x| x < l.usinage.a - 0.01) => {
-                "partie coupante plus courte que la profondeur".into()
+                t!("partie coupante plus courte que la profondeur").into()
             }
             _ => String::new(),
         };
@@ -173,8 +176,8 @@ impl Usinages {
 
     fn page_face(&mut self, ui: &mut Ui, st: &Style) {
         let mut r = self.rotation;
-        champs::ligne(ui, st, "Dessus de la pièce", |ui| {
-            for (k, nom) in [(0, "Tel quel"), (3, "Retournée"), (1, "Couchée sur X"), (2, "Couchée sur Y")] {
+        champs::ligne(ui, st, t!("Dessus de la pièce"), |ui| {
+            for (k, nom) in [(0, t!("Tel quel")), (3, t!("Retournée")), (1, t!("Couchée sur X")), (2, t!("Couchée sur Y"))] {
                 ui.selectable_value(&mut r, k, nom);
             }
         });
@@ -183,12 +186,12 @@ impl Usinages {
             self.relire();
         }
         let t = self.posee().taille();
-        champs::note(ui, st, &format!("Vue de dessus : {} x {} mm, {} mm d'épaisseur.", num(arrondi(t[0])), num(arrondi(t[1])), num(arrondi(t[2]))));
-        champs::ligne(ui, st, "Brut", |ui| champs::coche(ui, st, &mut self.ajuster, "À la taille de la pièce", "Garder celui du projet"));
+        champs::note(ui, st, &tf!("Vue de dessus : {} x {} mm, {} mm d'épaisseur.", num(arrondi(t[0])), num(arrondi(t[1])), num(arrondi(t[2]))));
+        champs::ligne(ui, st, t!("Brut"), |ui| champs::coche(ui, st, &mut self.ajuster, t!("À la taille de la pièce"), t!("Garder celui du projet")));
         if self.ajuster {
-            champs::ligne(ui, st, "Marge autour", |ui| champs::nombre(ui, &mut self.marge, 0.0, 200.0, "mm"));
+            champs::ligne(ui, st, t!("Marge autour"), |ui| champs::nombre(ui, &mut self.marge, 0.0, 200.0, "mm"));
         } else if self.epaisseur + 0.01 < t[2] {
-            champs::alerte(ui, st, &format!("Le brut du projet ne fait que {} mm d'épaisseur.", num(self.epaisseur)));
+            champs::alerte(ui, st, &tf!("Le brut du projet ne fait que {} mm d'épaisseur.", num(self.epaisseur)));
         }
         ui.add_space(4.0);
         let v: Vec<Stroke> = self.lu.usinages.iter().flat_map(|u| &u.contours).map(|c| Stroke { points: c.points.clone(), closed: true }).collect();
@@ -206,8 +209,8 @@ impl Usinages {
                 let kind = genre(u);
                 ui.horizontal(|ui| {
                     ui.add_enabled_ui(l.outil.is_some(), |ui| ui.checkbox(&mut l.actif, RichText::new(nom(u)).strong()));
-                    let fond = if u.traverse { "traverse".to_owned() } else { format!("jusqu'à {} mm", num(arrondi(u.a))) };
-                    ui.label(if u.de > 0.01 { format!("de {} mm, {fond}", num(arrondi(u.de))) } else { fond });
+                    let fond = if u.traverse { "traverse".to_owned() } else { tf!("jusqu'à {} mm", num(arrondi(u.a))) };
+                    ui.label(if u.de > 0.01 { tf!("de {} mm, {fond}", num(arrondi(u.de))) } else { fond });
                     if u.contours.len() > 1 && u.genre == Genre::Trou {
                         ui.label(format!("x {}", u.contours.len()));
                     }
@@ -217,7 +220,7 @@ impl Usinages {
                     ui.label(kind.label());
                     let titre = |k: Option<usize>| {
                         k.and_then(|k| self.ctx.outils.get(k))
-                            .map_or("aucun outil".into(), |o| format!("{} (Ø {})", o.outil.name, num(o.outil.diameter)))
+                            .map_or(t!("aucun outil").into(), |o| format!("{} (Ø {})", makercraft_langue::banque(&o.outil.name), unites::nombre(o.outil.diameter)))
                     };
                     ComboBox::from_id_salt(("piece-outil", i)).width(300.0).selected_text(titre(l.outil)).show_ui(ui, |ui| {
                         for (k, o) in self.ctx.outils.iter().enumerate().filter(|(_, o)| permis(kind, o) && o.souci.is_none()) {
@@ -244,7 +247,7 @@ impl Usinages {
     }
 
     fn souci(&self) -> Option<String> {
-        (!self.lignes.iter().any(|l| l.actif && l.outil.is_some())).then(|| "Cocher au moins un usinage".into())
+        (!self.lignes.iter().any(|l| l.actif && l.outil.is_some())).then(|| t!("Cocher au moins un usinage").into())
     }
 
     /// Règle le parcours d'une ligne, sur le calque `calque`.
@@ -275,17 +278,17 @@ impl Usinages {
 
 impl Assistant for Usinages {
     fn titre(&self) -> String {
-        "Usinages de la pièce 3D".to_owned()
+        t!("Usinages de la pièce 3D").to_owned()
     }
 
     fn etapes(&self) -> Vec<Etape> {
-        vec![Etape::new("face", "Face et brut", true), Etape::new("liste", "Usinages", true)]
+        vec![Etape::new("face", t!("Face et brut"), true), Etape::new("liste", t!("Usinages"), true)]
     }
 
     fn consigne(&self, etape: &str) -> String {
         match etape {
-            "face" => "La face du dessus est celle que voit la fraise.",
-            _ => "Dans l'ordre proposé, du haut vers le bas. Décochez ce que vous ferez autrement.",
+            "face" => t!("La face du dessus est celle que voit la fraise."),
+            _ => t!("Dans l'ordre proposé, du haut vers le bas. Décochez ce que vous ferez autrement."),
         }
         .to_owned()
     }
@@ -300,14 +303,14 @@ impl Assistant for Usinages {
 
     fn aide(&self, _etape: &str) -> Aide {
         Aide {
-            texte: "MakerCraft reconnaît les formes à fond plat, les trous et les chanfreins réguliers. Vérifiez chaque ligne, puis la simulation."
+            texte: t!("MakerCraft reconnaît les formes à fond plat, les trous et les chanfreins réguliers. Vérifiez chaque ligne, puis la simulation.")
                 .to_owned(),
             page: Some(aide::url("cnc.piece")),
         }
     }
 
     fn libelle_fin(&self) -> String {
-        "Créer".to_owned()
+        t!("Créer").to_owned()
     }
 
     fn terminer(&mut self) -> Result<(), String> {
@@ -323,8 +326,8 @@ impl Cnc {
     pub(super) fn ouvrir_usinages(&mut self, req: &mut Vec<Request>) {
         let Some(m) = self.piece.maillage([0.0; 4]) else {
             let suite =
-                if self.piece.present() { "la pièce 3D est encore en lecture" } else { "importez d'abord une pièce 3D (STEP, STL ou SolidCraft)" };
-            req.push(Request::Status(format!("Usinages de la pièce : {suite}")));
+                if self.piece.present() { t!("la pièce 3D est encore en lecture") } else { t!("importez d'abord une pièce 3D (STEP, STL ou SolidCraft)") };
+            req.push(Request::Status(tf!("Usinages de la pièce : {suite}")));
             return;
         };
         // un projet déjà commencé garde son brut
@@ -334,7 +337,7 @@ impl Cnc {
     }
 
     pub(super) fn poser_usinages(&mut self, f: &Usinages, req: &mut Vec<Request>) {
-        self.retenir("usinages de la pièce");
+        self.retenir(t!("usinages de la pièce"));
         let posee = f.posee();
         if f.ajuster {
             let t = posee.taille();
@@ -344,7 +347,7 @@ impl Cnc {
         if f.rotation != 0 {
             // la pièce tournée remplace l'ancienne, pour que la vue 3D montre ce qui s'usine
             if let Err(e) = self.piece.read(posee.ecrire_stl(), false) {
-                req.push(Request::Status(format!("Pièce non tournée : {e}")));
+                req.push(Request::Status(tf!("Pièce non tournée : {e}")));
                 return;
             }
             self.piece.changed = true;
@@ -360,7 +363,7 @@ impl Cnc {
                     .map(|c| Stroke { points: c.points.into_iter().map(|p| p + d).collect(), closed: true })
                     .collect();
             let calque = self.sketch.free_layer_name(&nom(&l.usinage));
-            if let Err(e) = self.sketch.add_strokes("Usinages de la pièce", &calque, &v) {
+            if let Err(e) = self.sketch.add_strokes(t!("Usinages de la pièce"), &calque, &v) {
                 req.push(Request::Status(e));
                 return;
             }
@@ -372,8 +375,8 @@ impl Cnc {
         }
         self.selected_path = Some(0);
         self.step = Step::Parcours;
-        let reste = if f.lu.refus.is_empty() { String::new() } else { format!(". Reste à prévoir : {}", f.lu.refus.join(" ; ")) };
-        req.push(Request::Status(format!("{n} usinage(s) créés d'après la pièce 3D{reste}")));
+        let reste = if f.lu.refus.is_empty() { String::new() } else { tf!(". Reste à prévoir : {}", f.lu.refus.join(" ; ")) };
+        req.push(Request::Status(tf!("{n} usinage(s) créés d'après la pièce 3D{reste}")));
     }
 }
 

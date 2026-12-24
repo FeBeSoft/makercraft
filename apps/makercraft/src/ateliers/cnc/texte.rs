@@ -1,7 +1,9 @@
 //! Fenêtres « Texte à usiner » et « Boîte à tenons » : réglages, aperçu, puis pose dans le
 //! dessin. Les calculs sont dans `makercraft-dao` (`text`, `fingers`).
 
+use makercraft_langue::unites;
 use eframe::egui::{self, Align2, CornerRadius, FontId, Pos2, Sense, Stroke as Trait, Ui, Vec2, vec2};
+use makercraft_langue::{t, tf};
 use makercraft_assistant_ui::{Aide, Assistant, Etape, Style, champs};
 use makercraft_dao::fingers::{self, BoxSpec, Fingers, Lid};
 use makercraft_dao::text::{self, Align, Font, Stroke, Support, TextSpec};
@@ -34,7 +36,7 @@ pub(super) fn apercu(ui: &mut Ui, st: &Style, h: f32, traces: &[Stroke], fond: O
         let v: Vec<Pos2> = s.points.iter().map(at).collect();
         p.add(if s.closed { egui::Shape::closed_line(v, t) } else { egui::Shape::line(v, t) });
     }
-    p.text(r.right_bottom() - vec2(8.0, 5.0), Align2::RIGHT_BOTTOM, format!("{w:.1} x {d:.1} mm"), FontId::proportional(12.0), st.faible);
+    p.text(r.right_bottom() - vec2(8.0, 5.0), Align2::RIGHT_BOTTOM, unites::texte(format!("{w:.1} x {d:.1} mm")), FontId::proportional(12.0), st.faible);
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,17 +99,17 @@ impl Texte {
     }
 
     fn page_liste(&mut self, ui: &mut Ui, st: &Style) {
-        champs::note(ui, st, "Une ligne par pièce. Plusieurs champs : une colonne par champ, séparées par un point-virgule, avec ou sans ligne de titres.");
+        champs::note(ui, st, t!("Une ligne par pièce. Plusieurs champs : une colonne par champ, séparées par un point-virgule, avec ou sans ligne de titres."));
         ui.horizontal(|ui| {
-            if champs::bouton(ui, st, "Lire un fichier...", false, true).clicked()
-                && let Some(f) = rfd::FileDialog::new().add_filter("Liste (texte ou CSV)", &["csv", "txt"]).pick_file()
+            if champs::bouton(ui, st, t!("Lire un fichier..."), false, true).clicked()
+                && let Some(f) = rfd::FileDialog::new().add_filter(t!("Liste (texte ou CSV)"), &["csv", "txt"]).pick_file()
             {
                 self.lecture = match std::fs::read(&f) {
                     Ok(b) => {
                         self.liste = serie::texte_de(&b);
                         None
                     }
-                    Err(e) => Some(format!("Liste illisible : {e}")),
+                    Err(e) => Some(tf!("Liste illisible : {e}")),
                 };
             }
         });
@@ -115,24 +117,24 @@ impl Texte {
             champs::alerte(ui, st, e);
         }
         egui::ScrollArea::vertical().id_salt("texte-liste").max_height(230.0).show(ui, |ui| {
-            ui.add(egui::TextEdit::multiline(&mut self.liste).hint_text("Zoé\nLéo\nInès").desired_rows(10).desired_width(f32::INFINITY));
+            ui.add(egui::TextEdit::multiline(&mut self.liste).hint_text(t!("Zoé\nLéo\nInès")).desired_rows(10).desired_width(f32::INFINITY));
         });
         let (noms, lignes) = self.table();
         let n = lignes.len();
-        champs::ligne(ui, st, "Commencer à la ligne", |ui| champs::entier(ui, &mut self.debut, 1, serie::MAX_LIGNES as u32, "de la liste"));
-        champs::note(ui, st, &format!("{n} ligne(s), champs : {}. La plaque prend une ligne par copie ; pour la suivante, commencez plus loin.", if noms.is_empty() { "aucun".to_owned() } else { noms.join(", ") }));
+        champs::ligne(ui, st, t!("Commencer à la ligne"), |ui| champs::entier(ui, &mut self.debut, 1, serie::MAX_LIGNES as u32, t!("de la liste")));
+        champs::note(ui, st, &tf!("{n} ligne(s), champs : {}. La plaque prend une ligne par copie ; pour la suivante, commencez plus loin.", if noms.is_empty() { t!("aucun").to_owned() } else { noms.join(", ") }));
         let inconnus: Vec<String> = serie::champs_du(&self.spec.text).into_iter().filter(|c| !noms.contains(c)).collect();
         if !inconnus.is_empty() {
-            champs::alerte(ui, st, &format!("Champ absent de la liste : {}", inconnus.join(", ")));
+            champs::alerte(ui, st, &tf!("Champ absent de la liste : {}", inconnus.join(", ")));
         }
         self.calculer();
         // les textes les plus longs débordent les premiers : autant les voir ici
         let t = self.pose().text;
-        champs::ligne(ui, st, "Texte du dessin", |ui| ui.label(t.replace('\n', " / ")));
+        champs::ligne(ui, st, t!("Texte du dessin"), |ui| ui.label(t.replace('\n', " / ")));
         if let Ok((v, _)) = &self.resultat {
             apercu(ui, st, 120.0, v, None);
         }
-        champs::note(ui, st, "Les noms sont enregistrés dans le projet .mkc.");
+        champs::note(ui, st, t!("Les noms sont enregistrés dans le projet .mkc."));
     }
 
     pub(super) fn new(avant: Option<TextSpec>, centre: P2, trace: Option<(Vec<P2>, bool)>) -> Self {
@@ -168,10 +170,10 @@ impl Texte {
     }
 
     fn police(&mut self, ui: &mut Ui, st: &Style) {
-        champs::ligne(ui, st, "Genre de police", |ui| {
+        champs::ligne(ui, st, t!("Genre de police"), |ui| {
             let genre = std::mem::discriminant(&self.spec.font);
             let arial = self.polices.iter().find(|n| n.eq_ignore_ascii_case("arial.ttf")).or(self.polices.first());
-            let choix = [(Some(Font::Stroke(1)), "Trait unique"), (Some(Font::Stencil(0)), "Pochoir"), (arial.map(|n| Font::System(n.clone())), "Police du poste")];
+            let choix = [(Some(Font::Stroke(1)), t!("Trait unique")), (Some(Font::Stencil(0)), t!("Pochoir")), (arial.map(|n| Font::System(n.clone())), t!("Police du poste"))];
             for (f, nom) in choix {
                 let Some(f) = f else { continue };
                 let actuel = std::mem::discriminant(&f) == genre;
@@ -180,7 +182,7 @@ impl Texte {
                 }
             }
         });
-        champs::ligne(ui, st, "Police", |ui| match &mut self.spec.font {
+        champs::ligne(ui, st, t!("Police"), |ui| match &mut self.spec.font {
             Font::Stroke(i) => {
                 egui::ComboBox::from_id_salt("texte-trait").width(260.0).selected_text(text::stroke_fonts().nth(*i).unwrap_or_default()).show_ui(ui, |ui| {
                     for (k, n) in text::stroke_fonts().enumerate() {
@@ -207,9 +209,9 @@ impl Texte {
             ui,
             st,
             match self.spec.font {
-                Font::Stroke(_) => "Un seul passage de l'outil par trait : à graver.",
-                Font::Stencil(_) => "À découper de part en part : l'intérieur des lettres reste attaché.",
-                Font::System(_) => "Contours fermés : à vider en poche, à graver en V ou à détourer.",
+                Font::Stroke(_) => t!("Un seul passage de l'outil par trait : à graver."),
+                Font::Stencil(_) => t!("À découper de part en part : l'intérieur des lettres reste attaché."),
+                Font::System(_) => t!("Contours fermés : à vider en poche, à graver en V ou à détourer."),
             },
         );
     }
@@ -217,18 +219,18 @@ impl Texte {
 
 impl Assistant for Texte {
     fn titre(&self) -> String {
-        "Texte à usiner".to_owned()
+        t!("Texte à usiner").to_owned()
     }
 
     fn etapes(&self) -> Vec<Etape> {
-        vec![Etape::new("texte", "Texte", true), Etape::new("liste", "Liste", self.par_copie)]
+        vec![Etape::new("texte", t!("Texte"), true), Etape::new("liste", t!("Liste"), self.par_copie)]
     }
 
     fn consigne(&self, etape: &str) -> String {
         if etape == "liste" {
-            return "Chaque copie de la plaque reçoit la ligne suivante de la liste.".to_owned();
+            return t!("Chaque copie de la plaque reçoit la ligne suivante de la liste.").to_owned();
         }
-        "Le texte devient des tracés ordinaires, sur le contour choisi.".to_owned()
+        t!("Le texte devient des tracés ordinaires, sur le contour choisi.").to_owned()
     }
 
     fn contenu(&mut self, ui: &mut Ui, etape: &str, st: &Style) {
@@ -236,17 +238,17 @@ impl Assistant for Texte {
             self.page_liste(ui, st);
             return;
         }
-        ui.add(egui::TextEdit::multiline(&mut self.spec.text).hint_text("Texte, une ou plusieurs lignes").desired_rows(2).desired_width(f32::INFINITY));
-        champs::ligne(ui, st, "Sur les copies", |ui| {
-            if champs::coche(ui, st, &mut self.par_copie, "Un texte différent par copie", "Le même texte partout").changed() && self.par_copie && serie::champs_du(&self.spec.text).is_empty() {
+        ui.add(egui::TextEdit::multiline(&mut self.spec.text).hint_text(t!("Texte, une ou plusieurs lignes")).desired_rows(2).desired_width(f32::INFINITY));
+        champs::ligne(ui, st, t!("Sur les copies"), |ui| {
+            if champs::coche(ui, st, &mut self.par_copie, t!("Un texte différent par copie"), t!("Le même texte partout")).changed() && self.par_copie && serie::champs_du(&self.spec.text).is_empty() {
                 self.spec.text = "!!nom!!".to_owned();
             }
         });
         if self.par_copie {
-            champs::note(ui, st, "!!nom!! sera remplacé par chaque ligne de la liste, à l'étape suivante.");
+            champs::note(ui, st, t!("!!nom!! sera remplacé par chaque ligne de la liste, à l'étape suivante."));
         } else if self.remplace.is_none() {
-            champs::ligne(ui, st, "Contour", |ui| {
-                let nouveau = "Nouveau, au nom du texte";
+            champs::ligne(ui, st, t!("Contour"), |ui| {
+                let nouveau = t!("Nouveau, au nom du texte");
                 egui::ComboBox::from_id_salt("texte-contour").width(220.0).selected_text(self.contour.as_deref().unwrap_or(nouveau)).show_ui(ui, |ui| {
                     for c in &self.contours {
                         ui.selectable_value(&mut self.contour, Some(c.clone()), c.as_str());
@@ -256,36 +258,36 @@ impl Assistant for Texte {
             });
         }
         self.police(ui, st);
-        champs::ligne(ui, st, "Hauteur des capitales", |ui| champs::nombre(ui, &mut self.spec.height, 0.5, 2000.0, "mm"));
-        champs::ligne(ui, st, "Espace en plus", |ui| champs::nombre(ui, &mut self.spec.spacing, -50.0, 200.0, "mm"));
-        champs::ligne(ui, st, "Alignement", |ui| {
-            for (a, n) in [(Align::Left, "Gauche"), (Align::Center, "Centre"), (Align::Right, "Droite")] {
+        champs::ligne(ui, st, t!("Hauteur des capitales"), |ui| champs::nombre(ui, &mut self.spec.height, 0.5, 2000.0, "mm"));
+        champs::ligne(ui, st, t!("Espace en plus"), |ui| champs::nombre(ui, &mut self.spec.spacing, -50.0, 200.0, "mm"));
+        champs::ligne(ui, st, t!("Alignement"), |ui| {
+            for (a, n) in [(Align::Left, t!("Gauche")), (Align::Center, t!("Centre")), (Align::Right, t!("Droite"))] {
                 ui.selectable_value(&mut self.spec.align, a, n);
             }
         });
-        champs::ligne(ui, st, "Écrit", |ui| {
-            for (g, n) in [(Genre::Droit, "droit"), (Genre::Cercle, "sur un cercle"), (Genre::Trace, "le long d'un tracé")] {
+        champs::ligne(ui, st, t!("Écrit"), |ui| {
+            for (g, n) in [(Genre::Droit, t!("droit")), (Genre::Cercle, t!("sur un cercle")), (Genre::Trace, t!("le long d'un tracé"))] {
                 ui.selectable_value(&mut self.genre, g, n);
             }
         });
         match self.genre {
             Genre::Droit => {
-                champs::ligne(ui, st, "Angle", |ui| champs::nombre(ui, &mut self.angle, -360.0, 360.0, "°"));
+                champs::ligne(ui, st, t!("Angle"), |ui| champs::nombre(ui, &mut self.angle, -360.0, 360.0, "°"));
             }
             Genre::Cercle => {
-                champs::ligne(ui, st, "Rayon", |ui| champs::nombre(ui, &mut self.rayon, 1.0, 5000.0, "mm"));
-                champs::ligne(ui, st, "Position", |ui| champs::coche(ui, st, &mut self.bas, "En bas du cercle", "En haut du cercle"));
+                champs::ligne(ui, st, t!("Rayon"), |ui| champs::nombre(ui, &mut self.rayon, 1.0, 5000.0, "mm"));
+                champs::ligne(ui, st, t!("Position"), |ui| champs::coche(ui, st, &mut self.bas, t!("En bas du cercle"), t!("En haut du cercle")));
             }
-            Genre::Trace if self.trace.is_none() => champs::alerte(ui, st, "Sélectionner d'abord un tracé du dessin, puis rouvrir cette fenêtre."),
+            Genre::Trace if self.trace.is_none() => champs::alerte(ui, st, t!("Sélectionner d'abord un tracé du dessin, puis rouvrir cette fenêtre.")),
             Genre::Trace => {
-                champs::ligne(ui, st, "Côté", |ui| champs::coche(ui, st, &mut self.autre_sens, "Autre côté du tracé", "Dans le sens du tracé"));
+                champs::ligne(ui, st, t!("Côté"), |ui| champs::coche(ui, st, &mut self.autre_sens, t!("Autre côté du tracé"), t!("Dans le sens du tracé")));
             }
         }
         if self.genre != Genre::Droit {
-            champs::ligne(ui, st, "Écart au tracé", |ui| champs::nombre(ui, &mut self.spec.lift, -500.0, 500.0, "mm"));
+            champs::ligne(ui, st, t!("Écart au tracé"), |ui| champs::nombre(ui, &mut self.spec.lift, -500.0, 500.0, "mm"));
         }
         if self.genre != Genre::Trace {
-            champs::ligne(ui, st, if self.genre == Genre::Cercle { "Centre du cercle" } else { "Milieu du texte" }, |ui| {
+            champs::ligne(ui, st, if self.genre == Genre::Cercle { t!("Centre du cercle") } else { t!("Milieu du texte") }, |ui| {
                 champs::nombre(ui, &mut self.spec.center.x, -1e5, 1e5, "mm");
                 champs::nombre(ui, &mut self.spec.center.y, -1e5, 1e5, "mm");
             });
@@ -297,7 +299,7 @@ impl Assistant for Texte {
             Ok((v, absents)) => {
                 apercu(ui, st, 170.0, v, fond.as_ref());
                 if !absents.is_empty() {
-                    champs::alerte(ui, st, &format!("Absents de cette police : {absents}"));
+                    champs::alerte(ui, st, &tf!("Absents de cette police : {absents}"));
                 }
             }
             Err(e) if !self.spec.text.trim().is_empty() && !self.par_copie => champs::alerte(ui, st, e),
@@ -308,31 +310,31 @@ impl Assistant for Texte {
     fn bloque(&self, etape: &str) -> Option<String> {
         if self.par_copie {
             if serie::champs_du(&self.spec.text).is_empty() {
-                return Some("Mettre un champ dans le texte, comme !!nom!!".to_owned());
+                return Some(t!("Mettre un champ dans le texte, comme !!nom!!").to_owned());
             }
             // la liste vient à l'étape suivante
             if etape == "texte" {
                 return None;
             }
             if self.table().1.len() < self.debut as usize {
-                return Some("Remplir la liste".to_owned());
+                return Some(t!("Remplir la liste").to_owned());
             }
         }
-        self.resultat.as_ref().err().map(|e| if self.spec.text.trim().is_empty() { "Écrire un texte".to_owned() } else { e.clone() })
+        self.resultat.as_ref().err().map(|e| if self.spec.text.trim().is_empty() { t!("Écrire un texte").to_owned() } else { e.clone() })
     }
 
     fn aide(&self, _etape: &str) -> Aide {
-        Aide { texte: "Pour corriger un texte posé, annuler (Ctrl+Z) et rouvrir la fenêtre : elle garde les derniers réglages.".to_owned(), page: Some(aide::url("cnc.texte")) }
+        Aide { texte: t!("Pour corriger un texte posé, annuler (Ctrl+Z) et rouvrir la fenêtre : elle garde les derniers réglages.").to_owned(), page: Some(aide::url("cnc.texte")) }
     }
 
     fn libelle_fin(&self) -> String {
-        "Placer".to_owned()
+        t!("Placer").to_owned()
     }
 
     fn terminer(&mut self) -> Result<(), String> {
         self.calculer();
         if self.par_copie && self.pose().text.trim().is_empty() {
-            return Err("la ligne de départ de la liste est vide".to_owned());
+            return Err(t!("la ligne de départ de la liste est vide").to_owned());
         }
         self.resultat.as_ref().map(|_| ()).map_err(Clone::clone)
     }
@@ -387,51 +389,51 @@ impl Boite {
 
 impl Assistant for Boite {
     fn titre(&self) -> String {
-        "Boîte à tenons".to_owned()
+        t!("Boîte à tenons").to_owned()
     }
 
     fn etapes(&self) -> Vec<Etape> {
-        vec![Etape::new("boite", "Panneaux", true)]
+        vec![Etape::new("boite", t!("Panneaux"), true)]
     }
 
     fn consigne(&self, _etape: &str) -> String {
-        "Les encoches suivent l'épaisseur réelle de la plaque : mesurez-la au pied à coulisse.".to_owned()
+        t!("Les encoches suivent l'épaisseur réelle de la plaque : mesurez-la au pied à coulisse.").to_owned()
     }
 
     fn contenu(&mut self, ui: &mut Ui, _etape: &str, st: &Style) {
         let s = &mut self.spec;
-        champs::ligne(ui, st, "Épaisseur mesurée", |ui| champs::nombre(ui, &mut s.thickness, 0.5, 50.0, "mm"));
-        champs::ligne(ui, st, "Cotes", |ui| champs::coche(ui, st, &mut s.inside, "Intérieures", "Extérieures"));
+        champs::ligne(ui, st, t!("Épaisseur mesurée"), |ui| champs::nombre(ui, &mut s.thickness, 0.5, 50.0, "mm"));
+        champs::ligne(ui, st, t!("Cotes"), |ui| champs::coche(ui, st, &mut s.inside, t!("Intérieures"), t!("Extérieures")));
         // sur une ligne : l'aperçu et les alertes restent visibles sans défiler
-        champs::ligne(ui, st, "Largeur, profondeur, hauteur", |ui| {
+        champs::ligne(ui, st, t!("Largeur, profondeur, hauteur"), |ui| {
             for v in &mut s.size {
                 champs::nombre(ui, v, 5.0, 5000.0, "mm");
             }
         });
-        champs::ligne(ui, st, "Dessus", |ui| {
-            for (l, n) in [(Lid::Laid, "posé"), (Lid::Jointed, "à tenons"), (Lid::None, "ouvert")] {
+        champs::ligne(ui, st, t!("Dessus"), |ui| {
+            for (l, n) in [(Lid::Laid, t!("posé")), (Lid::Jointed, t!("à tenons")), (Lid::None, t!("ouvert"))] {
                 ui.selectable_value(&mut s.lid, l, n);
             }
         });
-        champs::ligne(ui, st, "Largeur des tenons", |ui| champs::nombre(ui, &mut s.finger, 1.0, 500.0, "mm"));
-        champs::ligne(ui, st, "Jeu d'assemblage", |ui| champs::nombre(ui, &mut s.gap, 0.0, 2.0, "mm"));
-        champs::ligne(ui, st, "Fraise prévue", |ui| champs::nombre(ui, &mut self.fraise, 0.1, 20.0, "mm"));
-        champs::ligne(ui, st, "Ensuite", |ui| champs::coche(ui, st, &mut self.decouper, "Régler le parcours de découpe", "Seulement le dessin"));
+        champs::ligne(ui, st, t!("Largeur des tenons"), |ui| champs::nombre(ui, &mut s.finger, 1.0, 500.0, "mm"));
+        champs::ligne(ui, st, t!("Jeu d'assemblage"), |ui| champs::nombre(ui, &mut s.gap, 0.0, 2.0, "mm"));
+        champs::ligne(ui, st, t!("Fraise prévue"), |ui| champs::nombre(ui, &mut self.fraise, 0.1, 20.0, "mm"));
+        champs::ligne(ui, st, t!("Ensuite"), |ui| champs::coche(ui, st, &mut self.decouper, t!("Régler le parcours de découpe"), t!("Seulement le dessin")));
         self.calculer();
         ui.add_space(6.0);
         let (v, size) = self.panneaux();
         match &self.resultat {
             Ok(b) => {
                 let o = b.outer;
-                champs::note(ui, st, &format!("Extérieur {:.1} x {:.1} x {:.1} mm, {} panneaux, tenons de {:.1} mm au plus petit.", o[0], o[1], o[2], b.panels.len(), b.smallest));
+                champs::note(ui, st, &tf!("Extérieur {:.1} x {:.1} x {:.1} mm, {} panneaux, tenons de {:.1} mm au plus petit.", o[0], o[1], o[2], b.panels.len(), b.smallest));
                 if b.smallest < self.fraise * 1.05 {
-                    champs::alerte(ui, st, "La fraise n'entre pas dans les encoches : élargir les tenons ou prendre une fraise plus fine.");
+                    champs::alerte(ui, st, t!("La fraise n'entre pas dans les encoches : élargir les tenons ou prendre une fraise plus fine."));
                 }
                 if size[0] > self.plaque[0] + 1e-6 || size[1] > self.plaque[1] + 1e-6 {
-                    champs::alerte(ui, st, &format!("Il faut une plaque d'au moins {:.0} x {:.0} mm ; celle du projet fait {:.0} x {:.0} mm.", size[0], size[1], self.plaque[0], self.plaque[1]));
+                    champs::alerte(ui, st, &tf!("Il faut une plaque d'au moins {:.0} x {:.0} mm ; celle du projet fait {:.0} x {:.0} mm.", size[0], size[1], self.plaque[0], self.plaque[1]));
                 }
                 if (self.spec.thickness - self.epaisseur_brut).abs() > 1e-6 {
-                    champs::note(ui, st, "L'épaisseur du brut du projet prendra cette valeur.");
+                    champs::note(ui, st, t!("L'épaisseur du brut du projet prendra cette valeur."));
                 }
                 apercu(ui, st, 150.0, &v, None);
             }
@@ -444,11 +446,11 @@ impl Assistant for Boite {
     }
 
     fn aide(&self, _etape: &str) -> Aide {
-        Aide { texte: "Une fraise ronde laisse un arrondi au fond des encoches. Le parcours de découpe proposé dégage ces angles.".to_owned(), page: Some(aide::url("cnc.boite")) }
+        Aide { texte: t!("Une fraise ronde laisse un arrondi au fond des encoches. Le parcours de découpe proposé dégage ces angles.").to_owned(), page: Some(aide::url("cnc.boite")) }
     }
 
     fn libelle_fin(&self) -> String {
-        "Placer".to_owned()
+        t!("Placer").to_owned()
     }
 
     fn terminer(&mut self) -> Result<(), String> {

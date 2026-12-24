@@ -26,6 +26,7 @@ pub use pilote::{Geste, Pilote};
 pub use protocol::{MachineState, Response};
 pub use transport::{TransportConfig, TransportError};
 
+use makercraft_langue::t;
 use makercraft_ext_api::{CommandSpec, ExtError, Extension, Registry, Value, json};
 
 pub struct MachineExtension;
@@ -36,18 +37,18 @@ impl Extension for MachineExtension {
     }
 
     fn label(&self) -> &'static str {
-        "Machine (laser, fraiseuse)"
+        t!("Machine (laser, fraiseuse)")
     }
 
     fn register(&self, r: &mut Registry) -> Result<(), ExtError> {
         let specs: [CommandSpec; 7] = [
-            CommandSpec { id: "machine.info", label: "Informations", menu: "Machine", run: info },
-            CommandSpec { id: "machine.ports", label: "Ports série", menu: "Machine/Connexion", run: ports },
-            CommandSpec { id: "machine.parse", label: "Décoder une réponse Grbl", menu: "Machine/Outils", run: parse },
-            CommandSpec { id: "machine.error", label: "Expliquer une erreur", menu: "Machine/Outils", run: error },
-            CommandSpec { id: "machine.alarm", label: "Expliquer une alarme", menu: "Machine/Outils", run: alarm },
-            CommandSpec { id: "machine.setting", label: "Expliquer un réglage $", menu: "Machine/Outils", run: setting },
-            CommandSpec { id: "machine.jog_line", label: "Construire une ligne de jog", menu: "Machine/Outils", run: jog },
+            CommandSpec { id: "machine.info", label: t!("Informations"), menu: t!("Machine"), run: info },
+            CommandSpec { id: "machine.ports", label: t!("Ports série"), menu: t!("Machine/Connexion"), run: ports },
+            CommandSpec { id: "machine.parse", label: t!("Décoder une réponse Grbl"), menu: t!("Machine/Outils"), run: parse },
+            CommandSpec { id: "machine.error", label: t!("Expliquer une erreur"), menu: t!("Machine/Outils"), run: error },
+            CommandSpec { id: "machine.alarm", label: t!("Expliquer une alarme"), menu: t!("Machine/Outils"), run: alarm },
+            CommandSpec { id: "machine.setting", label: t!("Expliquer un réglage $"), menu: t!("Machine/Outils"), run: setting },
+            CommandSpec { id: "machine.jog_line", label: t!("Construire une ligne de jog"), menu: t!("Machine/Outils"), run: jog },
         ];
         specs.into_iter().try_for_each(|s| r.add_command(s))
     }

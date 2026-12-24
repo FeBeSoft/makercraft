@@ -1,6 +1,7 @@
 //! Inventaire : les exemplaires comptés, outil par outil.
 
 use eframe::egui::{self, Color32, DragValue, Painter, Rect, RichText, Stroke, Ui, Vec2, pos2, vec2};
+use makercraft_langue::{t, tf};
 use makercraft_assistant_ui::{Aide, Assistant, Etape, Style, champs};
 use makercraft_tooldb::StockItem;
 
@@ -15,7 +16,7 @@ pub struct Inventaire {
 
 impl Inventaire {
     pub fn new(items: &[StockItem], page_aide: Option<String>) -> Self {
-        Self { lignes: items.iter().filter(|i| !i.end_of_stock).map(|i| (i.number, i.name.clone(), i.counts, i.counts)).collect(), page_aide }
+        Self { lignes: items.iter().filter(|i| !i.end_of_stock).map(|i| (i.number, makercraft_langue::banque(&i.name).to_owned(), i.counts, i.counts)).collect(), page_aide }
     }
 
     /// Lignes modifiées : numéro et quantités comptées.
@@ -26,7 +27,7 @@ impl Inventaire {
 
 impl Assistant for Inventaire {
     fn titre(&self) -> String {
-        "Inventaire".to_owned()
+        t!("Inventaire").to_owned()
     }
 
     fn icone(&self, p: &Painter, r: Rect, c: Color32) {
@@ -41,19 +42,19 @@ impl Assistant for Inventaire {
     }
 
     fn etapes(&self) -> Vec<Etape> {
-        vec![Etape::new("inventaire", "Compter le magasin", true)]
+        vec![Etape::new("inventaire", t!("Compter le magasin"), true)]
     }
 
     fn consigne(&self, _etape: &str) -> String {
-        "Compte les exemplaires, outil en main. Seules les lignes modifiées sont enregistrées.".to_owned()
+        t!("Compte les exemplaires, outil en main. Seules les lignes modifiées sont enregistrées.").to_owned()
     }
 
     fn contenu(&mut self, ui: &mut Ui, _etape: &str, st: &Style) {
         let modifiees = self.lignes.iter().filter(|l| l.2 != l.3).count();
-        champs::note(ui, st, &format!("{} outil(s), {modifiees} ligne(s) modifiée(s).", self.lignes.len()));
+        champs::note(ui, st, &tf!("{} outil(s), {modifiees} ligne(s) modifiée(s).", self.lignes.len()));
         ui.add_space(4.0);
         egui::Grid::new("inventaire").num_columns(5).striped(true).spacing([14.0, 5.0]).show(ui, |ui| {
-            for h in ["Outil", "Neufs", "En service", "Usés", "Rebut"] {
+            for h in [t!("Outil"), t!("Neufs"), t!("En service"), t!("Usés"), t!("Rebut")] {
                 ui.label(RichText::new(h).size(12.0).color(st.faible));
             }
             ui.end_row();
@@ -69,11 +70,11 @@ impl Assistant for Inventaire {
     }
 
     fn aide(&self, _etape: &str) -> Aide {
-        crate::aide("Une ligne corrigée enregistre un mouvement « inventaire » daté d'aujourd'hui ; l'historique de l'outil le garde.", &self.page_aide)
+        crate::aide(t!("Une ligne corrigée enregistre un mouvement « inventaire » daté d'aujourd'hui ; l'historique de l'outil le garde."), &self.page_aide)
     }
 
     fn libelle_fin(&self) -> String {
-        "Enregistrer l'inventaire".to_owned()
+        t!("Enregistrer l'inventaire").to_owned()
     }
 
     fn terminer(&mut self) -> Result<(), String> {

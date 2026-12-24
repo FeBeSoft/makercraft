@@ -7,6 +7,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, RichText};
+use makercraft_langue::{t, tf};
 use makercraft_cam::job::Job;
 use makercraft_mkc::Project;
 
@@ -54,7 +55,7 @@ impl Calcul {
             Err(RecvTimeoutError::Timeout) => return false,
             Err(RecvTimeoutError::Disconnected) => {
                 let mut b = empty_built().clone();
-                b.job.warnings.push("Le calcul des parcours s'est interrompu".to_owned());
+                b.job.warnings.push(t!("Le calcul des parcours s'est interrompu").to_owned());
                 Some(b)
             }
         };
@@ -72,7 +73,7 @@ impl Cnc {
 
     /// Tout ce qu'il faut au calcul, lu ici : le dessin et la banque restent dans ce fil.
     fn lancer(&mut self, cle: Cle) {
-        let title = self.path.as_ref().and_then(|p| p.file_stem()).map_or_else(|| "Sans titre".to_owned(), |s| s.to_string_lossy().into_owned());
+        let title = self.path.as_ref().and_then(|p| p.file_stem()).map_or_else(|| t!("Sans titre").to_owned(), |s| s.to_string_lossy().into_owned());
         let mut project = cle.0.clone();
         let mut reserved = Vec::new();
         if let Ok(db) = self.tooldb() {
@@ -173,16 +174,16 @@ impl Cnc {
                     ui.horizontal(|ui| {
                         if let Some((fait, total)) = etat {
                             ui.spinner();
-                            ui.label(RichText::new(format!("Calcul des parcours : {fait} sur {total}")).size(13.0));
-                            if ui.button("Arrêter").clicked()
+                            ui.label(RichText::new(tf!("Calcul des parcours : {fait} sur {total}")).size(13.0));
+                            if ui.button(t!("Arrêter")).clicked()
                                 && let Some(c) = &self.calcul.en_cours
                             {
                                 c.avancement.arreter();
                                 self.calcul.arrete = Some(cle.clone());
                             }
                         } else {
-                            ui.label(RichText::new("Calcul arrêté : les trajets affichés ne sont pas à jour").size(13.0).color(pal.warn));
-                            if ui.button("Calculer").clicked() {
+                            ui.label(RichText::new(t!("Calcul arrêté : les trajets affichés ne sont pas à jour")).size(13.0).color(pal.warn));
+                            if ui.button(t!("Calculer")).clicked() {
                                 self.calcul.arrete = None;
                             }
                         }

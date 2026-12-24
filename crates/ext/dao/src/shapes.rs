@@ -2,6 +2,7 @@
 //! donnent les sommets d'une polyligne fermée (avec renflements pour les arcs), posée ensuite par
 //! la commande `pline` de CadCraft, donc annulable comme le reste.
 
+use makercraft_langue::t;
 /// Sommet de polyligne : position (mm) et renflement vers le sommet suivant (0 : droite,
 /// 1 : demi-cercle dans le sens trigonométrique).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -20,10 +21,10 @@ fn place(x: f64, y: f64, center: (f64, f64), rot_deg: f64) -> (f64, f64) {
 /// (creux), centrée sur `center`, une pointe vers le haut puis tournée de `rot_deg`.
 pub fn star(branches: u32, outer: f64, inner: f64, center: (f64, f64), rot_deg: f64) -> Result<Vec<Vertex>, String> {
     if branches < 3 {
-        return Err("une étoile a au moins 3 branches".into());
+        return Err(t!("une étoile a au moins 3 branches").into());
     }
     if !(outer > 0.0 && inner > 0.0 && inner < outer) {
-        return Err("rayons : 0 < intérieur < extérieur".into());
+        return Err(t!("rayons : 0 < intérieur < extérieur").into());
     }
     let n = branches * 2;
     Ok((0..n)
@@ -40,11 +41,11 @@ pub fn star(branches: u32, outer: f64, inner: f64, center: (f64, f64), rot_deg: 
 /// longueur hors tout si `overall`, sinon l'entraxe des deux demi-cercles.
 pub fn oblong(length: f64, width: f64, overall: bool, center: (f64, f64), rot_deg: f64) -> Result<Vec<Vertex>, String> {
     if !(width > 0.0 && length > 0.0) {
-        return Err("longueur et largeur positives".into());
+        return Err(t!("longueur et largeur positives").into());
     }
     let half_entraxe = if overall { (length - width) / 2.0 } else { length / 2.0 };
     if half_entraxe < 0.0 {
-        return Err("longueur hors tout plus petite que la largeur".into());
+        return Err(t!("longueur hors tout plus petite que la largeur").into());
     }
     let (a, h) = (half_entraxe, width / 2.0);
     // bas de gauche à droite, demi-cercle droit, haut de droite à gauche, demi-cercle gauche

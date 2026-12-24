@@ -1,6 +1,7 @@
 //! Fenêtres des étapes Outils et Parcours (crate `makercraft-assistant-parcours`, fenêtre
 //! standard des assistants), et annulation des changements de parcours.
 
+use makercraft_langue::{t, tf};
 use makercraft_geom::Vec2 as P2;
 use eframe::egui;
 use makercraft_assistant_parcours::{Bibliotheque, ChoixMachine, Confirmation, Contexte, Copies, LigneOrdre, MachineDispo, Ordre, Parcours};
@@ -132,9 +133,9 @@ impl Cnc {
         let coin = self.coin_dessin();
         let h = &mut self.historique;
         let (de, vers) = if annuler { (&mut h.avant, &mut h.apres) } else { (&mut h.apres, &mut h.avant) };
-        let verbe = if annuler { "annuler" } else { "rétablir" };
+        let verbe = if annuler { "annuler" } else { t!("rétablir") };
         let Some((quoi, etat)) = de.pop() else {
-            req.push(Request::Status(format!("Rien à {verbe} dans les parcours")));
+            req.push(Request::Status(tf!("Rien à {verbe} dans les parcours")));
             return;
         };
         vers.push((quoi.clone(), Etat::de(&self.project, h.decale, coin)));
@@ -148,7 +149,7 @@ impl Cnc {
         }
         etat.rendre(&mut self.project);
         self.selected_path = self.selected_path.filter(|i| *i < self.project.toolpaths.len());
-        req.push(Request::Status(format!("{} : {quoi}", if annuler { "Annulé" } else { "Rétabli" })));
+        req.push(Request::Status(format!("{} : {quoi}", if annuler { t!("Annulé") } else { t!("Rétabli") })));
     }
 
     pub(super) fn contexte(&mut self) -> Contexte {
@@ -183,8 +184,8 @@ impl Cnc {
     /// passe de finition à la cote ; l'assistant s'ouvre réglé, il ne reste qu'à valider.
     pub(super) fn creer_detourage(&mut self) {
         let mut tp = self.modele_parcours(PathKind::ContourExterieur);
-        let n = self.project.toolpaths.iter().filter(|t| t.name.starts_with("Détourage")).count() + 1;
-        tp.name = format!("Détourage {n}");
+        let n = self.project.toolpaths.iter().filter(|t| t.name.starts_with(t!("Détourage"))).count() + 1;
+        tp.name = tf!("Détourage {n}");
         tp.depth = self.project.stock.size[2];
         tp.finish.roughing = true;
         tp.finish.side_stock = 0.2;
@@ -230,7 +231,7 @@ impl Cnc {
         if let Some(v) = a.profils_a_ecrire()
             && let Err(e) = ecrire_profils(&v)
         {
-            req.push(Request::Status(format!("Profils de perçage non enregistrés : {e}")));
+            req.push(Request::Status(tf!("Profils de perçage non enregistrés : {e}")));
         }
         let (avant, apres) = a.complements();
         let fraisure = a.fraisure();
@@ -258,7 +259,7 @@ impl Cnc {
                 let nom = self.project.toolpaths[j].name.clone();
                 self.project.toolpaths.remove(j);
                 self.selected_path = self.selected_path.map(|i| if j < i { i - 1 } else { i });
-                req.push(Request::Status(format!("Plus de fraisure à part : « {nom} » retiré")));
+                req.push(Request::Status(tf!("Plus de fraisure à part : « {nom} » retiré")));
             }
             (None, None) => self.poser_parcours(tp, a.rang, req),
         }
@@ -282,16 +283,16 @@ impl Cnc {
             i += 1;
         }
         self.selected_path = Some(i);
-        req.push(Request::Status(format!("Perçage ajouté, avec {}", noms.join(", "))));
+        req.push(Request::Status(tf!("Perçage ajouté, avec {}", noms.join(", "))));
     }
 
     pub(super) fn demander_suppression(&mut self, i: usize) {
         let Some(t) = self.project.toolpaths.get(i) else { return };
         let c = Confirmation::new(
-            "Supprimer un parcours",
-            &format!("Supprimer « {} » ?", t.name),
-            "Le dessin n'est pas touché. Annuler (Ctrl+Z) à l'étape Parcours le fait revenir.",
-            "Supprimer",
+            t!("Supprimer un parcours"),
+            &tf!("Supprimer « {} » ?", t.name),
+            t!("Le dessin n'est pas touché. Annuler (Ctrl+Z) à l'étape Parcours le fait revenir."),
+            t!("Supprimer"),
         );
         self.ouvrir(Ouverte::Supprimer(i, Box::new(c)), "cnc-supprimer");
     }
@@ -342,31 +343,31 @@ impl Cnc {
         // un texte par copie garde un contour à lui : il y est remplacé en entier
         let calque = match t.remplace.as_ref().or(t.contour.as_ref().filter(|_| !par_copie)) {
             Some(c) => c.clone(),
-            None => self.sketch.free_layer_name(&format!("Texte {modele}")),
+            None => self.sketch.free_layer_name(&tf!("Texte {modele}")),
         };
         if t.remplace.is_some() {
             let avant = self.sketch.objects_on(&calque);
-            if let Err(e) = self.sketch.retirer("Texte", &avant) {
+            if let Err(e) = self.sketch.retirer(t!("Texte"), &avant) {
                 req.push(Request::Status(e));
                 return;
             }
         }
         let spec = t.spec.clone();
-        match self.sketch.add_strokes("Texte", &calque, &t.traces()) {
+        match self.sketch.add_strokes(t!("Texte"), &calque, &t.traces()) {
             Ok(h) => {
                 self.sketch.session.set_selection(h);
                 if par_copie || self.project.grid.series.iter().any(|s| s.layer == calque) {
-                    self.retenir("texte par copie");
+                    self.retenir(t!("texte par copie"));
                     self.project.grid.series.retain(|s| s.layer != calque);
                 }
                 if !par_copie {
-                    req.push(Request::Status(format!("Texte posé sur le contour « {calque} »")));
+                    req.push(Request::Status(tf!("Texte posé sur le contour « {calque} »")));
                     return;
                 }
                 self.project.grid.series.push(super::serie::garder(&spec, &calque, champs, lignes, debut));
                 let copies = self.project.grid.count() as usize;
-                let suite = if copies < n - debut { ". Ajoutez les copies à l'étape Imbrication" } else { "" };
-                req.push(Request::Status(format!("Texte par copie posé sur le contour « {calque} » : {} ligne(s){suite}", n - debut)));
+                let suite = if copies < n - debut { t!(". Ajoutez les copies à l'étape Imbrication") } else { "" };
+                req.push(Request::Status(tf!("Texte par copie posé sur le contour « {calque} » : {} ligne(s){suite}", n - debut)));
             }
             Err(e) => req.push(Request::Status(e)),
         }
@@ -387,15 +388,15 @@ impl Cnc {
         for p in v.iter_mut().flat_map(|t| &mut t.points) {
             *p = *p + makercraft_geom::Vec2::new(s[0], s[1]);
         }
-        let calque = self.sketch.free_layer_name("Boîte");
-        match self.sketch.add_strokes("Boîte à tenons", &calque, &v) {
+        let calque = self.sketch.free_layer_name(t!("Boîte"));
+        match self.sketch.add_strokes(t!("Boîte à tenons"), &calque, &v) {
             Ok(h) => {
                 self.sketch.session.set_selection(h);
                 self.project.stock.size[2] = b.spec.thickness;
-                req.push(Request::Status(format!("{} panneaux posés sur le contour « {calque} »", v.len())));
+                req.push(Request::Status(tf!("{} panneaux posés sur le contour « {calque} »", v.len())));
                 if b.decouper {
                     let mut tp = self.modele_parcours(PathKind::ContourExterieur);
-                    tp.name = format!("Découpe {calque}");
+                    tp.name = tf!("Découpe {calque}");
                     tp.relief.kind = ReliefKind::Diagonal;
                     let ctx = self.contexte();
                     self.step = Step::Parcours;
@@ -412,7 +413,7 @@ impl Cnc {
         let (profils, modeles) = match lues {
             Ok(v) => v,
             Err(e) => {
-                req.push(Request::Status(format!("Banque de machines illisible : {e}")));
+                req.push(Request::Status(tf!("Banque de machines illisible : {e}")));
                 return;
             }
         };
@@ -423,8 +424,8 @@ impl Cnc {
                 let t = p.travel_mm;
                 MachineDispo {
                     id: p.id.clone(),
-                    nom: p.name.clone(),
-                    detail: format!(
+                    nom: makercraft_langue::banque(&p.name).to_owned(),
+                    detail: tf!(
                         "Courses {} x {} x {} mm, broche jusqu'à {:.0} tr/min, {}",
                         num(t[0]),
                         num(t[1]),
@@ -438,8 +439,8 @@ impl Cnc {
             .collect();
         v.extend(modeles.iter().map(|m| MachineDispo {
             id: m.id.clone(),
-            nom: m.name.clone(),
-            detail: format!("Broche de {:.0} à {:.0} tr/min, outils jusqu'à {} mm", m.rpm_min, m.rpm_max, num(m.max_diameter_mm)),
+            nom: makercraft_langue::banque(&m.name).to_owned(),
+            detail: tf!("Broche de {:.0} à {:.0} tr/min, outils jusqu'à {} mm", m.rpm_min, m.rpm_max, num(m.max_diameter_mm)),
             atelier: false,
         }));
         self.step = Step::Machine;
@@ -459,12 +460,12 @@ impl Cnc {
             Ok((None, Some(x))) => (m.tooldb_id, m.name) = (x.id, x.name),
             Ok((None, None)) => return,
             Err(e) => {
-                req.push(Request::Status(format!("Banque de machines illisible : {e}")));
+                req.push(Request::Status(tf!("Banque de machines illisible : {e}")));
                 return;
             }
         }
         reprendre_table(&mut self.project);
-        req.push(Request::Status(format!("Machine du projet : {}", self.project.machine.name)));
+        req.push(Request::Status(tf!("Machine du projet : {}", makercraft_langue::banque(&self.project.machine.name))));
     }
 
     pub(super) fn ouvrir_copies(&mut self) {
@@ -487,7 +488,7 @@ impl Cnc {
                 let t = v.get(*i)?;
                 Some(LigneOrdre {
                     nom: t.name.clone(),
-                    outil: format!(
+                    outil: tf!(
                         "{}Ø {} mm",
                         t.tool.number.map_or_else(String::new, |n| format!("T{n} ")),
                         makercraft_cam::gcode::num(t.tool.diameter)
@@ -511,8 +512,8 @@ impl Cnc {
     /// Enregistre un parcours créé ou réglé.
     pub(super) fn poser_parcours(&mut self, tp: Toolpath, rang: Option<usize>, req: &mut Vec<Request>) {
         self.retenir(&match rang {
-            Some(_) => format!("réglages de « {} »", tp.name),
-            None => format!("ajout de « {} »", tp.name),
+            Some(_) => tf!("réglages de « {} »", tp.name),
+            None => tf!("ajout de « {} »", tp.name),
         });
         self.retenir_outil(&tp.tool);
         let nom = tp.name.clone();
@@ -520,7 +521,7 @@ impl Cnc {
             Some(i) => {
                 self.project.toolpaths[i] = tp;
                 self.selected_path = Some(i);
-                req.push(Request::Status(format!("Parcours « {nom} » enregistré")));
+                req.push(Request::Status(tf!("Parcours « {nom} » enregistré")));
             }
             None => {
                 let i = gamme::place(&self.project, &tp);
@@ -528,8 +529,8 @@ impl Cnc {
                 self.project.toolpaths.insert(i, tp);
                 self.selected_path = Some(i);
                 req.push(Request::Status(match suivant {
-                    Some(s) => format!("Parcours « {nom} » ajouté avant « {s} », qui doit passer après lui"),
-                    None => format!("Parcours « {nom} » ajouté"),
+                    Some(s) => tf!("Parcours « {nom} » ajouté avant « {s} », qui doit passer après lui"),
+                    None => tf!("Parcours « {nom} » ajouté"),
                 }));
             }
         }
@@ -540,17 +541,17 @@ impl Cnc {
     pub(super) fn poser_fraisure(&mut self, f: Toolpath, req: &mut Vec<Request>) {
         let Some(i) = self.selected_path.filter(|i| *i < self.project.toolpaths.len()) else { return };
         self.retenir_outil(&f.tool);
-        req.push(Request::Status(format!("Trou fraisé : « {} » et « {} » ajoutés", f.name, self.project.toolpaths[i].name)));
+        req.push(Request::Status(tf!("Trou fraisé : « {} » et « {} » ajoutés", f.name, self.project.toolpaths[i].name)));
         self.project.toolpaths.insert(i, f);
         self.selected_path = Some(i + 1);
     }
 
     pub(super) fn supprimer_parcours(&mut self, i: usize, req: &mut Vec<Request>) {
         let Some(nom) = self.project.toolpaths.get(i).map(|t| t.name.clone()) else { return };
-        self.retenir(&format!("suppression de « {nom} »"));
+        self.retenir(&tf!("suppression de « {nom} »"));
         self.project.toolpaths.remove(i);
         self.selected_path = None;
-        req.push(Request::Status(format!("Parcours « {nom} » supprimé (Ctrl+Z pour annuler)")));
+        req.push(Request::Status(tf!("Parcours « {nom} » supprimé (Ctrl+Z pour annuler)")));
     }
 
     /// Affiche la fenêtre ouverte et applique son résultat.
@@ -625,23 +626,23 @@ impl Cnc {
                 Ouverte::Importer(a) => self.poser_import(*a, req),
                 Ouverte::Exporter(a) => self.ecrire_export(&a, req),
                 Ouverte::Copies(c) => {
-                    self.retenir("copies sur la plaque");
+                    self.retenir(t!("copies sur la plaque"));
                     self.project.grid = Grid { placed: Vec::new(), ..c.grille };
                     self.copie = None;
-                    req.push(Request::Status(format!("{} pièce(s) sur la plaque", self.project.grid.count())));
+                    req.push(Request::Status(tf!("{} pièce(s) sur la plaque", self.project.grid.count())));
                 }
                 Ouverte::Ordre(ordre, _) => {
-                    self.retenir("ordre des parcours");
+                    self.retenir(t!("ordre des parcours"));
                     self.project.toolpaths = ordre.iter().filter_map(|i| self.project.toolpaths.get(*i).cloned()).collect();
                     self.selected_path = None;
-                    req.push(Request::Status("Ordre conseillé appliqué (Ctrl+Z pour annuler)".into()));
+                    req.push(Request::Status(t!("Ordre conseillé appliqué (Ctrl+Z pour annuler)").into()));
                 }
                 Ouverte::Bibliotheque(b) => {
-                    self.retenir("outils retenus");
+                    self.retenir(t!("outils retenus"));
                     self.project.tools = b.choisis();
                     // un outil utilisé par un parcours reste dans la liste
                     self.project.tools = outillage::de_la_piece(&self.project);
-                    req.push(Request::Status(format!("{} outil(s) retenu(s) pour la pièce", self.project.tools.len())));
+                    req.push(Request::Status(tf!("{} outil(s) retenu(s) pour la pièce", self.project.tools.len())));
                 }
                 }
                 self.suite_fenetre(true, req);

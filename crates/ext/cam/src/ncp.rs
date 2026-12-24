@@ -5,6 +5,7 @@
 //! commentaires après un point-virgule. Les courbes partent en segments : le repère du centre des
 //! `CWABS` / `CCWABS` reste à vérifier avec le logiciel Isel. Jamais essayé sur machine.
 
+use makercraft_langue::{t, tf};
 use crate::gcode::{ascii, num};
 use crate::job::{Job, Park, ToolGroup, tool_label};
 use crate::{Move, Step};
@@ -68,19 +69,19 @@ pub fn write(job: &Job, groupes: &[ToolGroup]) -> String {
     w.ligne("IMF_PBL makercraft");
     w.note(&format!("MakerCraft - {}", job.title));
     let (x, y, z) = job.stock_size;
-    w.note(&format!("Brut {} x {} x {} mm, coin avant gauche en X{} Y{}", num(x), num(y), num(z), num(job.stock_corner.0), num(job.stock_corner.1)));
-    w.note(if job.z0_under { "Z0 = dessus du martyr" } else { "Z0 = dessus du brut" });
+    w.note(&tf!("Brut {} x {} x {} mm, coin avant gauche en X{} Y{}", num(x), num(y), num(z), num(job.stock_corner.0), num(job.stock_corner.1)));
+    w.note(if job.z0_under { t!("Z0 = dessus du martyr") } else { t!("Z0 = dessus du brut") });
     match job.trial {
         crate::job::Trial::None => {}
-        crate::job::Trial::Dry(d) => w.note(&format!("PASSAGE A VIDE : broche arretee, tout le programme releve de {} mm", num(d))),
-        crate::job::Trial::Foam(d) => w.note(&format!("ESSAI DANS UNE MOUSSE de {} mm posee sur le brut", num(d))),
+        crate::job::Trial::Dry(d) => w.note(&tf!("PASSAGE A VIDE : broche arretee, tout le programme releve de {} mm", num(d))),
+        crate::job::Trial::Foam(d) => w.note(&tf!("ESSAI DANS UNE MOUSSE de {} mm posee sur le brut", num(d))),
     }
-    w.note("Micrometres et micrometres par seconde. Sortie jamais essayee sur machine : passage a vide d'abord.");
+    w.note(t!("Micrometres et micrometres par seconde. Sortie jamais essayee sur machine : passage a vide d'abord."));
     for (i, g) in groupes.iter().enumerate() {
         w.monter(sur);
-        w.note(&format!("Outil : {}", tool_label(&g.tool)));
+        w.note(&tf!("Outil : {}", tool_label(&g.tool)));
         if i > 0 {
-            w.note("Changer l'outil, refaire le zero Z, puis reprendre");
+            w.note(t!("Changer l'outil, refaire le zero Z, puis reprendre"));
             w.ligne("HALT");
             w.pos[2] = None;
             w.monter(sur);
@@ -90,7 +91,7 @@ pub fn write(job: &Job, groupes: &[ToolGroup]) -> String {
             if let Some(s) = &op.stop {
                 w.monter(sur);
                 w.ligne("SPINDLE OFF");
-                w.note(&format!("Controle : {s}"));
+                w.note(&tf!("Controle : {s}"));
                 w.ligne("HALT");
                 w.pos[2] = None;
                 w.monter(sur);
@@ -98,7 +99,7 @@ pub fn write(job: &Job, groupes: &[ToolGroup]) -> String {
             }
             w.note(&format!("{} : {}", op.kind, op.name));
             for a in &op.warnings {
-                w.note(&format!("ATTENTION : {a}"));
+                w.note(&tf!("ATTENTION : {a}"));
             }
             if op.rpm > 0.0 && regime != Some(op.rpm) && !job.trial.spindle_off() {
                 w.ligne(&format!("SPINDLE CW RPM{}", op.rpm.round() as i64));

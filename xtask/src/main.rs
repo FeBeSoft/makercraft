@@ -3,6 +3,7 @@
 //! `cargo xtask paquet [--dossier D] [--remplacer] [--sans-signature]` : dossier et zip de la version, aide comprise
 //! (après `cargo build --release -p makercraft`). Rien n'est publié.
 
+mod langues;
 mod paquet;
 
 use std::path::{Path, PathBuf};
@@ -101,9 +102,13 @@ fn main() -> ExitCode {
     let result = match args.first().map(String::as_str) {
         Some("upstream") => upstream(args.iter().any(|a| a == "--fetch")),
         Some("ci") => ci(),
+        Some("langues") => match args.get(1).map(String::as_str) {
+            Some("--essai") => langues::essai(&root(), args.get(2).map_or_else(|| root().join("_essais/langues"), PathBuf::from)),
+            option => langues::langues(&root(), option == Some("--verifier")),
+        },
         Some("paquet") => paquet::paquet(&root(), &args[1..]),
         _ => {
-            Err("usage : cargo xtask upstream [--fetch] | cargo xtask ci | cargo xtask paquet [--dossier D] [--remplacer] [--sans-signature]".into())
+            Err("usage : cargo xtask upstream [--fetch] | cargo xtask ci | cargo xtask langues [--verifier | --essai [dossier]] | cargo xtask paquet [--dossier D] [--remplacer] [--sans-signature]".into())
         }
     };
     match result {

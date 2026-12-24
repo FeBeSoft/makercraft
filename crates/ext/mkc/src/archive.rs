@@ -5,6 +5,7 @@
 use std::collections::BTreeSet;
 use std::io::{Cursor, Read, Write};
 
+use makercraft_langue::{t, tf};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -66,7 +67,7 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 }
 
 fn zerr(e: impl std::fmt::Display) -> String {
-    format!("archive .mkc : {e}")
+    tf!("archive .mkc : {e}")
 }
 
 /// Refuse les chemins dangereux : absolus, `..`, antislash, lecteur Windows, caractères de contrôle.
@@ -77,7 +78,7 @@ pub fn check_name(name: &str) -> Result<(), String> {
         || name.contains(':')
         || name.chars().any(char::is_control)
         || name.split('/').any(|s| s.is_empty() || s == "." || s == "..");
-    if bad { Err(format!("archive .mkc : chemin refusé « {name} »")) } else { Ok(()) }
+    if bad { Err(tf!("archive .mkc : chemin refusé « {name} »")) } else { Ok(()) }
 }
 
 /// Vrai si l'archive commence par l'entrée `mimetype` de MakerCraft (format 2), même renommée.
@@ -105,20 +106,20 @@ pub fn read_entries(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
             continue;
         }
         if f.is_symlink() {
-            return Err(format!("archive .mkc : lien symbolique refusé « {name} »"));
+            return Err(tf!("archive .mkc : lien symbolique refusé « {name} »"));
         }
         check_name(&name)?;
         if !seen.insert(name.clone()) {
-            return Err(format!("archive .mkc : entrée en double « {name} »"));
+            return Err(tf!("archive .mkc : entrée en double « {name} »"));
         }
         let mut v = Vec::new();
         let n = f.take(MAX_PART + 1).read_to_end(&mut v).map_err(zerr)? as u64;
         if n > MAX_PART {
-            return Err(format!("archive .mkc : partie trop grosse « {name} »"));
+            return Err(tf!("archive .mkc : partie trop grosse « {name} »"));
         }
         total += n;
         if total > MAX_TOTAL {
-            return Err("archive .mkc : contenu décompressé trop gros".into());
+            return Err(t!("archive .mkc : contenu décompressé trop gros").into());
         }
         out.push((name, v));
     }

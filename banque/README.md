@@ -116,6 +116,7 @@ diameter_mm = 3.0
 flutes = 2
 flute_length_mm = 12
 shank_mm = 3
+# rpm_max = 400         # facultatif : vitesse à ne pas dépasser, donnée par le fabricant
 ```
 
 ## Sources des logiciels importés

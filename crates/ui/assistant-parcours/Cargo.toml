@@ -8,6 +8,7 @@ rust-version.workspace = true
 authors.workspace = true
 
 [dependencies]
+makercraft-langue.workspace = true
 makercraft-assistant-ui.workspace = true
 makercraft-mkc.workspace = true
 eframe.workspace = true

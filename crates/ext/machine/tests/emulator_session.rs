@@ -1,11 +1,13 @@
 //! Sessions complètes contrôleur ↔ émulateur Grbl : connexion, jog, envoi d'un programme,
 //! erreurs, alarme, reset. C'est le filet de sécurité de toute mise à jour (UPSTREAM.md).
 
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use makercraft_ext_machine::transport::emulator::GrblEmulator;
-use makercraft_ext_machine::{Controller, ControllerOptions, Event, Issue, MachineState, MachineStatus, Origin, Progress, StreamMode};
+use makercraft_ext_machine::transport::emulator::Pannes;
+use makercraft_ext_machine::{Controller, ControllerOptions, Event, Issue, MachineState, MachineStatus, OnError, Origin, Progress, StreamMode};
 use makercraft_geom::Vec3;
 
 const TIMEOUT: Duration = Duration::from_secs(20);
@@ -169,4 +171,189 @@ fn connect_timeout_when_nothing_answers() {
     let c = Controller::with_transport(Box::new(Silent), ControllerOptions { connect_timeout: Duration::from_millis(300), ..fast_opts() });
     let (e, _) = wait_for(&c, |e| matches!(e, Event::Disconnected { .. }));
     assert!(matches!(e, Some(Event::Disconnected { reason: Some(_) })), "{e:?}");
+}
+
+/// Options d'une session de panne : silence repéré en 300 ms au lieu de 5 s.
+fn panne_opts() -> ControllerOptions {
+    ControllerOptions { on_error: OnError::Pause, hold_m0: true, silence: Duration::from_millis(300), ..fast_opts() }
+}
+
+fn session(opts: ControllerOptions) -> (Controller, Arc<Pannes>) {
+    let emu = GrblEmulator::new();
+    let pannes = emu.pannes();
+    let c = connect(emu, opts);
+    // laisser passer $I
+    wait_for(&c, |e| matches!(e, Event::Line(l) if l.starts_with("[OPT:")));
+    std::thread::sleep(Duration::from_millis(50));
+    (c, pannes)
+}
+
+/// Vide les événements pendant `ms`.
+fn events_during(c: &Controller, ms: u64) -> Vec<Event> {
+    let start = Instant::now();
+    let mut v = Vec::new();
+    while start.elapsed() < Duration::from_millis(ms) {
+        v.extend(c.next_event(Duration::from_millis(10)));
+    }
+    v
+}
+
+fn pas(n: usize) -> Vec<String> {
+    (1..=n).map(|i| format!("G1X{i}F500")).collect()
+}
+
+#[test]
+fn a_refused_line_holds_the_machine() {
+    let (c, p) = session(panne_opts());
+    p.ligne_ms.store(5, Ordering::Relaxed);
+    let mut prog = pas(100);
+    prog[20] = "G1X21Q5".into();
+    c.run_program(prog);
+    let (e, _) = wait_for(&c, |e| matches!(e, Event::Refused { .. }));
+    assert_eq!(e, Some(Event::Refused { n: 21, line: "G1X21Q5".into(), code: 20 }));
+    let s = wait_status(&c, |s| s.state == MachineState::Hold);
+    let envoyees = p.recu().iter().filter(|l| l.starts_with("G1")).count();
+    assert!(envoyees < 60, "{envoyees} lignes parties");
+    let vu = events_during(&c, 200);
+    assert!(!vu.iter().any(|e| matches!(e, Event::Sent { .. })), "{vu:?}");
+    // le choix « continuer » : reprise des mouvements et de l'envoi
+    c.cycle_start();
+    c.command(makercraft_ext_machine::Command::ResumeStream);
+    let (done, _) = wait_for(&c, |e| matches!(e, Event::ProgramFinished(_)));
+    assert!(matches!(done, Some(Event::ProgramFinished(p)) if p.acked == 100 && p.errors == 1), "{done:?} {s:?}");
+}
+
+#[test]
+fn a_silent_card_freezes_the_stream() {
+    let (c, p) = session(panne_opts());
+    p.ligne_ms.store(5, Ordering::Relaxed);
+    c.run_program(pas(500));
+    wait_for(&c, |e| matches!(e, Event::Progress(p) if p.acked > 10));
+    p.muette.store(true, Ordering::Relaxed);
+    let (e, _) = wait_for(&c, |e| matches!(e, Event::Issue(Issue::StopResponding)));
+    assert!(e.is_some());
+    let vu = events_during(&c, 800);
+    assert!(!vu.iter().any(|e| matches!(e, Event::Sent { .. } | Event::ProgramFinished(_))), "{vu:?}");
+    // la carte revient : toujours rien, il faut un arrêt
+    p.muette.store(false, Ordering::Relaxed);
+    let vu = events_during(&c, 200);
+    assert!(!vu.iter().any(|e| matches!(e, Event::Sent { .. })), "{vu:?}");
+    c.stop();
+    let (e, vu) = wait_for(&c, |e| matches!(e, Event::Stopped { .. }));
+    assert!(e.is_some() && vu.iter().any(|e| matches!(e, Event::ProgramAborted(_))));
+    c.jog(1.0, 0.0, 0.0, 100.0);
+    assert!(wait_for(&c, |e| matches!(e, Event::Sent { line, .. } if line.starts_with("$J"))).0.is_some());
+}
+
+#[test]
+fn a_lost_ok_freezes_instead_of_guessing() {
+    let (c, p) = session(panne_opts());
+    c.run_program(pas(20));
+    p.ok_perdus.store(1, Ordering::Relaxed);
+    let (e, vu) = wait_for(&c, |e| matches!(e, Event::Issue(_) | Event::ProgramFinished(_)));
+    assert_eq!(e, Some(Event::Issue(Issue::MissingReplies)), "{:?}", vu.last());
+    // hors programme : la ligne est oubliée, la suite passe
+    let (c, p) = session(panne_opts());
+    p.ok_perdus.store(1, Ordering::Relaxed);
+    c.send("G0X1");
+    assert!(wait_for(&c, |e| matches!(e, Event::Line(l) if l.starts_with("1 ligne"))).0.is_some());
+    c.send("G0X2");
+    assert!(wait_for(&c, |e| matches!(e, Event::Ack { line, .. } if line == "G0X2")).0.is_some());
+}
+
+#[test]
+fn a_dwell_is_not_a_lost_reply() {
+    let (c, p) = session(panne_opts());
+    // l'émulateur ne temporise pas : la réponse se perd, mais le délai doit compter les 0,8 s de G4
+    p.ok_perdus.store(1, Ordering::Relaxed);
+    let t = Instant::now();
+    c.run_program(vec!["G4P0.8".into()]);
+    assert!(wait_for(&c, |e| matches!(e, Event::Issue(Issue::MissingReplies))).0.is_some());
+    assert!(t.elapsed() > Duration::from_millis(1100), "{:?}", t.elapsed());
+}
+
+#[test]
+fn a_restart_of_the_card_is_reported_even_between_programs() {
+    let (c, p) = session(panne_opts());
+    c.run_program(pas(5000));
+    p.redemarre.store(true, Ordering::Relaxed);
+    let (e, _) = wait_for(&c, |e| matches!(e, Event::Issue(_)));
+    assert_eq!(e, Some(Event::Issue(Issue::UnexpectedReset)));
+    events_during(&c, 3100);
+    p.redemarre.store(true, Ordering::Relaxed);
+    let (e, _) = wait_for(&c, |e| matches!(e, Event::Issue(_)));
+    assert_eq!(e, Some(Event::Issue(Issue::UnexpectedReset)));
+}
+
+#[test]
+fn stopping_waits_for_the_axes_then_resets() {
+    let (c, p) = session(panne_opts());
+    p.ligne_ms.store(20, Ordering::Relaxed);
+    p.freinage_ms.store(400, Ordering::Relaxed);
+    c.run_program(pas(500));
+    wait_for(&c, |e| matches!(e, Event::Progress(p) if p.acked > 5));
+    let t = Instant::now();
+    c.stop();
+    let (e, vu) = wait_for(&c, |e| matches!(e, Event::Stopped { .. }));
+    assert_eq!(e, Some(Event::Stopped { clean: true }));
+    assert!(t.elapsed() >= Duration::from_millis(400), "{:?}", t.elapsed());
+    assert!(vu.iter().any(|e| matches!(e, Event::ProgramAborted(_))));
+    let s = wait_status(&c, |s| s.state != MachineState::Hold);
+    assert_eq!(s.state, MachineState::Idle, "pas d'alarme : la position est gardée");
+
+    // second appui : reset immédiat, position perdue
+    p.freinage_ms.store(3000, Ordering::Relaxed);
+    c.run_program(pas(500));
+    wait_for(&c, |e| matches!(e, Event::Progress(p) if p.acked > 5));
+    let t = Instant::now();
+    c.stop();
+    events_during(&c, 100);
+    c.stop();
+    let (e, _) = wait_for(&c, |e| matches!(e, Event::Stopped { .. }));
+    assert_eq!(e, Some(Event::Stopped { clean: false }));
+    assert!(t.elapsed() < Duration::from_millis(1000));
+}
+
+#[test]
+fn stopping_a_silent_card_does_not_wait_forever() {
+    let (c, p) = session(panne_opts());
+    p.muette.store(true, Ordering::Relaxed);
+    let t = Instant::now();
+    c.stop();
+    let (e, _) = wait_for(&c, |e| matches!(e, Event::Stopped { .. }));
+    assert_eq!(e, Some(Event::Stopped { clean: false }));
+    assert!(t.elapsed() < Duration::from_millis(1500));
+}
+
+#[test]
+fn disconnecting_stops_the_machine_first() {
+    let (c, p) = session(panne_opts());
+    p.ligne_ms.store(20, Ordering::Relaxed);
+    c.send("M3S9000");
+    c.run_program(pas(500));
+    wait_for(&c, |e| matches!(e, Event::Progress(p) if p.acked > 5));
+    c.disconnect();
+    let recu = p.recu();
+    assert_eq!(recu[recu.len() - 2..], ["!", "^X"], "{recu:?}");
+    // au repos, on part sans rien envoyer
+    let (c, p) = session(panne_opts());
+    let avant = p.recu().len();
+    c.disconnect();
+    assert_eq!(p.recu().len(), avant);
+}
+
+#[test]
+fn a_held_m0_leaves_the_machine_free_to_move() {
+    let (c, p) = session(panne_opts());
+    c.run_program(vec!["G0X5".into(), "M0".into(), "G0X9".into()]);
+    let (e, _) = wait_for(&c, |e| matches!(e, Event::ProgramPaused { .. }));
+    assert_eq!(e, Some(Event::ProgramPaused { n: 2 }));
+    let s = wait_status(&c, |s| s.state == MachineState::Idle);
+    assert_eq!(s.mpos.x, 5.0);
+    c.jog(0.0, 0.0, 3.0, 500.0);
+    wait_status(&c, |s| s.mpos.z == 3.0);
+    assert!(!p.recu().contains(&"G0X9".to_owned()) && !p.recu().contains(&"M0".to_owned()));
+    c.command(makercraft_ext_machine::Command::ResumeStream);
+    assert!(wait_for(&c, |e| matches!(e, Event::ProgramFinished(_))).0.is_some());
+    wait_status(&c, |s| s.mpos.x == 9.0);
 }

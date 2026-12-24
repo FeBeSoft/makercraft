@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use makercraft_langue::{t, tf};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use ureq::http::{Request, StatusCode};
@@ -36,7 +37,7 @@ const TAILLE_MAX: u64 = 64 << 20;
 fn adresse(u: &str) -> Result<String, String> {
     let u = u.trim().trim_end_matches('/');
     let local = ["http://localhost", "http://127.0.0.1"].iter().any(|p| u.strip_prefix(p).is_some_and(|r| r.is_empty() || r.starts_with([':', '/'])));
-    if (u.starts_with("https://") && u.len() > 10) || local { Ok(u.to_owned()) } else { Err("l'adresse doit commencer par https://".into()) }
+    if (u.starts_with("https://") && u.len() > 10) || local { Ok(u.to_owned()) } else { Err(t!("l'adresse doit commencer par https://").into()) }
 }
 
 /// Un nom ou un chemin dans une adresse : chaque partie est encodée, les `/` restent.
@@ -77,14 +78,14 @@ fn agent() -> ureq::Agent {
 
 fn dire(s: StatusCode) -> String {
     match s.as_u16() {
-        301..=308 => "l'adresse a changé (redirection) : relevez-la dans les paramètres du site".into(),
-        401 => "identifiant ou mot de passe refusé".into(),
-        403 => "accès refusé".into(),
-        404 | 409 => "dossier introuvable".into(),
-        405 => "ce lien n'accepte pas de dépôt".into(),
-        413 | 507 => "plus de place dans l'espace en ligne".into(),
-        429 => "trop de demandes, réessayez dans quelques minutes".into(),
-        n => format!("réponse {n} du serveur"),
+        301..=308 => t!("l'adresse a changé (redirection) : relevez-la dans les paramètres du site").into(),
+        401 => t!("identifiant ou mot de passe refusé").into(),
+        403 => t!("accès refusé").into(),
+        404 | 409 => t!("dossier introuvable").into(),
+        405 => t!("ce lien n'accepte pas de dépôt").into(),
+        413 | 507 => t!("plus de place dans l'espace en ligne").into(),
+        429 => t!("trop de demandes, réessayez dans quelques minutes").into(),
+        n => tf!("réponse {n} du serveur"),
     }
 }
 
@@ -94,7 +95,7 @@ fn demander(methode: &str, url: &str, entetes: &[(&str, &str)], corps: &[u8]) ->
         q = q.header(*k, *v);
     }
     let q = q.body(corps).map_err(|e| e.to_string())?;
-    let mut r = agent().run(q).map_err(|e| format!("pas de réponse du site ({e})"))?;
+    let mut r = agent().run(q).map_err(|e| tf!("pas de réponse du site ({e})"))?;
     let s = r.status();
     let b = r.body_mut().with_config().limit(TAILLE_MAX).read_to_vec().map_err(|e| e.to_string())?;
     Ok((s, b))
@@ -117,7 +118,7 @@ impl WebDav {
     /// `adresse` : dossier racine de l'utilisateur ; MakerCraft travaille dans son sous-dossier.
     pub fn new(adresse_racine: &str, identifiant: &str, mot: &str) -> Result<Self, String> {
         if identifiant.trim().is_empty() || mot.is_empty() {
-            return Err("il manque l'identifiant ou le mot de passe d'application".into());
+            return Err(t!("il manque l'identifiant ou le mot de passe d'application").into());
         }
         let a = adresse(adresse_racine)?;
         let base = if a.ends_with("/MakerCraft") { a } else { format!("{a}/MakerCraft") };
@@ -163,7 +164,7 @@ impl WebDav {
 
 /// Noms des fichiers d'une réponse `PROPFIND` (les dossiers finissent par `/`, ils sont écartés).
 fn noms(xml: &str) -> Result<Vec<String>, String> {
-    let d = roxmltree::Document::parse(xml).map_err(|_| "réponse inattendue : ce n'est pas une adresse WebDAV".to_owned())?;
+    let d = roxmltree::Document::parse(xml).map_err(|_| t!("réponse inattendue : ce n'est pas une adresse WebDAV").to_owned())?;
     Ok(d.descendants()
         .filter(|n| n.has_tag_name(("DAV:", "href")))
         .filter_map(|n| n.text())
@@ -217,7 +218,7 @@ impl Espace {
                 let p = d.join(chemin);
                 let e = |e: std::io::Error| format!("{} : {e}", p.display());
                 if std::fs::metadata(&p).map_err(e)?.len() > TAILLE_MAX {
-                    return Err(format!("{} est trop gros", p.display()));
+                    return Err(tf!("{} est trop gros", p.display()));
                 }
                 std::fs::read(&p).map_err(e)
             }
@@ -270,9 +271,9 @@ pub enum Remise {
 /// Site et jeton d'un lien de partage.
 fn lien(l: &str) -> Result<(String, String), String> {
     let l = adresse(l.split(['?', '#']).next().unwrap_or_default())?;
-    let (site, jeton) = l.rsplit_once("/s/").ok_or("ce n'est pas un lien de partage (il contient /s/ suivi d'un code)")?;
+    let (site, jeton) = l.rsplit_once("/s/").ok_or(t!("ce n'est pas un lien de partage (il contient /s/ suivi d'un code)"))?;
     if jeton.is_empty() || !jeton.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
-        return Err("le code du lien de partage est illisible".into());
+        return Err(t!("le code du lien de partage est illisible").into());
     }
     Ok((site.trim_end_matches("/index.php").to_owned(), jeton.to_owned()))
 }
@@ -284,7 +285,7 @@ impl Remise {
                 if d.is_dir() {
                     Ok(())
                 } else {
-                    Err(format!("{} est introuvable", d.display()))
+                    Err(tf!("{} est introuvable", d.display()))
                 }
             }
             Self::Lien(l) => lien(l).map(|_| ()),
@@ -306,7 +307,7 @@ impl Remise {
                 match demander("PUT", &url, &[("Authorization", &aut), ("X-Requested-With", "XMLHttpRequest")], b)?.0 {
                     s if s.is_success() => Ok(()),
                     StatusCode::UNAUTHORIZED | StatusCode::NOT_FOUND => {
-                        Err("ce lien de dépôt n'est plus valable : demandez-en un au professeur".into())
+                        Err(t!("ce lien de dépôt n'est plus valable : demandez-en un au professeur").into())
                     }
                     s => Err(dire(s)),
                 }

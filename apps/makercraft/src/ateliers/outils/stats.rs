@@ -6,6 +6,7 @@
 //! programme ; les casses et leur cause viennent des mouvements du magasin.
 
 use eframe::egui::{self, Align2, Color32, CornerRadius, RichText, Sense, Stroke, Ui, pos2, vec2};
+use makercraft_langue::{monnaie, n, pl, t, tc, tf};
 use makercraft_tooldb::{CauseCount, CutEntry, RealLife, State};
 
 use super::{Outils, PERIOD_IDS, Page, Request, fr_date, hours, mm, school_year, wear_color};
@@ -31,11 +32,11 @@ impl Period {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Annee => "Année scolaire",
-            Self::Trimestre => "Trimestre",
-            Self::Jours30 => "30 jours",
-            Self::Tout => "Tout",
-            Self::Dates => "Dates",
+            Self::Annee => t!("Année scolaire"),
+            Self::Trimestre => t!("Trimestre"),
+            Self::Jours30 => t!("30 jours"),
+            Self::Tout => t!("Tout"),
+            Self::Dates => t!("Dates"),
         }
     }
 }
@@ -72,8 +73,8 @@ const DATE_DU: &str = "outils.date.du";
 const DATE_AU: &str = "outils.date.au";
 const MACHINE_ID: &str = "outils.machine";
 
-const MONTHS: [&str; 12] = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."];
-const MONTHS_LONG: [&str; 12] = ["Janvier", "Février", "Mars", "Avril", "Mai", "Juin", "Juillet", "Août", "Septembre", "Octobre", "Novembre", "Décembre"];
+const MONTHS: [&str; 12] = [n!("janv."), n!("févr."), n!("mars"), n!("avr."), n!("mai"), n!("juin"), n!("juil."), n!("août"), n!("sept."), n!("oct."), n!("nov."), n!("déc.")];
+const MONTHS_LONG: [&str; 12] = [n!("Janvier"), n!("Février"), n!("Mars"), n!("Avril"), n!("Mai"), n!("Juin"), n!("Juillet"), n!("Août"), n!("Septembre"), n!("Octobre"), n!("Novembre"), n!("Décembre")];
 
 // ---- dates (AAAA-MM-JJ) ----
 
@@ -155,13 +156,7 @@ fn short_h(min: f64) -> String {
 }
 
 fn euros(v: f64) -> String {
-    let c = (v * 100.0).round() / 100.0;
-    if c.fract().abs() < 0.005 { format!("{c:.0} €") } else { format!("{c:.2} €").replace('.', ",") }
-}
-
-fn plural(n: impl Into<u64>, one: &str, many: &str) -> String {
-    let n = n.into();
-    format!("{n} {}", if n > 1 { many } else { one })
+    monnaie::prix_court(v)
 }
 
 // ---- données de la page ----
@@ -243,29 +238,29 @@ impl Outils {
             let i = Period::ALL.iter().position(|x| *x == p).unwrap_or(0);
             Item::small(PERIOD_IDS[i], p.label(), Icon::Journal).checked(v.period == p).enabled(on)
         };
-        let mut choix = vec![("Toutes les machines".to_owned(), true)];
+        let mut choix = vec![(t!("Toutes les machines").to_owned(), true)];
         choix.extend(v.machines.iter().map(|m| (m.clone(), true)));
         let rang = v.machine.as_ref().and_then(|m| v.machines.iter().position(|x| x == m)).map_or(0, |k| k + 1);
         vec![
             Group {
-                label: "Période",
+                label: t!("Période"),
                 items: vec![
                     bouton(Period::Tout).cell(0, 0, 3),
                     bouton(Period::Annee).cell(1, 0, 1),
                     bouton(Period::Trimestre).cell(1, 1, 1),
                     bouton(Period::Jours30).cell(1, 2, 1),
                     bouton(Period::Dates).cell(2, 0, 1),
-                    Item::field(DATE_DU, "du", &v.from_txt, 104.0).enabled(on).cell(2, 1, 1).tip("Début, en JJ/MM/AAAA"),
-                    Item::field(DATE_AU, "au", &v.to_txt, 104.0).enabled(on).cell(2, 2, 1).tip("Fin, en JJ/MM/AAAA"),
+                    Item::field(DATE_DU, t!("du"), &v.from_txt, 104.0).enabled(on).cell(2, 1, 1).tip(t!("Début, en JJ/MM/AAAA")),
+                    Item::field(DATE_AU, t!("au"), &v.to_txt, 104.0).enabled(on).cell(2, 2, 1).tip(t!("Fin, en JJ/MM/AAAA")),
                 ],
             },
             Group {
-                label: "Machine",
-                items: vec![Item::choice(MACHINE_ID, "Machine", Icon::Play, choix, rang, 200.0).enabled(on).tip("le filtre porte sur le temps de coupe ; casses et dépenses restent celles de tout l'atelier")],
+                label: t!("Machine"),
+                items: vec![Item::choice(MACHINE_ID, t!("Machine"), Icon::Play, choix, rang, 200.0).enabled(on).tip(t!("le filtre porte sur le temps de coupe ; casses et dépenses restent celles de tout l'atelier"))],
             },
             Group {
-                label: "Bilan",
-                items: vec![Item::large("outils.bilan", "Bilan de la période", Icon::Export).tone(Tone::Component).enabled(on).tip("CSV et page à imprimer ou enregistrer en PDF")],
+                label: t!("Bilan"),
+                items: vec![Item::large("outils.bilan", t!("Bilan de la période"), Icon::Export).tone(Tone::Component).enabled(on).tip(t!("CSV et page à imprimer ou enregistrer en PDF"))],
             },
         ]
     }
@@ -296,28 +291,28 @@ impl Outils {
         let (ys, ye) = school_year(&now);
         let years = format!("{}-{}", &ys[0..4], &ye[0..4]);
         Some(match self.stats.period {
-            Period::Annee => (ys.clone(), ye, format!("Année scolaire {years}")),
+            Period::Annee => (ys.clone(), ye, tf!("Année scolaire {years}")),
             Period::Trimestre => {
                 let m = ymd(&now).map_or(9, |d| d.1);
                 let y0 = &ys[0..4];
                 let y1 = &ye[0..4];
                 match m {
-                    9..=12 => (format!("{y0}-09-01"), format!("{y0}-12-31"), format!("1er trimestre {years}")),
-                    1..=3 => (format!("{y1}-01-01"), format!("{y1}-03-31"), format!("2e trimestre {years}")),
-                    _ => (format!("{y1}-04-01"), format!("{y1}-08-31"), format!("3e trimestre {years}")),
+                    9..=12 => (format!("{y0}-09-01"), format!("{y0}-12-31"), tf!("1er trimestre {years}")),
+                    1..=3 => (format!("{y1}-01-01"), format!("{y1}-03-31"), tf!("2e trimestre {years}")),
+                    _ => (format!("{y1}-04-01"), format!("{y1}-08-31"), tf!("3e trimestre {years}")),
                 }
             }
-            Period::Jours30 => (add_days(&now, -29), now.clone(), "30 derniers jours".to_owned()),
+            Period::Jours30 => (add_days(&now, -29), now.clone(), t!("30 derniers jours").to_owned()),
             Period::Tout => {
                 let first = self.db.as_ref().and_then(|db| db.first_date().ok().flatten()).unwrap_or_else(|| now.clone());
-                (first, now.clone(), "Depuis le début".to_owned())
+                (first, now.clone(), t!("Depuis le début").to_owned())
             }
             Period::Dates => {
                 let (a, b) = (parse_fr(&self.stats.from_txt)?, parse_fr(&self.stats.to_txt)?);
                 if a > b {
                     return None;
                 }
-                (a, b, "Période choisie".to_owned())
+                (a, b, t!("Période choisie").to_owned())
             }
         })
     }
@@ -361,7 +356,7 @@ impl Outils {
                 }
             })
             .collect();
-        let name_of = |n: u32| self.items.iter().find(|i| i.number == n).map_or_else(|| if n == 0 { "Outil non indiqué (pas de T)".to_owned() } else { "hors magasin".to_owned() }, |i| i.name.clone());
+        let name_of = |n: u32| self.items.iter().find(|i| i.number == n).map_or_else(|| if n == 0 { t!("Outil non indiqué (pas de T)").to_owned() } else { t!("hors magasin").to_owned() }, |i| makercraft_langue::banque(&i.name).to_owned());
         let wear_of = |n: u32| self.items.iter().find(|i| i.number == n).map_or(0.0, |i| i.wear());
         let by_tool = db.cut_by_tool(&from, &to, machine).unwrap_or_default().into_iter().map(|(n, m)| (n, name_of(n), m, wear_of(n))).collect();
         let causes = db.breaks_by_cause(&from, &to).unwrap_or_default();
@@ -371,7 +366,7 @@ impl Outils {
             .items
             .iter()
             .filter(|i| !i.end_of_stock)
-            .map(|i| LifeRow { number: i.number, name: i.name.clone(), est: i.life_min, real: real.iter().find(|r| r.number == i.number).cloned(), price: i.price_eur })
+            .map(|i| LifeRow { number: i.number, name: makercraft_langue::banque(&i.name).to_owned(), est: i.life_min, real: real.iter().find(|r| r.number == i.number).cloned(), price: i.price_eur })
             .collect();
         life.sort_by_key(|r| (r.real.is_none(), r.number));
         life.truncate(8);
@@ -381,7 +376,7 @@ impl Outils {
         let below = live.iter().filter(|i| i.below_threshold()).map(|i| i.number).collect();
         let alerts = self.alerts(db, &now);
         Some(Stats {
-            title: format!("{title} · du {} au {}", fr_date(&from), fr_date(&shown_to)),
+            title: tf!("{title} · du {} au {}", fr_date(&from), fr_date(&shown_to)),
             year_label: format!("{}-{}", &ys[0..4], &ye[0..4]),
             year_start: ys,
             has_prev,
@@ -410,9 +405,9 @@ impl Outils {
             let neuf = i.count(State::Neuf);
             out.push(Alert {
                 level: Level::Bad,
-                title: format!("T{} {} : usée à {:.0} %", i.number, i.name, i.wear() * 100.0),
-                text: format!("{} de coupe sur {} estimées. {} en stock.", hours(i.service_min), hours(i.life_min), plural(neuf, "neuf", "neufs")),
-                action: if neuf <= i.threshold { "Commander" } else { "Voir" },
+                title: tf!("T{} {} : usée à {:.0} %", i.number, makercraft_langue::banque(&i.name), i.wear() * 100.0),
+                text: tf!("{} de coupe sur {} estimées. {} en stock.", hours(i.service_min), hours(i.life_min), pl!(neuf, "{n} neuf", "{n} neufs")),
+                action: if neuf <= i.threshold { t!("Commander") } else { t!("Voir") },
                 go: if neuf <= i.threshold { Go::Achats } else { Go::Tool(i.number) },
             });
         }
@@ -420,25 +415,25 @@ impl Outils {
             let qty: u32 = self.purchase.iter().map(|l| l.qty).sum();
             let cost: f64 = self.purchase.iter().map(|l| l.price_eur * f64::from(l.qty)).sum();
             let list: Vec<String> = self.purchase.iter().map(|l| format!("T{}", l.number)).collect();
-            let cost = if cost > 0.0 { format!(", environ {}", euros(cost)) } else { String::new() };
+            let cost = if cost > 0.0 { tf!(", environ {}", euros(cost)) } else { String::new() };
             out.push(Alert {
                 level: Level::Warn,
-                title: format!("{} sous le seuil", plural(self.purchase.len() as u64, "outil", "outils")),
-                text: format!("{} : {} à commander{cost}.", list.join(", "), plural(qty, "fraise", "fraises")),
-                action: "Liste d'achat",
+                title: tf!("{} sous le seuil", pl!(self.purchase.len() as u64, "{n} outil", "{n} outils")),
+                text: tf!("{} : {} à commander{cost}.", list.join(", "), pl!(qty, "{n} fraise", "{n} fraises")),
+                action: t!("Liste d'achat"),
                 go: Go::Achats,
             });
         }
         let d30 = add_days(now, -29);
         let causes = db.breaks_by_cause(&d30, now).unwrap_or_default();
         for (n, c) in db.breakages(&d30, now).unwrap_or_default().into_iter().filter(|b| b.1 >= 2) {
-            let name = self.items.iter().find(|i| i.number == n).map_or(String::new(), |i| format!(" {}", i.name));
-            let why: Vec<&str> = causes.iter().filter(|k| k.tools.contains(&n)).map(|k| k.cause.as_str()).collect();
+            let name = self.items.iter().find(|i| i.number == n).map_or(String::new(), |i| format!(" {}", makercraft_langue::banque(&i.name)));
+            let why: Vec<&str> = causes.iter().filter(|k| k.tools.contains(&n)).map(|k| t!(k.cause.as_str())).collect();
             out.push(Alert {
                 level: Level::Warn,
-                title: format!("T{n}{name} cassée {c} fois en 30 jours"),
-                text: if why.is_empty() { "Cause non précisée.".to_owned() } else { format!("Cause notée : {}.", why.join(", ").to_lowercase()) },
-                action: "Voir",
+                title: tf!("T{n}{name} cassée {c} fois en 30 jours"),
+                text: if why.is_empty() { t!("Cause non précisée.").to_owned() } else { tf!("Cause notée : {}.", why.join(", ").to_lowercase()) },
+                action: t!("Voir"),
                 go: Go::Tool(n),
             });
         }
@@ -450,9 +445,9 @@ impl Outils {
             };
             out.push(Alert {
                 level: Level::Info,
-                title: "Commande en attente".to_owned(),
-                text: format!("Passée le {} chez {} ({}), il y a {}.", fr_date(&o.date), o.supplier, plural(q, "fraise", "fraises"), plural(age.max(0) as u64, "jour", "jours")),
-                action: "Réceptionner",
+                title: t!("Commande en attente").to_owned(),
+                text: tf!("Passée le {} chez {} ({}), il y a {}.", fr_date(&o.date), o.supplier, pl!(q, "{n} fraise", "{n} fraises"), pl!(age.max(0) as u64, "{n} jour", "{n} jours")),
+                action: t!("Réceptionner"),
                 go: Go::Achats,
             });
         }
@@ -461,17 +456,17 @@ impl Outils {
 
     /// Note les temps de coupe d'un programme fini (atelier Machines) ; renvoie le message d'état.
     pub fn log_cuts(&mut self, cuts: &[CutEntry]) -> String {
-        let Some(db) = &self.db else { return "Temps de coupe non noté : banque d'outils illisible".to_owned() };
+        let Some(db) = &self.db else { return t!("Temps de coupe non noté : banque d'outils illisible").to_owned() };
         let mut parts = Vec::new();
         for c in cuts {
             match db.log_cut(c) {
-                Ok(_) if c.number == 0 => parts.push(format!("{} sans T (machine seule)", short_h(c.minutes))),
+                Ok(_) if c.number == 0 => parts.push(tf!("{} sans T (machine seule)", short_h(c.minutes))),
                 Ok(_) => parts.push(format!("T{} {}", c.number, short_h(c.minutes))),
-                Err(e) => parts.push(format!("T{} non noté ({e})", c.number)),
+                Err(e) => parts.push(tf!("T{} non noté ({e})", c.number)),
             }
         }
         self.reload();
-        format!("Temps de coupe noté : {}", parts.join(", "))
+        tf!("Temps de coupe noté : {}", parts.join(", "))
     }
 
     pub(super) fn stats_page(&mut self, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>) {
@@ -484,7 +479,7 @@ impl Outils {
         // barre de filtres, fixe en haut
         self.filter_bar(ui, pal, st.as_ref());
         match &st {
-            None => widgets::status_line(ui, pal, Icon::Warn, pal.warn, "Dates illisibles : écris-les en JJ/MM/AAAA, la première avant la seconde."),
+            None => widgets::status_line(ui, pal, Icon::Warn, pal.warn, t!("Dates illisibles : écris-les en JJ/MM/AAAA, la première avant la seconde.")),
             Some(st) => {
                 // onglets tout en bas de la fenêtre, façon feuilles d'un classeur Excel
                 // tuiles et onglets restent en place ; seul le contenu de la feuille défile
@@ -494,9 +489,9 @@ impl Outils {
                 let body = egui::Rect::from_min_max(full.min, pos2(full.right(), bar.top() - 6.0));
                 ui.allocate_rect(full, Sense::hover());
                 let labels = [
-                    "Activité".to_owned(),
-                    "Outils".to_owned(),
-                    if st.breaks > 0 { format!("Casses ({})", st.breaks) } else { "Casses".to_owned() },
+                    t!("Activité").to_owned(),
+                    t!("Outils").to_owned(),
+                    if st.breaks > 0 { tf!("Casses ({})", st.breaks) } else { t!("Casses").to_owned() },
                 ];
                 let mut bui = ui.new_child(egui::UiBuilder::new().max_rect(bar));
                 if let Some(t) = sheet_tabs(&mut bui, pal, &labels, self.stats.tab) {
@@ -531,7 +526,7 @@ impl Outils {
                 Act::Life(n, min) => {
                     if let Some(mut it) = self.items.iter().find(|i| i.number == n).cloned() {
                         it.life_min = min.round();
-                        self.apply(req, format!("T{n} : durée de vie estimée portée à {}", hours(it.life_min)), |db| db.update_stock_item(&it));
+                        self.apply(req, tf!("T{n} : durée de vie estimée portée à {}", hours(it.life_min)), |db| db.update_stock_item(&it));
                     }
                 }
                 Act::EditBudget => self.stats.budget_txt = Some(st.as_ref().and_then(|s| s.budget).map_or_else(String::new, mm)),
@@ -540,7 +535,7 @@ impl Outils {
                     if let Some(s) = &st {
                         let ys = s.year_start.clone();
                         let label = s.year_label.clone();
-                        let msg = v.map_or_else(|| format!("Budget {label} effacé"), |b| format!("Budget {label} : {}", euros(b)));
+                        let msg = v.map_or_else(|| tf!("Budget {label} effacé"), |b| tf!("Budget {label} : {}", euros(b)));
                         self.apply(req, msg, |db| db.set_budget(&ys, v));
                     }
                 }
@@ -558,10 +553,10 @@ impl Outils {
                 crate::icons::paint(ui.painter(), r.shrink(11.0), Icon::Journal, pal.orange);
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
-                    ui.label(RichText::new("Statistiques de l'atelier").font(theme::bold(22.0)).color(pal.text));
-                    let mut sub = st.map_or_else(String::new, |s| if s.has_prev { format!("{} · comparé à la même période un an plus tôt", s.title) } else { s.title.clone() });
+                    ui.label(RichText::new(t!("Statistiques de l'atelier")).font(theme::bold(22.0)).color(pal.text));
+                    let mut sub = st.map_or_else(String::new, |s| if s.has_prev { tf!("{} · comparé à la même période un an plus tôt", s.title) } else { s.title.clone() });
                     if let Some(m) = &self.stats.machine {
-                        sub.push_str(&format!(" · temps de coupe de {m}"));
+                        sub.push_str(&tf!(" · temps de coupe de {m}"));
                     }
                     ui.add(egui::Label::new(RichText::new(&sub).size(13.0).color(pal.weak)).truncate()).on_hover_text(&sub);
                 });
@@ -582,9 +577,9 @@ impl Outils {
             (String::new(), pal.weak)
         } else if st.prev_cut > 0.0 {
             let p = (st.cut - st.prev_cut) / st.prev_cut * 100.0;
-            (format!("{} {:.0} % sur un an", if p >= 0.0 { "+" } else { "-" }, p.abs()), if p >= 0.0 { ok } else { pal.weak })
+            (tf!("{} {:.0} % sur un an", if p >= 0.0 { "+" } else { "-" }, p.abs()), if p >= 0.0 { ok } else { pal.weak })
         } else {
-            ("rien de noté un an plus tôt".to_owned(), pal.weak)
+            (t!("rien de noté un an plus tôt").to_owned(), pal.weak)
         };
         let cut_bar = if st.prev_cut > 0.0 { st.cut / st.prev_cut.max(st.cut) } else if st.cut > 0.0 { 1.0 } else { 0.0 };
         // casses et achats ne sont pas notés par machine : les rapporter aux heures de coupe n'a de
@@ -595,21 +590,21 @@ impl Outils {
         let brk_delta = if !st.has_prev {
             String::new()
         } else if d == 0.0 {
-            "autant qu'un an plus tôt".to_owned()
+            t!("autant qu'un an plus tôt").to_owned()
         } else {
-            format!("{} {} sur un an", if d > 0.0 { "+" } else { "-" }, d.abs())
+            tf!("{} {} sur un an", if d > 0.0 { "+" } else { "-" }, d.abs())
         };
-        let brk_note = if tout && st.breaks > 0 && st.cut > 0.0 { format!("1 tous les {}", short_h(st.cut / f64::from(st.breaks))) } else if tout { String::new() } else { "toutes machines".to_owned() };
+        let brk_note = if tout && st.breaks > 0 && st.cut > 0.0 { tf!("1 tous les {}", short_h(st.cut / f64::from(st.breaks))) } else if tout { String::new() } else { t!("toutes machines").to_owned() };
         let brk_bar = f64::from(st.breaks) / f64::from(st.breaks.max(st.prev_breaks).max(1));
         // dépense
         let (spend_delta, spend_col, spend_bar) = match (year, st.budget) {
             (true, Some(b)) => {
                 let p = st.spend / b;
-                (format!("{:.0} % du budget", p * 100.0), if p > 1.0 { pal.bad } else if p > 0.9 { pal.warn } else { pal.text }, p)
+                (tf!("{:.0} % du budget", p * 100.0), if p > 1.0 { pal.bad } else if p > 0.9 { pal.warn } else { pal.text }, p)
             }
             _ if st.has_prev && st.prev_spend > 0.0 => {
                 let d = st.spend - st.prev_spend;
-                (format!("{} {} sur un an", if d >= 0.0 { "+" } else { "-" }, euros(d.abs())), up_down(d, false), st.spend / st.prev_spend.max(st.spend))
+                (tf!("{} {} sur un an", if d >= 0.0 { "+" } else { "-" }, euros(d.abs())), up_down(d, false), st.spend / st.prev_spend.max(st.spend))
             }
             _ => (String::new(), pal.weak, 0.0),
         };
@@ -619,7 +614,7 @@ impl Outils {
         let (cost_delta, cost_col) = match (cost, prev_cost) {
             (Some(c), Some(p)) => {
                 let d = c - p;
-                (format!("{} {} sur un an", if d >= 0.0 { "+" } else { "-" }, euros(d.abs())), up_down(d, false))
+                (tf!("{} {} sur un an", if d >= 0.0 { "+" } else { "-" }, euros(d.abs())), up_down(d, false))
             }
             _ => (String::new(), pal.weak),
         };
@@ -630,13 +625,13 @@ impl Outils {
         // stock
         let live = self.items.iter().filter(|i| !i.end_of_stock).count().max(1);
         let below = st.below.len();
-        let (stock_delta, stock_col) = if below == 0 { ("tout est au-dessus des seuils".to_owned(), ok) } else { (format!("{} sous le seuil", plural(below as u64, "outil", "outils")), pal.warn) };
+        let (stock_delta, stock_col) = if below == 0 { (t!("tout est au-dessus des seuils").to_owned(), ok) } else { (tf!("{} sous le seuil", pl!(below as u64, "{n} outil", "{n} outils")), pal.warn) };
         let tiles: [(&str, String, f64, Color32, String, Color32, String); 5] = [
-            ("Temps de coupe", hours(st.cut), cut_bar, pal.orange, cut_delta.0, cut_delta.1, if st.has_prev { "à date égale".to_owned() } else { String::new() }),
-            ("Casses", st.breaks.to_string(), brk_bar, pal.bad, brk_delta, up_down(d, false), brk_note),
-            ("Dépense en outils", euros(st.spend), spend_bar, pal.orange, spend_delta, spend_col, String::new()),
-            ("Coût par heure de coupe", cost.map_or_else(|| "-".to_owned(), euros), cost_bar, pal.orange, cost_delta, cost_col, if tout { "achats / heures" } else { "seulement pour toutes les machines" }.to_owned()),
-            ("Valeur du stock neuf", euros(st.stock_value), 1.0 - below as f64 / live as f64, pal.ok, stock_delta, stock_col, plural(st.new_count, "fraise neuve", "fraises neuves")),
+            (t!("Temps de coupe"), hours(st.cut), cut_bar, pal.orange, cut_delta.0, cut_delta.1, if st.has_prev { t!("à date égale").to_owned() } else { String::new() }),
+            (t!("Casses"), st.breaks.to_string(), brk_bar, pal.bad, brk_delta, up_down(d, false), brk_note),
+            (t!("Dépense en outils"), euros(st.spend), spend_bar, pal.orange, spend_delta, spend_col, String::new()),
+            (t!("Coût par heure de coupe"), cost.map_or_else(|| "-".to_owned(), euros), cost_bar, pal.orange, cost_delta, cost_col, if tout { t!("achats / heures") } else { t!("seulement pour toutes les machines") }.to_owned()),
+            (t!("Valeur du stock neuf"), euros(st.stock_value), 1.0 - below as f64 / live as f64, pal.ok, stock_delta, stock_col, pl!(st.new_count, "{n} fraise neuve", "{n} fraises neuves")),
         ];
         let mut i = 0;
         for row in tiles.chunks(cols) {
@@ -663,14 +658,14 @@ impl Outils {
                         if i == 2 {
                             // budget de l'année, modifiable
                             if let Some(t) = &mut self.stats.budget_txt {
-                                let r = ui.add(egui::TextEdit::singleline(t).hint_text("budget €").desired_width(64.0));
+                                let r = ui.add(egui::TextEdit::singleline(t).hint_text(tf!("budget {}", monnaie::symbole())).desired_width(64.0));
                                 let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                                 if ui.small_button("OK").clicked() || enter {
-                                    acts.push(Act::Budget(t.trim().trim_end_matches('€').trim().replace(',', ".").parse::<f64>().ok()));
+                                    acts.push(Act::Budget(monnaie::lire(t)));
                                 }
                             } else {
-                                let txt = st.budget.map_or_else(|| format!("budget {} : à fixer", st.year_label), |b| format!("budget {}", euros(b)));
-                                if ui.link(RichText::new(txt).size(12.5)).on_hover_text("Budget en outils de l'année scolaire").clicked() {
+                                let txt = st.budget.map_or_else(|| tf!("budget {} : à fixer", st.year_label), |b| tf!("budget {}", euros(b)));
+                                if ui.link(RichText::new(txt).size(12.5)).on_hover_text(t!("Budget en outils de l'année scolaire")).clicked() {
                                     acts.push(Act::EditBudget);
                                 }
                             }
@@ -690,16 +685,16 @@ impl Outils {
     pub(super) fn export_report(&mut self, req: &mut Vec<Request>) {
         let Some(st) = self.compute_stats() else { return };
         let default = format!("bilan-outils-{}.html", st.year_label);
-        let Some(path) = rfd::FileDialog::new().add_filter("Page à imprimer", &["html"]).set_file_name(default).save_file() else { return };
+        let Some(path) = rfd::FileDialog::new().add_filter(t!("Page à imprimer"), &["html"]).set_file_name(default).save_file() else { return };
         let csv_path = path.with_extension("csv");
         let res = std::fs::write(&path, report_html(&st)).and_then(|()| std::fs::write(&csv_path, report_csv(&st)));
         match res {
             Ok(()) => {
                 let url = format!("file:///{}", path.to_string_lossy().replace('\\', "/"));
                 self.open_url = Some(url);
-                req.push(Request::Status(format!("Bilan enregistré : {} et {}", path.display(), csv_path.display())));
+                req.push(Request::Status(tf!("Bilan enregistré : {} et {}", path.display(), csv_path.display())));
             }
-            Err(e) => req.push(Request::Status(format!("Bilan non enregistré : {e}"))),
+            Err(e) => req.push(Request::Status(tf!("Bilan non enregistré : {e}"))),
         }
     }
 }
@@ -817,21 +812,21 @@ fn month_chart(ui: &mut Ui, pal: &Palette, st: &Stats) {
     let best = st.months.iter().filter(|m| m.cur.unwrap_or(0.0) > 0.0).max_by(|a, b| a.cur.unwrap_or(0.0).total_cmp(&b.cur.unwrap_or(0.0)));
     let (title, sub) = match best {
         Some(m) => (
-            format!("{}, mois le plus chargé : {} de coupe et {}", MONTHS_LONG[month_index(&m.ym)], short_h(m.cur.unwrap_or(0.0)), plural(m.breaks, "casse", "casses")),
-            if st.has_prev { "Heures de coupe par mois, cette période et un an plus tôt ; points rouges : casses" } else { "Heures de coupe par mois ; points rouges : casses" },
+            tf!("{}, mois le plus chargé : {} de coupe et {}", t!(MONTHS_LONG[month_index(&m.ym)]), short_h(m.cur.unwrap_or(0.0)), pl!(m.breaks, "{n} casse", "{n} casses")),
+            if st.has_prev { t!("Heures de coupe par mois, cette période et un an plus tôt ; points rouges : casses") } else { t!("Heures de coupe par mois ; points rouges : casses") },
         ),
-        None => ("Aucun temps de coupe noté sur la période".to_owned(), "Le temps se note tout seul à la fin de chaque programme envoyé depuis l'atelier Machines."),
+        None => (t!("Aucun temps de coupe noté sur la période").to_owned(), t!("Le temps se note tout seul à la fin de chaque programme envoyé depuis l'atelier Machines.")),
     };
     head(ui, pal, &title, sub);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
-        legend(ui, pal, pal.orange, "période", false);
+        legend(ui, pal, pal.orange, t!("période"), false);
         if st.has_prev {
             ui.add_space(8.0);
-            legend(ui, pal, prev_color(pal), "un an plus tôt", false);
+            legend(ui, pal, prev_color(pal), t!("un an plus tôt"), false);
         }
         ui.add_space(8.0);
-        legend(ui, pal, pal.bad, "casse", true);
+        legend(ui, pal, pal.bad, t!("casse"), true);
     });
     let w = ui.available_width();
     let (rect, resp) = ui.allocate_exact_size(vec2(w, 240.0), Sense::hover());
@@ -871,7 +866,7 @@ fn month_chart(ui: &mut Ui, pal: &Palette, st: &Stats) {
                 p.text(pos2(x0 + k as f32 * 9.0, base + 9.0), Align2::LEFT_CENTER, format!("+{}", m.breaks - 4), theme::regular(10.5), pal.bad);
             }
         }
-        let label = MONTHS[month_index(&m.ym)];
+        let label = t!(MONTHS[month_index(&m.ym)]);
         if col >= 30.0 || i % 2 == 0 {
             p.text(pos2(cx, base + 24.0), Align2::CENTER_CENTER, label, theme::regular(11.5), pal.weak);
         }
@@ -881,13 +876,13 @@ fn month_chart(ui: &mut Ui, pal: &Palette, st: &Stats) {
         && let Some(m) = st.months.get(i)
     {
         let year = m.ym.get(0..4).unwrap_or("");
-        let mut t = format!("{} {year}\n{}", MONTHS_LONG[month_index(&m.ym)], m.cur.map_or_else(|| "à venir".to_owned(), |v| format!("{} de coupe", hours(v))));
+        let mut t = format!("{} {year}\n{}", t!(MONTHS_LONG[month_index(&m.ym)]), m.cur.map_or_else(|| t!("à venir").to_owned(), |v| tf!("{} de coupe", hours(v))));
         if st.has_prev {
-            t.push_str(&format!("\nun an plus tôt : {}", hours(m.prev)));
+            t.push_str(&tf!("\nun an plus tôt : {}", hours(m.prev)));
         }
-        t.push_str(&format!("\n{}", plural(m.breaks, "casse", "casses")));
+        t.push_str(&format!("\n{}", pl!(m.breaks, "{n} casse", "{n} casses")));
         if m.current {
-            t.push_str("\nmois en cours");
+            t.push_str(t!("\nmois en cours"));
         }
         resp.on_hover_text_at_pointer(t);
     }
@@ -898,9 +893,9 @@ fn prev_color(pal: &Palette) -> Color32 {
 }
 
 fn alerts_ui(ui: &mut Ui, pal: &Palette, alerts: &[Alert], acts: &mut Vec<Act>) {
-    ui.label(RichText::new("À surveiller").font(theme::bold(16.0)).color(pal.text));
+    ui.label(RichText::new(t!("À surveiller")).font(theme::bold(16.0)).color(pal.text));
     if alerts.is_empty() {
-        widgets::status_line(ui, pal, Icon::Ok, pal.ok, "Rien à signaler : usure, seuils et commandes sont en ordre.");
+        widgets::status_line(ui, pal, Icon::Ok, pal.ok, t!("Rien à signaler : usure, seuils et commandes sont en ordre."));
     }
     for a in alerts {
         egui::Frame::new().fill(pal.panel).corner_radius(CornerRadius::same(10)).inner_margin(egui::Margin::symmetric(12, 10)).show(ui, |ui| {
@@ -955,12 +950,12 @@ fn bar_row(ui: &mut Ui, pal: &Palette, left: &str, name: &str, right: &str, frac
 fn tools_ui(ui: &mut Ui, pal: &Palette, st: &Stats) {
     let total: f64 = st.by_tool.iter().map(|t| t.2).sum();
     let title = match st.by_tool.first() {
-        Some((n, _, m, _)) if total > 0.0 => format!("{} fait {:.0} % de la coupe", if *n == 0 { "L'outil non indiqué".to_owned() } else { format!("T{n}") }, m / total * 100.0),
-        _ => "Coupe par outil".to_owned(),
+        Some((n, _, m, _)) if total > 0.0 => tf!("{} fait {:.0} % de la coupe", if *n == 0 { t!("L'outil non indiqué").to_owned() } else { format!("T{n}") }, m / total * 100.0),
+        _ => t!("Coupe par outil").to_owned(),
     };
-    head(ui, pal, &title, "Heures de coupe par outil sur la période, couleur selon l'usure de l'exemplaire en service");
+    head(ui, pal, &title, t!("Heures de coupe par outil sur la période, couleur selon l'usure de l'exemplaire en service"));
     if st.by_tool.is_empty() {
-        ui.label(RichText::new("Pas encore de temps de coupe sur la période.").color(pal.weak));
+        ui.label(RichText::new(t!("Pas encore de temps de coupe sur la période.")).color(pal.weak));
     }
     let max = st.by_tool.first().map_or(1.0, |t| t.2.max(1.0));
     for (n, name, m, wear) in st.by_tool.iter().take(8) {
@@ -972,20 +967,20 @@ fn tools_ui(ui: &mut Ui, pal: &Palette, st: &Stats) {
 
 fn causes_ui(ui: &mut Ui, pal: &Palette, st: &Stats) {
     let n: u32 = st.causes.iter().map(|c| c.count).sum();
-    let title = st.causes.first().map_or_else(|| "Aucune casse sur la période".to_owned(), |c| format!("Casses : {} d'abord", c.cause.to_lowercase()));
-    let sub = if n == 0 { "La cause se choisit dans la fenêtre Casse.".to_owned() } else { format!("{} classées par cause, choisie à la saisie", plural(n, "casse", "casses")) };
+    let title = st.causes.first().map_or_else(|| t!("Aucune casse sur la période").to_owned(), |c| tf!("Casses : {} d'abord", t!(&c.cause).to_lowercase()));
+    let sub = if n == 0 { t!("La cause se choisit dans la fenêtre Casse.").to_owned() } else { tf!("{} classées par cause, choisie à la saisie", pl!(n, "{n} casse", "{n} casses")) };
     head(ui, pal, &title, &sub);
     let max = st.causes.first().map_or(1, |c| c.count.max(1));
     for c in &st.causes {
         let tools: Vec<String> = c.tools.iter().map(|t| format!("T{t}")).collect();
-        bar_row(ui, pal, &c.count.to_string(), &format!("{}  ·  {}", c.cause, tools.join(", ")), "", f64::from(c.count) / f64::from(max), pal.bad);
+        bar_row(ui, pal, &c.count.to_string(), &format!("{}  ·  {}", t!(&c.cause), tools.join(", ")), "", f64::from(c.count) / f64::from(max), pal.bad);
     }
     let tip = match st.causes.first().map(|c| c.cause.as_str()) {
-        Some("Plongée trop rapide") => Some("Piste : baisser la vitesse de plongée par défaut des petites fraises."),
-        Some("Avance trop forte") => Some("Piste : réduire l'avance des fraises de moins de 2 mm et des passes de finition."),
-        Some("Pince mal serrée") => Some("Piste : rappeler le serrage de la pince, clé et contre-clé, avant chaque usinage."),
-        Some("Collision avec une bride") => Some("Piste : vérifier la place des brides dans la simulation avant l'envoi."),
-        Some("Matière inadaptée") => Some("Piste : contrôler la matière choisie dans le projet avant l'envoi."),
+        Some("Plongée trop rapide") => Some(t!("Piste : baisser la vitesse de plongée par défaut des petites fraises.")),
+        Some("Avance trop forte") => Some(t!("Piste : réduire l'avance des fraises de moins de 2 mm et des passes de finition.")),
+        Some("Pince mal serrée") => Some(t!("Piste : rappeler le serrage de la pince, clé et contre-clé, avant chaque usinage.")),
+        Some("Collision avec une bride") => Some(t!("Piste : vérifier la place des brides dans la simulation avant l'envoi.")),
+        Some("Matière inadaptée") => Some(t!("Piste : contrôler la matière choisie dans le projet avant l'envoi.")),
         _ => None,
     };
     if let Some(t) = tip {
@@ -998,11 +993,11 @@ fn causes_ui(ui: &mut Ui, pal: &Palette, st: &Stats) {
 
 fn breaks_tools_ui(ui: &mut Ui, pal: &Palette, st: &Stats) {
     let title = match st.breaks_by_tool.first() {
-        Some((n, _, c)) if *c > 1 => format!("T{n} casse le plus : {}", plural(*c, "fois", "fois")),
-        Some(_) => "Casses par outil".to_owned(),
-        None => "Aucune casse sur la période".to_owned(),
+        Some((n, _, c)) if *c > 1 => tf!("T{n} casse le plus : {}", pl!(*c, "{n} fois", "{n} fois")),
+        Some(_) => t!("Casses par outil").to_owned(),
+        None => t!("Aucune casse sur la période").to_owned(),
     };
-    head(ui, pal, &title, "Nombre de casses par outil sur la période");
+    head(ui, pal, &title, t!("Nombre de casses par outil sur la période"));
     let max = st.breaks_by_tool.first().map_or(1, |b| b.2.max(1));
     for (n, name, c) in st.breaks_by_tool.iter().take(10) {
         bar_row(ui, pal, &format!("T{n}"), name, &c.to_string(), f64::from(*c) / f64::from(max), pal.bad);
@@ -1010,13 +1005,13 @@ fn breaks_tools_ui(ui: &mut Ui, pal: &Palette, st: &Stats) {
 }
 
 fn life_ui(ui: &mut Ui, pal: &Palette, st: &Stats, acts: &mut Vec<Act>) {
-    head(ui, pal, "Durée de vie réelle et coût", "Coupe moyenne avant casse ou usure, depuis le début, comparée à l'estimation de la fiche");
+    head(ui, pal, t!("Durée de vie réelle et coût"), t!("Coupe moyenne avant casse ou usure, depuis le début, comparée à l'estimation de la fiche"));
     if st.life.is_empty() {
-        ui.label(RichText::new("Aucun outil au magasin.").color(pal.weak));
+        ui.label(RichText::new(t!("Aucun outil au magasin.")).color(pal.weak));
         return;
     }
     egui::Grid::new("stats-vie").num_columns(5).striped(true).spacing([12.0, 6.0]).show(ui, |ui| {
-        for h in ["Outil", "Estimée", "Réelle", "€ / h", ""] {
+        for h in [t!("Outil"), t!("Estimée"), t!("Réelle"), &format!("{} / h", monnaie::symbole()), ""] {
             ui.label(RichText::new(h).size(12.0).color(pal.weak));
         }
         ui.end_row();
@@ -1026,7 +1021,7 @@ fn life_ui(ui: &mut Ui, pal: &Palette, st: &Stats, acts: &mut Vec<Act>) {
             let short = r.real.as_ref().is_some_and(|l| l.avg_min < r.est * 0.75);
             match &r.real {
                 Some(l) => {
-                    ui.label(RichText::new(hours(l.avg_min)).strong().color(if short { pal.bad } else { pal.ok })).on_hover_text(format!("moyenne de {}", plural(l.samples, "exemplaire", "exemplaires")));
+                    ui.label(RichText::new(hours(l.avg_min)).strong().color(if short { pal.bad } else { pal.ok })).on_hover_text(tf!("moyenne de {}", pl!(l.samples, "{n} exemplaire", "{n} exemplaires")));
                 }
                 None => {
                     ui.label(RichText::new("-").color(pal.weak));
@@ -1035,7 +1030,7 @@ fn life_ui(ui: &mut Ui, pal: &Palette, st: &Stats, acts: &mut Vec<Act>) {
             let life = r.real.as_ref().map_or(r.est, |l| l.avg_min);
             ui.label(if r.price > 0.0 && life > 0.0 { euros(r.price / (life / 60.0)) } else { "-".to_owned() });
             if short && let Some(l) = &r.real {
-                if ui.small_button("Ajuster").on_hover_text("Prendre la durée réelle comme estimation dans la fiche").clicked() {
+                if ui.small_button(tc!("durée de vie", "Ajuster")).on_hover_text(t!("Prendre la durée réelle comme estimation dans la fiche")).clicked() {
                     acts.push(Act::Life(r.number, l.avg_min));
                 }
             } else {
@@ -1044,7 +1039,7 @@ fn life_ui(ui: &mut Ui, pal: &Palette, st: &Stats, acts: &mut Vec<Act>) {
             ui.end_row();
         }
     });
-    ui.label(RichText::new("Une durée réelle en rouge (moins des trois quarts de l'estimation) peut remplacer l'estimation de la fiche.").size(12.0).color(pal.weak));
+    ui.label(RichText::new(t!("Une durée réelle en rouge (moins des trois quarts de l'estimation) peut remplacer l'estimation de la fiche.")).size(12.0).color(pal.weak));
 }
 
 // ---- bilan ----
@@ -1063,33 +1058,33 @@ fn report_csv(st: &Stats) -> String {
         o.push_str(&cells.iter().map(|c| csv_field(c)).collect::<Vec<_>>().join(";"));
         o.push_str("\r\n");
     };
-    row(&["Bilan de l'atelier Outils", &st.title]);
+    row(&[t!("Bilan de l'atelier Outils"), &st.title]);
     row(&[]);
-    row(&["Indicateur", "Valeur"]);
-    row(&["Temps de coupe (h)", &mm(st.cut / 60.0)]);
-    row(&["Casses", &st.breaks.to_string()]);
-    row(&["Dépense en outils (€)", &mm(st.spend)]);
+    row(&[t!("Indicateur"), t!("Valeur")]);
+    row(&[t!("Temps de coupe (h)"), &mm(st.cut / 60.0)]);
+    row(&[t!("Casses"), &st.breaks.to_string()]);
+    row(&[&tf!("Dépense en outils ({})", monnaie::symbole()), &mm(st.spend)]);
     if let Some(b) = st.budget {
-        row(&[&format!("Budget {} (€)", st.year_label), &mm(b)]);
+        row(&[&tf!("Budget {} ({})", st.year_label, monnaie::symbole()), &mm(b)]);
     }
-    row(&["Valeur du stock neuf (€)", &mm(st.stock_value)]);
+    row(&[&tf!("Valeur du stock neuf ({})", monnaie::symbole()), &mm(st.stock_value)]);
     row(&[]);
-    row(&["Mois", "Coupe (h)", "Un an plus tôt (h)", "Casses"]);
+    row(&[t!("Mois"), t!("Coupe (h)"), t!("Un an plus tôt (h)"), t!("Casses")]);
     for m in &st.months {
         row(&[&m.ym, &m.cur.map_or_else(String::new, |v| mm((v / 60.0 * 100.0).round() / 100.0)), &mm((m.prev / 60.0 * 100.0).round() / 100.0), &m.breaks.to_string()]);
     }
     row(&[]);
-    row(&["Outil", "Nom", "Coupe (h)"]);
+    row(&[t!("Outil"), t!("Nom"), t!("Coupe (h)")]);
     for (n, name, m, _) in &st.by_tool {
         row(&[&format!("T{n}"), name, &mm((m / 60.0 * 100.0).round() / 100.0)]);
     }
     row(&[]);
-    row(&["Cause de casse", "Nombre", "Outils"]);
+    row(&[t!("Cause de casse"), t!("Nombre"), t!("Outils")]);
     for c in &st.causes {
-        row(&[&c.cause, &c.count.to_string(), &c.tools.iter().map(|t| format!("T{t}")).collect::<Vec<_>>().join(" ")]);
+        row(&[t!(&c.cause), &c.count.to_string(), &c.tools.iter().map(|t| format!("T{t}")).collect::<Vec<_>>().join(" ")]);
     }
     row(&[]);
-    row(&["Outil", "Nom", "Vie estimée (h)", "Vie réelle (h)", "Exemplaires"]);
+    row(&[t!("Outil"), t!("Nom"), t!("Vie estimée (h)"), t!("Vie réelle (h)"), t!("Exemplaires")]);
     for r in &st.life {
         let (real, n) = r.real.as_ref().map_or((String::new(), String::new()), |l| (mm((l.avg_min / 60.0 * 100.0).round() / 100.0), l.samples.to_string()));
         row(&[&format!("T{}", r.number), &r.name, &mm((r.est / 60.0 * 100.0).round() / 100.0), &real, &n]);
@@ -1105,36 +1100,42 @@ fn report_html(st: &Stats) -> String {
         format!("<table><thead><tr>{h}</tr></thead><tbody>{b}</tbody></table>")
     };
     let mut kpi = vec![
-        vec!["Temps de coupe".to_owned(), hours(st.cut)],
-        vec!["Casses".to_owned(), st.breaks.to_string()],
-        vec!["Dépense en outils".to_owned(), euros(st.spend)],
-        vec!["Valeur du stock neuf".to_owned(), euros(st.stock_value)],
+        vec![t!("Temps de coupe").to_owned(), hours(st.cut)],
+        vec![t!("Casses").to_owned(), st.breaks.to_string()],
+        vec![t!("Dépense en outils").to_owned(), euros(st.spend)],
+        vec![t!("Valeur du stock neuf").to_owned(), euros(st.stock_value)],
     ];
     if let Some(b) = st.budget {
-        kpi.insert(3, vec![format!("Budget {}", st.year_label), euros(b)]);
+        kpi.insert(3, vec![tf!("Budget {}", st.year_label), euros(b)]);
     }
-    rows.push_str(&format!("<h2>Chiffres clés</h2>{}", table(&["Indicateur", "Valeur"], kpi)));
+    rows.push_str(&format!("<h2>{}</h2>{}", t!("Chiffres clés"), table(&[t!("Indicateur"), t!("Valeur")], kpi)));
     rows.push_str(&format!(
-        "<h2>Par mois</h2>{}",
-        table(&["Mois", "Coupe", "Un an plus tôt", "Casses"], st.months.iter().map(|m| vec![format!("{} {}", MONTHS[month_index(&m.ym)], m.ym.get(0..4).unwrap_or("")), m.cur.map_or_else(|| "-".to_owned(), hours), hours(m.prev), m.breaks.to_string()]).collect())
+        "<h2>{}</h2>{}",
+        t!("Par mois"),
+        table(&[t!("Mois"), tc!("durée", "Coupe"), t!("Un an plus tôt"), t!("Casses")], st.months.iter().map(|m| vec![format!("{} {}", t!(MONTHS[month_index(&m.ym)]), m.ym.get(0..4).unwrap_or("")), m.cur.map_or_else(|| "-".to_owned(), hours), hours(m.prev), m.breaks.to_string()]).collect())
     ));
-    rows.push_str(&format!("<h2>Coupe par outil</h2>{}", table(&["Outil", "Nom", "Coupe"], st.by_tool.iter().map(|(n, name, m, _)| vec![format!("T{n}"), name.clone(), hours(*m)]).collect())));
+    rows.push_str(&format!("<h2>{}</h2>{}", t!("Coupe par outil"), table(&[t!("Outil"), t!("Nom"), tc!("durée", "Coupe")], st.by_tool.iter().map(|(n, name, m, _)| vec![format!("T{n}"), name.clone(), hours(*m)]).collect())));
     rows.push_str(&format!(
-        "<h2>Casses par cause</h2>{}",
-        table(&["Cause", "Nombre", "Outils"], st.causes.iter().map(|c| vec![c.cause.clone(), c.count.to_string(), c.tools.iter().map(|t| format!("T{t}")).collect::<Vec<_>>().join(", ")]).collect())
+        "<h2>{}</h2>{}",
+        t!("Casses par cause"),
+        table(&[t!("Cause"), t!("Nombre"), t!("Outils")], st.causes.iter().map(|c| vec![t!(&c.cause).to_owned(), c.count.to_string(), c.tools.iter().map(|t| format!("T{t}")).collect::<Vec<_>>().join(", ")]).collect())
     ));
     rows.push_str(&format!(
-        "<h2>Durée de vie</h2>{}",
-        table(&["Outil", "Estimée", "Réelle", "Exemplaires"], st.life.iter().map(|r| vec![format!("T{} {}", r.number, r.name), hours(r.est), r.real.as_ref().map_or_else(|| "-".to_owned(), |l| hours(l.avg_min)), r.real.as_ref().map_or_else(String::new, |l| l.samples.to_string())]).collect())
+        "<h2>{}</h2>{}",
+        t!("Durée de vie"),
+        table(&[t!("Outil"), t!("Estimée"), t!("Réelle"), t!("Exemplaires")], st.life.iter().map(|r| vec![format!("T{} {}", r.number, r.name), hours(r.est), r.real.as_ref().map_or_else(|| "-".to_owned(), |l| hours(l.avg_min)), r.real.as_ref().map_or_else(String::new, |l| l.samples.to_string())]).collect())
     ));
+    let titre = t!("Bilan de l'atelier Outils");
     format!(
-        "<!DOCTYPE html><html lang=\"fr\"><head><meta charset=\"utf-8\"><title>Bilan de l'atelier Outils</title><style>\
+        "<!DOCTYPE html><html lang=\"{}\"><head><meta charset=\"utf-8\"><title>{titre}</title><style>\
 body{{font:14px/1.45 'Segoe UI',Arial,sans-serif;color:#15171a;margin:32px auto;max-width:860px;padding:0 16px}}\
 h1{{font-size:26px;margin:0}}h2{{font-size:17px;margin:28px 0 8px;color:#c85d10}}p.sub{{color:#555;margin:4px 0 0}}\
 table{{border-collapse:collapse;width:100%}}th,td{{text-align:left;padding:6px 8px;border-bottom:1px solid #ddd}}th{{color:#555;font-weight:600}}\
 @media print{{body{{margin:0}}h2{{break-after:avoid}}}}</style></head><body>\
-<h1>Bilan de l'atelier Outils</h1><p class=\"sub\">{}</p>{rows}<p class=\"sub\" style=\"margin-top:28px\">MakerCraft · imprimer ou enregistrer en PDF avec Ctrl+P.</p></body></html>",
-        esc(&st.title)
+<h1>{titre}</h1><p class=\"sub\">{}</p>{rows}<p class=\"sub\" style=\"margin-top:28px\">MakerCraft · {}</p></body></html>",
+        makercraft_langue::code(),
+        esc(&st.title),
+        t!("imprimer ou enregistrer en PDF avec Ctrl+P.")
     )
 }
 
@@ -1162,6 +1163,6 @@ mod tests {
         assert_eq!(euros(6.6), "6,60 €");
         assert_eq!(euros(186.0), "186 €");
         assert_eq!(csv_field("a;b"), "\"a;b\"");
-        assert_eq!(plural(2u32, "casse", "casses"), "2 casses");
+        assert_eq!(pl!(2u32, "{n} casse", "{n} casses"), "2 casses");
     }
 }

@@ -5,6 +5,7 @@
 //! propriétaire parmi les deux panneaux qui s'y rencontrent ; les essais vérifient que les
 //! panneaux montés remplissent les parois sans trou ni recouvrement.
 
+use makercraft_langue::{t, tc, tf};
 use geo::{BooleanOps, Coord, MultiPolygon, Rect};
 use makercraft_geom::Vec2;
 
@@ -87,7 +88,7 @@ fn outline(w: f64, h: f64, t: f64, gap: f64, edges: [Edge; 4]) -> Result<Vec<Vec
             p = p.difference(&Rect::new(Coord { x: x[0], y: y[0] }, Coord { x: x[1], y: y[1] }).to_polygon());
         }
     }
-    let [one] = p.0.as_slice() else { return Err("les encoches coupent un panneau en morceaux : agrandir la boîte".into()) };
+    let [one] = p.0.as_slice() else { return Err(t!("les encoches coupent un panneau en morceaux : agrandir la boîte").into()) };
     let round = |v: f64| (v * 1e4).round() / 1e4;
     let mut v: Vec<Vec2> = one.exterior().0.iter().map(|c| Vec2::new(round(c.x), round(c.y))).collect();
     v.pop();
@@ -101,7 +102,7 @@ fn outline(w: f64, h: f64, t: f64, gap: f64, edges: [Edge; 4]) -> Result<Vec<Vec
 pub fn finger_box(s: &BoxSpec) -> Result<Fingers, String> {
     let t = s.thickness;
     if !(t >= 0.5 && t.is_finite() && s.size.iter().all(|v| v.is_finite() && *v <= 5000.0)) {
-        return Err("épaisseur d'au moins 0,5 mm attendue".into());
+        return Err(t!("épaisseur d'au moins 0,5 mm attendue").into());
     }
     let [mut w, mut d, mut h] = s.size;
     if s.inside {
@@ -111,10 +112,10 @@ pub fn finger_box(s: &BoxSpec) -> Result<Fingers, String> {
     // sous un dessus posé, les côtés s'arrêtent une épaisseur plus bas
     let wall = if s.lid == Lid::Laid { h - t } else { h };
     if [w, d, wall].iter().any(|v| *v < 5.0 * t) {
-        return Err(format!("chaque cote extérieure doit faire au moins cinq épaisseurs ({:.1} mm)", 5.0 * t));
+        return Err(tf!("chaque cote extérieure doit faire au moins cinq épaisseurs ({:.1} mm)", 5.0 * t));
     }
     if !(s.finger >= 1.0 && s.gap >= 0.0 && s.gap < s.finger / 2.0) {
-        return Err("tenons d'au moins 1 mm, jeu plus petit qu'un demi-tenon".into());
+        return Err(t!("tenons d'au moins 1 mm, jeu plus petit qu'un demi-tenon").into());
     }
     let (cw, cd, ch) = (cuts(w, t, s.finger), cuts(d, t, s.finger), cuts(wall, t, s.finger));
     let smallest = [&cw, &cd, &ch].iter().map(|c| c[2] - c[1]).fold(f64::MAX, f64::min) - s.gap;
@@ -124,15 +125,15 @@ pub fn finger_box(s: &BoxSpec) -> Result<Fingers, String> {
     let front = [Some((cw.as_slice(), true)), Some((ch.as_slice(), true)), closed.then_some((cw.as_slice(), true)), Some((ch.as_slice(), true))];
     let side = [Some((cd.as_slice(), false)), Some((ch.as_slice(), false)), closed.then_some((cd.as_slice(), false)), Some((ch.as_slice(), false))];
     let mut panels = vec![
-        panel("Fond", w, d, plate)?,
-        panel("Avant", w, wall, front)?,
-        panel("Arrière", w, wall, front)?,
-        panel("Côté gauche", d, wall, side)?,
-        panel("Côté droit", d, wall, side)?,
+        panel(t!("Fond"), w, d, plate)?,
+        panel(tc!("panneau", "Avant"), w, wall, front)?,
+        panel(t!("Arrière"), w, wall, front)?,
+        panel(t!("Côté gauche"), d, wall, side)?,
+        panel(t!("Côté droit"), d, wall, side)?,
     ];
     match s.lid {
-        Lid::Jointed => panels.push(panel("Dessus", w, d, plate)?),
-        Lid::Laid => panels.push(panel("Dessus", w, d, [None; 4])?),
+        Lid::Jointed => panels.push(panel(t!("Dessus"), w, d, plate)?),
+        Lid::Laid => panels.push(panel(t!("Dessus"), w, d, [None; 4])?),
         Lid::None => {}
     }
     Ok(Fingers { panels, outer: [w, d, h], smallest })

@@ -4,6 +4,7 @@
 //! Module pur : aucune entrée-sortie, aucun fil d'exécution, aucune horloge.
 //! Il encode les commandes en octets et décode les octets reçus.
 
+use makercraft_langue::{t, tf};
 use std::fmt;
 
 /// Fin de trame.
@@ -199,17 +200,17 @@ impl Command {
     /// Libellé court pour l'interface.
     pub fn label(&self) -> String {
         match self {
-            Command::Init(_) => "initialisation".to_owned(),
+            Command::Init(_) => t!("initialisation").to_owned(),
             Command::Version => "version".to_owned(),
-            Command::RefSpeed(_) => "vitesses de référence".to_owned(),
-            Command::Reference(m) => format!("référence ({})", mask_names(*m)),
-            Command::MoveRel { .. } => "déplacement".to_owned(),
-            Command::ReadPosition => "lecture de position".to_owned(),
-            Command::SetOrigin(_) => "origine virtuelle".to_owned(),
+            Command::RefSpeed(_) => t!("vitesses de référence").to_owned(),
+            Command::Reference(m) => tf!("référence ({})", mask_names(*m)),
+            Command::MoveRel { .. } => t!("déplacement").to_owned(),
+            Command::ReadPosition => t!("lecture de position").to_owned(),
+            Command::SetOrigin(_) => t!("origine virtuelle").to_owned(),
             Command::WriteOutput { port, value } => format!("sortie {port} = {value}"),
-            Command::ReadInput { port } => format!("entrée {port}"),
-            Command::TestMode(on) => format!("mode test {}", if *on { "activé" } else { "désactivé" }),
-            Command::Raw(s) => format!("trame libre {s}"),
+            Command::ReadInput { port } => tf!("entrée {port}"),
+            Command::TestMode(on) => format!("mode test {}", if *on { t!("activé") } else { t!("désactivé") }),
+            Command::Raw(s) => tf!("trame libre {s}"),
         }
     }
 }
@@ -234,10 +235,10 @@ pub enum FrameError {
 impl fmt::Display for FrameError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            FrameError::BadMask(m) => write!(f, "masque d'axes invalide ({m})"),
-            FrameError::BadSpeed(s) => write!(f, "vitesse invalide ({s} imp/s, attendu 1 à {MAX_SPEED})"),
-            FrameError::OutOfRange(p) => write!(f, "déplacement hors plage ({p} impulsions)"),
-            FrameError::BadRaw => write!(f, "trame libre vide ou non ASCII"),
+            FrameError::BadMask(m) => write!(f, "{}", tf!("masque d'axes invalide ({m})")),
+            FrameError::BadSpeed(s) => write!(f, "{}", tf!("vitesse invalide ({s} imp/s, attendu 1 à {MAX_SPEED})")),
+            FrameError::OutOfRange(p) => write!(f, "{}", tf!("déplacement hors plage ({p} impulsions)")),
+            FrameError::BadRaw => write!(f, "{}", tf!("trame libre vide ou non ASCII")),
         }
     }
 }
@@ -250,37 +251,37 @@ impl ErrorCode {
     /// Libellé de la documentation Isel (prioritaire).
     pub fn isel_label(self) -> &'static str {
         match self.0 {
-            b'1' => "erreur dans un nombre",
-            b'2' => "mouvement refusé : fin de course, arrêt d'urgence, STOP ou capot",
-            b'3' => "indication d'axe interdite",
-            b'4' => "aucun axe défini (initialisation manquante)",
-            b'5' => "erreur de syntaxe, ou mouvement suspendu après un arrêt",
-            b'6' => "fin de mémoire",
-            b'7' => "nombre de paramètres incorrect",
-            b'8' => "commande à stocker incorrecte",
-            b'A' => "erreur d'impulsion",
-            b'B' => "erreur « tell »",
-            b'C' => "CR attendu",
-            b'D' => "vitesse interdite",
-            b'E' => "erreur de boucle",
-            b'F' => "arrêt par l'utilisateur",
-            _ => "code non documenté par Isel",
+            b'1' => t!("erreur dans un nombre"),
+            b'2' => t!("mouvement refusé : fin de course, arrêt d'urgence, STOP ou capot"),
+            b'3' => t!("indication d'axe interdite"),
+            b'4' => t!("aucun axe défini (initialisation manquante)"),
+            b'5' => t!("erreur de syntaxe, ou mouvement suspendu après un arrêt"),
+            b'6' => t!("fin de mémoire"),
+            b'7' => t!("nombre de paramètres incorrect"),
+            b'8' => t!("commande à stocker incorrecte"),
+            b'A' => t!("erreur d'impulsion"),
+            b'B' => t!("erreur « tell »"),
+            b'C' => t!("CR attendu"),
+            b'D' => t!("vitesse interdite"),
+            b'E' => t!("erreur de boucle"),
+            b'F' => t!("arrêt par l'utilisateur"),
+            _ => t!("code non documenté par Isel"),
         }
     }
 
     /// Lecture qu'en fait Galaad (indication complémentaire).
     pub fn galaad_label(self) -> Option<&'static str> {
         match self.0 {
-            b'2' => Some("machine bloquée dans un contact de fin de course"),
-            b'7' | b'C' => Some("échanges parasités"),
-            b'6' => Some("débordement de mémoire"),
-            b'8' => Some("commande numérique inactive"),
-            b'9' => Some("commande numérique hors tension"),
-            b'A' => Some("erreur d'adressage d'une sortie"),
-            b'D' => Some("vitesse trop élevée"),
-            b'F' => Some("bloquée par un Stop manuel"),
-            b'G' => Some("mémoire locale non réinitialisée"),
-            b'H' => Some("capot de sécurité ouvert"),
+            b'2' => Some(t!("machine bloquée dans un contact de fin de course")),
+            b'7' | b'C' => Some(t!("échanges parasités")),
+            b'6' => Some(t!("débordement de mémoire")),
+            b'8' => Some(t!("commande numérique inactive")),
+            b'9' => Some(t!("commande numérique hors tension")),
+            b'A' => Some(t!("erreur d'adressage d'une sortie")),
+            b'D' => Some(t!("vitesse trop élevée")),
+            b'F' => Some(t!("bloquée par un Stop manuel")),
+            b'G' => Some(t!("mémoire locale non réinitialisée")),
+            b'H' => Some(t!("capot de sécurité ouvert")),
             _ => None,
         }
     }
@@ -393,13 +394,13 @@ impl ReplyParser {
                     // séparateur toléré ; un CR qui arrive trop tôt signale une réponse tronquée
                     if b == b'\r' && !self.data.is_empty() {
                         self.done = true;
-                        return Some(Reply::Malformed(format!("position tronquée : {}", self.data)));
+                        return Some(Reply::Malformed(tf!("position tronquée : {}", self.data)));
                     }
                     return None;
                 }
                 if !b.is_ascii_hexdigit() {
                     self.done = true;
-                    return Some(Reply::Malformed(format!("caractère inattendu <{b:02X}> dans la position")));
+                    return Some(Reply::Malformed(tf!("caractère inattendu <{b:02X}> dans la position")));
                 }
                 self.data.push(b as char);
                 if self.data.len() == 18 {
@@ -482,7 +483,7 @@ impl ReplyParser {
             if self.pending_zero {
                 return Some(Reply::Text(version_lines(&self.data)));
             }
-            return Some(Reply::Malformed(format!("version sans « 0 » final : {}", version_lines(&self.data))));
+            return Some(Reply::Malformed(tf!("version sans « 0 » final : {}", version_lines(&self.data))));
         }
         if self.done || !self.acked {
             return None;
@@ -491,7 +492,7 @@ impl ReplyParser {
         match self.kind {
             ReplyKind::Ack => Some(Reply::Ok),
             ReplyKind::Text | ReplyKind::Version => Some(Reply::Text(std::mem::take(&mut self.data))),
-            ReplyKind::Position => Some(Reply::Malformed(format!("position incomplète : {}", self.data))),
+            ReplyKind::Position => Some(Reply::Malformed(tf!("position incomplète : {}", self.data))),
         }
     }
 }
@@ -511,12 +512,12 @@ pub fn decode24(v: u32) -> i32 {
 /// 18 chiffres hexadécimaux : X, Y, Z sur 6 chiffres chacun.
 pub fn decode_position(hex: &str) -> Result<[i32; 3], String> {
     if hex.len() != 18 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err(format!("position illisible : « {hex} »"));
+        return Err(tf!("position illisible : « {hex} »"));
     }
     let mut out = [0i32; 3];
     for (i, slot) in out.iter_mut().enumerate() {
-        let part = hex.get(i * 6..i * 6 + 6).ok_or_else(|| format!("position illisible : « {hex} »"))?;
-        let v = u32::from_str_radix(part, 16).map_err(|e| format!("position illisible : {e}"))?;
+        let part = hex.get(i * 6..i * 6 + 6).ok_or_else(|| tf!("position illisible : « {hex} »"))?;
+        let v = u32::from_str_radix(part, 16).map_err(|e| tf!("position illisible : {e}"))?;
         *slot = decode24(v);
     }
     Ok(out)

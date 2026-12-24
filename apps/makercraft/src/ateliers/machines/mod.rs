@@ -18,6 +18,7 @@ mod journal;
 mod pilotage;
 mod procedures;
 mod reglages;
+mod surete;
 mod vue;
 
 use std::collections::VecDeque;
@@ -25,10 +26,11 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Align2, RichText, Ui, vec2};
+use makercraft_langue::{n, t, tf};
 use makercraft_ext_machine::codes;
 use makercraft_ext_machine::program::ProgramText;
 use makercraft_ext_machine::transport::{PortInfo, list_ports};
-use makercraft_ext_machine::{Controller, ControllerOptions, Event, MachineState, MachineStatus, Pilote, Progress, TransportConfig};
+use makercraft_ext_machine::{Controller, ControllerOptions, Event, MachineState, MachineStatus, OnError, Pilote, Progress, TransportConfig};
 use makercraft_tooldb::{CutEntry, Profile, ProfileTool, ToolDb};
 
 use self::calibrage::ZeroStep;
@@ -44,13 +46,15 @@ use crate::widgets::{self, Kind};
 pub const BAUDS: [u32; 6] = [9_600, 19_200, 38_400, 57_600, 115_200, 250_000];
 /// Pas de déplacement manuel proposés par défaut (mm), modifiables par clic droit.
 pub const STEPS: [f64; 4] = [0.1, 1.0, 5.0, 10.0];
+/// Les mêmes en pouces (0.001, 0.01, 0.1 et 0.25 in), jamais plus longs que ceux en mm.
+pub const STEPS_IN: [f64; 4] = [0.0254, 0.254, 2.54, 6.35];
 const LOG_MAX: usize = 400;
 /// Libellé du port de l'émulateur dans la liste des ports.
-const EMULATOR: &str = "Émulateur (essai sans machine)";
+const EMULATOR: &str = n!("Émulateur (essai sans machine)");
 
 /// Entrée de la liste « Machine » qui ouvre Options > Machines.
-const ISEL: &str = "Isel à carte IMC4 (CPM 2018-TS)...";
-const CHARLY: &str = "Charly Robot (interface à part)...";
+const ISEL: &str = n!("Isel à carte IMC4 (CPM 2018-TS)...");
+const CHARLY: &str = n!("Charly Robot (interface à part)...");
 
 /// Ce que l'atelier demande à l'application.
 pub enum Request {
@@ -92,11 +96,11 @@ impl Page {
 
     fn label(self) -> &'static str {
         match self {
-            Self::Fiche => "Fiche",
-            Self::Pilotage => "Pilotage",
-            Self::Calibrage => "Calibrage",
-            Self::Reglages => "Réglages Grbl",
-            Self::Entretien => "Entretien et journal",
+            Self::Fiche => t!("Fiche"),
+            Self::Pilotage => t!("Pilotage"),
+            Self::Calibrage => t!("Calibrage"),
+            Self::Reglages => t!("Réglages Grbl"),
+            Self::Entretien => t!("Entretien et journal"),
         }
     }
 
@@ -108,8 +112,8 @@ impl Page {
     /// Titre de l'onglet du ruban : le pilotage est l'onglet Accueil.
     fn tab_label(self) -> &'static str {
         match self {
-            Self::Pilotage => "Accueil",
-            Self::Entretien => "Entretien",
+            Self::Pilotage => t!("Accueil"),
+            Self::Entretien => t!("Entretien"),
             p => p.label(),
         }
     }
@@ -139,6 +143,8 @@ enum Run {
 enum Confirm {
     Program,
     Spindle,
+    /// Reprise après un changement d'outil sans avoir refait le Z.
+    SansZ,
     /// Déplacement manuel sans zéro valable : validation `n` sur `of`.
     Jog {
         d: [f64; 3],
@@ -209,6 +215,17 @@ pub struct Machines {
     alarm: Option<u16>,
     /// Pause programmée (`M0`) en cours : commentaire qui la précède dans le programme.
     pause_note: Option<String>,
+    /// Machine arrêtée sur un `M0` retenu : elle peut bouger pendant ce temps.
+    pause_m0: Option<surete::PauseM0>,
+    /// Reprise demandée à l'instant : un rapport « en pause » peut encore arriver.
+    repris: Option<Instant>,
+    /// Ligne refusée par Grbl, choix attendu.
+    refus: Option<surete::Refus>,
+    panne: Option<surete::Panne>,
+    /// ARRÊT demandé, la machine freine.
+    stop_demande: bool,
+    /// Départ retenu parce que la correction de calibrage ne peut pas s'appliquer : raison, départ.
+    sans_correction: Option<(String, surete::Depart)>,
     steps: [f64; 4],
     step: f64,
     /// Pas en cours de modification (clic droit) : index et valeur.
@@ -296,6 +313,12 @@ impl Default for Machines {
             paused: false,
             alarm: None,
             pause_note: None,
+            pause_m0: None,
+            repris: None,
+            refus: None,
+            panne: None,
+            stop_demande: false,
+            sans_correction: None,
             steps: STEPS,
             step: 1.0,
             step_edit: None,
@@ -344,8 +367,8 @@ impl Default for Machines {
 pub fn read_program(path: &Path, lecteur: Option<&Lecteur>) -> Result<ProgramText, String> {
     // programmes des Charly (t315) : rendus en G-code par l'Interface Charly
     if fichiers_charly::concerne(path) {
-        let lu = lecteur.ok_or(fichiers_charly::ABSENTE)?.lire(path)?;
-        return Ok(ProgramText::parse(&lu.gcode.ok_or("ce fichier est un dessin, à importer dans l'atelier CNC")?));
+        let lu = lecteur.ok_or(t!(fichiers_charly::ABSENTE))?.lire(path)?;
+        return Ok(ProgramText::parse(&lu.gcode.ok_or(t!("ce fichier est un dessin, à importer dans l'atelier CNC"))?));
     }
     let octets = std::fs::read(path).map_err(|e| format!("{} : {e}", path.display()))?;
     let text = String::from_utf8(octets).map_err(|e| format!("{} : {e}", path.display()))?;
@@ -375,12 +398,12 @@ impl Machines {
     }
 
     pub fn state_label(&self) -> &'static str {
-        if self.connected() { self.status.state.label() } else { "déconnectée" }
+        if self.connected() { self.status.state.label() } else { t!("déconnectée") }
     }
 
     /// Un programme peut partir, tout de suite ou après la validation du prof.
     fn lancement(&self) -> bool {
-        self.connected() && self.run != Run::Running && self.program.is_some() && (self.rights().run_program || self.validation)
+        self.connected() && self.run != Run::Running && !self.occupe() && self.program.is_some() && (self.rights().run_program || self.validation)
     }
 
     fn lancer(&mut self) {
@@ -445,16 +468,16 @@ impl Machines {
     /// Résumé pour la barre d'état de l'application.
     pub fn status_summary(&self) -> String {
         if !self.connected() {
-            return "Déconnectée".to_owned();
+            return t!("Déconnectée").to_owned();
         }
-        let link = if self.emulator { "Émulateur".to_owned() } else { self.port.clone() };
-        let buffer = self.status.buffer.map(|(_, rx)| format!(" · Tampon {rx} octets")).unwrap_or_default();
+        let link = if self.emulator { t!("Émulateur").to_owned() } else { self.port.clone() };
+        let buffer = self.status.buffer.map(|(_, rx)| tf!(" · Tampon {rx} octets")).unwrap_or_default();
         let zero = match self.reference {
-            Reference::None => "Position non référencée",
-            Reference::TableZero => "Zéro table valable",
-            Reference::Homed => "Axes référencés",
+            Reference::None => t!("Position non référencée"),
+            Reference::TableZero => t!("Zéro table valable"),
+            Reference::Homed => t!("Axes référencés"),
         };
-        format!("Connecté · {link}{buffer} · {zero}")
+        tf!("Connecté · {link}{buffer} · {zero}")
     }
 
     fn rpm_max(&self) -> f64 {
@@ -474,8 +497,8 @@ impl Machines {
     fn set_table_zero(&mut self, origin: [f64; 3], measure: String, req: &mut Vec<Request>) {
         self.table_origin = origin;
         self.reference = Reference::TableZero;
-        self.log(format!("Zéro table pris pour la séance : {measure}"));
-        self.noter(journal::Genre::Calibrage, format!("Zéro table : {measure}"));
+        self.log(tf!("Zéro table pris pour la séance : {measure}"));
+        self.noter(journal::Genre::Calibrage, tf!("Zéro table : {measure}"));
         self.equipment.record(Procedure::TableZero, CalResult::today(measure));
         self.save_equipment(req);
     }
@@ -490,7 +513,7 @@ impl Machines {
     /// La position machine n'est plus sûre : zéro table et prise d'origine sont à refaire.
     fn lose_reference(&mut self, why: &str) {
         if self.reference != Reference::None {
-            self.log(format!("Position perdue ({why}) : zéro table ou prise d'origine à refaire"));
+            self.log(tf!("Position perdue ({why}) : zéro table ou prise d'origine à refaire"));
         }
         self.reference = Reference::None;
         self.homing = false;
@@ -504,38 +527,55 @@ impl Machines {
     pub fn refresh_ports(&mut self) {
         match list_ports() {
             Ok(p) => self.ports = p,
-            Err(e) => self.log(format!("Ports série : {e}")),
+            Err(e) => self.log(tf!("Ports série : {e}")),
         }
     }
 
     pub fn connect(&mut self) -> Result<String, String> {
         let config = if self.emulator { TransportConfig::Emulator } else { TransportConfig::Serial { port: self.port.clone(), baud: self.baud } };
         if !self.emulator && self.port.is_empty() {
-            return Err("aucun port série choisi".into());
+            return Err(t!("aucun port série choisi").into());
         }
-        let c = Controller::connect(&config, ControllerOptions::default()).map_err(|e| e.to_string())?;
+        let c = Controller::connect(&config, Self::options()).map_err(|e| e.to_string())?;
+        self.brancher(c);
+        let what = if self.emulator { t!("émulateur").to_owned() } else { tf!("{} à {} bauds", self.port, self.baud) };
+        self.log(tf!("Connexion : {what}"));
+        Ok(tf!("Connexion à {what}"))
+    }
+
+    /// Une ligne refusée met la machine en pause, et les `M0` sont gérés ici.
+    fn options() -> ControllerOptions {
+        ControllerOptions { on_error: OnError::Pause, hold_m0: true, ..ControllerOptions::default() }
+    }
+
+    fn brancher(&mut self, c: Controller) {
         self.ctrl = Some(c);
         self.firmware = None;
-        self.status = MachineStatus::default();
-        self.run = Run::Idle;
-        self.paused = false;
+        self.debranchee();
+        self.panne = None;
         self.lose_reference("connexion");
         self.sonde_vue = false;
         self.z_pris = None;
-        let what = if self.emulator { "émulateur".to_owned() } else { format!("{} à {} bauds", self.port, self.baud) };
-        self.log(format!("Connexion : {what}"));
-        Ok(format!("Connexion à {what}"))
+    }
+
+    /// Remet à zéro ce qui dépend d'une session.
+    fn debranchee(&mut self) {
+        self.status = MachineStatus::default();
+        self.run = Run::Idle;
+        self.fin_pause();
+        self.refus = None;
+        self.sans_correction = None;
+        self.stop_demande = false;
+        self.repris = None;
     }
 
     pub fn disconnect(&mut self) {
         if let Some(c) = self.ctrl.take() {
             c.disconnect();
-            self.log("Déconnecté");
+            self.log(t!("Déconnecté"));
         }
-        self.status = MachineStatus::default();
-        self.run = Run::Idle;
-        self.paused = false;
-        self.lose_reference("déconnexion");
+        self.debranchee();
+        self.lose_reference(t!("déconnexion"));
     }
 
     /// Lit les événements du contrôleur (à chaque image).
@@ -543,11 +583,13 @@ impl Machines {
         let Some(c) = &self.ctrl else { return };
         let events: Vec<Event> = c.events().try_iter().take(500).collect();
         let mut lost = None;
+        // programme en cours au début de cette lecture
+        let coupe = self.run == Run::Running && !self.stop_demande;
         for ev in events {
             match ev {
                 Event::Connected { transport } => {
                     self.transport = transport.clone();
-                    self.log(format!("Connecté ({transport})"));
+                    self.log(tf!("Connecté ({transport})"));
                 }
                 Event::Firmware(f) => {
                     self.firmware = Some(format!("{:?} {}", f.firmware, f.version()));
@@ -558,12 +600,12 @@ impl Machines {
                 }
                 Event::Sent { .. } => {}
                 Event::Ack { line, result: Err(code), .. } => {
-                    let d = codes::error(code).map_or_else(|| "erreur inconnue".to_owned(), |c| c.explain());
-                    self.log(format!("error:{code} sur « {line} » : {d}"));
+                    let d = codes::error(code).map_or_else(|| t!("erreur inconnue").to_owned(), |c| c.explain());
+                    self.log(tf!("error:{code} sur « {line} » : {d}"));
                 }
                 Event::Ack { .. } => {}
                 Event::Alarm(code) => {
-                    let d = codes::alarm(code).map_or_else(|| "alarme inconnue".to_owned(), |c| c.explain());
+                    let d = codes::alarm(code).map_or_else(|| t!("alarme inconnue").to_owned(), |c| c.explain());
                     self.log(format!("ALARME {code} : {d}"));
                     if self.alarm != Some(code) {
                         self.noter(journal::Genre::Alarme, format!("{code} : {d}"));
@@ -571,8 +613,8 @@ impl Machines {
                     self.alarm = Some(code);
                     // 4 et 5 : palpage raté, la carte sait toujours où elle est
                     match code {
-                        4 => self.abandonner("la sonde touchait déjà avant de partir"),
-                        5 => self.abandonner("la sonde n'a rien touché"),
+                        4 => self.abandonner(t!("la sonde touchait déjà avant de partir")),
+                        5 => self.abandonner(t!("la sonde n'a rien touché")),
                         _ => self.lose_reference("alarme"),
                     }
                 }
@@ -588,30 +630,40 @@ impl Machines {
                     let p = self.avancement(p);
                     self.progress = p;
                     let minutes = self.clock.as_ref().map_or(0.0, RunClock::minutes);
-                    self.finish_run(p.acked);
+                    self.finish_run(p.acked, false);
                     if minutes >= 0.05 {
                         let programme = self
                             .program
                             .as_ref()
                             .and_then(|g| g.path.file_name())
-                            .map_or_else(|| "Programme".to_owned(), |n| n.to_string_lossy().into_owned());
+                            .map_or_else(|| t!("Programme").to_owned(), |n| n.to_string_lossy().into_owned());
                         self.bilan = Some(entretien::Bilan { programme, minutes, resultat: None, note: String::new() });
                     }
                     self.run = Run::Finished;
-                    self.paused = false;
-                    self.log(format!("Programme terminé : {} ligne(s), {} erreur(s)", p.acked, p.errors));
+                    self.fin_pause();
+                    self.log(tf!("Programme terminé : {} ligne(s), {} erreur(s)", p.acked, p.errors));
+                    if p.errors > 0
+                        && let Some(c) = &self.ctrl
+                    {
+                        // la ligne refusée était peut-être le M5 de la fin
+                        c.spindle(false, 0.0);
+                    }
                 }
                 Event::ProgramAborted(p) => {
                     let p = self.avancement(p);
                     self.progress = p;
-                    self.finish_run(p.acked);
+                    self.finish_run(p.acked, false);
                     self.run = Run::Aborted;
-                    self.paused = false;
-                    self.log(format!("Programme arrêté à la ligne {}", p.acked));
+                    self.fin_pause();
+                    self.refus = None;
+                    self.log(tf!("Programme arrêté à la ligne {}", p.acked));
                 }
-                Event::Issue(i) => self.log(format!("Attention : {}", i.label())),
+                Event::Issue(i) => self.probleme(i),
+                Event::Refused { n, line, code } => self.refusee(n, line, code),
+                Event::ProgramPaused { n } => self.pause_programme(n),
+                Event::Stopped { clean } => self.arretee(clean),
                 Event::Disconnected { reason } => {
-                    lost = Some(reason.unwrap_or_else(|| "liaison fermée".into()));
+                    lost = Some(reason.unwrap_or_else(|| t!("liaison fermée").into()));
                 }
             }
         }
@@ -619,12 +671,16 @@ impl Machines {
             k.sync(self.paused);
         }
         if let Some(r) = lost {
-            self.finish_run(self.progress.acked);
-            self.log(format!("Déconnecté : {r}"));
+            let active = self.run == Run::Running
+                || self.status.spindle > 0.0
+                || matches!(self.status.state, MachineState::Run | MachineState::Jog | MachineState::Home);
+            self.finish_run(self.progress.acked, false);
+            self.log(tf!("Déconnecté : {r}"));
             self.ctrl = None;
-            self.status = MachineStatus::default();
-            self.run = Run::Idle;
-            self.lose_reference("liaison perdue");
+            self.debranchee();
+            // l'abandon du programme arrive juste avant la fin de la liaison
+            self.panne = (active || coupe).then_some(surete::Panne::Liaison);
+            self.lose_reference(t!("liaison perdue"));
         }
         if self.ctrl.is_some() {
             ctx.request_repaint_after(Duration::from_millis(100));
@@ -634,23 +690,35 @@ impl Machines {
     /// Suit l'état reçu : fin d'alarme, fin de prise d'origine, pause programmée (`M0`).
     fn on_state(&mut self) {
         let st = self.status.state;
+        if self.panne == Some(surete::Panne::Muette { coupee: true }) {
+            self.panne = None;
+        }
+        self.suivre_pause();
+        if self.pause_m0.is_some() {
+            return;
+        }
         if st != MachineState::Alarm {
             self.alarm = None;
         }
         if self.homing && st == MachineState::Idle {
             self.homing = false;
             self.reference = Reference::Homed;
-            self.log("Prise d'origine faite : axes référencés");
+            self.log(t!("Prise d'origine faite : axes référencés"));
         }
         if st != MachineState::Hold {
-            self.pause_note = None;
+            if self.pause_note.take().is_some() {
+                self.paused = false;
+            }
+            return;
+        }
+        if self.repris.is_some_and(|t| t.elapsed() < Duration::from_millis(1500)) {
             return;
         }
         // en pause sans que l'opérateur l'ait demandé : c'est un M0 du programme
         if self.run == Run::Running && !self.paused && self.pause_note.is_none() {
             let note = self.program.as_ref().and_then(|p| p.text.note_before(self.progress.sent)).map(str::to_owned);
-            let note = note.unwrap_or_else(|| "pause du programme (M0)".to_owned());
-            self.log(format!("Pause programme : {note}  -  Reprise pour continuer"));
+            let note = note.unwrap_or_else(|| t!("pause du programme (M0)").to_owned());
+            self.log(tf!("Pause programme : {note}  -  Reprise pour continuer"));
             self.pause_note = Some(note);
             self.paused = true;
         }
@@ -660,25 +728,30 @@ impl Machines {
     pub fn banner(&self) -> Option<(bool, String)> {
         if let Some(code) = self.alarm {
             let t =
-                codes::alarm(code).map_or_else(|| format!("Alarme {code}"), |c| format!("Alarme {code} : {} - à faire : {}", c.label(), c.action));
+                codes::alarm(code).map_or_else(|| tf!("Alarme {code}"), |c| tf!("Alarme {code} : {} - à faire : {}", c.label(), c.action));
             return Some((true, t));
         }
+        if let Some(p) = self.panne {
+            return Some((true, p.texte().to_owned()));
+        }
         self.pause_note.as_ref().map(|n| {
-            let tool = n.to_ascii_lowercase().contains("outil");
-            let extra = if tool { "  -  Outil changé : refaire le Z (XY conservés)" } else { "" };
-            (false, format!("Pause : {n}{extra}"))
+            let tool = est_changement_outil(n);
+            let extra = if tool { t!("  -  Outil changé : refaire le Z (XY conservés)") } else { "" };
+            let fixe = self.pause_m0.as_ref().and_then(|p| p.fixe.as_ref()).map(|e| tf!("  -  Ne pas bouger la machine : {e}")).unwrap_or_default();
+            (false, tf!("Pause : {n}{extra}") + &fixe)
         })
     }
 
     /// Fin d'un programme (terminé, arrêté ou liaison perdue) : son temps de marche est réparti
-    /// entre ses outils (`T`) au prorata des mouvements d'usinage déjà faits.
-    fn finish_run(&mut self, acked: usize) {
+    /// entre ses outils (`T`) au prorata des mouvements d'usinage déjà faits. `outil` : le
+    /// programme continue après un changement d'outil.
+    fn finish_run(&mut self, acked: usize, outil: bool) {
         let (Some(k), Some(p)) = (self.clock.take(), &self.program) else { return };
         let minutes = k.minutes();
         if minutes < 0.05 {
             return;
         }
-        let machine = self.profile().map_or_else(|| "Machine".to_owned(), |p| p.name.clone());
+        let machine = self.profile().map_or_else(|| t!("Machine").to_owned(), |p| makercraft_langue::banque(&p.name).to_owned());
         let date = equip::today();
         let name = p.path.file_name().map_or_else(|| "programme".to_owned(), |n| n.to_string_lossy().into_owned());
         let mut outils = Vec::new();
@@ -696,11 +769,11 @@ impl Machines {
         }
         // journal de la machine : heures de broche et ligne d'usinage, corrections comprises
         let ov = match self.status.overrides {
-            (f, r, s) if (f, r, s) != (100, 100, 100) && f > 0 => format!(", corrections avance {f} % rapides {r} % broche {s} %"),
+            (f, r, s) if (f, r, s) != (100, 100, 100) && f > 0 => tf!(", corrections avance {f} % rapides {r} % broche {s} %"),
             _ => String::new(),
         };
-        let fin = if acked < p.text.lines.len() { format!(", arrêté à la ligne {acked}") } else { String::new() };
-        let outils = if outils.is_empty() { String::new() } else { format!(", outils {}", outils.join(" ")) };
+        let fin = if outil { t!(", avant la pause").to_owned() } else if acked < p.text.lines.len() { tf!(", arrêté à la ligne {acked}") } else { String::new() };
+        let outils = if outils.is_empty() { String::new() } else { tf!(", outils {}", outils.join(" ")) };
         self.journal.broche_minutes += minutes;
         self.noter(journal::Genre::Usinage, format!("{name} : {minutes:.0} min{outils}{ov}{fin}"));
     }
@@ -716,57 +789,16 @@ impl Machines {
         self.program = Some(Program { path: path.to_path_buf(), text, entier: None });
         self.progress = Progress { total: n, ..Progress::default() };
         self.run = Run::Idle;
-        Ok(format!("{n} ligne(s) chargée(s)"))
+        Ok(tf!("{n} ligne(s) chargée(s)"))
     }
 
     /// Reprend le programme à la ligne `line` (t074), après la fenêtre qui en montre le détail.
     fn reprendre(&mut self, line: usize) {
-        let Some(p) = &mut self.program else { return };
-        let entier = p.entier.clone().unwrap_or_else(|| p.text.clone());
-        match entier.resume(line) {
-            Ok(r) => {
-                (p.text, p.entier) = (r.text, None);
-                self.start();
-                if let Some(p) = &mut self.program {
-                    p.entier = Some(entier);
-                }
-                self.log(format!("Reprise du programme à la ligne {}", line + 1));
-            }
-            Err(e) => self.log(format!("Reprise refusée : {e}")),
-        }
+        self.partir(surete::Depart::Ligne(line), false);
     }
 
     fn start(&mut self) {
-        // une reprise a laissé un programme raccourci : on repart de l'entier
-        if let Some(p) = &mut self.program
-            && let Some(t) = p.entier.take()
-        {
-            p.text = t;
-        }
-        let correction = self.correction();
-        self.source.clear();
-        let mut dit = None;
-        let (Some(c), Some(p)) = (&self.ctrl, &self.program) else { return };
-        let mut lignes = p.text.lines.clone();
-        if let Some(k) = correction {
-            dit = Some(match k.appliquer(&p.text) {
-                Ok(r) => {
-                    (lignes, self.source) = (r.lines, r.source);
-                    "Équerrage et pente du martyr corrigés à l'envoi".to_owned()
-                }
-                Err(e) => format!("Attention : programme envoyé sans la correction de calibrage, {e}"),
-            });
-        }
-        c.run_program(lignes);
-        self.progress = Progress { total: p.text.lines.len(), ..Progress::default() };
-        self.run = Run::Running;
-        self.paused = false;
-        self.clock = Some(RunClock::new());
-        let name = p.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        self.log(format!("Envoi de {name}"));
-        if let Some(d) = dit {
-            self.log(d);
-        }
+        self.partir(surete::Depart::Debut, false);
     }
 
     /// Avancement compté en lignes du fichier : un arc corrigé part en plusieurs segments.
@@ -779,7 +811,7 @@ impl Machines {
     /// Déplacement manuel relatif (`absolute` : retour au zéro pièce en X et Y), après les
     /// validations nécessaires sans zéro valable.
     fn jog(&mut self, d: [f64; 3], absolute: bool) {
-        if !self.connected() || self.run == Run::Running {
+        if !self.connected() || self.occupe() {
             return;
         }
         // zéro table : X et Y restent sur la table (course moins 5 mm de chaque côté)
@@ -792,13 +824,13 @@ impl Machines {
                 let w = &self.status.wco;
                 let (x, y) = (w.x - self.table_origin[0], w.y - self.table_origin[1]);
                 if !(0.0..=zone[0]).contains(&x) || !(0.0..=zone[1]).contains(&y) {
-                    self.log("Retour au zéro pièce refusé : il est hors de la table (course moins 5 mm de chaque côté)");
+                    self.log(t!("Retour au zéro pièce refusé : il est hors de la table (course moins 5 mm de chaque côté)"));
                     return;
                 }
             } else {
                 let c = equip::clamp_jog(pos, d, self.travel());
                 if c != d {
-                    self.log("Déplacement limité au bord de la table (course moins 5 mm de chaque côté)");
+                    self.log(t!("Déplacement limité au bord de la table (course moins 5 mm de chaque côté)"));
                 }
                 if c.iter().all(|v| v.abs() < 1e-9) {
                     return;
@@ -817,6 +849,7 @@ impl Machines {
 
     fn do_jog(&mut self, d: [f64; 3], absolute: bool) {
         let feed = self.feed.min(self.rights().max_jog_feed);
+        self.a_bouge();
         let Some(c) = &self.ctrl else { return };
         if absolute {
             c.jog_to_work_xy_zero(feed);
@@ -829,7 +862,7 @@ impl Machines {
         let rpm = self.rpm.clamp(0.0, self.rpm_max());
         if let Some(c) = &self.ctrl {
             c.spindle(true, rpm);
-            self.log(format!("Broche en marche à {rpm:.0} tr/min"));
+            self.log(tf!("Broche en marche à {rpm:.0} tr/min"));
         }
     }
 
@@ -868,7 +901,7 @@ impl Machines {
                     self.port = p.name.clone();
                 } else {
                     self.refresh_ports();
-                    req.push(Request::Status(format!("{} port(s) série trouvé(s)", self.ports.len())));
+                    req.push(Request::Status(tf!("{} port(s) série trouvé(s)", self.ports.len())));
                 }
             }
             "machine.choix.vitesse" => {
@@ -885,28 +918,30 @@ impl Machines {
         let r = self.rights();
         let connected = self.connected();
         let running = self.run == Run::Running;
-        let on = connected && !running;
+        let on = connected && !running && !self.occupe();
+        let libre = connected && !self.occupe();
         let link = if connected {
-            Item::large("machine.deconnecter", "Déconnecter", Icon::Unplug).tip("Fermer la liaison avec la machine")
+            let tip = if running { t!("Arrêter d'abord le programme en cours") } else { t!("Fermer la liaison avec la machine") };
+            Item::large("machine.deconnecter", t!("Déconnecter"), Icon::Unplug).enabled(!running).tip(tip)
         } else {
             let what = if self.emulator {
-                "l'émulateur".to_owned()
+                t!("l'émulateur").to_owned()
             } else if self.port.is_empty() {
-                "la machine (aucun port choisi)".to_owned()
+                t!("la machine (aucun port choisi)").to_owned()
             } else {
-                format!("{} à {} bauds", self.port, self.baud)
+                tf!("{} à {} bauds", self.port, self.baud)
             };
-            Item::large("machine.connecter", "Connecter", Icon::Plug).tone(Tone::Component).tip(format!("Se connecter à {what}"))
+            Item::large("machine.connecter", t!("Connecter"), Icon::Plug).tone(Tone::Component).tip(tf!("Se connecter à {what}"))
         };
         let home_tip =
-            if self.equipment.can_home() { "Prise d'origine machine par les fins de course" } else { "Fins de course à déclarer dans la fiche" };
+            if self.equipment.can_home() { t!("Prise d'origine machine par les fins de course") } else { t!("Fins de course à déclarer dans la fiche") };
         let busy = connected;
-        let mut machines: Vec<(String, bool)> = self.profiles.iter().map(|p| (p.name.clone(), true)).collect();
-        machines.push((ISEL.to_owned(), self.mode != Mode::Eleve));
-        machines.push((CHARLY.to_owned(), true));
-        let mut ports = vec![(EMULATOR.to_owned(), true)];
+        let mut machines: Vec<(String, bool)> = self.profiles.iter().map(|p| (makercraft_langue::banque(&p.name).to_owned(), true)).collect();
+        machines.push((t!(ISEL).to_owned(), self.mode != Mode::Eleve));
+        machines.push((t!(CHARLY).to_owned(), true));
+        let mut ports = vec![(t!(EMULATOR).to_owned(), true)];
         ports.extend(self.ports.iter().map(|p| (format!("{}  {}", p.name, p.description), true)));
-        ports.push(("Actualiser la liste des ports".to_owned(), true));
+        ports.push((t!("Actualiser la liste des ports").to_owned(), true));
         let port_sel = if self.emulator { 0 } else { self.ports.iter().position(|p| p.name == self.port).map_or(0, |i| i + 1) };
         let bauds: Vec<(String, bool)> = BAUDS.iter().map(|b| (format!("{b} bauds"), true)).collect();
         let baud_sel = BAUDS.iter().position(|b| *b == self.baud).unwrap_or(4);
@@ -914,46 +949,46 @@ impl Machines {
             Page::Pilotage.tab_label(),
             vec![
                 Group {
-                    label: "Machine",
+                    label: t!("Machine"),
                     items: vec![
-                        Item::choice("machine.choix.profil", "Machine", Icon::Gantry, machines, self.profile, 240.0)
+                        Item::choice("machine.choix.profil", t!("Machine"), Icon::Gantry, machines, self.profile, 240.0)
                             .enabled(!busy)
-                            .tip("machine de la banque"),
-                        Item::choice("machine.choix.port", "Port", Icon::Plug, ports, port_sel, 240.0)
+                            .tip(t!("machine de la banque")),
+                        Item::choice("machine.choix.port", t!("Port"), Icon::Plug, ports, port_sel, 240.0)
                             .enabled(!busy)
-                            .tip("l'émulateur ne commande aucune machine réelle"),
-                        Item::choice("machine.choix.vitesse", "Vitesse série", Icon::Rapids, bauds, baud_sel, 240.0).enabled(!busy && !self.emulator),
+                            .tip(t!("l'émulateur ne commande aucune machine réelle")),
+                        Item::choice("machine.choix.vitesse", t!("Vitesse série"), Icon::Rapids, bauds, baud_sel, 240.0).enabled(!busy && !self.emulator),
                     ],
                 },
-                Group { label: "Connexion", items: vec![link] },
+                Group { label: t!("Connexion"), items: vec![link] },
                 Group {
-                    label: "Programme",
+                    label: t!("Programme"),
                     items: vec![
-                        Item::large("machine.ouvrir", "Ouvrir .nc", Icon::Open)
+                        Item::large("machine.ouvrir", t!("Ouvrir .nc"), Icon::Open)
                             .tone(Tone::Design)
                             .enabled(!running)
-                            .tip("Charger un programme G-code"),
-                        Item::large("machine.demarrer", "Démarrer", Icon::Play)
+                            .tip(t!("Charger un programme G-code")),
+                        Item::large("machine.demarrer", t!("Démarrer"), Icon::Play)
                             .tone(Tone::Component)
                             .enabled(self.lancement())
-                            .tip("Envoyer le programme chargé"),
-                        Item::small("machine.pause", "Pause", Icon::Pause).enabled(running && !self.paused),
-                        Item::small("machine.reprise", "Reprise", Icon::Play).enabled(running && self.paused),
-                        Item::large("machine.arret", "Arrêt", Icon::Stop)
+                            .tip(t!("Envoyer le programme chargé")),
+                        Item::small("machine.pause", t!("Pause"), Icon::Pause).enabled(running && !self.paused),
+                        Item::small("machine.reprise", t!("Reprise"), Icon::Play).enabled(running && self.paused && self.peut_reprendre()),
+                        Item::large("machine.arret", t!("Arrêt"), Icon::Stop)
                             .tone(Tone::Danger)
                             .enabled(connected)
-                            .tip("Arrêt logiciel : pause puis reset de la carte"),
+                            .tip(t!("Arrêt logiciel : la machine freine, puis reset de la carte. Un second appui coupe net")),
                     ],
                 },
                 Group {
-                    label: "Commandes",
+                    label: t!("Commandes"),
                     items: vec![
-                        Item::small("machine.origine", "Origine ($H)", Icon::Home).enabled(on && self.equipment.can_home()).tip(home_tip),
-                        Item::small("machine.deverrouiller", "Déverrouiller ($X)", Icon::Unlock).enabled(on && r.unlock).tip("Lever l'alarme"),
-                        Item::small("machine.zero_sonde", "Zéro à la sonde", Icon::Down)
-                            .enabled(on && self.equipment.probe)
-                            .tip(if self.equipment.probe { "Dessus, bord, coin ou centre d'un trou, trouvés par contact" } else { "Sonde à déclarer dans la fiche" }),
-                        Item::small("machine.zero", "Zéro pièce XYZ", Icon::Zero).enabled(on).tip("La position actuelle devient X0 Y0 Z0"),
+                        Item::small("machine.origine", t!("Origine ($H)"), Icon::Home).enabled(on && self.equipment.can_home()).tip(home_tip),
+                        Item::small("machine.deverrouiller", t!("Déverrouiller ($X)"), Icon::Unlock).enabled(on && r.unlock).tip(t!("Lever l'alarme")),
+                        Item::small("machine.zero_sonde", t!("Zéro à la sonde"), Icon::Down)
+                            .enabled(libre && self.equipment.probe)
+                            .tip(if self.equipment.probe { t!("Dessus, bord, coin ou centre d'un trou, trouvés par contact") } else { t!("Sonde à déclarer dans la fiche") }),
+                        Item::small("machine.zero", t!("Zéro pièce XYZ"), Icon::Zero).enabled(libre).tip(t!("La position actuelle devient X0 Y0 Z0")),
                     ],
                 },
             ],
@@ -967,26 +1002,26 @@ impl Machines {
                     page.tab_label(),
                     vec![
                         Group {
-                            label: "Fiche",
+                            label: t!("Fiche"),
                             items: vec![
-                                Item::large("machine.photo", "Changer la photo", Icon::IdCard)
+                                Item::large("machine.photo", t!("Changer la photo"), Icon::IdCard)
                                     .enabled(r.edit_fiche)
-                                    .tip("Photo de la machine (fichier image)"),
-                                Item::small("machine.logo", "Logo du constructeur", Icon::IdCard)
+                                    .tip(t!("Photo de la machine (fichier image)")),
+                                Item::small("machine.logo", t!("Logo du constructeur"), Icon::IdCard)
                                     .enabled(r.edit_fiche)
-                                    .tip("Image de ton choix, affichée dans la fiche"),
+                                    .tip(t!("Image de ton choix, affichée dans la fiche")),
                             ],
                         },
                         Group {
-                            label: "Constructeur",
+                            label: t!("Constructeur"),
                             items: vec![
-                                Item::large("machine.documentation", "Page de la machine", Icon::Book)
+                                Item::large("machine.documentation", t!("Page de la machine"), Icon::Book)
                                     .enabled(self.link(true).is_some())
-                                    .tip("Notices et logiciels, dans le navigateur"),
-                                Item::small("machine.constructeur", "Site", Icon::Info)
+                                    .tip(t!("Notices et logiciels, dans le navigateur")),
+                                Item::small("machine.constructeur", t!("Site"), Icon::Info)
                                     .enabled(self.link(false).is_some())
-                                    .tip("Site du constructeur, dans le navigateur"),
-                                Item::small("machine.liens", "Modifier les adresses", Icon::Sliders).checked(self.edit_links).enabled(r.edit_fiche),
+                                    .tip(t!("Site du constructeur, dans le navigateur")),
+                                Item::small("machine.liens", t!("Modifier les adresses"), Icon::Sliders).checked(self.edit_links).enabled(r.edit_fiche),
                             ],
                         },
                     ],
@@ -995,25 +1030,25 @@ impl Machines {
                     page.tab_label(),
                     vec![
                         Group {
-                            label: "Zéro table",
+                            label: t!("Zéro table"),
                             items: vec![
-                                Item::large("machine.zero_guide", "Zéro table guidé", Icon::Zero)
+                                Item::large("machine.zero_guide", t!("Zéro table guidé"), Icon::Zero)
                                     .tone(Tone::Component)
                                     .enabled(on && r.edit_fiche)
-                                    .tip("Coin avant gauche : X et Y au laser croix ou à l'outil, puis Z à la cale"),
-                                Item::small("machine.zero_table", "Zéro table ici", Icon::Jog)
+                                    .tip(t!("Coin avant gauche : X et Y au laser croix ou à l'outil, puis Z à la cale")),
+                                Item::small("machine.zero_table", t!("Zéro table ici"), Icon::Jog)
                                     .enabled(on && r.edit_fiche)
-                                    .tip("La position actuelle devient le zéro table, cale déduite"),
+                                    .tip(t!("La position actuelle devient le zéro table, cale déduite")),
                             ],
                         },
                         Group {
-                            label: "Assistants",
+                            label: t!("Assistants"),
                             items: vec![
-                                Item::small("machine.calib.entrees", "Test des entrées", Icon::Plug).enabled(r.edit_fiche && !running).tip("Voyants de la sonde, des fins de course et de l'arrêt"),
-                                Item::small("machine.calib.laser", "Laser / outil", Icon::Zero).enabled(r.edit_fiche && !running).tip("Décalage entre le laser croix et la broche"),
-                                Item::small("machine.calib.pas", "Pas par mm", Icon::Rapids).enabled(r.edit_fiche && !running).tip("Distance demandée, distance mesurée"),
-                                Item::small("machine.calib.equerrage", "Équerrage X/Y", Icon::Rect).enabled(r.edit_fiche && !running).tip("Un rectangle percé, ses côtés et ses diagonales"),
-                                Item::small("machine.calib.planeite", "Planéité du martyr", Icon::Stock).enabled(r.edit_fiche && !running).tip("Cinq hauteurs, pente corrigée à l'envoi"),
+                                Item::small("machine.calib.entrees", t!("Test des entrées"), Icon::Plug).enabled(r.edit_fiche && !running).tip(t!("Voyants de la sonde, des fins de course et de l'arrêt")),
+                                Item::small("machine.calib.laser", t!("Laser / outil"), Icon::Zero).enabled(r.edit_fiche && !running).tip(t!("Décalage entre le laser croix et la broche")),
+                                Item::small("machine.calib.pas", t!("Pas par mm"), Icon::Rapids).enabled(r.edit_fiche && !running).tip(t!("Distance demandée, distance mesurée")),
+                                Item::small("machine.calib.equerrage", t!("Équerrage X/Y"), Icon::Rect).enabled(r.edit_fiche && !running).tip(t!("Un rectangle percé, ses côtés et ses diagonales")),
+                                Item::small("machine.calib.planeite", t!("Planéité du martyr"), Icon::Stock).enabled(r.edit_fiche && !running).tip(t!("Cinq hauteurs, pente corrigée à l'envoi")),
                             ],
                         },
                     ],
@@ -1021,26 +1056,26 @@ impl Machines {
                 Page::Reglages => Tab::new(
                     page.tab_label(),
                     vec![Group {
-                        label: "Réglages Grbl",
+                        label: t!("Réglages Grbl"),
                         items: vec![
-                            Item::large("machine.reglages.lire", "Lire ($$)", Icon::Sliders).enabled(on).tip("Demander les réglages à la carte"),
-                            Item::small("machine.reglages.sauver", "Sauvegarder", Icon::Save)
+                            Item::large("machine.reglages.lire", t!("Lire ($$)"), Icon::Sliders).enabled(on).tip(t!("Demander les réglages à la carte")),
+                            Item::small("machine.reglages.sauver", t!("Sauvegarder"), Icon::Save)
                                 .enabled(!self.reglages.valeurs.is_empty())
-                                .tip("Enregistrer les réglages lus dans un fichier texte"),
-                            Item::small("machine.reglages.restaurer", "Restaurer", Icon::Open)
+                                .tip(t!("Enregistrer les réglages lus dans un fichier texte")),
+                            Item::small("machine.reglages.restaurer", t!("Restaurer"), Icon::Open)
                                 .enabled(on && r.edit_fiche)
-                                .tip("Écrire dans la carte les réglages d'un fichier"),
+                                .tip(t!("Écrire dans la carte les réglages d'un fichier")),
                         ],
                     }],
                 ),
                 Page::Entretien => Tab::new(
                     page.tab_label(),
                     vec![Group {
-                        label: "Entretien",
+                        label: t!("Entretien"),
                         items: vec![
-                            Item::large("machine.journal", "Exporter le journal", Icon::Journal)
+                            Item::large("machine.journal", t!("Exporter le journal"), Icon::Journal)
                                 .enabled(!self.journal.entrees.is_empty())
-                                .tip("Enregistrer le journal de la machine en texte"),
+                                .tip(t!("Enregistrer le journal de la machine en texte")),
                         ],
                     }],
                 ),
@@ -1080,7 +1115,7 @@ impl Machines {
 
     /// Choisit la photo de la machine (boîte de dialogue) ; vrai si elle a changé.
     pub(super) fn choose_photo(&mut self) -> bool {
-        match rfd::FileDialog::new().add_filter("Image", &["jpg", "jpeg", "png", "webp", "bmp"]).pick_file() {
+        match rfd::FileDialog::new().add_filter(t!("Image"), &["jpg", "jpeg", "png", "webp", "bmp"]).pick_file() {
             Some(f) => {
                 self.equipment.photo = Some(f);
                 true
@@ -1093,25 +1128,31 @@ impl Machines {
     pub fn command(&mut self, id: &str, req: &mut Vec<Request>) {
         let r = self.rights();
         let running = self.run == Run::Running;
+        // zéros et sonde restent permis pendant un M0 ; le reste attend la fin du programme
+        let occupe = self.occupe();
+        let running = running || (occupe && !matches!(id, "machine.pause" | "machine.deconnecter"));
         match id {
             "machine.connecter" if !self.connected() => {
                 let res = self.connect();
                 if res.is_ok() && !self.emulator {
                     req.push(Request::Port(self.port.clone(), self.baud));
                 }
-                req.push(Request::Status(res.unwrap_or_else(|e| format!("Connexion impossible : {e}"))));
+                req.push(Request::Status(res.unwrap_or_else(|e| tf!("Connexion impossible : {e}"))));
+            }
+            "machine.deconnecter" if running => {
+                req.push(Request::Status(t!("Un programme est en cours : l'arrêter avant de déconnecter la machine").into()));
             }
             "machine.deconnecter" => {
                 self.disconnect();
-                req.push(Request::Status("Machine déconnectée".into()));
+                req.push(Request::Status(t!("Machine déconnectée").into()));
             }
             "machine.ouvrir" if !running => {
                 let mut ext = vec!["nc", "gcode", "ngc", "tap", "txt"];
                 if self.lecteur.is_some() {
                     ext.extend(["pcb", "fao"]);
                 }
-                if let Some(p) = rfd::FileDialog::new().add_filter("Programmes", &ext).pick_file() {
-                    req.push(Request::Status(self.load_program(&p).unwrap_or_else(|e| format!("Programme illisible : {e}"))));
+                if let Some(p) = rfd::FileDialog::new().add_filter(t!("Programmes"), &ext).pick_file() {
+                    req.push(Request::Status(self.load_program(&p).unwrap_or_else(|e| tf!("Programme illisible : {e}"))));
                 }
             }
             "machine.demarrer" if self.lancement() => {
@@ -1127,29 +1168,13 @@ impl Machines {
                     self.paused = true;
                 }
             }
-            "machine.reprise" => {
-                if let Some(c) = &self.ctrl {
-                    c.cycle_start();
-                    self.paused = false;
-                }
-            }
-            "machine.arret" => {
-                if let Some(c) = &self.ctrl {
-                    c.emergency_stop();
-                    if running {
-                        self.run = Run::Aborted;
-                        self.finish_run(self.progress.acked);
-                    }
-                    self.paused = false;
-                    self.log("Arrêt logiciel (pause + reset, broche coupée)");
-                    self.lose_reference("arrêt");
-                }
-            }
-            "machine.reset" if r.unlock => {
+            "machine.reprise" => self.reprise(),
+            "machine.arret" => self.arreter(),
+            "machine.reset" if !running && r.unlock => {
                 if let Some(c) = &self.ctrl {
                     c.soft_reset();
-                    self.log("Réinitialisation de Grbl (Ctrl-X)");
-                    self.lose_reference("réinitialisation");
+                    self.log(t!("Réinitialisation de Grbl (Ctrl-X)"));
+                    self.lose_reference(t!("réinitialisation"));
                 }
             }
             "machine.origine" if !running && self.equipment.can_home() => {
@@ -1163,7 +1188,7 @@ impl Machines {
                     c.unlock();
                 }
             }
-            "machine.zero_sonde" if !running && self.equipment.probe => self.ouvrir_piece(),
+            "machine.zero_sonde" if !occupe && self.equipment.probe => self.ouvrir_piece(),
             "machine.calib.entrees" | "machine.calib.laser" | "machine.calib.pas" | "machine.calib.equerrage" | "machine.calib.planeite"
                 if !running && r.edit_fiche =>
             {
@@ -1176,13 +1201,15 @@ impl Machines {
                     _ => Procedure::Flatness,
                 });
             }
-            "machine.zero" if !running => {
+            "machine.zero" if !occupe => {
                 if let Some(c) = &self.ctrl {
                     c.set_work_zero(true, true, true);
                 }
+                self.a_bouge();
                 self.z_pris_ici();
             }
-            "machine.zero.x" | "machine.zero.y" | "machine.zero.z" if !running => {
+            "machine.zero.x" | "machine.zero.y" | "machine.zero.z" if !occupe => {
+                self.a_bouge();
                 if let Some(c) = &self.ctrl {
                     c.set_work_zero(id.ends_with('x'), id.ends_with('y'), id.ends_with('z'));
                 }
@@ -1196,7 +1223,7 @@ impl Machines {
                 }
             }
             "machine.logo" if r.edit_fiche => {
-                if let Some(f) = rfd::FileDialog::new().add_filter("Image", &["jpg", "jpeg", "png", "webp", "bmp"]).pick_file() {
+                if let Some(f) = rfd::FileDialog::new().add_filter(t!("Image"), &["jpg", "jpeg", "png", "webp", "bmp"]).pick_file() {
                     self.equipment.logo = Some(f);
                     self.save_equipment(req);
                 }
@@ -1212,7 +1239,7 @@ impl Machines {
                 if self.connected() {
                     let m = self.status.mpos;
                     let measure =
-                        format!("position actuelle prise pour le coin avant gauche, cale de {} mm déduite", pilotage::step_label(self.shim_mm));
+                        tf!("position actuelle prise pour le coin avant gauche, cale de {} mm déduite", pilotage::step_label(self.shim_mm));
                     self.set_table_zero([m.x, m.y, m.z - self.shim_mm], measure, req);
                 }
             }
@@ -1235,7 +1262,8 @@ impl Machines {
             "machine.broche.arret" => {
                 if let Some(c) = &self.ctrl {
                     c.spindle(false, 0.0);
-                    self.log("Broche arrêtée");
+                    self.log(t!("Broche arrêtée"));
+                    self.a_bouge();
                 }
             }
             _ => {}
@@ -1264,6 +1292,7 @@ impl Machines {
             Page::Reglages => self.reglages_ui(ui, pal, req),
             Page::Entretien => self.entretien_ui(ui, pal, req),
         }
+        self.surete_ui(ui.ctx(), pal);
         self.procedure_window(ui.ctx(), pal, &prefs.assistants, req);
         if self.confirm.is_some() && self.proc.is_none() {
             self.confirm_window(ui.ctx(), pal);
@@ -1279,29 +1308,35 @@ impl Machines {
             Confirm::Program => {
                 let n = self.program.as_ref().map_or(0, |p| p.text.lines.len());
                 (
-                    "Envoyer à la machine ?",
-                    format!("{n} lignes vont être envoyées à {} : la machine va bouger.", self.port),
-                    "Vérifier le zéro pièce, le brut bridé et la zone dégagée.".to_owned(),
-                    "Envoyer",
+                    t!("Envoyer à la machine ?"),
+                    tf!("{n} lignes vont être envoyées à {} : la machine va bouger.", self.port),
+                    t!("Vérifier le zéro pièce, le brut bridé et la zone dégagée.").to_owned(),
+                    t!("Envoyer"),
                 )
             }
             Confirm::Spindle => (
-                "Mettre la broche en marche ?",
-                format!("M3 à {:.0} tr/min sur {}.", self.rpm.min(self.rpm_max()), self.port),
-                "Outil serré, mains et objets à l'écart, lunettes.".to_owned(),
-                "Mettre en marche",
+                t!("Mettre la broche en marche ?"),
+                tf!("M3 à {:.0} tr/min sur {}.", self.rpm.min(self.rpm_max()), self.port),
+                t!("Outil serré, mains et objets à l'écart, lunettes.").to_owned(),
+                t!("Mettre en marche"),
+            ),
+            Confirm::SansZ => (
+                t!("Le Z n'a pas été refait"),
+                t!("Un autre outil n'a presque jamais la même longueur : sans refaire le Z, il peut plonger dans la pièce ou passer au-dessus.").to_owned(),
+                t!("Annuler, puis « Refaire le Z », ou reprendre si l'outil est le même.").to_owned(),
+                t!("Reprendre quand même"),
             ),
             Confirm::Jog { d, absolute, n, of } => {
                 let t = if absolute {
-                    "Retour au zéro pièce en X et Y".to_owned()
+                    t!("Retour au zéro pièce en X et Y").to_owned()
                 } else {
-                    format!("Déplacement de {:.1} mm", d.iter().map(|v| v * v).sum::<f64>().sqrt())
+                    tf!("Déplacement de {:.1} mm", d.iter().map(|v| v * v).sum::<f64>().sqrt())
                 };
                 (
-                    "Déplacement sans zéro valable",
-                    format!("{t} alors que la position machine n'est pas référencée (validation {n} / {of})."),
-                    "La machine ne connaît pas ses limites : vérifier qu'il y a la place. La validation vaut pour la séance.".to_owned(),
-                    "Valider",
+                    t!("Déplacement sans zéro valable"),
+                    tf!("{t} alors que la position machine n'est pas référencée (validation {n} / {of})."),
+                    t!("La machine ne connaît pas ses limites : vérifier qu'il y a la place. La validation vaut pour la séance.").to_owned(),
+                    t!("Valider"),
                 )
             }
         };
@@ -1318,7 +1353,7 @@ impl Machines {
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     go = widgets::button(ui, pal, Some(Icon::Ok), ok, Kind::Component, true).clicked();
-                    cancel = widgets::button(ui, pal, None, "Annuler", Kind::Plain, true).clicked();
+                    cancel = widgets::button(ui, pal, None, t!("Annuler"), Kind::Plain, true).clicked();
                 });
             });
         if cancel {
@@ -1333,6 +1368,7 @@ impl Machines {
         match self.confirm.take() {
             Some(Confirm::Program) => self.start(),
             Some(Confirm::Spindle) => self.spindle_on(),
+            Some(Confirm::SansZ) => self.demander_depart(),
             Some(Confirm::Jog { d, absolute, n, of }) => {
                 self.jog_ok = n;
                 if n < of {
@@ -1371,9 +1407,32 @@ fn thousands(v: f64) -> String {
     if v < 0.0 { format!("-{out}") } else { out }
 }
 
+/// Le rappel affiché pendant un `M0` parle-t-il d'un changement d'outil ? Le programme a pu être
+/// écrit dans n'importe quelle langue : le numéro d'outil (`T3`) y est toujours, le mot ne l'est
+/// que pour un fichier français ou anglais venu d'ailleurs.
+fn est_changement_outil(note: &str) -> bool {
+    let bas = note.to_lowercase();
+    bas.contains("outil")
+        || bas.contains("tool")
+        || note.split(|c: char| !c.is_ascii_alphanumeric()).any(|m| {
+            m.strip_prefix('T').is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Le bandeau « Refaire le Z » doit venir quelle que soit la langue du programme.
+    #[test]
+    fn a_tool_change_is_seen_in_any_language() {
+        for n in ["Changer outil T3 : fraise plate 3.175", "Change tool T3: flat cutter", "Werkzeug T12 : Fraeser 6", "monter la fraise T2"] {
+            assert!(est_changement_outil(n), "{n}");
+        }
+        for n in ["Controle : mesurer la poche", "Check: measure the pocket", "pause du programme (M0)", "Total TV"] {
+            assert!(!est_changement_outil(n), "{n}");
+        }
+    }
 
     fn wait_until(m: &mut Machines, ctx: &egui::Context, what: impl Fn(&Machines) -> bool) -> bool {
         for _ in 0..200 {
@@ -1463,8 +1522,8 @@ mod tests {
         m.jog([50.0, 0.0, 0.0], false);
         assert!(m.confirm.is_none(), "zéro table valable : libre");
         m.command("machine.arret", &mut Vec::new());
-        assert_eq!(m.reference, Reference::None, "l'arrêt invalide le zéro table");
-        assert_eq!(m.jog_ok, 0);
+        assert!(wait_until(&mut m, &ctx, |m| !m.stop_demande));
+        assert_eq!(m.reference, Reference::TableZero, "arrêt au repos : la position reste bonne");
         m.disconnect();
     }
 

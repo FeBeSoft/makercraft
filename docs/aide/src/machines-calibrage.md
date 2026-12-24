@@ -6,7 +6,7 @@ Chaque procédure s'ouvre dans sa fenêtre, mesure la machine et garde le résul
 
 Il se prend au coin avant gauche du martyr et permet à MakerCraft de savoir où se trouve la broche par rapport à la table. Deux étapes : X et Y d'abord, au laser croix ou à la pointe de l'outil, puis Z à la cale.
 
-Il vaut pour la séance seulement. Une alarme, un arrêt ou une coupure du câble l'efface.
+Il vaut pour la séance seulement. Une alarme, un arrêt net ou une coupure du câble l'efface.
 
 Ensuite, la broche peut aller voir les trois autres coins, 5 mm au-dessus du martyr. Un coin décalé signale un martyr posé de travers ou un défaut d'équerrage. Commencez par le coin le plus proche.
 
@@ -32,7 +32,7 @@ Un petit défaut est corrigé dans chaque programme au moment de l'envoi, sans t
 
 Cinq hauteurs, aux coins et au centre, à la sonde ou à la cale. MakerCraft sépare ce qui est une pente, qu'il suit à l'envoi, et ce qui est un creux ou une bosse, qu'il faut surfacer.
 
-L'interrupteur « Corrections appliquées d'office », dans la fiche de la machine, coupe ces deux corrections. Un programme en pouces ou en coordonnées relatives part sans elles, et la console le dit.
+L'interrupteur « Corrections appliquées d'office », dans la fiche de la machine, coupe ces deux corrections. Un programme en coordonnées relatives part sans elles, et la console le dit.
 
 ## La sonde
 

@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/FeBeSoft/makercraft/releases/tag/v0.3.0-beta.20261223"><img src="https://img.shields.io/badge/version-0.3.0%20b%C3%AAta%2020261223-orange" alt="Version 0.3.0 bêta 20261223"></a>
+  <a href="https://github.com/FeBeSoft/makercraft/releases/tag/v0.4.0-beta.20261224"><img src="https://img.shields.io/badge/version-0.4.0%20b%C3%AAta%2020261224-orange" alt="Version 0.4.0 bêta 20261224"></a>
   <img src="https://img.shields.io/badge/Windows-10%20%2F%2011%2064%20bits-blue" alt="Windows 10 / 11, 64 bits">
   <img src="https://img.shields.io/badge/Rust-egui-blue" alt="Rust / egui">
   <img src="https://img.shields.io/badge/licence-GPL--3.0-green" alt="GPL-3.0">
@@ -16,13 +16,15 @@
 
 <p align="center"><img src="images/cnc-parcours.png" alt="Atelier CNC, parcours de plaquettes sur une plaque" width="900"></p>
 
-MakerCraft prépare et pilote le fraisage sur les petites fraiseuses. On dessine ou on importe, on crée les parcours avec un assistant, on simule, puis on lance la machine. Il s'adresse aux makers et aux classes de technologie. L'interface est en français.
+MakerCraft prépare et pilote le fraisage sur les petites fraiseuses. On dessine ou on importe, on crée les parcours avec un assistant, on simule, puis on lance la machine. Il s'adresse aux makers et aux classes de technologie. L'interface est en français ou en anglais.
 
-**[Télécharger la bêta 0.3.0](https://github.com/FeBeSoft/makercraft/releases/tag/v0.3.0-beta.20261223)** | [Site](https://makercraft.fe-be.fr) | [Aide](https://makercraft.fe-be.fr/aide/) | [Notes de version](docs/versions/v0.3.0-beta.20261223.md) | [Historique](CHANGELOG.md) | [Discussions](https://github.com/FeBeSoft/makercraft/discussions)
+**[Télécharger la bêta 0.4.0](https://github.com/FeBeSoft/makercraft/releases/tag/v0.4.0-beta.20261224)** | [Site](https://makercraft.fe-be.fr) | [Aide](https://makercraft.fe-be.fr/aide/) | [Notes de version](docs/versions/v0.4.0-beta.20261224.md) | [Historique](CHANGELOG.md) | [Discussions](https://github.com/FeBeSoft/makercraft/discussions)
 
 > Le logiciel est **fonctionnel de bout en bout**, du dessin au pilotage de la machine. Il reste en bêta jusqu'à la 1.0.0, le temps d'essayer chaque fonction sur de vraies machines : la [liste de ce qui est en cours de test](#en-cours-de-test-sur-machine-réelle) est plus bas. Commencez par l'émulateur intégré, puis par une chute.
 
-## Ce que fait la 0.3.0
+## Ce que fait la 0.4.0
+
+Les nouveautés : interface, aide et fiches PDF en anglais, pouces et monnaie au choix, et un envoi Grbl qui s'arrête sur une ligne refusée ou une carte muette. Le Z se refait maintenant pendant un changement d'outil.
 
 | Famille | Dans cette version |
 |---|---|
@@ -34,8 +36,9 @@ MakerCraft prépare et pilote le fraisage sur les petites fraiseuses. On dessine
 | **Plusieurs pièces** | Grille de copies, plaque remplie, coupe commune ; imbrication au plus serré **en test** |
 | **Simulation et coût** | Matière enlevée en 2D et 3D, rejeu bloc par bloc, vue en coupe, alertes ; durée et prix de revient |
 | **Avant l'envoi** | Programme comparé à la machine, au brut et aux brides ; passage à vide, liste à cocher |
-| **Machines** | Grbl 1.1 et grblHAL par USB, Isel à carte IMC4, émulateur ; calibrage guidé, sonde, caméra, réglages `$$` et alarmes expliqués, entretien et journal |
-| **Outils** | Magasin numéroté, réception assistée, usure, casses, achats, accessoires, bibliothèques Fusion et Vectric |
+| **Machines** | Grbl 1.1 et grblHAL par USB, arrêt en deux temps, changement d'outil avec reprise du Z ; Isel à carte IMC4, émulateur ; calibrage guidé, sonde, caméra, réglages `$$` et alarmes expliqués, entretien et journal |
+| **Langue et unités** | Français, anglais, ou une autre langue avec un fichier ; millimètres ou pouces, prix dans votre monnaie |
+| **Outils** | Magasin numéroté, vitesse maxi par fraise, réception assistée, usure, casses, achats, accessoires, bibliothèques Fusion et Vectric |
 | **En classe** | Mode élève protégé par un mot de passe, remise des travaux, file de passage, rangement dans le Nuage |
 
 **Fichiers ouverts** : `.mkc`, DXF, DWG, SVG, `.c2d` (Carbide Create), STEP, STL, `.sc` (SolidCraft), G-code, et les images en fond ou en relief.
@@ -54,14 +57,14 @@ Machine, Brut, Dessin, Outils, Parcours, Imbrication, Coût, Simulation, Usinage
 
 ## En cours de test sur machine réelle
 
-Ces fonctions marchent dans le logiciel et sur l'émulateur, mais n'ont encore usiné aucune pièce : les arcs, les ponts, la fraisure, le lamage, le filetage, le trou de serrure, la gravure en V des tracés ouverts, la coupe commune, l'imbrication, et toutes les nouveautés de la 0.3.0. Pour ces dernières, soyez prudent avec le palpage, le calibrage, la correction d'équerrage et de pente, la reprise d'un programme et le pilotage de l'Isel : elles déplacent la machine.
+Ces fonctions marchent dans le logiciel et sur l'émulateur, mais n'ont encore usiné aucune pièce : les arcs, les ponts, la fraisure, le lamage, le filetage, le trou de serrure, la gravure en V des tracés ouverts, la coupe commune, l'imbrication, et tout ce qui est arrivé avec la 0.3.0. L'envoi Grbl refait dans la 0.4.0 et le G-code en pouces n'ont tourné que sur l'émulateur. Soyez prudent avec le changement d'outil, le palpage, le calibrage, la correction d'équerrage et de pente, la reprise d'un programme et le pilotage de l'Isel : elles déplacent la machine.
 
 Vous avez essayé ? [Racontez-le dans les Discussions](https://github.com/FeBeSoft/makercraft/discussions).
 
 ## Installation
 
-1. Téléchargez le zip sur la [page de la version](https://github.com/FeBeSoft/makercraft/releases/tag/v0.3.0-beta.20261223) et décompressez-le où vous voulez.
-2. Lancez `makercraft.exe`. L'exécutable n'est pas signé : si SmartScreen s'affiche, choisissez « Informations complémentaires », puis « Exécuter quand même ».
+1. Téléchargez le zip sur la [page de la version](https://github.com/FeBeSoft/makercraft/releases/tag/v0.4.0-beta.20261224) et décompressez-le où vous voulez.
+2. Lancez `makercraft.exe`. L'exécutable n'est pas encore signé (certificat en cours de vérification chez Certum) : si SmartScreen s'affiche, choisissez « Informations complémentaires », puis « Exécuter quand même ».
 3. Ouvrez `exemple-porte-cles.mkc` et connectez l'émulateur.
 
 Pour une 3018 en USB, si Windows ne reconnaît pas le port, installez le [pilote CH340](https://www.wch-ic.com/downloads/CH341SER_EXE.html), sur le site du fabricant (page en anglais).
@@ -70,7 +73,7 @@ Les réglages sont dans `%APPDATA%\FeBe\MakerCraft`. MakerCraft ne se connecte �
 
 ## La suite
 
-La bêta continue jusqu'à la 1.0.0. Viennent ensuite l'interface en anglais, une revue de l'aspect général et de nouvelles fonctions de dessin. Gravure d'images, laser et circuits imprimés sont prévus plus tard.
+La bêta continue jusqu'à la 1.0.0. Viennent ensuite une revue de l'aspect général et de nouvelles fonctions de dessin. Gravure d'images, laser et circuits imprimés sont prévus plus tard.
 
 L'import des fichiers Galaad se prépare aussi. Si vous en avez gardé, quelques exemples à [makercraft@fe-be.fr](mailto:makercraft@fe-be.fr) aideraient beaucoup.
 
@@ -80,7 +83,7 @@ Une question ou une idée va dans les [Discussions](https://github.com/FeBeSoft/
 
 ## English summary
 
-MakerCraft is a free (GPL-3.0) Windows program for CNC milling on small machines: 2D drawing, toolpath wizards, drilling, relief carving, features recognised in STEP and STL parts, copies on a sheet, material removal simulation, part cost, machine control and tool stock. It drives Grbl, grblHAL and Isel IMC4 controllers, and checks the program against the machine, stock and clamps before writing it. A classroom mode is protected by a password. It opens DXF, DWG, SVG, Carbide Create, STEP and STL files. The interface is in French for now. It now works from end to end and stays in beta until 1.0.0: the new features have not cut a real part yet, so start with the built-in emulator, then scrap material. If Windows does not see a 3018 on USB, install the [CH340 driver](https://www.wch-ic.com/downloads/CH341SER_EXE.html).
+MakerCraft is a free (GPL-3.0) Windows program for CNC milling on small machines: 2D drawing, toolpath wizards, drilling, relief carving, features recognised in STEP and STL parts, copies on a sheet, material removal simulation, part cost, machine control and tool stock. It drives Grbl, grblHAL and Isel IMC4 controllers, and checks the program against the machine, stock and clamps before writing it. A classroom mode is protected by a password. It opens DXF, DWG, SVG, Carbide Create, STEP and STL files. The interface, the help and the PDF sheets are in English or French, in millimetres or inches. It works from end to end and stays in beta until 1.0.0: the reworked Grbl sender has only run on the emulator, so start there, then do a dry run, then scrap material. The program is not signed yet, code signing is under way with Certum. If Windows does not see a 3018 on USB, install the [CH340 driver](https://www.wch-ic.com/downloads/CH341SER_EXE.html).
 
 ## Développement / Development
 

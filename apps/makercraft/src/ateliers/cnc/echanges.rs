@@ -4,6 +4,7 @@
 use std::path::Path;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
+use makercraft_langue::{t, tf};
 use makercraft_cao::piece::Piece;
 use makercraft_cao::view3d::Mesh3;
 
@@ -76,7 +77,7 @@ impl Cnc {
         self.new_project();
         self.piece.read(bytes, true)?;
         self.piece.changed = true;
-        Ok(format!("Lecture de la pièce 3D {}...", path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()))
+        Ok(tf!("Lecture de la pièce 3D {}...", path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()))
     }
 
     /// Pose les tracés d'un SVG, le coin bas gauche de la page sur le coin du brut.
@@ -84,7 +85,7 @@ impl Cnc {
         let data = std::fs::read(path).map_err(|e| e.to_string())?;
         let d = makercraft_dao::svg::lire(&data)?;
         if d.calques.is_empty() {
-            return Err("aucun tracé dans ce SVG (les textes sont à passer en chemins dans le logiciel de dessin)".into());
+            return Err(t!("aucun tracé dans ce SVG (les textes sont à passer en chemins dans le logiciel de dessin)").into());
         }
         let s = self.stock_rect();
         let o = makercraft_geom::Vec2::new(s[0], s[1]);
@@ -93,12 +94,12 @@ impl Cnc {
             let libre = self.sketch.free_layer_name(nom);
             let v: Vec<makercraft_dao::text::Stroke> = traces.iter().map(|t| makercraft_dao::text::Stroke { points: t.points.iter().map(|p| *p + o).collect(), closed: t.closed }).collect();
             n += v.len();
-            self.sketch.add_strokes("Import SVG", &libre, &v)?;
+            self.sketch.add_strokes(t!("Import SVG"), &libre, &v)?;
         }
         let nom = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let mut msg = format!("{nom} importé : {n} tracés sur {} contours, page de {} x {} mm", d.calques.len(), makercraft_cam::gcode::num(d.page.0), makercraft_cam::gcode::num(d.page.1));
+        let mut msg = tf!("{nom} importé : {n} tracés sur {} contours, page de {} x {} mm", d.calques.len(), makercraft_cam::gcode::num(d.page.0), makercraft_cam::gcode::num(d.page.1));
         if d.ignores > 0 {
-            msg.push_str(&format!(" - {} élément(s) non lu(s) (images ou textes)", d.ignores));
+            msg.push_str(&tf!(" - {} élément(s) non lu(s) (images ou textes)", d.ignores));
         }
         Ok(msg)
     }
@@ -106,7 +107,7 @@ impl Cnc {
     /// Image de fond (t282) : charge un PNG ou un JPEG, posé sur le coin du brut à la largeur
     /// du brut (à régler ensuite dans le panneau).
     pub(super) fn charger_fond(&mut self, req: &mut Vec<Request>) {
-        let Some(p) = rfd::FileDialog::new().set_title("Image de fond").add_filter("Image (PNG, JPEG)", &["png", "jpg", "jpeg"]).pick_file() else { return };
+        let Some(p) = rfd::FileDialog::new().set_title(t!("Image de fond")).add_filter(t!("Image (PNG, JPEG)"), &["png", "jpg", "jpeg"]).pick_file() else { return };
         let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
         let mime = if ext == "png" { "image/png" } else { "image/jpeg" };
         let r = std::fs::read(&p).map_err(|e| e.to_string()).and_then(|b| self.fond.charger(mime, b));
@@ -118,9 +119,9 @@ impl Cnc {
                 f.y = s[1];
                 f.width = (s[2] - s[0]).max(1.0);
                 f.visible = true;
-                req.push(Request::Status(format!("Image de fond chargée ({w} x {h} pixels) : réglez sa largeur réelle dans le panneau")));
+                req.push(Request::Status(tf!("Image de fond chargée ({w} x {h} pixels) : réglez sa largeur réelle dans le panneau")));
             }
-            Err(e) => req.push(Request::Status(format!("Image non chargée : {e}"))),
+            Err(e) => req.push(Request::Status(tf!("Image non chargée : {e}"))),
         }
     }
 
@@ -141,26 +142,26 @@ impl Cnc {
 
     /// Vectorisation de l'image de fond (t108) : ses zones sombres deviennent un contour.
     pub(super) fn vectoriser_fond(&mut self, seuil: u8, inverse: bool) -> Result<String, String> {
-        let f = self.project.fond.clone().ok_or("pas d'image de fond")?;
+        let f = self.project.fond.clone().ok_or(t!("pas d'image de fond"))?;
         let v = self.fond.vectoriser(&f, seuil, inverse);
         if v.is_empty() {
-            return Err("aucune zone trouvée : changez le seuil ou cochez Inverser".into());
+            return Err(t!("aucune zone trouvée : changez le seuil ou cochez Inverser").into());
         }
-        let calque = self.sketch.free_layer_name("Vectorisation");
-        self.sketch.add_strokes("Vectorisation", &calque, &v)?;
-        Ok(format!("{} tracé(s) posé(s) sur le contour {calque}", v.len()))
+        let calque = self.sketch.free_layer_name(t!("Vectorisation"));
+        self.sketch.add_strokes(t!("Vectorisation"), &calque, &v)?;
+        Ok(tf!("{} tracé(s) posé(s) sur le contour {calque}", v.len()))
     }
 
     /// Ajoute une pièce STEP au projet en cours (remplace la précédente).
     pub(super) fn import_step(&mut self, req: &mut Vec<Request>) {
-        let Some(p) = rfd::FileDialog::new().set_title("Importer une pièce 3D").add_filter("Pièce 3D (STEP, SolidCraft)", &["step", "stp", "sc"]).pick_file() else { return };
+        let Some(p) = rfd::FileDialog::new().set_title(t!("Importer une pièce 3D")).add_filter(t!("Pièce 3D (STEP, SolidCraft)"), &["step", "stp", "sc"]).pick_file() else { return };
         let r = octets_piece(&p).and_then(|b| self.piece.read(b, false));
         req.push(Request::Status(match r {
             Ok(()) => {
                 self.piece.changed = true;
-                "Lecture de la pièce 3D...".to_owned()
+                t!("Lecture de la pièce 3D...").to_owned()
             }
-            Err(e) => format!("Import impossible : {e}"),
+            Err(e) => tf!("Import impossible : {e}"),
         }));
     }
 
@@ -178,7 +179,7 @@ impl Cnc {
                 ctx.request_repaint_after(std::time::Duration::from_millis(150));
                 return;
             }
-            Err(TryRecvError::Disconnected) => Err("la lecture s'est arrêtée (fichier non pris en charge)".to_owned()),
+            Err(TryRecvError::Disconnected) => Err(t!("la lecture s'est arrêtée (fichier non pris en charge)").to_owned()),
         };
         self.piece.reading = None;
         match r {
@@ -188,9 +189,9 @@ impl Cnc {
                     self.project.stock.size = [(x + 20.0).ceil(), (y + 20.0).ceil(), (z * 100.0).ceil() / 100.0];
                     self.view2d.reset();
                 }
-                let mut msg = format!("Pièce 3D : {} corps, {x:.2} x {y:.2} x {z:.2} mm. Le menu Importer en propose les usinages", p.bodies.len());
+                let mut msg = tf!("Pièce 3D : {} corps, {x:.2} x {y:.2} x {z:.2} mm. Le menu Importer en propose les usinages", p.bodies.len());
                 if !p.warnings.is_empty() {
-                    msg.push_str(&format!(" ({} remarque(s) de lecture : {})", p.warnings.len(), p.warnings[0]));
+                    msg.push_str(&tf!(" ({} remarque(s) de lecture : {})", p.warnings.len(), p.warnings[0]));
                 }
                 self.piece.piece = Some(p);
                 req.push(Request::Status(msg));
@@ -200,7 +201,7 @@ impl Cnc {
                 if self.piece.changed {
                     self.piece = Piece3d::default();
                 }
-                req.push(Request::Status(format!("Pièce 3D illisible : {e}")));
+                req.push(Request::Status(tf!("Pièce 3D illisible : {e}")));
             }
         }
     }

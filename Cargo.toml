@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/core/*", "crates/ext/*", "crates/ui/*", "apps/*", "xtask"]
 
 [workspace.package]
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 rust-version = "1.95"
@@ -13,6 +13,13 @@ authors = ["MakerCraft contributors"]
 # --- noyau MakerCraft ---
 makercraft-geom = { path = "crates/core/geom" }
 makercraft-ext-api = { path = "crates/core/ext-api" }
+# textes dans la langue choisie : lecture des fichiers langues/*.tsv, macros, relevé du code
+makercraft-langue = { path = "crates/core/langue" }
+makercraft-langue-macros = { path = "crates/core/langue-macros" }
+makercraft-langue-modele = { path = "crates/core/langue-modele" }
+proc-macro2 = { version = "1", features = ["span-locations"] }
+quote = "1"
+syn = { version = "2", features = ["full"] }
 # --- extensions ---
 makercraft-ext-machine = { path = "crates/ext/machine" }
 makercraft-c2d = { path = "crates/ext/c2d" }

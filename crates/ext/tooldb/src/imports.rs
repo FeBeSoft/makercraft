@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::Path;
 
+use makercraft_langue::{t, tf, unites};
 use rusqlite::{Connection, OpenFlags, Row};
 use serde_json::Value;
 
@@ -83,7 +84,7 @@ pub fn fusion(octets: &[u8], groupe: &str) -> Result<Bibliotheque> {
     let octets = octets.strip_prefix(b"\xef\xbb\xbf").unwrap_or(octets);
     let racine: Value = serde_json::from_slice(octets).map_err(illisible)?;
     let Some(liste) = racine.get("data").and_then(Value::as_array) else {
-        return Err(illisible("ce fichier JSON n'est pas une bibliothèque d'outils Fusion"));
+        return Err(illisible(t!("ce fichier JSON n'est pas une bibliothèque d'outils Fusion")));
     };
     let mut b = Bibliotheque::default();
     for t in liste {
@@ -120,7 +121,7 @@ fn outil_fusion(t: &Value, groupe: &str) -> Option<Import> {
     let nom = [texte("description"), texte("product-id")]
         .into_iter()
         .find(|s| !s.is_empty())
-        .map_or_else(|| format!("Outil Ø {diametre:.2}"), str::to_owned);
+        .map_or_else(|| tf!("Outil Ø {diametre:.2}"), str::to_owned);
     let coupes = t
         .get("start-values")
         .and_then(|s| s.get("presets"))
@@ -157,6 +158,7 @@ fn outil_fusion(t: &Value, groupe: &str) -> Option<Import> {
             tip_diameter_mm: cote("tip-diameter"),
             flute_length_mm: cote("LCF"),
             shank_mm: cote("SFDM"),
+            rpm_max: None,
         },
         coupes,
     })
@@ -272,19 +274,20 @@ fn outil_vectric(r: &Row<'_>, id: &str, libelle: &str) -> Option<Tool> {
     let angle = positif(colonne(r, "included_angle"));
     let diametre = cote("diameter")?;
     let (genre, defaut) = match colonne(r, "tool_type")? as i64 {
-        0 => ("ballnose", "Fraise hémisphérique"),
-        1 => ("flat", "Fraise plate"),
-        2 => ("bullnose", "Fraise torique"),
-        3 => ("vbit", "Fraise en V"),
-        4 if angle.is_some() => ("engraver", "Pointe à graver"),
-        5 => ("tapered_ballnose", "Fraise conique à bout rond"),
-        6 => ("drill", "Foret"),
+        0 => ("ballnose", t!("Fraise hémisphérique")),
+        1 => ("flat", t!("Fraise plate")),
+        2 => ("bullnose", t!("Fraise torique")),
+        3 => ("vbit", t!("Fraise en V")),
+        4 if angle.is_some() => ("engraver", t!("Pointe à graver")),
+        5 => ("tapered_ballnose", t!("Fraise conique à bout rond")),
+        6 => ("drill", t!("Foret")),
         _ => return None,
     };
     // Le libellé peut être un modèle à remplir (« {Diameter|F} ») : on écrit alors le nôtre.
     let nom = [libelle.to_owned(), mot(r, "name_format")].into_iter().find(|n| !n.is_empty() && !n.contains('{')).unwrap_or_else(|| {
         let a = angle.filter(|_| matches!(genre, "vbit" | "engraver")).map(|a| format!(" {a:.0}°")).unwrap_or_default();
-        format!("{defaut}{a} Ø {} mm", (diametre * 100.0).round() / 100.0)
+        // un nom enregistré reste en mm
+        unites::avec(false, || tf!("{defaut}{a} Ø {} mm", (diametre * 100.0).round() / 100.0))
     });
     Some(Tool {
         id: identifiant("vectric", id),
@@ -296,6 +299,7 @@ fn outil_vectric(r: &Row<'_>, id: &str, libelle: &str) -> Option<Tool> {
         tip_diameter_mm: if genre == "tapered_ballnose" { cote("tip_radius").map(|x| x * 2.0) } else { cote("flat_diameter") },
         flute_length_mm: cote("flute_length"),
         shank_mm: None,
+        rpm_max: None,
     })
 }
 
@@ -312,7 +316,7 @@ impl ToolDb {
             self.save_user_tool(&t)?;
             let choisie = matiere_source.map_or_else(|| i.coupes.first(), |m| i.coupes.iter().find(|c| c.matiere == m));
             if let (Some((matiere, machine)), Some(c)) = (coupe, choisie) {
-                let note = Some(if c.matiere.is_empty() { "Valeurs importées".to_owned() } else { format!("Valeurs importées : {}", c.matiere) });
+                let note = Some(if c.matiere.is_empty() { t!("Valeurs importées").to_owned() } else { tf!("Valeurs importées : {}", c.matiere) });
                 self.save_user_cut(&t.id, matiere, machine, &UserCut { note, ..c.valeurs.clone() })?;
             }
         }

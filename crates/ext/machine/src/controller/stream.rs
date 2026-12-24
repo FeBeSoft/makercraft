@@ -12,7 +12,12 @@
 
 use std::collections::VecDeque;
 
+use crate::program::words;
 use crate::protocol::prepare_line;
+
+/// Ce qui part à la place d'un `M0` retenu : une petite temporisation, à laquelle Grbl ne répond
+/// qu'une fois tous les mouvements précédents terminés.
+const ATTENTE: &str = "G4P0.05";
 
 /// Taille de tampon supposée avant d'en savoir plus (LaserGRBL `DEFAULT_BUFFER_SIZE`).
 pub const DEFAULT_RX_BUFFER: usize = 127;
@@ -62,6 +67,8 @@ pub struct Queued {
     pub line: String,
     pub origin: Origin,
     pub repeat: u8,
+    /// `M0` retenu : la suite du programme attend `resume()`.
+    pub pause: bool,
 }
 
 impl Queued {
@@ -96,6 +103,8 @@ pub struct Ack {
     pub program_finished: bool,
     /// Vrai si la ligne en erreur va être renvoyée.
     pub will_repeat: bool,
+    /// Vrai quand la machine vient d'atteindre un `M0` retenu.
+    pub at_pause: bool,
 }
 
 #[derive(Debug, Default)]
@@ -109,6 +118,12 @@ pub struct Streamer {
     in_flight: VecDeque<Queued>,
     used: usize,
     paused: bool,
+    /// Garder les `M0` au lieu de les envoyer : la carte reste libre de bouger pendant la pause.
+    hold_m0: bool,
+    /// Machine arrêtée sur un `M0` retenu.
+    at_pause: bool,
+    /// Plus rien ne part, ni programme ni commande manuelle, jusqu'au prochain reset.
+    frozen: bool,
     job_active: bool,
     progress: Progress,
     next_id: u64,
@@ -117,6 +132,11 @@ pub struct Streamer {
 impl Streamer {
     pub fn new(mode: StreamMode, on_error: OnError) -> Self {
         Self { mode, on_error, capacity: DEFAULT_RX_BUFFER, ..Self::default() }
+    }
+
+    /// Retenir les lignes `M0` seules (voir [`Self::at_pause`]).
+    pub fn set_hold_m0(&mut self, on: bool) {
+        self.hold_m0 = on;
     }
 
     pub fn mode(&self) -> StreamMode {
@@ -150,7 +170,9 @@ impl Streamer {
     fn make(&mut self, raw: &str, origin: Origin) -> Option<Queued> {
         let line = prepare_line(raw)?;
         self.next_id += 1;
-        Some(Queued { id: self.next_id, line, origin, repeat: 0 })
+        let pause = self.hold_m0 && matches!(origin, Origin::Program(_)) && words(&line) == [('M', 0.0)];
+        let line = if pause { ATTENTE.to_owned() } else { line };
+        Some(Queued { id: self.next_id, line, origin, repeat: 0, pause })
     }
 
     /// Ajoute une commande manuelle. `None` si la ligne est vide après nettoyage.
@@ -169,6 +191,7 @@ impl Streamer {
         self.progress = Progress { total: items.len(), ..Progress::default() };
         self.program.extend(items);
         self.paused = false;
+        self.at_pause = false;
         self.job_active = self.progress.total > 0;
         self.progress.total
     }
@@ -179,6 +202,7 @@ impl Streamer {
         self.program.clear();
         self.job_active = false;
         self.paused = false;
+        self.at_pause = false;
         self.progress
     }
 
@@ -189,6 +213,8 @@ impl Streamer {
         self.in_flight.clear();
         self.used = 0;
         self.paused = false;
+        self.at_pause = false;
+        self.frozen = false;
         self.job_active = false;
     }
 
@@ -198,6 +224,37 @@ impl Streamer {
 
     pub fn resume(&mut self) {
         self.paused = false;
+        self.at_pause = false;
+    }
+
+    /// Machine arrêtée sur un `M0` retenu : programme en attente, carte libre.
+    pub fn at_pause(&self) -> bool {
+        self.at_pause
+    }
+
+    /// Ne plus rien envoyer jusqu'au prochain reset : on ne sait plus ce que la carte a reçu.
+    pub fn freeze(&mut self) {
+        self.frozen = true;
+    }
+
+    pub fn is_frozen(&self) -> bool {
+        self.frozen
+    }
+
+    /// Oublie les lignes sans réponse (hors programme). Renvoie leur nombre.
+    pub fn forget_in_flight(&mut self) -> usize {
+        self.used = 0;
+        self.in_flight.drain(..).count()
+    }
+
+    /// Temporisations (`G4`) demandées par les lignes en attente de réponse, en secondes.
+    pub fn dwell(&self) -> f64 {
+        let p = |q: &Queued| {
+            let w = words(&q.line);
+            let g4 = w.contains(&('G', 4.0));
+            w.iter().find(|(l, v)| g4 && *l == 'P' && *v > 0.0).map_or(0.0, |(_, v)| *v)
+        };
+        self.in_flight.iter().map(p).sum()
     }
 
     pub fn is_paused(&self) -> bool {
@@ -235,6 +292,9 @@ impl Streamer {
 
     /// Prochaine ligne à écrire maintenant, s'il y en a une. Elle passe « en vol ».
     pub fn next_to_send(&mut self) -> Option<Queued> {
+        if self.frozen {
+            return None;
+        }
         let from_manual = match (self.manual.front(), self.program.front()) {
             (Some(m), _) if self.fits(m) => true,
             (Some(_), _) => return None, // la commande manuelle passe d'abord : on attend la place
@@ -245,6 +305,8 @@ impl Streamer {
         if matches!(q.origin, Origin::Program(_)) && q.repeat == 0 {
             self.progress.sent += 1;
         }
+        // rien après un M0 retenu tant qu'on n'a pas repris
+        self.paused |= q.pause;
         self.used += q.wire_len();
         self.in_flight.push_back(q.clone());
         Some(q)
@@ -257,9 +319,11 @@ impl Streamer {
         self.used = self.used.saturating_sub(item.wire_len());
         let mut will_repeat = false;
         if let Origin::Program(_) = item.origin {
-            let repeat = result.is_err() && self.job_active && self.mode == StreamMode::RepeatOnError && item.repeat < MAX_REPEAT;
+            // un M0 retenu ne se saute jamais : la temporisation qui le remplace se renvoie toujours
+            let repeat = result.is_err() && self.job_active && (self.mode == StreamMode::RepeatOnError || item.pause) && item.repeat < MAX_REPEAT;
             if repeat {
                 will_repeat = true;
+                self.paused &= !item.pause;
                 self.program.push_front(Queued { repeat: item.repeat + 1, ..item.clone() });
             } else {
                 self.progress.acked += 1;
@@ -276,16 +340,9 @@ impl Streamer {
         if program_finished {
             self.job_active = false;
         }
-        Some(Ack { item, result, program_finished, will_repeat })
-    }
-
-    /// Considère acquittées toutes les lignes en vol (« ok » perdus : LaserGRBL `CreateFakeOK`).
-    pub fn force_ack_all(&mut self) -> Vec<Ack> {
-        let mut acks = Vec::new();
-        while let Some(a) = self.on_response(Ok(())) {
-            acks.push(a);
-        }
-        acks
+        let at_pause = item.pause && !will_repeat && self.job_active;
+        self.at_pause |= at_pause;
+        Some(Ack { item, result, program_finished, will_repeat, at_pause })
     }
 }
 
@@ -380,6 +437,43 @@ mod tests {
         assert!(ids(&mut s).is_empty());
         s.resume();
         assert_eq!(ids(&mut s), ["G0X2"]);
+    }
+
+    #[test]
+    fn a_held_m0_waits_for_resume_and_leaves_manual_commands_free() {
+        let mut s = Streamer::new(StreamMode::Buffered, OnError::Continue);
+        s.set_hold_m0(true);
+        s.start_program(["G0X1", "M0", "G0X2", "M0 ; fin"]);
+        assert_eq!(ids(&mut s), ["G0X1", ATTENTE]);
+        assert!(s.on_response(Ok(())).is_some_and(|a| !a.at_pause));
+        assert!(!s.at_pause());
+        assert!(s.on_response(Ok(())).is_some_and(|a| a.at_pause && a.item.origin == Origin::Program(2)));
+        assert!(s.at_pause() && s.job_active());
+        s.push_manual("$J=G91X1F100");
+        assert_eq!(ids(&mut s), ["$J=G91X1F100"]);
+        s.on_response(Ok(()));
+        s.resume();
+        assert_eq!(ids(&mut s), ["G0X2", ATTENTE]);
+        s.on_response(Ok(()));
+        // un M0 en dernière ligne termine le programme
+        assert!(s.on_response(Ok(())).is_some_and(|a| a.program_finished && !a.at_pause));
+        assert!(!s.at_pause());
+    }
+
+    #[test]
+    fn a_frozen_stream_sends_nothing_until_reset() {
+        let mut s = Streamer::new(StreamMode::Buffered, OnError::Continue);
+        s.start_program(["G4P2.5", "G0X2"]);
+        s.next_to_send();
+        assert_eq!(s.dwell(), 2.5);
+        s.freeze();
+        s.push_manual("M5");
+        assert!(ids(&mut s).is_empty());
+        s.reset();
+        s.push_manual("M5");
+        assert_eq!(ids(&mut s), ["M5"]);
+        assert_eq!(s.forget_in_flight(), 1);
+        assert_eq!((s.in_flight(), s.used()), (0, 0));
     }
 
     #[test]

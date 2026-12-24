@@ -4,6 +4,7 @@
 //! `M1`) est gardé à part pour être affiché quand la machine s'arrête (rappel de pince, outil à
 //! monter...).
 
+use makercraft_langue::t;
 use crate::protocol::prepare_line;
 
 /// Programme prêt à envoyer.
@@ -97,11 +98,37 @@ pub struct Resume {
     pub text: ProgramText,
     /// Outil qui doit être monté (0 : le programme ne le dit pas).
     pub tool: u32,
+    /// Point de reprise, coordonnées pièce (mm).
     pub position: [f64; 3],
     pub spindle: f64,
+    /// Plus haut Z pièce atteint avant cette ligne (mm), s'il est connu.
+    pub top_mm: Option<f64>,
+}
+
+/// Unité donnée par une ligne : 20 (pouces) ou 21 (mm).
+pub(crate) fn unite_de(w: &[(char, f64)]) -> Option<f64> {
+    w.iter().rev().find(|(l, v)| *l == 'G' && (*v == 20.0 || *v == 21.0)).map(|(_, v)| *v)
+}
+
+/// Millimètres dans l'unité du programme.
+pub(crate) fn mm_par(unite: f64) -> f64 {
+    if unite == 20.0 { 25.4 } else { 1.0 }
+}
+
+/// Une longueur en mm écrite dans l'unité du programme : 4 décimales en mm, 5 en pouces.
+pub(crate) fn ecrit(mm: f64, unite: f64) -> String {
+    let d = if unite == 20.0 { 1e5 } else { 1e4 };
+    let v = (mm / mm_par(unite) * d).round() / d;
+    if v == 0.0 { "0".to_owned() } else { v.to_string() }
 }
 
 impl ProgramText {
+    /// Le programme est-il en pouces (`G20`) à la ligne `line` ?
+    pub fn en_pouces(&self, line: usize) -> bool {
+        let avant = self.lines.iter().take(line).filter_map(|l| prepare_line(l));
+        avant.filter_map(|l| unite_de(&words(&l))).next_back() == Some(20.0)
+    }
+
     /// Début du trajet en cours à la ligne `line` : le dernier `G0` écrit à cette ligne ou avant.
     /// On y revient sans marquer la pièce.
     pub fn restart_line(&self, line: usize) -> usize {
@@ -114,52 +141,82 @@ impl ProgramText {
     /// Le programme à partir de la ligne `line`, précédé de ce qu'il faut pour y arriver : unités,
     /// remontée au plus haut Z du début, broche en marche, position, puis descente à l'avance.
     pub fn resume(&self, line: usize) -> Result<Resume, String> {
+        self.repartir(line, false)
+    }
+
+    /// La suite du programme après une pause `M0` pendant laquelle la machine a bougé (`line` : la
+    /// ligne qui suit la pause). Comme [`Self::resume`], mais accepte une pause écrite avant les
+    /// premiers déplacements : l'outil à monter au départ.
+    pub fn resume_after_pause(&self, line: usize) -> Result<Resume, String> {
+        self.repartir(line, true)
+    }
+
+    fn repartir(&self, line: usize, pause: bool) -> Result<Resume, String> {
         if line >= self.lines.len() {
-            return Err("cette ligne n'existe pas".to_owned());
+            return Err(t!("cette ligne n'existe pas").to_owned());
         }
         let (mut motion, mut unit, mut plane, mut wcs) = (0.0, 21.0, 17.0, None);
         let (mut feed, mut speed, mut spin, mut tool) = (None, 0.0, 5.0, None);
+        // arrosage : brouillard (M7) et liquide (M8), séparés pour Grbl
+        let (mut mist, mut flood) = (false, false);
         let mut pos = [None::<f64>; 3];
         let mut top = f64::NEG_INFINITY;
         for clean in self.lines.iter().take(line).filter_map(|l| prepare_line(l)) {
             let w = words(&clean);
             let machine = w.contains(&('G', 53.0));
+            // `G20` et `G21` valent pour toute la ligne ; positions et avances sont suivies en mm
+            unit = unite_de(&w).unwrap_or(unit);
+            let k = mm_par(unit);
             for (letter, v) in w {
                 match letter {
                     'G' if v <= 3.0 && v.fract() == 0.0 => motion = v,
-                    'G' if v == 20.0 || v == 21.0 => unit = v,
                     'G' if (17.0..=19.0).contains(&v) => plane = v,
                     'G' if (54.0..=59.0).contains(&v) => wcs = Some(v),
-                    'G' if v == 91.0 => return Err("programme en coordonnées relatives (G91) : reprise impossible".to_owned()),
-                    'G' if v == 92.0 || v == 10.0 => return Err("le programme déplace son zéro : reprise impossible".to_owned()),
+                    'G' if v == 91.0 => return Err(t!("programme en coordonnées relatives (G91) : reprise impossible").to_owned()),
+                    'G' if v == 92.0 || v == 10.0 => return Err(t!("le programme déplace son zéro : reprise impossible").to_owned()),
                     'M' if (3.0..=5.0).contains(&v) => spin = v,
+                    'M' if v == 7.0 => mist = true,
+                    'M' if v == 8.0 => flood = true,
+                    'M' if v == 9.0 => (mist, flood) = (false, false),
                     'S' => speed = v,
-                    'F' => feed = Some(v),
+                    'F' => feed = Some(v * k),
                     'T' => tool = Some(v),
-                    'X' if !machine => pos[0] = Some(v),
-                    'Y' if !machine => pos[1] = Some(v),
+                    'X' if !machine => pos[0] = Some(v * k),
+                    'Y' if !machine => pos[1] = Some(v * k),
                     'Z' if !machine => {
-                        pos[2] = Some(v);
-                        top = top.max(v);
+                        pos[2] = Some(v * k);
+                        top = top.max(v * k);
                     }
                     _ => {}
                 }
             }
         }
-        let [Some(x), Some(y), Some(z)] = pos else {
-            return Err("position inconnue à cette ligne : démarrer au début".to_owned());
-        };
-        let n = |v: f64| format!("{}", (v * 10_000.0).round() / 10_000.0);
+        let [x, y, z] = pos;
+        let connue = if pause { z.is_some() || (x.is_none() && y.is_none()) } else { pos.iter().all(Option::is_some) };
+        if !connue {
+            return Err(t!("position inconnue à cette ligne : démarrer au début").to_owned());
+        }
+        if spin < 5.0 && speed <= 0.0 {
+            return Err(t!("la broche tourne à cette ligne, mais le programme ne dit pas à quelle vitesse (S) : démarrer au début").to_owned());
+        }
+        let n = |v: f64| ecrit(v, unit);
         let mut out = vec![format!("G{unit} G90 G{plane} G94")];
         out.extend(wcs.map(|w| format!("G{w}")));
         out.extend(tool.map(|t| format!("T{t}")));
-        out.push(format!("G0 Z{}", n(top)));
-        if spin < 5.0 && speed > 0.0 {
-            out.push(format!("M{spin} S{}", n(speed)));
+        out.extend(z.map(|_| format!("G0 Z{}", n(top))));
+        if spin < 5.0 {
+            out.push(format!("M{spin} S{}", ecrit(speed, 21.0)));
             out.push("G4 P3".to_owned());
         }
-        out.push(format!("G0 X{} Y{}", n(x), n(y)));
-        if z < top {
+        out.extend(mist.then(|| "M7".to_owned()));
+        out.extend(flood.then(|| "M8".to_owned()));
+        let xy: String = [('X', x), ('Y', y)].iter().filter_map(|(a, v)| v.map(|v| format!(" {a}{}", n(v)))).collect();
+        if !xy.is_empty() {
+            out.push(format!("G0{xy}"));
+        }
+        if let Some(z) = z
+            && z < top
+        {
             // descente au tiers de l'avance : la matière peut être restée
             out.push(format!("G1 Z{} F{}", n(z), n((feed.unwrap_or(150.0) / 3.0).max(10.0))));
         }
@@ -191,7 +248,8 @@ impl ProgramText {
         Ok(Resume {
             text: Self { lines: out, notes, material: self.material.clone() },
             tool: tool.unwrap_or(0.0) as u32,
-            position: [x, y, z],
+            position: pos.map(|v| v.unwrap_or(0.0)),
+            top_mm: z.map(|_| top),
             spindle: if spin < 5.0 { speed } else { 0.0 },
         })
     }
@@ -346,6 +404,39 @@ mod tests {
         assert_eq!((r.text.lines[*i].as_str(), note.as_str()), ("M0", "monter T2"));
         assert!(p.resume(2).is_err() && p.resume(99).is_err());
         assert!(ProgramText::parse("G91\nG0 X1 Y1 Z1\nX2\n").resume(2).is_err());
+    }
+
+    #[test]
+    fn a_resumed_program_gets_its_coolant_back_and_never_a_stopped_spindle() {
+        let p = ProgramText::parse("G21 G90\nM3 S9000\nM8\nG0 X0 Y0 Z5\nG1 Z-1 F150\nX10\nM9\nX20\nX30\n");
+        let r = p.resume(5).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(&r.text.lines[1..6], ["G0 Z5", "M3 S9000", "G4 P3", "M8", "G0 X0 Y0"]);
+        assert!(!p.resume(8).is_ok_and(|r| r.text.lines.contains(&"M8".to_owned())));
+        // broche en marche sans vitesse connue : on refuse plutôt que de couper broche arrêtée
+        let p = ProgramText::parse("G21 G90\nM3\nG0 X0 Y0 Z5\nG1 Z-1 F150\nX10\n");
+        assert!(p.resume(4).is_err_and(|e| e.contains("(S)")));
+    }
+
+    #[test]
+    fn after_a_pause_the_program_finds_its_place_again() {
+        let p = ProgramText::parse("G21 G90\nM3 S9000\nG0 X5 Y5 Z15\nG1 Z-1 F150\nG0 Z10\nM5\nM0\nM3 S8000\nG1 Z-1\n");
+        let r = p.resume_after_pause(7).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(r.text.lines, ["G21 G90 G17 G94", "G0 Z15", "G0 X5 Y5", "G1 Z10 F50", "F150", "G0", "M3S8000", "G1 Z-1"]);
+        assert_eq!(r.top_mm, Some(15.0));
+        // pause avant tout déplacement : rien à retrouver
+        let p = ProgramText::parse("G20 G90\n(monter T1)\nM0\nG0 Z1\nX1 Y1\nM0\nX2\n");
+        assert!(p.resume(2).is_err());
+        let r = p.resume_after_pause(2).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!((&r.text.lines[..], r.top_mm), (&["G20 G90 G17 G94", "G0 Z1", "X1 Y1", "M0", "X2"].map(String::from)[..], None));
+        assert_eq!(p.resume_after_pause(5).ok().and_then(|r| r.top_mm), Some(25.4));
+        // en pouces, la descente garde 10 mm/min au moins, pas 10 pouces/min
+        let p = ProgramText::parse("G20 G90\nM3 S9000\nG0 X1 Y1 Z0.5\nG1 Z-0.04 F1\nM0\nX2\n");
+        let r = p.resume_after_pause(5).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(r.text.lines, ["G20 G90 G17 G94", "G0 Z0.5", "M3 S9000", "G4 P3", "G0 X1 Y1", "G1 Z-0.04 F0.3937", "F1", "G1 X2"]);
+        assert_eq!((r.position, r.top_mm), ([25.4, 25.4, -1.016], Some(12.7)));
+        assert!(p.en_pouces(5) && !p.en_pouces(0));
+        // hauteur inconnue : on ne se déplace pas à l'aveugle
+        assert!(ProgramText::parse("G0 X1\nM0\nX2\n").resume_after_pause(2).is_err());
     }
 
     #[test]

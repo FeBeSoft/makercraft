@@ -3,6 +3,7 @@
 //! réglages des Options et relit le magasin quand l'outil est créé.
 
 use eframe::egui;
+use makercraft_langue::tf;
 use makercraft_assistant_reception::{Contexte, Reception};
 use makercraft_assistant_ui::{Fenetre, Issue, Style};
 
@@ -23,7 +24,7 @@ fn contexte(prefs: &Prefs) -> Contexte {
         assistants: prefs.assistants.clone(),
         ia: prefs.ia.clone(),
         fiches: prefs.fiches.clone(),
-        logiciel: format!("MakerCraft {}", about::version_label()),
+        logiciel: tf!("MakerCraft {}", about::version_label()),
         aide: aide::url("outils.reception"),
         memoire: prefs.memoire_reception.clone(),
         date: today(),

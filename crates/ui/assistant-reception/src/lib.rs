@@ -26,11 +26,13 @@ pub mod formes;
 pub mod ia;
 pub mod magasin;
 
+use makercraft_langue::unites;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
 
 use eframe::egui::{self, Color32, ColorImage, CornerRadius, Frame, Margin, Rect, RichText, Sense, Stroke, TextureHandle, TextureOptions, Ui, vec2};
+use makercraft_langue::{pl, t, tf};
 use makercraft_assistant_ui::{Aide, Assistant, Etape, Reglages, Style, champs};
 use makercraft_fiches as fiches;
 use makercraft_tooldb::{ACCESSORY_FAMILIES, Accessory, MoveKind, Reception as Entree, Supplier, Tool, ToolDb, parse_ai_answer};
@@ -235,7 +237,7 @@ impl Reception {
     /// Message de fin pour la barre d'état.
     pub fn bilan(&self) -> String {
         match self.numero {
-            Some(n) => format!("T{n} réceptionné : {} x {}. L'étiquette s'imprime depuis la fiche.", self.exemplaires(), self.nom.trim()),
+            Some(n) => tf!("T{n} réceptionné : {} x {}. L'étiquette s'imprime depuis la fiche.", self.exemplaires(), self.nom.trim()),
             None => String::new(),
         }
     }
@@ -320,17 +322,17 @@ impl Reception {
 
     fn nom_propose(&self) -> String {
         let f = self.forme_courante();
-        let mut n = f.nom.clone();
+        let mut n = formes::traduit(&f.nom).to_owned();
         if let Some(a) = self.v("A")
             && f.cotes.iter().any(|c| c == "A")
         {
             n.push_str(&format!(" {} °", mm(a)));
         }
         if let Some(d) = self.v("D1").filter(|_| f.cotes.iter().any(|c| c == "D1")) {
-            n.push_str(&format!(" Ø {}", mm(d)));
+            n.push_str(&format!(" Ø {}", mm(d))); // enregistré, en mm voulu
         }
         if let Some(z) = self.v("Z").filter(|_| f.cotes.iter().any(|c| c == "Z")) {
-            n.push_str(&format!(" {} dent{}", z as u32, if z >= 2.0 { "s" } else { "" }));
+            n.push_str(&format!(" {}", pl!(z as u32, "{n} dent", "{n} dents")));
         }
         n
     }
@@ -343,9 +345,9 @@ impl Reception {
             && let Some(i) = self.formes.par_type(k)
         {
             self.choisir_forme(i);
-            pris.push("forme");
+            pris.push(t!("forme"));
         }
-        for (code, x, quoi) in [("D1", a.diameter_mm, "Ø"), ("L2", a.flute_length_mm, "longueur de coupe"), ("L1", a.total_length_mm, "longueur totale"), ("D2", a.shank_mm, "queue"), ("A", a.angle_deg, "angle"), ("Z", a.flutes.map(f64::from), "dents")] {
+        for (code, x, quoi) in [("D1", a.diameter_mm, "Ø"), ("L2", a.flute_length_mm, t!("longueur de coupe")), ("L1", a.total_length_mm, t!("longueur totale")), ("D2", a.shank_mm, t!("queue")), ("A", a.angle_deg, t!("angle")), ("Z", a.flutes.map(f64::from), t!("dents"))] {
             if let Some(x) = x
                 && self.valeurs.contains_key(code)
             {
@@ -358,11 +360,11 @@ impl Reception {
         self.modifie = true;
         if let Some(n) = a.name {
             self.nom = n;
-            pris.push("nom");
+            pris.push(t!("nom"));
         }
         self.photo_ia = ia::photo_proposee(&self.reponse);
         self.suivre_pince();
-        self.note_ia = if pris.is_empty() { "Rien de lisible dans la réponse : saisis les cotes à la main.".to_owned() } else { format!("Repris : {}. Vérifie chaque cote outil en main.", pris.join(", ")) };
+        self.note_ia = if pris.is_empty() { t!("Rien de lisible dans la réponse : saisis les cotes à la main.").to_owned() } else { tf!("Repris : {}. Vérifie chaque cote outil en main.", pris.join(", ")) };
     }
 
     fn charger_photo(&mut self, octets: Vec<u8>, ext: String) {
@@ -370,7 +372,7 @@ impl Reception {
     }
 
     fn choisir_photo(&mut self) {
-        let Some(p) = rfd::FileDialog::new().add_filter("Image", &["png", "jpg", "jpeg"]).pick_file() else { return };
+        let Some(p) = rfd::FileDialog::new().add_filter(t!("Image"), &["png", "jpg", "jpeg"]).pick_file() else { return };
         if let (Ok(o), Some(e)) = (std::fs::read(&p), ext_image(&p.to_string_lossy())) {
             self.charger_photo(o, e);
         }
@@ -409,6 +411,8 @@ impl Reception {
             tip_diameter_mm: self.v("D3"),
             flute_length_mm: self.v("L2").filter(|x| *x > 0.0),
             shank_mm: self.v("D2").filter(|x| *x > 0.0),
+            // outil de la banque aux cotes retouchées : sa vitesse maxi reste
+            rpm_max: self.banque.as_ref().and_then(|b| self.outils.iter().find(|t| &t.id == b)).and_then(|t| t.rpm_max),
         };
         db.save_user_tool(&t)?;
         Ok(id)
@@ -432,19 +436,19 @@ impl Reception {
         let mut achat = Vec::new();
         if self.achat {
             if !self.reference.trim().is_empty() {
-                achat.push(("Référence".to_owned(), self.reference.trim().to_owned()));
+                achat.push((t!("Référence").to_owned(), self.reference.trim().to_owned()));
             }
             if !self.fournisseur.trim().is_empty() {
-                achat.push(("Fournisseur".to_owned(), self.fournisseur.trim().to_owned()));
+                achat.push((t!("Fournisseur").to_owned(), self.fournisseur.trim().to_owned()));
             }
             if self.prix > 0.0 {
-                achat.push(("Prix unitaire TTC".to_owned(), format!("{} €", mm((self.ttc() * 100.0).round() / 100.0))));
+                achat.push((t!("Prix unitaire TTC").to_owned(), makercraft_langue::monnaie::prix(self.ttc())));
             }
         }
-        achat.push(("Pince".to_owned(), format!("ER11 {} mm", mm(self.pince))));
-        achat.push(("Exemplaires".to_owned(), self.exemplaires().to_string()));
-        achat.push(("Seuil de réappro".to_owned(), format!("{} neuf(s)", self.seuil)));
-        fiches::FicheOutil { numero, perso: self.perso.trim().to_owned(), nom: self.nom.trim().to_owned(), forme: f.nom.clone(), cotes, achat, remarque: String::new(), date: self.ctx.date.clone() }
+        achat.push((t!("Pince").to_owned(), unites::texte(format!("ER11 {} mm", mm(self.pince)))));
+        achat.push((t!("Exemplaires").to_owned(), self.exemplaires().to_string()));
+        achat.push((t!("Seuil de réappro").to_owned(), tf!("{} neuf(s)", self.seuil)));
+        fiches::FicheOutil { numero, perso: self.perso.trim().to_owned(), nom: self.nom.trim().to_owned(), forme: formes::traduit(&f.nom).to_owned(), cotes, achat, remarque: String::new(), date: self.ctx.date.clone() }
     }
 
     fn compiler(&self, numero: u32) -> fiches::Result<fiches::Document> {
@@ -457,7 +461,7 @@ impl Reception {
         match self.compiler(n) {
             Ok(doc) => {
                 let nom = fiches::nom_fichier(&self.ctx.fiches.motif, &self.fiche(n));
-                self.apercu = Some(Apercu::new(ctx, "Aperçu de la fiche", &nom, doc, self.ctx.fiches.effacer_apercu));
+                self.apercu = Some(Apercu::new(ctx, t!("Aperçu de la fiche"), &nom, doc, self.ctx.fiches.effacer_apercu));
                 self.erreur_apercu.clear();
             }
             Err(e) => self.erreur_apercu = e.to_string(),
@@ -467,18 +471,18 @@ impl Reception {
     // --- étapes ---
 
     fn etape_type(&mut self, ui: &mut Ui, st: &Style) {
-        champs::groupe(ui, st, "Nature", |ui| {
-            champs::coche(ui, st, &mut self.achat, "Achat (cotes catalogue)", "Déjà en stock (cotes mesurées)");
+        champs::groupe(ui, st, t!("Nature"), |ui| {
+            champs::coche(ui, st, &mut self.achat, t!("Achat (cotes catalogue)"), t!("Déjà en stock (cotes mesurées)"));
             if self.achat {
-                champs::coche(ui, st, &mut self.avec_ia, "Préremplir avec l'IA", "Sans l'IA (saisie à la main)");
+                champs::coche(ui, st, &mut self.avec_ia, t!("Préremplir avec l'IA"), t!("Sans l'IA (saisie à la main)"));
             } else {
-                champs::note(ui, st, "Pour remplir le magasin avec les outils que tu as déjà : mesure-les au pied à coulisse, outil en main.");
+                champs::note(ui, st, t!("Pour remplir le magasin avec les outils que tu as déjà : mesure-les au pied à coulisse, outil en main."));
             }
         });
-        champs::groupe(ui, st, "Outil", |ui| {
-            let noms: Vec<String> = self.formes.forme.iter().map(|f| f.nom.clone()).collect();
+        champs::groupe(ui, st, t!("Outil"), |ui| {
+            let noms: Vec<String> = self.formes.forme.iter().map(|f| formes::traduit(&f.nom).to_owned()).collect();
             let mut choix = None;
-            champs::ligne(ui, st, "Forme", |ui| {
+            champs::ligne(ui, st, t!("Forme"), |ui| {
                 egui::ComboBox::from_id_salt("recep-forme").width(260.0).selected_text(noms.get(self.forme).cloned().unwrap_or_default()).show_ui(ui, |ui| {
                     for (i, n) in noms.iter().enumerate() {
                         if ui.selectable_label(i == self.forme, n).clicked() {
@@ -492,18 +496,18 @@ impl Reception {
             }
             ui.horizontal(|ui| {
                 ui.add_space(champs::LIBELLE + 8.0);
-                if ui.link("Outil non répertorié ? Le suggérer...").clicked() {
+                if ui.link(t!("Outil non répertorié ? Le suggérer...")).clicked() {
                     self.modale = Some(Modale::Suggestion(String::new()));
                 }
             });
             let kind = self.forme_courante().kind.clone();
             let liste: Vec<Tool> = self.outils.iter().filter(|t| t.kind == kind).cloned().collect();
             let mut pris = None;
-            champs::ligne(ui, st, "Partir de la banque", |ui| {
-                let cur = self.banque.as_ref().and_then(|id| liste.iter().find(|t| &t.id == id)).map_or("aucun (facultatif)".to_owned(), |t| t.name.clone());
+            champs::ligne(ui, st, t!("Partir de la banque"), |ui| {
+                let cur = self.banque.as_ref().and_then(|id| liste.iter().find(|t| &t.id == id)).map_or(t!("aucun (facultatif)").to_owned(), |t| makercraft_langue::banque(&t.name).to_owned());
                 egui::ComboBox::from_id_salt("recep-banque").width(360.0).selected_text(cur).show_ui(ui, |ui| {
                     for t in &liste {
-                        if ui.selectable_label(self.banque.as_deref() == Some(t.id.as_str()), &t.name).clicked() {
+                        if ui.selectable_label(self.banque.as_deref() == Some(t.id.as_str()), makercraft_langue::banque(&t.name)).clicked() {
                             pris = Some(t.clone());
                         }
                     }
@@ -513,20 +517,20 @@ impl Reception {
                 self.prendre_outil(&t);
             }
             if self.achat {
-                champs::ligne(ui, st, "Référence fabricant", |ui| champs::texte(ui, &mut self.reference, "ex. HAM 40-5680-4", 300.0));
+                champs::ligne(ui, st, t!("Référence fabricant"), |ui| champs::texte(ui, &mut self.reference, "ex. HAM 40-5680-4", 300.0));
             }
         });
-        champs::groupe(ui, st, "Photo de l'outil", |ui| {
+        champs::groupe(ui, st, t!("Photo de l'outil"), |ui| {
             ui.horizontal(|ui| {
-                if champs::bouton(ui, st, "Choisir une photo...", false, true).clicked() {
+                if champs::bouton(ui, st, t!("Choisir une photo..."), false, true).clicked() {
                     self.choisir_photo();
                 }
-                champs::bouton(ui, st, "Webcam", false, false).on_disabled_hover_text("Capture à la webcam : dans une prochaine version");
-                if self.photo.is_some() && champs::bouton(ui, st, "Retirer", false, true).clicked() {
+                champs::bouton(ui, st, t!("Webcam"), false, false).on_disabled_hover_text(t!("Capture à la webcam : dans une prochaine version"));
+                if self.photo.is_some() && champs::bouton(ui, st, t!("Retirer"), false, true).clicked() {
                     self.photo = None;
                 }
             });
-            champs::note(ui, st, if self.achat && self.avec_ia { "Ou glisse une image sur la fenêtre. L'IA peut aussi en proposer une à l'étape suivante." } else { "Ou glisse une image sur la fenêtre." });
+            champs::note(ui, st, if self.achat && self.avec_ia { t!("Ou glisse une image sur la fenêtre. L'IA peut aussi en proposer une à l'étape suivante.") } else { t!("Ou glisse une image sur la fenêtre.") });
         });
     }
 
@@ -539,25 +543,25 @@ impl Reception {
                     self.appliquer_reponse();
                 }
                 Ok(Err(e)) => {
-                    self.note_ia = format!("L'IA n'a pas répondu : {e}");
+                    self.note_ia = tf!("L'IA n'a pas répondu : {e}");
                     self.requete = None;
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => ui.ctx().request_repaint_after(std::time::Duration::from_millis(200)),
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => self.requete = None,
             }
         }
-        champs::groupe(ui, st, "Page du produit", |ui| {
-            champs::ligne(ui, st, "Lien", |ui| champs::texte(ui, &mut self.lien, "colle ou glisse le lien de la page", 340.0));
-            ui.add(egui::TextEdit::multiline(&mut self.texte_page).hint_text("Texte de la page produit (facultatif)").desired_rows(3).desired_width(f32::INFINITY));
+        champs::groupe(ui, st, t!("Page du produit"), |ui| {
+            champs::ligne(ui, st, t!("Lien"), |ui| champs::texte(ui, &mut self.lien, t!("colle ou glisse le lien de la page"), 340.0));
+            ui.add(egui::TextEdit::multiline(&mut self.texte_page).hint_text(t!("Texte de la page produit (facultatif)")).desired_rows(3).desired_width(f32::INFINITY));
         });
         let directe = self.ctx.ia.directe();
-        champs::groupe(ui, st, if directe { "Requête à ton IA" } else { "Copier-coller avec ton IA" }, |ui| {
+        champs::groupe(ui, st, if directe { t!("Requête à ton IA") } else { t!("Copier-coller avec ton IA") }, |ui| {
             if directe {
                 ui.horizontal(|ui| {
                     let libre = self.requete.is_none();
-                    if champs::bouton(ui, st, "Lancer la requête", true, libre).clicked() {
+                    if champs::bouton(ui, st, t!("Lancer la requête"), true, libre).clicked() {
                         self.requete = Some(ia::lancer(&self.ctx.ia, &self.reference, &self.lien, &self.texte_page));
-                        self.note_ia = "Requête envoyée...".to_owned();
+                        self.note_ia = t!("Requête envoyée...").to_owned();
                     }
                     if !libre {
                         ui.spinner();
@@ -566,19 +570,19 @@ impl Reception {
                 });
             } else {
                 ui.horizontal(|ui| {
-                    if champs::bouton(ui, st, "Copier la consigne", false, true).clicked() {
+                    if champs::bouton(ui, st, t!("Copier la consigne"), false, true).clicked() {
                         ui.ctx().copy_text(ia::consigne(&self.ctx.ia, &self.reference, &self.lien, &self.texte_page));
-                        self.note_ia = "Consigne copiée : colle-la dans ton IA.".to_owned();
+                        self.note_ia = t!("Consigne copiée : colle-la dans ton IA.").to_owned();
                     }
                     let lien = self.ctx.ia.lien_web.trim().to_owned();
-                    if champs::bouton(ui, st, "Ouvrir mon IA", false, !lien.is_empty()).clicked() {
+                    if champs::bouton(ui, st, t!("Ouvrir mon IA"), false, !lien.is_empty()).clicked() {
                         ui.ctx().open_url(egui::OpenUrl::new_tab(lien));
                     }
                 });
-                champs::note(ui, st, "Réglage de l'IA (lien, requête directe) : Options > IA.");
+                champs::note(ui, st, t!("Réglage de l'IA (lien, requête directe) : Options > IA."));
             }
-            ui.add(egui::TextEdit::multiline(&mut self.reponse).hint_text("Réponse de l'IA (colle-la ici)").desired_rows(5).desired_width(f32::INFINITY));
-            if champs::bouton(ui, st, "Appliquer la réponse", false, !self.reponse.trim().is_empty()).clicked() {
+            ui.add(egui::TextEdit::multiline(&mut self.reponse).hint_text(t!("Réponse de l'IA (colle-la ici)")).desired_rows(5).desired_width(f32::INFINITY));
+            if champs::bouton(ui, st, t!("Appliquer la réponse"), false, !self.reponse.trim().is_empty()).clicked() {
                 self.appliquer_reponse();
             }
             if !self.note_ia.is_empty() {
@@ -589,13 +593,13 @@ impl Reception {
 
     fn etape_dimensions(&mut self, ui: &mut Ui, st: &Style) {
         let f = self.forme_courante().clone();
-        let titre = if self.achat { "Cotes catalogue" } else { "Cotes mesurées" };
+        let titre = if self.achat { t!("Cotes catalogue") } else { t!("Cotes mesurées") };
         let mut change = false;
         champs::groupe(ui, st, titre, |ui| {
             for code in &f.cotes {
                 let Some(d) = self.formes.cote.get(code).cloned() else { continue };
                 let calc = f.calculee(code);
-                let lib = format!("{code}   {}", d.nom);
+                let lib = format!("{code}   {}", formes::traduit(&d.nom));
                 champs::ligne(ui, st, &lib, |ui| {
                     let v = self.valeurs.entry(code.clone()).or_insert(d.defaut);
                     let r = if d.entier {
@@ -613,7 +617,7 @@ impl Reception {
                         self.actif = Some(code.clone());
                     }
                     if calc {
-                        ui.label(RichText::new("calculée").size(12.0).color(st.discret));
+                        ui.label(RichText::new(t!("calculée")).size(12.0).color(st.discret));
                     }
                 });
             }
@@ -632,20 +636,20 @@ impl Reception {
             self.nom.clone_from(&propose);
         }
         self.nom_auto = propose;
-        champs::groupe(ui, st, "Nom de la fiche", |ui| {
+        champs::groupe(ui, st, t!("Nom de la fiche"), |ui| {
             let w = ui.available_width().min(420.0);
-            champs::texte(ui, &mut self.nom, "ex. Fraise plate Ø 3,175 2 dents", w);
-            champs::note(ui, st, "Proposé d'après la forme et les cotes ; tu peux le changer.");
+            champs::texte(ui, &mut self.nom, t!("ex. Fraise plate Ø 3,175 2 dents"), w);
+            champs::note(ui, st, t!("Proposé d'après la forme et les cotes ; tu peux le changer."));
         });
     }
 
     fn etape_achat(&mut self, ui: &mut Ui, st: &Style) {
-        champs::groupe(ui, st, "Fournisseur", |ui| {
+        champs::groupe(ui, st, t!("Fournisseur"), |ui| {
             let mut ajouter = false;
-            champs::ligne(ui, st, "Fournisseur", |ui| {
-                let cur = if self.fournisseur.is_empty() { "choisir...".to_owned() } else { self.fournisseur.clone() };
+            champs::ligne(ui, st, t!("Fournisseur"), |ui| {
+                let cur = if self.fournisseur.is_empty() { t!("choisir...").to_owned() } else { self.fournisseur.clone() };
                 egui::ComboBox::from_id_salt("recep-fournisseur").width(300.0).selected_text(cur).show_ui(ui, |ui| {
-                    if ui.selectable_label(false, RichText::new("Ajouter...").strong()).clicked() {
+                    if ui.selectable_label(false, RichText::new(t!("Ajouter...")).strong()).clicked() {
                         ajouter = true;
                     }
                     ui.separator();
@@ -665,33 +669,33 @@ impl Reception {
             }
             ui.horizontal(|ui| {
                 ui.add_space(champs::LIBELLE + 8.0);
-                champs::bouton(ui, st, "Consulter le catalogue en ligne MakerCraft", false, false).on_disabled_hover_text("Catalogue en ligne : à venir");
+                champs::bouton(ui, st, t!("Consulter le catalogue en ligne MakerCraft"), false, false).on_disabled_hover_text(t!("Catalogue en ligne : à venir"));
             });
         });
-        champs::groupe(ui, st, "Prix et quantité", |ui| {
+        champs::groupe(ui, st, t!("Prix et quantité"), |ui| {
             let ht = self.ctx.assistants.prix_ht;
-            champs::ligne(ui, st, if ht { "Prix unitaire HT" } else { "Prix unitaire TTC" }, |ui| {
-                champs::nombre(ui, &mut self.prix, 0.0, 2000.0, "€");
+            champs::ligne(ui, st, if ht { t!("Prix unitaire HT") } else { t!("Prix unitaire TTC") }, |ui| {
+                champs::prix(ui, &mut self.prix);
                 if ht && self.prix > 0.0 {
-                    ui.label(RichText::new(format!("soit {} € TTC", mm((self.ttc() * 100.0).round() / 100.0))).size(12.5).color(st.faible));
+                    ui.label(RichText::new(tf!("soit {} TTC", makercraft_langue::monnaie::prix(self.ttc()))).size(12.5).color(st.faible));
                 }
             });
-            champs::ligne(ui, st, "Quantité reçue", |ui| champs::entier(ui, &mut self.quantite, 1, 500, ""));
+            champs::ligne(ui, st, t!("Quantité reçue"), |ui| champs::entier(ui, &mut self.quantite, 1, 500, ""));
         });
     }
 
     fn etape_montage(&mut self, ui: &mut Ui, st: &Style) {
-        champs::groupe(ui, st, "Pince", |ui| {
+        champs::groupe(ui, st, t!("Pince"), |ui| {
             let mut choix = None;
-            champs::ligne(ui, st, "Pince ER11 préconisée", |ui| {
-                egui::ComboBox::from_id_salt("recep-pince").width(160.0).selected_text(format!("{} mm", mm(self.pince))).show_ui(ui, |ui| {
+            champs::ligne(ui, st, t!("Pince ER11 préconisée"), |ui| {
+                egui::ComboBox::from_id_salt("recep-pince").width(160.0).selected_text(unites::texte(format!("{} mm", mm(self.pince)))).show_ui(ui, |ui| {
                     for c in PINCES {
-                        if ui.selectable_label((c - self.pince).abs() < 1e-6, format!("{} mm", mm(c))).clicked() {
+                        if ui.selectable_label((c - self.pince).abs() < 1e-6, unites::texte(format!("{} mm", mm(c)))).clicked() {
                             choix = Some(c);
                         }
                     }
                 });
-                if !self.pince_auto && champs::bouton(ui, st, "Suivre la queue", false, true).clicked() {
+                if !self.pince_auto && champs::bouton(ui, st, t!("Suivre la queue"), false, true).clicked() {
                     self.pince_auto = true;
                     self.suivre_pince();
                 }
@@ -702,10 +706,10 @@ impl Reception {
             }
             let stock = self.db.as_ref().and_then(|db| db.collet_for(self.pince).ok().flatten());
             match &stock {
-                Some(a) if a.qty > 0 => champs::note(ui, st, &format!("En stock : {} x {}.", a.qty, a.name)),
+                Some(a) if a.qty > 0 => champs::note(ui, st, &tf!("En stock : {} x {}.", a.qty, a.name)),
                 _ => {
-                    champs::alerte(ui, st, &format!("Pas de pince ER11 {} mm en stock.", mm(self.pince)));
-                    if self.ctx.assistants.accessoire_absent && champs::bouton(ui, st, "Ajouter à la liste d'achat", false, true).clicked() {
+                    champs::alerte(ui, st, &tf!("Pas de pince ER11 {} mm en stock.", mm(self.pince)));
+                    if self.ctx.assistants.accessoire_absent && champs::bouton(ui, st, t!("Ajouter à la liste d'achat"), false, true).clicked() {
                         self.note_pince = self.pince_a_acheter(stock);
                     }
                 }
@@ -714,14 +718,14 @@ impl Reception {
                 champs::note(ui, st, &self.note_pince);
             }
         });
-        champs::groupe(ui, st, "Stock", |ui| {
+        champs::groupe(ui, st, t!("Stock"), |ui| {
             if self.achat {
-                champs::ligne(ui, st, "Exemplaires reçus", |ui| ui.label(format!("{} neuf(s)", self.quantite)));
+                champs::ligne(ui, st, t!("Exemplaires reçus"), |ui| ui.label(tf!("{} neuf(s)", self.quantite)));
             } else {
-                champs::ligne(ui, st, "Neufs", |ui| champs::entier(ui, &mut self.neufs, 0, 500, ""));
-                champs::ligne(ui, st, "En service", |ui| champs::entier(ui, &mut self.service, 0, 50, ""));
+                champs::ligne(ui, st, t!("Neufs"), |ui| champs::entier(ui, &mut self.neufs, 0, 500, ""));
+                champs::ligne(ui, st, t!("En service"), |ui| champs::entier(ui, &mut self.service, 0, 50, ""));
             }
-            champs::ligne(ui, st, "Seuil de réappro", |ui| champs::entier(ui, &mut self.seuil, 0, 50, "neuf(s)"));
+            champs::ligne(ui, st, t!("Seuil de réappro"), |ui| champs::entier(ui, &mut self.seuil, 0, 50, t!("neuf(s)")));
         });
     }
 
@@ -731,54 +735,54 @@ impl Reception {
         let res = match existante {
             Some(a) => db.want_accessory(a.id, 1),
             None => db
-                .save_accessory(&Accessory { family: ACCESSORY_FAMILIES[0].to_owned(), name: format!("ER11 {} mm", mm(self.pince)), diameter_mm: Some(self.pince), wanted: 1, ..Accessory::default() })
+                .save_accessory(&Accessory { family: ACCESSORY_FAMILIES[0].to_owned(), name: format!("ER11 {} mm", mm(self.pince)), diameter_mm: Some(self.pince), wanted: 1, ..Accessory::default() }) // enregistré, en mm voulu
                 .map(|_| ()),
         };
         match res {
-            Ok(()) => format!("Pince ER11 {} mm ajoutée à la liste d'achat.", mm(self.pince)),
-            Err(e) => format!("Liste d'achat : {e}"),
+            Ok(()) => tf!("Pince ER11 {} mm ajoutée à la liste d'achat.", mm(self.pince)),
+            Err(e) => tf!("Liste d'achat : {e}"),
         }
     }
 
     fn etape_verif(&mut self, ui: &mut Ui, st: &Style) {
         let f = self.forme_courante().clone();
-        champs::groupe(ui, st, "Résumé", |ui| {
+        champs::groupe(ui, st, t!("Résumé"), |ui| {
             let mut lignes = vec![
-                ("Outil", format!("{} · {}", f.nom, if self.nom.trim().is_empty() { "(sans nom)" } else { self.nom.trim() })),
+                (t!("Outil"), format!("{} · {}", formes::traduit(&f.nom), if self.nom.trim().is_empty() { t!("(sans nom)") } else { self.nom.trim() })),
                 (
-                    "Cotes",
-                    f.cotes.iter().filter_map(|c| self.v(c).map(|v| format!("{c} {}", if self.formes.cote.get(c).is_some_and(|d| d.entier) { (v.round() as i64).to_string() } else { mm(v) }))).collect::<Vec<_>>().join(" · "),
+                    t!("Cotes"),
+                    f.cotes.iter().filter_map(|c| self.v(c).map(|v| format!("{c} {}", if self.formes.cote.get(c).is_some_and(|d| d.entier) { (v.round() as i64).to_string() } else if self.formes.cote.get(c).is_some_and(|d| d.unite == "mm") { unites::nombre(v) } else { mm(v) }))).collect::<Vec<_>>().join(" · "),
                 ),
             ];
             if self.achat {
-                lignes.push(("Achat", format!("{} · {} · {} € TTC · {} reçu(s)", if self.reference.is_empty() { "-" } else { &self.reference }, if self.fournisseur.is_empty() { "-" } else { &self.fournisseur }, mm((self.ttc() * 100.0).round() / 100.0), self.quantite)));
+                lignes.push((t!("Achat"), tf!("{} · {} · {} TTC · {} reçu(s)", if self.reference.is_empty() { "-" } else { &self.reference }, if self.fournisseur.is_empty() { "-" } else { &self.fournisseur }, makercraft_langue::monnaie::prix(self.ttc()), self.quantite)));
             } else {
-                lignes.push(("Stock", format!("{} neuf(s), {} en service", self.neufs, self.service)));
+                lignes.push((t!("Stock"), tf!("{} neuf(s), {} en service", self.neufs, self.service)));
             }
-            lignes.push(("Montage", format!("pince ER11 {} mm · seuil {}", mm(self.pince), self.seuil)));
+            lignes.push((t!("Montage"), tf!("pince ER11 {} mm · seuil {}", mm(self.pince), self.seuil)));
             if self.photo.is_some() {
-                lignes.push(("Photo", "jointe".to_owned()));
+                lignes.push((t!("Photo"), t!("jointe").to_owned()));
             }
             for (k, v) in lignes {
                 champs::ligne(ui, st, k, |ui| ui.add(egui::Label::new(v).wrap()));
             }
         });
-        champs::groupe(ui, st, "Numérotation", |ui| {
+        champs::groupe(ui, st, t!("Numérotation"), |ui| {
             let t = match self.numero_prevu() {
-                Some((n, true)) => format!("T{n} (même référence au magasin : réappro)"),
-                Some((n, false)) => format!("T{n} (numéro du G-code et de l'étiquette)"),
-                None => "base d'outils indisponible".to_owned(),
+                Some((n, true)) => tf!("T{n} (même référence au magasin : réappro)"),
+                Some((n, false)) => tf!("T{n} (numéro du G-code et de l'étiquette)"),
+                None => t!("base d'outils indisponible").to_owned(),
             };
-            champs::ligne(ui, st, "Numéro T", |ui| ui.label(RichText::new(t).strong()));
-            champs::ligne(ui, st, "N° personnel (facultatif)", |ui| champs::texte(ui, &mut self.perso, "ex. A-03", 160.0));
+            champs::ligne(ui, st, t!("Numéro T"), |ui| ui.label(RichText::new(t).strong()));
+            champs::ligne(ui, st, t!("N° personnel (facultatif)"), |ui| champs::texte(ui, &mut self.perso, "ex. A-03", 160.0));
         });
-        champs::groupe(ui, st, "Fiche outil", |ui| {
+        champs::groupe(ui, st, t!("Fiche outil"), |ui| {
             ui.horizontal(|ui| {
-                if champs::bouton(ui, st, "Prévisualiser la fiche", false, true).clicked() {
+                if champs::bouton(ui, st, t!("Prévisualiser la fiche"), false, true).clicked() {
                     self.previsualiser(ui.ctx());
                 }
                 if self.ctx.fiches.pdf_auto {
-                    ui.label(RichText::new(format!("enregistrée d'office dans {}", self.ctx.fiches.dossier_fiches().display())).size(12.0).color(st.faible));
+                    ui.label(RichText::new(tf!("enregistrée d'office dans {}", self.ctx.fiches.dossier_fiches().display())).size(12.0).color(st.faible));
                 }
             });
             if !self.erreur_apercu.is_empty() {
@@ -795,20 +799,20 @@ impl Reception {
                 let mut fin = None;
                 egui::Modal::new(egui::Id::unique("recep-fournisseur-ajout")).frame(cadre).show(ctx, |ui| {
                     ui.set_width(440.0);
-                    ui.label(RichText::new("Nouveau fournisseur").strong().size(16.0));
+                    ui.label(RichText::new(t!("Nouveau fournisseur")).strong().size(16.0));
                     ui.add_space(6.0);
-                    champs::ligne(ui, st, "Nom", |ui| champs::texte(ui, &mut s.name, "ex. Sorotec", 220.0));
-                    champs::ligne(ui, st, "Site", |ui| champs::texte(ui, &mut s.site, "https://...", 220.0));
-                    champs::ligne(ui, st, "Remarque", |ui| champs::texte(ui, &mut s.note, "", 220.0));
+                    champs::ligne(ui, st, t!("Nom"), |ui| champs::texte(ui, &mut s.name, t!("ex. Sorotec"), 220.0));
+                    champs::ligne(ui, st, t!("Site"), |ui| champs::texte(ui, &mut s.site, "https://...", 220.0));
+                    champs::ligne(ui, st, t!("Remarque"), |ui| champs::texte(ui, &mut s.note, "", 220.0));
                     if !err.is_empty() {
                         champs::alerte(ui, st, &err);
                     }
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
-                        if champs::bouton(ui, st, "Enregistrer", true, !s.name.trim().is_empty()).clicked() {
+                        if champs::bouton(ui, st, t!("Enregistrer"), true, !s.name.trim().is_empty()).clicked() {
                             fin = Some(true);
                         }
-                        if champs::bouton(ui, st, "Annuler", false, true).clicked() {
+                        if champs::bouton(ui, st, t!("Annuler"), false, true).clicked() {
                             fin = Some(false);
                         }
                     });
@@ -834,12 +838,12 @@ impl Reception {
                 let mut fin = false;
                 egui::Modal::new(egui::Id::unique("recep-suggestion")).frame(cadre).show(ctx, |ui| {
                     ui.set_width(460.0);
-                    ui.label(RichText::new("Suggérer un outil non répertorié").strong().size(16.0));
-                    champs::note(ui, st, "Décris la forme et ses cotes (une photo ou un lien aide beaucoup). Une nouvelle forme demande une mise à jour de MakerCraft.");
+                    ui.label(RichText::new(t!("Suggérer un outil non répertorié")).strong().size(16.0));
+                    champs::note(ui, st, t!("Décris la forme et ses cotes (une photo ou un lien aide beaucoup). Une nouvelle forme demande une mise à jour de MakerCraft."));
                     ui.add(egui::TextEdit::multiline(&mut t).desired_rows(5).desired_width(f32::INFINITY));
                     ui.add_space(6.0);
                     ui.horizontal(|ui| {
-                        if champs::bouton(ui, st, "Envoyer par courriel", true, !t.trim().is_empty()).clicked() {
+                        if champs::bouton(ui, st, t!("Envoyer par courriel"), true, !t.trim().is_empty()).clicked() {
                             let corps: String = t.chars().map(|c| match c {
                                 ' ' => "%20".to_owned(),
                                 '\n' => "%0A".to_owned(),
@@ -848,13 +852,13 @@ impl Reception {
                                 '#' => "%23".to_owned(),
                                 c => c.to_string(),
                             }).collect();
-                            ctx.open_url(egui::OpenUrl::new_tab(format!("mailto:makercraft@fe-be.fr?subject=Forme%20d'outil%20%C3%A0%20ajouter&body={corps}")));
+                            ctx.open_url(egui::OpenUrl::new_tab(tf!("mailto:makercraft@fe-be.fr?subject=Forme%20d'outil%20%C3%A0%20ajouter&body={corps}")));
                             fin = true;
                         }
-                        if champs::bouton(ui, st, "Copier", false, !t.trim().is_empty()).clicked() {
+                        if champs::bouton(ui, st, t!("Copier"), false, !t.trim().is_empty()).clicked() {
                             ctx.copy_text(t.clone());
                         }
-                        if champs::bouton(ui, st, "Fermer", false, true).clicked() {
+                        if champs::bouton(ui, st, t!("Fermer"), false, true).clicked() {
                             fin = true;
                         }
                     });
@@ -873,7 +877,7 @@ impl Reception {
 
 impl Assistant for Reception {
     fn titre(&self) -> String {
-        "Réception d'un outil".to_owned()
+        t!("Réception d'un outil").to_owned()
     }
 
     fn icone(&self, p: &egui::Painter, r: Rect, c: Color32) {
@@ -888,36 +892,36 @@ impl Assistant for Reception {
 
     fn etapes(&self) -> Vec<Etape> {
         vec![
-            Etape::new("type", "Type d'outil", true),
-            Etape::new("ia", "Préremplir par IA", self.achat && self.avec_ia),
-            Etape::new("dimensions", "Dimensions", true),
-            Etape::new("achat", "Référence et achat", self.achat),
-            Etape::new("montage", "Montage et stock", true),
-            Etape::new("verif", "Vérification", true),
+            Etape::new("type", t!("Type d'outil"), true),
+            Etape::new("ia", t!("Préremplir par IA"), self.achat && self.avec_ia),
+            Etape::new("dimensions", t!("Dimensions"), true),
+            Etape::new("achat", t!("Référence et achat"), self.achat),
+            Etape::new("montage", t!("Montage et stock"), true),
+            Etape::new("verif", t!("Vérification"), true),
         ]
     }
 
     fn consigne(&self, etape: &str) -> String {
         match etape {
-            "type" => "Dis ce que tu ajoutes au magasin. Regarde l'outil lui-même, pas seulement la page produit : des fraises boule ont déjà été prises pour des plates.",
-            "ia" => "Tout ce que l'IA doit lire se rassemble ici. Elle ne remplit que les champs sûrs ; les autres se mesurent.",
+            "type" => t!("Dis ce que tu ajoutes au magasin. Regarde l'outil lui-même, pas seulement la page produit : des fraises boule ont déjà été prises pour des plates."),
+            "ia" => t!("Tout ce que l'IA doit lire se rassemble ici. Elle ne remplit que les champs sûrs ; les autres se mesurent."),
             "dimensions" => {
                 if self.achat {
-                    "Recopie les cotes du catalogue. Les codes du dessin sont ceux des champs."
+                    t!("Recopie les cotes du catalogue. Les codes du dessin sont ceux des champs.")
                 } else {
-                    "Mesure au pied à coulisse, outil en main. Les codes du dessin sont ceux des champs."
+                    t!("Mesure au pied à coulisse, outil en main. Les codes du dessin sont ceux des champs.")
                 }
             }
-            "achat" => "Le fournisseur vient de la liste des achats. Le prix sert à la liste d'achat et aux dépenses.",
-            "montage" => "La pince est préconisée d'après le Ø de queue. Le seuil déclenche la liste d'achat.",
-            _ => "Relis avant de créer la fiche. Le numéro T est celui du G-code et de l'étiquette.",
+            "achat" => t!("Le fournisseur vient de la liste des achats. Le prix sert à la liste d'achat et aux dépenses."),
+            "montage" => t!("La pince est préconisée d'après le Ø de queue. Le seuil déclenche la liste d'achat."),
+            _ => t!("Relis avant de créer la fiche. Le numéro T est celui du G-code et de l'étiquette."),
         }
         .to_owned()
     }
 
     fn contenu(&mut self, ui: &mut Ui, etape: &str, st: &Style) {
         if let Some(e) = &self.erreur_db {
-            champs::alerte(ui, st, &format!("Base d'outils illisible : {e}"));
+            champs::alerte(ui, st, &tf!("Base d'outils illisible : {e}"));
             return;
         }
         if matches!(etape, "type" | "ia") {
@@ -952,7 +956,7 @@ impl Assistant for Reception {
                     dessin::outil(&p, r, f.profil, &self.valeurs, &f.cotes, self.actif.as_deref(), st);
                 } else {
                     if self.apercu_pince.is_none() {
-                        let png = makercraft_tooldb::bibliotheque::modele_famille(&self.ctx.dossier_bibliotheque, "Pinces ER11").and_then(|m| makercraft_tooldb::bibliotheque::apercu_3d(&m));
+                        let png = makercraft_tooldb::bibliotheque::modele_famille(&self.ctx.dossier_bibliotheque, t!("Pinces ER11")).and_then(|m| makercraft_tooldb::bibliotheque::apercu_3d(&m));
                         self.apercu_pince = Some(png.and_then(|o| texture(ui.ctx(), "recep-pince", &o)));
                     }
                     if let Some(Some(t)) = &self.apercu_pince {
@@ -961,7 +965,7 @@ impl Assistant for Reception {
                         let k = (zone.width() / s.x).min(zone.height() / s.y);
                         p.image(t.id(), Rect::from_center_size(zone.center(), s * k), Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
                     }
-                    p.text(egui::pos2(r.center().x, r.bottom() - 8.0), egui::Align2::CENTER_BOTTOM, format!("Pince ER11 {} mm", mm(self.pince)), egui::FontId::proportional(13.0), st.faible);
+                    p.text(egui::pos2(r.center().x, r.bottom() - 8.0), egui::Align2::CENTER_BOTTOM, tf!("Pince ER11 {} mm", mm(self.pince)), egui::FontId::proportional(13.0), st.faible);
                 }
             }
             _ => {
@@ -971,22 +975,22 @@ impl Assistant for Reception {
                     }
                     match &ph.texture {
                         Some(t) => peindre_image(ui, t, ui.available_size()),
-                        None => champs::note(ui, st, "Image illisible."),
+                        None => champs::note(ui, st, t!("Image illisible.")),
                     }
                 }
                 if etape == "ia"
                     && let Some(url) = self.photo_ia.clone()
                 {
                     ui.add_space(8.0);
-                    champs::note(ui, st, "Photo proposée par l'IA :");
-                    ui.hyperlink_to("voir", &url);
-                    if champs::bouton(ui, st, "Garder cette photo", false, true).clicked() {
+                    champs::note(ui, st, t!("Photo proposée par l'IA :"));
+                    ui.hyperlink_to(t!("voir"), &url);
+                    if champs::bouton(ui, st, t!("Garder cette photo"), false, true).clicked() {
                         match ia::telecharger_image(&url) {
                             Ok((o, e)) => {
                                 self.charger_photo(o, e);
                                 self.photo_ia = None;
                             }
-                            Err(e) => self.note_ia = format!("Photo non téléchargée : {e}"),
+                            Err(e) => self.note_ia = tf!("Photo non téléchargée : {e}"),
                         }
                     }
                 }
@@ -1001,35 +1005,35 @@ impl Assistant for Reception {
                 if let Some(e) = f.erreurs(&self.valeurs).into_iter().next() {
                     Some(e)
                 } else if self.nom.trim().is_empty() {
-                    Some("Donne un nom à la fiche.".to_owned())
+                    Some(t!("Donne un nom à la fiche.").to_owned())
                 } else {
                     None
                 }
             }
-            "montage" if !self.achat && self.neufs + self.service == 0 => Some("Indique au moins un exemplaire.".to_owned()),
-            "ia" if self.requete.is_some() => Some("Requête en cours...".to_owned()),
-            _ => self.db.is_none().then(|| "Base d'outils indisponible.".to_owned()),
+            "montage" if !self.achat && self.neufs + self.service == 0 => Some(t!("Indique au moins un exemplaire.").to_owned()),
+            "ia" if self.requete.is_some() => Some(t!("Requête en cours...").to_owned()),
+            _ => self.db.is_none().then(|| t!("Base d'outils indisponible.").to_owned()),
         }
     }
 
     fn aide(&self, etape: &str) -> Aide {
         let texte = match etape {
-            "type" => "« Achat » : un outil que tu viens de recevoir, avec sa référence et ses cotes catalogue. « Déjà en stock » : un outil de l'atelier que tu ajoutes au magasin, cotes mesurées. La forme décide des cotes demandées ensuite.",
-            "ia" => "En copier-coller, MakerCraft ne se connecte à rien : copie la consigne, colle-la dans ton IA, puis colle sa réponse. Avec la requête directe (Options > IA), le bouton fait tout. Tu peux glisser un raccourci Internet (.url) sur la fenêtre.",
-            "dimensions" => "D1 Ø de coupe, D2 Ø de queue, D3 Ø de pointe, L1 longueur totale, L2 longueur de coupe, R1 rayon de bout, A angle de pointe, Z nombre de dents. La cote du champ survolé s'allume en orange sur le dessin.",
-            "achat" => "« Ajouter... » en tête de liste crée un fournisseur. Les prix sont TTC ; la saisie HT se règle dans Options > Assistants, avec le taux de TVA.",
-            "montage" => "La pince ER11 doit avoir le Ø de la queue. Si elle manque, ajoute-la à la liste d'achat : elle apparaîtra dans l'onglet Achats.",
-            _ => "Le numéro T ne change jamais et n'est jamais redonné. Le numéro personnel est libre (ancien marquage de la boîte, par exemple). « Prévisualiser la fiche » produit un PDF temporaire, effacé à la fermeture s'il n'est ni enregistré ni imprimé.",
+            "type" => t!("« Achat » : un outil que tu viens de recevoir, avec sa référence et ses cotes catalogue. « Déjà en stock » : un outil de l'atelier que tu ajoutes au magasin, cotes mesurées. La forme décide des cotes demandées ensuite."),
+            "ia" => t!("En copier-coller, MakerCraft ne se connecte à rien : copie la consigne, colle-la dans ton IA, puis colle sa réponse. Avec la requête directe (Options > IA), le bouton fait tout. Tu peux glisser un raccourci Internet (.url) sur la fenêtre."),
+            "dimensions" => t!("D1 Ø de coupe, D2 Ø de queue, D3 Ø de pointe, L1 longueur totale, L2 longueur de coupe, R1 rayon de bout, A angle de pointe, Z nombre de dents. La cote du champ survolé s'allume en orange sur le dessin."),
+            "achat" => t!("« Ajouter... » en tête de liste crée un fournisseur. Les prix sont TTC ; la saisie HT se règle dans Options > Assistants, avec le taux de TVA."),
+            "montage" => t!("La pince ER11 doit avoir le Ø de la queue. Si elle manque, ajoute-la à la liste d'achat : elle apparaîtra dans l'onglet Achats."),
+            _ => t!("Le numéro T ne change jamais et n'est jamais redonné. Le numéro personnel est libre (ancien marquage de la boîte, par exemple). « Prévisualiser la fiche » produit un PDF temporaire, effacé à la fermeture s'il n'est ni enregistré ni imprimé."),
         };
         Aide { texte: texte.to_owned(), page: Some(self.ctx.aide.clone()) }
     }
 
     fn libelle_fin(&self) -> String {
-        "Créer la fiche".to_owned()
+        t!("Créer la fiche").to_owned()
     }
 
     fn terminer(&mut self) -> Result<(), String> {
-        let Some(db) = &self.db else { return Err("base d'outils indisponible".to_owned()) };
+        let Some(db) = &self.db else { return Err(t!("base d'outils indisponible").to_owned()) };
         let nom = self.nom.trim().to_owned();
         let r = (|| -> makercraft_tooldb::Result<u32> {
             let tool_id = self.outil_final(db)?;
@@ -1047,7 +1051,7 @@ impl Assistant for Reception {
             };
             let n = db.receive(&e, &self.ctx.date)?;
             if !self.achat && self.service > 0 {
-                db.record_move(n, MoveKind::MiseEnService, self.service, "déjà en stock", &self.ctx.date)?;
+                db.record_move(n, MoveKind::MiseEnService, self.service, t!("déjà en stock"), &self.ctx.date)?;
             }
             let mut it = db.stock_item(n)?;
             if let Some(ph) = &self.photo {
@@ -1057,7 +1061,8 @@ impl Assistant for Reception {
                 it.photo = p.to_string_lossy().into_owned();
             }
             if let Some(l1) = self.v("L1").filter(|_| it.note.is_empty()) {
-                it.note = format!("longueur totale {} mm", mm(l1));
+                // relue par `magasin::longueur_totale`
+                it.note = format!("longueur totale {} mm", mm(l1)); // enregistré, en mm voulu
             }
             db.update_stock_item(&it)?;
             Ok(n)

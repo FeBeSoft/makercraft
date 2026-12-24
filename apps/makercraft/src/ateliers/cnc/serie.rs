@@ -5,6 +5,7 @@
 //! L'idée du modèle rempli ligne par ligne vient des outils de production de plaquettes ; le code
 //! est écrit pour MakerCraft.
 
+use makercraft_langue::tf;
 use makercraft_c2d::Contour;
 use makercraft_dao::Sketch;
 use makercraft_dao::text::{self, Align, Font, Support, TextSpec};
@@ -228,7 +229,7 @@ impl Variantes {
                 continue;
             }
             let Some(spec) = reglages(s) else {
-                remarques.push(format!("Texte par copie « {} » : police introuvable, toutes les copies portent le même texte", s.layer));
+                remarques.push(tf!("Texte par copie « {} » : police introuvable, toutes les copies portent le même texte", s.layer));
                 continue;
             };
             let trace = |k: usize| -> Result<Vec<Contour>, String> {
@@ -244,13 +245,13 @@ impl Variantes {
             let (a, b) = match trace(0) {
                 Ok(v) => (bornes(&v), bornes(&poses)),
                 Err(e) => {
-                    remarques.push(format!("Texte par copie « {} » : {e}", s.layer));
+                    remarques.push(tf!("Texte par copie « {} » : {e}", s.layer));
                     continue;
                 }
             };
             let taille = |b: &Bounds2| b.max - b.min;
             if a.is_empty() || (taille(&a) - taille(&b)).length() > 0.1 {
-                remarques.push(format!("Texte par copie « {} » : le texte a été modifié dans le dessin, toutes les copies portent le même. Rouvrez-le avec le bouton Texte", s.layer));
+                remarques.push(tf!("Texte par copie « {} » : le texte a été modifié dans le dessin, toutes les copies portent le même. Rouvrez-le avec le bouton Texte", s.layer));
                 continue;
             }
             let d = b.min - a.min;
@@ -259,16 +260,16 @@ impl Variantes {
                 v.push(match trace(k) {
                     Ok(c) => c.into_iter().map(|c| Contour { points: c.points.iter().map(|p| *p + d).collect(), closed: c.closed }).collect(),
                     Err(e) => {
-                        remarques.push(format!("Texte de la copie {} : {e}", k + 1));
+                        remarques.push(tf!("Texte de la copie {} : {e}", k + 1));
                         Vec::new()
                     }
                 });
             }
             let reste = s.rows.len().saturating_sub(s.first);
             if reste < n {
-                remarques.push(format!("Texte par copie « {} » : {} copie(s) sans texte, la liste est trop courte", s.layer, n - reste));
+                remarques.push(tf!("Texte par copie « {} » : {} copie(s) sans texte, la liste est trop courte", s.layer, n - reste));
             } else if reste > n {
-                remarques.push(format!("Texte par copie « {} » : {} ligne(s) de la liste ne tiennent pas sur cette plaque", s.layer, reste - n));
+                remarques.push(tf!("Texte par copie « {} » : {} ligne(s) de la liste ne tiennent pas sur cette plaque", s.layer, reste - n));
             }
             out.push((s.layer.clone(), v));
         }

@@ -9,6 +9,7 @@
 
 use std::path::{Path, PathBuf};
 
+use makercraft_langue::tf;
 use serde::{Deserialize, Serialize};
 use typst::foundations::{Dict, IntoValue};
 use typst::layout::PagedDocument;
@@ -77,7 +78,7 @@ pub fn modeles_modifies(dossier: &Path) -> Vec<&'static str> {
 /// `.ancien2`...) ; renvoie son chemin.
 pub fn retablir_modele(dossier: &Path, nom: &str) -> Result<PathBuf> {
     let Some((_, contenu)) = MODELES.iter().find(|(n, _)| *n == nom) else {
-        return Err(Error::Modele(format!("modèle inconnu : {nom}")));
+        return Err(Error::Modele(tf!("modèle inconnu : {nom}")));
     };
     let p = dossier.join(nom);
     let mut garde = dossier.join(format!("{nom}.ancien"));
@@ -93,9 +94,9 @@ pub fn retablir_modele(dossier: &Path, nom: &str) -> Result<PathBuf> {
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("modèle de fiche : {0}")]
+    #[error("{}", tf!("modèle de fiche : {v0}", v0 = .0))]
     Modele(String),
-    #[error("fichier : {0}")]
+    #[error("{}", tf!("fichier : {v0}", v0 = .0))]
     Io(#[from] std::io::Error),
 }
 pub type Result<T> = std::result::Result<T, Error>;
@@ -302,7 +303,7 @@ pub struct FicheGamme {
 
 /// Compile la fiche de gamme ; `apercu` : image de la pièce usinée (simulation).
 pub fn fiche_gamme(g: &FicheGamme, apercu: Option<Image>, r: &Reglages, logiciel: &str) -> Result<Document> {
-    compiler(FICHIER_FICHE_GAMME, MODELE_FICHE_GAMME, g, &format!("MakerCraft gamme : {}", g.projet), apercu, r, logiciel)
+    compiler(FICHIER_FICHE_GAMME, MODELE_FICHE_GAMME, g, &tf!("MakerCraft gamme : {}", g.projet), apercu, r, logiciel)
 }
 
 /// Un contour du gabarit papier : points en mm depuis le coin avant gauche du brut.
@@ -326,7 +327,7 @@ pub struct Gabarit {
 
 /// Compile le gabarit papier, sur autant de feuilles A4 que le brut en demande.
 pub fn gabarit(g: &Gabarit, r: &Reglages, logiciel: &str) -> Result<Document> {
-    compiler(FICHIER_GABARIT, MODELE_GABARIT, g, &format!("MakerCraft gabarit : {}", g.projet), None, r, logiciel)
+    compiler(FICHIER_GABARIT, MODELE_GABARIT, g, &tf!("MakerCraft gabarit : {}", g.projet), None, r, logiciel)
 }
 
 /// Compile un modèle (`livre`, ou le fichier `nom` du dossier des modèles) avec ses données.
@@ -344,6 +345,9 @@ fn compiler<D: Serialize>(nom: &str, livre: &str, d: &D, qr: &str, photo: Option
         o.insert("photo".into(), photo.is_some().into());
         o.insert("photo_fichier".into(), photo.as_ref().map_or_else(String::new, |p| format!("photo.{}", p.ext.to_lowercase())).into());
         o.insert("logiciel".into(), logiciel.into());
+        o.insert("langue".into(), makercraft_langue::code().into());
+        let textes = makercraft_langue::fichier::textes_typst(&source).into_iter().map(|s| (s.clone(), makercraft_langue::t(&s).into())).collect();
+        o.insert("textes".into(), serde_json::Value::Object(textes));
     }
     let mut binaires: Vec<(String, Vec<u8>)> = vec![("qr.svg".to_owned(), qr_svg(qr).unwrap_or_default().into_bytes())];
     if let Some(p) = photo {
@@ -385,7 +389,7 @@ fn polices_windows() -> Vec<Vec<u8>> {
 pub fn texte_qr(f: &FicheOutil) -> String {
     let mut t = format!("MakerCraft T{} {}", f.numero, f.nom);
     if !f.perso.is_empty() {
-        t.push_str(&format!(" (n° {})", f.perso));
+        t.push_str(&format!(" ({})", makercraft_langue::tf!("n° {}", f.perso)));
     }
     for c in &f.cotes {
         t.push_str(&format!("\n{} {}", c.code, c.valeur));

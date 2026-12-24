@@ -8,6 +8,7 @@ rust-version.workspace = true
 authors.workspace = true
 
 [dependencies]
+makercraft-langue.workspace = true
 eframe.workspace = true
 serde.workspace = true
 

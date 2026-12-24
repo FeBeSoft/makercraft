@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use makercraft_langue::{n, t, tf};
 use serde::{Deserialize, Serialize};
 
 use super::equip;
@@ -28,12 +29,12 @@ impl Genre {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Usinage => "Usinage",
-            Self::Bilan => "Bilan",
-            Self::Alarme => "Alarme",
-            Self::Calibrage => "Calibrage",
-            Self::Reglage => "Réglage Grbl",
-            Self::Entretien => "Entretien",
+            Self::Usinage => t!("Usinage"),
+            Self::Bilan => t!("Bilan"),
+            Self::Alarme => t!("Alarme"),
+            Self::Calibrage => t!("Calibrage"),
+            Self::Reglage => t!("Réglage Grbl"),
+            Self::Entretien => t!("Entretien"),
         }
     }
 }
@@ -63,11 +64,11 @@ pub struct Soin {
 
 /// Rappels proposés (valeurs prudentes pour une petite fraiseuse de loisir ou de classe).
 pub const SOINS: [Soin; 5] = [
-    Soin { id: "poussiere", nom: "Nettoyage des copeaux et de la poussière", conseil: "Aspirer la table, les rails et les vis ; jamais de soufflette sur les guidages.", heures: 10.0, jours: 14 },
-    Soin { id: "pinces", nom: "Nettoyage des pinces et des outils", conseil: "Retirer la résine (pin, MDF) des pinces, de l'écrou et des queues d'outil.", heures: 10.0, jours: 30 },
-    Soin { id: "graissage", nom: "Graissage des vis et des tiges lisses", conseil: "Essuyer puis graisser légèrement les vis trapézoïdales et les tiges lisses.", heures: 20.0, jours: 30 },
-    Soin { id: "serrages", nom: "Serrages, courroies et jeux", conseil: "Vérifier les vis des chariots, les accouplements, la tension des courroies et le jeu des écrous.", heures: 50.0, jours: 90 },
-    Soin { id: "remplacement-pinces", nom: "Remplacement des pinces", conseil: "Une pince usée fait vibrer l'outil et le laisse glisser : à changer vers 500 h ou après 2 à 3 ans.", heures: 500.0, jours: 900 },
+    Soin { id: "poussiere", nom: n!("Nettoyage des copeaux et de la poussière"), conseil: n!("Aspirer la table, les rails et les vis ; jamais de soufflette sur les guidages."), heures: 10.0, jours: 14 },
+    Soin { id: "pinces", nom: n!("Nettoyage des pinces et des outils"), conseil: n!("Retirer la résine (pin, MDF) des pinces, de l'écrou et des queues d'outil."), heures: 10.0, jours: 30 },
+    Soin { id: "graissage", nom: n!("Graissage des vis et des tiges lisses"), conseil: n!("Essuyer puis graisser légèrement les vis trapézoïdales et les tiges lisses."), heures: 20.0, jours: 30 },
+    Soin { id: "serrages", nom: n!("Serrages, courroies et jeux"), conseil: n!("Vérifier les vis des chariots, les accouplements, la tension des courroies et le jeu des écrous."), heures: 50.0, jours: 90 },
+    Soin { id: "remplacement-pinces", nom: n!("Remplacement des pinces"), conseil: n!("Une pince usée fait vibrer l'outil et le laisse glisser : à changer vers 500 h ou après 2 à 3 ans."), heures: 500.0, jours: 900 },
 ];
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -128,7 +129,7 @@ impl Journal {
     pub fn soin_fait(&mut self, s: &Soin) {
         let heures = self.heures();
         self.soins.insert(s.id.to_owned(), Fait { date: equip::today(), heures });
-        self.ajouter(Genre::Entretien, format!("{} (à {:.1} h de broche)", s.nom, heures));
+        self.ajouter(Genre::Entretien, tf!("{} (à {:.1} h de broche)", t!(s.nom), heures));
     }
 
     /// Échéance d'un entretien à la date `aujourd_hui` (AAAA-MM-JJ). Jamais fait : compté depuis
@@ -145,7 +146,7 @@ impl Journal {
 
     /// Journal en texte (une ligne par entrée), pour l'enregistrer ou l'imprimer.
     pub fn texte(&self, machine: &str) -> String {
-        let mut t = format!("Journal de la machine {machine}\nHeures de broche : {:.1} h\n\n", self.heures());
+        let mut t = tf!("Journal de la machine {machine}\nHeures de broche : {:.1} h\n\n", self.heures());
         for e in &self.entrees {
             t.push_str(&format!("{}  {:<13} {}\n", e.date, e.genre.label(), e.texte));
         }

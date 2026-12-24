@@ -6,6 +6,7 @@
 //! grosse fraise avant la petite dans une même poche. Le reste suit le nombre de changements
 //! d'outil, puis l'ordre habituel : perçages (du moins profond au plus profond), poches, gravures, contours.
 
+use makercraft_langue::{t, tf};
 use makercraft_mkc::{HoleKind, PathKind, Project, Toolpath};
 
 const EPS: f64 = 1e-6;
@@ -44,31 +45,31 @@ fn avant(p: &Project, a: &Toolpath, b: &Toolpath) -> Option<String> {
     let (da, db) = (detache(p, a), detache(p, b));
     if da != db {
         return (da < db).then(|| match db {
-            3 => "En dernier : la pièce se détache, plus rien ne peut être usiné dessus".to_owned(),
-            _ => "Après les usinages dans la masse : cette découpe traverse la plaque".to_owned(),
+            3 => t!("En dernier : la pièce se détache, plus rien ne peut être usiné dessus").to_owned(),
+            _ => t!("Après les usinages dans la masse : cette découpe traverse la plaque").to_owned(),
         });
     }
     if a.kind == PathKind::Surfacage && b.kind != PathKind::Surfacage {
-        return Some("Après le surfaçage, qui donne le dessus de la planche".to_owned());
+        return Some(t!("Après le surfaçage, qui donne le dessus de la planche").to_owned());
     }
     let commun = a.layers.iter().any(|l| b.layers.contains(l));
     if a.start_depth < b.start_depth - EPS && a.depth >= b.start_depth - EPS && (commun || a.kind == PathKind::Poche) {
-        return Some(format!("Après « {} », qui creuse jusqu'à sa profondeur de départ", a.name));
+        return Some(tf!("Après « {} », qui creuse jusqu'à sa profondeur de départ", a.name));
     }
     if commun && a.kind == PathKind::Percage && b.kind == PathKind::Percage {
         // empreinte plus étroite que le trou : un pointage ; plus large : elle casse l'arête du trou
         let empreinte = |t: &Toolpath| (t.drill.hole == HoleKind::Pointage).then(|| t.half_angle_tan().map(|k| 2.0 * (t.depth - t.start_depth) * k)).flatten();
         match (empreinte(a), empreinte(b)) {
-            (Some(e), None) if e < b.tool.diameter => return Some(format!("Après « {} » : l'empreinte guide le foret", a.name)),
-            (None, Some(e)) if e > a.tool.diameter => return Some(format!("Après « {} » : l'arête du trou se casse une fois percé", a.name)),
+            (Some(e), None) if e < b.tool.diameter => return Some(tf!("Après « {} » : l'empreinte guide le foret", a.name)),
+            (None, Some(e)) if e > a.tool.diameter => return Some(tf!("Après « {} » : l'arête du trou se casse une fois percé", a.name)),
             _ => {}
         }
     }
     if a.kind == PathKind::Relief3d && b.kind == PathKind::Relief3d && !a.carve.finish && b.carve.finish {
-        return Some(format!("Après « {} » : l'ébauche dégage, la finition lisse", a.name));
+        return Some(tf!("Après « {} » : l'ébauche dégage, la finition lisse", a.name));
     }
     if (a.start_depth - b.start_depth).abs() < EPS && commun && a.kind == PathKind::Poche && b.kind == PathKind::Poche && a.tool.diameter > b.tool.diameter + EPS {
-        return Some(format!("Après « {} » : la grosse fraise ébauche, la petite finit", a.name));
+        return Some(tf!("Après « {} » : la grosse fraise ébauche, la petite finit", a.name));
     }
     None
 }
@@ -90,19 +91,19 @@ fn raison(p: &Project, place: &[usize], i: usize) -> String {
     let mut motifs = place.iter().rev().filter_map(|a| avant(p, &v[*a], t));
     if let Some(m) = motifs.next() {
         if detache(p, t) == 3 && t.tabs.enabled {
-            return format!("{m} ; ses ponts la retiennent");
+            return tf!("{m} ; ses ponts la retiennent");
         }
         return m;
     }
     if place.last().is_some_and(|a| v[*a].tool.same(&t.tool)) {
-        return "Même outil que le précédent : pas de changement".to_owned();
+        return t!("Même outil que le précédent : pas de changement").to_owned();
     }
     match t.kind {
-        PathKind::Surfacage => "En premier : il donne le dessus de la planche",
-        PathKind::Percage => "Tôt : la plaque est encore entière et bien tenue",
-        PathKind::Poche => "Avant toute découpe : le brut est encore rigide",
-        PathKind::Gravure | PathKind::GravureV | PathKind::Chanfrein | PathKind::Texture | PathKind::Relief3d => "Avant toute découpe : la surface ne bouge pas",
-        _ => "Après les perçages, poches et gravures",
+        PathKind::Surfacage => t!("En premier : il donne le dessus de la planche"),
+        PathKind::Percage => t!("Tôt : la plaque est encore entière et bien tenue"),
+        PathKind::Poche => t!("Avant toute découpe : le brut est encore rigide"),
+        PathKind::Gravure | PathKind::GravureV | PathKind::Chanfrein | PathKind::Texture | PathKind::Relief3d => t!("Avant toute découpe : la surface ne bouge pas"),
+        _ => t!("Après les perçages, poches et gravures"),
     }
     .to_owned()
 }
@@ -152,10 +153,10 @@ pub fn alertes(p: &Project) -> Vec<String> {
     let mut out = Vec::new();
     for (i, a) in v.iter().enumerate() {
         if let Some(b) = v[i + 1..].iter().find(|b| avant(p, b, a).is_some()) {
-            out.push(format!("« {} » devrait passer après « {} »", a.name, b.name));
+            out.push(tf!("« {} » devrait passer après « {} »", a.name, b.name));
         }
         if a.start_depth > EPS && !v.iter().any(|b| avant(p, b, a).is_some() || (b.start_depth < a.start_depth - EPS && b.depth >= a.start_depth - EPS)) {
-            out.push(format!("« {} » part {} mm sous le dessus, mais aucun parcours ne creuse jusque-là", a.name, a.start_depth));
+            out.push(tf!("« {} » part {} mm sous le dessus, mais aucun parcours ne creuse jusque-là", a.name, a.start_depth));
         }
     }
     out

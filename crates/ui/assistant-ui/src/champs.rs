@@ -1,6 +1,10 @@
 //! Briques de saisie communes aux assistants : groupes à barre orange, coches à libellé
 //! changeant, lignes libellé / réglage, boutons, notes.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use makercraft_langue::unites;
 use eframe::egui::{self, Align2, CornerRadius, DragValue, Response, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
 use crate::Style;
@@ -101,9 +105,76 @@ pub fn nombre(ui: &mut Ui, v: &mut f64, min: f64, max: f64, unite: &str) -> Resp
     let pas = if max <= 50.0 { 0.01 } else { 0.1 };
     let mut d = DragValue::new(v).custom_parser(lire_nombre).range(min..=max).speed(pas).max_decimals(3);
     if !unite.is_empty() {
-        d = d.suffix(format!(" {unite}"));
+        d = d.unite(&format!(" {unite}"));
     }
     ui.add_sized(vec2(130.0, 26.0), d)
+}
+
+/// Unité d'un champ numérique. La valeur liée au champ reste en mm : seuls le texte affiché et le
+/// texte tapé passent en pouces.
+pub trait Unite: Sized {
+    /// Remplace `custom_parser` et `suffix` pour les longueurs et les avances (`" mm"`,
+    /// `" mm/min"`) ; à placer en dernier. Une autre unité est un simple suffixe.
+    #[must_use]
+    fn unite(self, unite: &str) -> Self;
+}
+
+/// Écrit en pouces une valeur en mm, et relit le texte tapé.
+type Ecrire = Box<dyn Fn(f64) -> String>;
+type Lire = Box<dyn Fn(&str) -> Option<f64>>;
+
+fn conversion(mesure: &str) -> Option<(Ecrire, Lire)> {
+    if !unites::pouces() {
+        return None;
+    }
+    let decimales = if mesure == "mm/min" { 2 } else { 4 };
+    // le texte affiché, relu sans changement, redonne la valeur exacte : 3 mm ne devient pas 2,9997
+    let affiche = Rc::new(RefCell::new((String::new(), 0.0)));
+    let relu = Rc::clone(&affiche);
+    let ecrire = move |v: f64| {
+        let t = unites::net(v / unites::POUCE, decimales);
+        *affiche.borrow_mut() = (t.clone(), v);
+        t
+    };
+    let lire = move |t: &str| {
+        let (texte, v) = &*relu.borrow();
+        if t == texte { Some(*v) } else { unites::lire(t) }
+    };
+    Some((Box::new(ecrire), Box::new(lire)))
+}
+
+macro_rules! champ_a_unite {
+    ($t:ty) => {
+        impl Unite for $t {
+            fn unite(self, unite: &str) -> Self {
+                // « mm, 0 : aucun » : l'unité, puis une précision déjà traduite
+                let (mesure, suite) = unite.find(',').map_or((unite, ""), |i| unite.split_at(i));
+                let mesure = mesure.trim();
+                if !unites::est_longueur(mesure) {
+                    return self.suffix(unite);
+                }
+                let d = self.suffix(format!(" {}{suite}", unites::unite(mesure)));
+                match conversion(mesure) {
+                    Some((ecrire, lire)) => d.custom_formatter(move |v, _| ecrire(v)).custom_parser(lire),
+                    None => d.custom_parser(unites::lire),
+                }
+            }
+        }
+    };
+}
+champ_a_unite!(DragValue<'_>);
+champ_a_unite!(egui::Slider<'_>);
+
+/// Saisie d'un prix dans la monnaie affichée ; `par` complète l'unité (`/h`, `/m²`).
+pub fn saisie_prix<'a>(v: &'a mut f64, par: &str) -> DragValue<'a> {
+    let m = makercraft_langue::monnaie::courante();
+    let d = DragValue::new(v).custom_parser(makercraft_langue::monnaie::lire).range(0.0..=makercraft_langue::monnaie::PRIX_MAX);
+    d.speed(0.1).max_decimals(usize::from(m.decimales)).prefix(m.prefixe()).suffix(format!("{}{par}", m.suffixe()))
+}
+
+/// Champ de prix.
+pub fn prix(ui: &mut Ui, v: &mut f64) -> Response {
+    ui.add_sized(vec2(130.0, 26.0), saisie_prix(v, ""))
 }
 
 /// Champ entier.
@@ -118,4 +189,46 @@ pub fn entier(ui: &mut Ui, v: &mut u32, min: u32, max: u32, unite: &str) -> Resp
 /// Champ texte d'une ligne, largeur donnée.
 pub fn texte(ui: &mut Ui, v: &mut String, indice: &str, largeur: f32) -> Response {
     ui.add(egui::TextEdit::singleline(v).hint_text(indice).desired_width(largeur))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eframe::egui::{Context, Event, Key, Modifiers, RawInput};
+
+    /// Entre dans le champ au clavier, tape `texte`, valide ; rend la valeur, en mm.
+    fn taper(v: f64, texte: Option<&str>) -> f64 {
+        let ctx = Context::default();
+        let mut v = v;
+        let mut image = |events: Vec<Event>, prendre: bool| {
+            let entree = RawInput { events, focused: true, ..RawInput::default() };
+            let mut sortie = ctx.run_ui(entree, |ui| {
+                let r = nombre(ui, &mut v, 0.0, 500.0, "mm");
+                if prendre {
+                    r.request_focus();
+                }
+            });
+            sortie.textures_delta.clear();
+        };
+        image(Vec::new(), true);
+        image(Vec::new(), false);
+        let touche = |key, pressed, modifiers| Event::Key { key, physical_key: None, pressed, repeat: false, modifiers };
+        if let Some(t) = texte {
+            image(vec![touche(Key::A, true, Modifiers::COMMAND), touche(Key::A, false, Modifiers::COMMAND)], false);
+            image(vec![Event::Text(t.to_owned())], false);
+        }
+        image(vec![touche(Key::Enter, true, Modifiers::NONE), touche(Key::Enter, false, Modifiers::NONE)], false);
+        image(Vec::new(), false);
+        v
+    }
+
+    #[test]
+    fn a_field_in_inches_gives_millimetres_and_keeps_an_untouched_value() {
+        let en_pouces = |v, t| unites::avec(true, || taper(v, t));
+        assert_eq!(en_pouces(3.0, None), 3.0, "champ parcouru sans rien changer");
+        assert_eq!(en_pouces(3.0, Some("1/16")), 1.5875);
+        assert_eq!(en_pouces(3.0, Some("2mm")), 2.0);
+        assert_eq!(unites::avec(false, || taper(3.0, Some("0.5in"))), 12.7);
+        assert_eq!(unites::avec(false, || taper(3.0, Some("4,5"))), 4.5);
+    }
 }

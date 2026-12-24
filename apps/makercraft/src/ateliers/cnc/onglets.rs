@@ -3,6 +3,7 @@
 //! Chaque carte posée par [`carte`] s'inscrit dans la liste de l'image en cours ; la bande des
 //! onglets se dessine ensuite d'après cette liste, une carte absente n'a donc pas d'onglet.
 
+use makercraft_langue::tf;
 use std::f32::consts::FRAC_PI_2;
 
 use eframe::egui::{self, CornerRadius, Rect, ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder, epaint::TextShape, pos2, vec2};
@@ -114,7 +115,7 @@ impl Onglets {
             for (i, z) in self.zones.iter().enumerate() {
                 let texte = ui.painter().layout_no_wrap(z.nom.clone(), theme::bold(12.5), egui::Color32::PLACEHOLDER);
                 let (t, resp) = ui.allocate_exact_size(vec2(LARGEUR, texte.size().x + 20.0), Sense::click());
-                resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, i == actif, format!("Aller à : {}", z.titre)));
+                resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, i == actif, tf!("Aller à : {}", z.titre)));
                 let resp = resp.on_hover_text(&z.titre).on_hover_cursor(egui::CursorIcon::PointingHand);
                 let couleur = if i == actif {
                     pal.blue

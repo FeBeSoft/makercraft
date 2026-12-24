@@ -2,7 +2,7 @@
 # Les paramètres sont calculés par makercraft-tooldb à partir de references/sorotec.toml,
 # du matériau et de la classe de machine (machines.toml).
 # type : flat, ballnose, bullnose, vbit, engraver, tapered_ballnose, drill
-# Champs : id, name, type, diameter_mm, flutes, [angle_deg, tip_diameter_mm, flute_length_mm, shank_mm]
+# Champs : id, name, type, diameter_mm, flutes, [angle_deg, tip_diameter_mm, flute_length_mm, shank_mm, rpm_max]
 
 [[tool]]
 id = "flat-1f-1"

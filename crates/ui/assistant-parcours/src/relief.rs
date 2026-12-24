@@ -2,6 +2,7 @@
 //! au-dessus. On voit le fond, les parois et l'ouverture, sans avoir à lire une coupe.
 
 use eframe::egui::{self, Color32, CornerRadius, FontFamily, FontId, Pos2, Sense, Shape, Stroke, Ui, pos2, vec2};
+use makercraft_langue::{t, tf};
 use makercraft_assistant_ui::Style;
 
 use crate::outils::cote;
@@ -18,7 +19,7 @@ pub(crate) fn relief(ui: &mut Ui, st: &Style, rayon: impl Fn(f64) -> f64, fond: 
     let zs: Vec<f64> = (0..=TRANCHES).map(|i| fond * i as f64 / TRANCHES as f64).collect();
     let large = zs.iter().map(|z| rayon(*z)).fold(0.1, f64::max);
     resp.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::Role::Image, true, format!("Vue en relief du trou, plaque sciée : {} mm de fond", cote(fond)))
+        egui::WidgetInfo::labeled(egui::Role::Image, true, tf!("Vue en relief du trou, plaque sciée : {} mm de fond", cote(fond)))
     });
     if !ui.is_rect_visible(r) {
         return;
@@ -85,7 +86,7 @@ pub(crate) fn relief(ui: &mut Ui, st: &Style, rayon: impl Fn(f64) -> f64, fond: 
     p.text(
         r.left_bottom() + vec2(10.0, -6.0),
         egui::Align2::LEFT_BOTTOM,
-        "La plaque, sciée au milieu du trou",
+        t!("La plaque, sciée au milieu du trou"),
         FontId::new(12.0, FontFamily::Proportional),
         st.faible,
     );

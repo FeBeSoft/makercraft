@@ -4,11 +4,12 @@
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, Color32, ColorImage, CornerRadius, Painter, Rect, RichText, Sense, Stroke, TextureHandle, TextureOptions, Ui, Vec2, pos2, vec2};
+use makercraft_langue::{n, t};
 use makercraft_assistant_ui::{Aide, Assistant, Etape, Style, champs};
 use makercraft_tooldb::{ACCESSORY_FAMILIES, Accessory, bibliotheque};
 
 /// Libellé de la première ligne de la liste des fournisseurs.
-const AJOUTER: &str = "Ajouter un fournisseur...";
+const AJOUTER: &str = n!("Ajouter un fournisseur...");
 
 pub struct FicheAccessoire {
     pub a: Accessory,
@@ -63,9 +64,9 @@ impl FicheAccessoire {
     }
 
     fn utilise_par(&self) -> String {
-        let Some(d) = self.a.diameter_mm else { return "aucun outil (calculé d'après les pinces requises)".to_owned() };
+        let Some(d) = self.a.diameter_mm else { return t!("aucun outil (calculé d'après les pinces requises)").to_owned() };
         let t: Vec<String> = self.outils.iter().filter(|(_, c)| c.is_some_and(|c| (c - d).abs() < 0.01)).map(|(n, _)| format!("T{n}")).collect();
-        if t.is_empty() { "aucun outil du magasin".to_owned() } else { t.join(", ") }
+        if t.is_empty() { t!("aucun outil du magasin").to_owned() } else { t.join(", ") }
     }
 
     /// Fichier montré en aperçu : l'image de l'accessoire, sinon le modèle de sa famille.
@@ -99,33 +100,33 @@ impl FicheAccessoire {
 
     fn groupe_accessoire(&mut self, ui: &mut Ui, st: &Style) {
         let largeur = 210.0;
-        champs::groupe(ui, st, "Accessoire", |ui| {
-            champs::ligne(ui, st, "Famille", |ui| {
-                egui::ComboBox::from_id_salt("acc-famille").width(largeur).selected_text(self.a.family.clone()).show_ui(ui, |ui| {
+        champs::groupe(ui, st, t!("Accessoire"), |ui| {
+            champs::ligne(ui, st, t!("Famille"), |ui| {
+                egui::ComboBox::from_id_salt("acc-famille").width(largeur).selected_text(t!(&self.a.family)).show_ui(ui, |ui| {
                     for f in ACCESSORY_FAMILIES {
-                        ui.selectable_value(&mut self.a.family, f.to_owned(), f);
+                        ui.selectable_value(&mut self.a.family, f.to_owned(), t!(f));
                     }
                 });
             });
-            champs::ligne(ui, st, "Nom", |ui| champs::texte(ui, &mut self.a.name, "ex. Pince ER11 Ø 3,175", largeur));
+            champs::ligne(ui, st, t!("Nom"), |ui| champs::texte(ui, &mut self.a.name, t!("ex. Pince ER11 Ø 3,175"), largeur));
             if self.a.family == "Pinces ER11" {
                 let mut d = self.a.diameter_mm.unwrap_or(3.175);
-                let r = champs::ligne(ui, st, "Ø de la pince", |ui| champs::nombre(ui, &mut d, 0.5, 7.0, "mm"));
+                let r = champs::ligne(ui, st, t!("Ø de la pince"), |ui| champs::nombre(ui, &mut d, 0.5, 7.0, "mm"));
                 if r.changed() || self.a.diameter_mm.is_none() {
                     self.a.diameter_mm = Some(d);
                 }
             }
-            champs::ligne(ui, st, "Remarque", |ui| champs::texte(ui, &mut self.a.note, "", largeur));
+            champs::ligne(ui, st, t!("Remarque"), |ui| champs::texte(ui, &mut self.a.note, "", largeur));
             let utilise = self.utilise_par();
-            champs::ligne(ui, st, "Utilisé par", |ui| ui.label(RichText::new(utilise).color(st.faible)));
+            champs::ligne(ui, st, t!("Utilisé par"), |ui| ui.label(RichText::new(utilise).color(st.faible)));
         });
     }
 
     fn groupe_image(&mut self, ui: &mut Ui, st: &Style) {
         let largeur = 210.0;
-        champs::groupe(ui, st, "Image ou modèle", |ui| {
-            champs::ligne(ui, st, "Modèle de la bibliothèque", |ui| {
-                let courant = self.modeles.iter().find(|p| p.to_string_lossy() == self.a.image.as_str()).and_then(|p| p.file_name()).map_or("aucun".to_owned(), |n| n.to_string_lossy().into_owned());
+        champs::groupe(ui, st, t!("Image ou modèle"), |ui| {
+            champs::ligne(ui, st, t!("Modèle de la bibliothèque"), |ui| {
+                let courant = self.modeles.iter().find(|p| p.to_string_lossy() == self.a.image.as_str()).and_then(|p| p.file_name()).map_or(t!("aucun").to_owned(), |n| n.to_string_lossy().into_owned());
                 egui::ComboBox::from_id_salt("acc-biblio").width(largeur).selected_text(courant).show_ui(ui, |ui| {
                     for p in &self.modeles {
                         let nom = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -135,16 +136,16 @@ impl FicheAccessoire {
                     }
                 });
             });
-            champs::ligne(ui, st, "Fichier", |ui| {
-                let nom = Path::new(&self.a.image).file_name().map_or("aucun".to_owned(), |n| n.to_string_lossy().into_owned());
+            champs::ligne(ui, st, t!("Fichier"), |ui| {
+                let nom = Path::new(&self.a.image).file_name().map_or(t!("aucun").to_owned(), |n| n.to_string_lossy().into_owned());
                 ui.label(RichText::new(nom).color(st.faible));
-                if champs::bouton(ui, st, "Choisir...", false, true).clicked()
-                    && let Some(p) = rfd::FileDialog::new().add_filter("Image ou modèle SolidCraft", &["png", "jpg", "jpeg", "webp", "sc"]).pick_file()
+                if champs::bouton(ui, st, t!("Choisir..."), false, true).clicked()
+                    && let Some(p) = rfd::FileDialog::new().add_filter(t!("Image ou modèle SolidCraft"), &["png", "jpg", "jpeg", "webp", "sc"]).pick_file()
                 {
                     self.a.image = p.to_string_lossy().into_owned();
                     self.image_changee = Some(p);
                 }
-                if !self.a.image.is_empty() && champs::bouton(ui, st, "Retirer", false, true).clicked() {
+                if !self.a.image.is_empty() && champs::bouton(ui, st, t!("Retirer"), false, true).clicked() {
                     self.a.image.clear();
                 }
             });
@@ -152,24 +153,24 @@ impl FicheAccessoire {
     }
 
     fn groupe_stock(&mut self, ui: &mut Ui, st: &Style) {
-        champs::groupe(ui, st, "Stock", |ui| {
-            champs::ligne(ui, st, "Quantité en stock", |ui| champs::entier(ui, &mut self.a.qty, 0, 500, ""));
-            champs::ligne(ui, st, "Seuil de réappro", |ui| champs::entier(ui, &mut self.a.threshold, 0, 100, "")).on_hover_text("0 : pas de suivi");
+        champs::groupe(ui, st, t!("Stock"), |ui| {
+            champs::ligne(ui, st, t!("Quantité en stock"), |ui| champs::entier(ui, &mut self.a.qty, 0, 500, ""));
+            champs::ligne(ui, st, t!("Seuil de réappro"), |ui| champs::entier(ui, &mut self.a.threshold, 0, 100, "")).on_hover_text(t!("0 : pas de suivi"));
         });
     }
 
     fn groupe_achat(&mut self, ui: &mut Ui, st: &Style) {
         let largeur = 210.0;
-        champs::groupe(ui, st, "Achat", |ui| {
-            champs::ligne(ui, st, "Référence", |ui| champs::texte(ui, &mut self.a.maker_ref, "", largeur));
-            champs::ligne(ui, st, "Fournisseur", |ui| {
-                let texte = if self.a.supplier.is_empty() { "choisir...".to_owned() } else { self.a.supplier.clone() };
+        champs::groupe(ui, st, t!("Achat"), |ui| {
+            champs::ligne(ui, st, t!("Référence"), |ui| champs::texte(ui, &mut self.a.maker_ref, "", largeur));
+            champs::ligne(ui, st, t!("Fournisseur"), |ui| {
+                let texte = if self.a.supplier.is_empty() { t!("choisir...").to_owned() } else { self.a.supplier.clone() };
                 egui::ComboBox::from_id_salt("acc-fournisseur").width(largeur).selected_text(texte).show_ui(ui, |ui| {
-                    if ui.selectable_label(self.nouveau.is_some(), RichText::new(AJOUTER).color(st.accent)).clicked() {
+                    if ui.selectable_label(self.nouveau.is_some(), RichText::new(t!(AJOUTER)).color(st.accent)).clicked() {
                         self.nouveau = Some(String::new());
                     }
                     ui.separator();
-                    if ui.selectable_label(self.a.supplier.is_empty(), "aucun").clicked() {
+                    if ui.selectable_label(self.a.supplier.is_empty(), t!("aucun")).clicked() {
                         self.a.supplier.clear();
                     }
                     for f in &self.fournisseurs {
@@ -182,22 +183,22 @@ impl FicheAccessoire {
             });
             if let Some(n) = &mut self.nouveau {
                 let mut ajouter = false;
-                champs::ligne(ui, st, "Nouveau fournisseur", |ui| {
-                    champs::texte(ui, n, "Nom du fournisseur", 200.0);
-                    ajouter = champs::bouton(ui, st, "Ajouter", false, !n.trim().is_empty()).clicked();
+                champs::ligne(ui, st, t!("Nouveau fournisseur"), |ui| {
+                    champs::texte(ui, n, t!("Nom du fournisseur"), 200.0);
+                    ajouter = champs::bouton(ui, st, t!("Ajouter"), false, !n.trim().is_empty()).clicked();
                 });
                 if ajouter {
                     self.ajout_fournisseur = Some(n.trim().to_owned());
                 }
             }
-            champs::ligne(ui, st, "Prix unitaire TTC", |ui| champs::nombre(ui, &mut self.a.price_eur, 0.0, 1000.0, "€"));
+            champs::ligne(ui, st, t!("Prix unitaire TTC"), |ui| champs::prix(ui, &mut self.a.price_eur));
         });
     }
 }
 
 impl Assistant for FicheAccessoire {
     fn titre(&self) -> String {
-        if self.nouveau_acc() { "Nouvel accessoire" } else { "Modifier l'accessoire" }.to_owned()
+        if self.nouveau_acc() { t!("Nouvel accessoire") } else { t!("Modifier l'accessoire") }.to_owned()
     }
 
     fn icone(&self, p: &Painter, r: Rect, c: Color32) {
@@ -214,7 +215,7 @@ impl Assistant for FicheAccessoire {
 
     fn etapes(&self) -> Vec<Etape> {
         if self.nouveau_acc() {
-            return vec![Etape::new("fiche", "Fiche", true), Etape::new("stock", "Stock", true), Etape::new("achat", "Achat", true)];
+            return vec![Etape::new("fiche", t!("Fiche"), true), Etape::new("stock", t!("Stock"), true), Etape::new("achat", t!("Achat"), true)];
         }
         let nom = if self.a.name.trim().is_empty() { self.a.family.clone() } else { self.a.name.trim().to_owned() };
         vec![Etape::new("accessoire", &nom, true)]
@@ -222,10 +223,10 @@ impl Assistant for FicheAccessoire {
 
     fn consigne(&self, etape: &str) -> String {
         match etape {
-            "fiche" => "Famille, nom et image. Une pince ER11 se relie toute seule aux outils dont la queue a son Ø.",
-            "stock" => "Combien en as-tu, et à partir de combien faut-il en racheter ?",
-            "achat" => "Où l'acheter et à quel prix : ces valeurs servent à la liste d'achat.",
-            _ => "Fiche, stock et achat. Une pince ER11 se relie toute seule aux outils dont la queue a son Ø.",
+            "fiche" => t!("Famille, nom et image. Une pince ER11 se relie toute seule aux outils dont la queue a son Ø."),
+            "stock" => t!("Combien en as-tu, et à partir de combien faut-il en racheter ?"),
+            "achat" => t!("Où l'acheter et à quel prix : ces valeurs servent à la liste d'achat."),
+            _ => t!("Fiche, stock et achat. Une pince ER11 se relie toute seule aux outils dont la queue a son Ø."),
         }
         .to_owned()
     }
@@ -244,7 +245,7 @@ impl Assistant for FicheAccessoire {
                 self.groupe_achat(ui, st);
                 self.groupe_image(ui, st);
                 ui.add_space(6.0);
-                if champs::bouton(ui, st, "Supprimer cet accessoire", false, true).on_hover_text("Supprime la fiche ; les outils ne sont pas touchés").clicked() {
+                if champs::bouton(ui, st, t!("Supprimer cet accessoire"), false, true).on_hover_text(t!("Supprime la fiche ; les outils ne sont pas touchés")).clicked() {
                     self.supprimer = true;
                 }
             }
@@ -269,26 +270,26 @@ impl Assistant for FicheAccessoire {
                 p.image(t.id(), Rect::from_center_size(zone.center(), s * k), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
             }
             None => {
-                p.text(cadre.center(), egui::Align2::CENTER_CENTER, "Pas d'image", egui::FontId::proportional(13.0), st.faible);
+                p.text(cadre.center(), egui::Align2::CENTER_CENTER, t!("Pas d'image"), egui::FontId::proportional(13.0), st.faible);
             }
         }
     }
 
     fn bloque(&self, etape: &str) -> Option<String> {
-        (matches!(etape, "fiche" | "accessoire") && self.a.name.trim().is_empty()).then(|| "Donne un nom à l'accessoire.".to_owned())
+        (matches!(etape, "fiche" | "accessoire") && self.a.name.trim().is_empty()).then(|| t!("Donne un nom à l'accessoire.").to_owned())
     }
 
     fn aide(&self, etape: &str) -> Aide {
         let t = match etape {
-            "stock" => "Le seuil déclenche l'ajout à la liste d'achat quand le stock passe dessous ; 0 pour ne pas suivre cet accessoire.",
-            "achat" => "« Ajouter un fournisseur... » en tête de liste crée le fournisseur dans la base des achats.",
-            _ => "L'image peut être une photo ou un modèle SolidCraft (.sc) : MakerCraft en montre l'aperçu enregistré par SolidCraft. Sans image, c'est le modèle de la famille qui s'affiche.",
+            "stock" => t!("Le seuil déclenche l'ajout à la liste d'achat quand le stock passe dessous ; 0 pour ne pas suivre cet accessoire."),
+            "achat" => t!("« Ajouter un fournisseur... » en tête de liste crée le fournisseur dans la base des achats."),
+            _ => t!("L'image peut être une photo ou un modèle SolidCraft (.sc) : MakerCraft en montre l'aperçu enregistré par SolidCraft. Sans image, c'est le modèle de la famille qui s'affiche."),
         };
         crate::aide(t, &self.page_aide)
     }
 
     fn libelle_fin(&self) -> String {
-        "Enregistrer".to_owned()
+        t!("Enregistrer").to_owned()
     }
 
     fn terminer(&mut self) -> Result<(), String> {

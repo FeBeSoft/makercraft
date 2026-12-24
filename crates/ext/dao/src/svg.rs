@@ -5,6 +5,7 @@
 //! l'usinage. Les textes ne sont pas lus : les passer en chemins dans le logiciel de dessin.
 //! Un groupe de premier niveau (un calque Inkscape) donne un contour à son nom.
 
+use makercraft_langue::tf;
 use makercraft_geom::Vec2;
 use usvg::tiny_skia_path::{PathSegment, Point};
 
@@ -27,7 +28,7 @@ pub struct DessinSvg {
 }
 
 pub fn lire(data: &[u8]) -> Result<DessinSvg, String> {
-    let tree = usvg::Tree::from_data(data, &usvg::Options::default()).map_err(|e| format!("SVG illisible : {e}"))?;
+    let tree = usvg::Tree::from_data(data, &usvg::Options::default()).map_err(|e| tf!("SVG illisible : {e}"))?;
     let h = f64::from(tree.size().height()) * MM_PAR_PX;
     let mut d = DessinSvg { page: (f64::from(tree.size().width()) * MM_PAR_PX, h), ..DessinSvg::default() };
     calques(tree.root(), h, &mut d);

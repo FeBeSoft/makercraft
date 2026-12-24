@@ -4,6 +4,8 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use makercraft_langue::monnaie::{self, Monnaie};
+use makercraft_langue::t;
 use serde::{Deserialize, Serialize};
 
 use crate::ateliers::machines::equip::Equipment;
@@ -22,8 +24,46 @@ impl Units {
     pub fn label(self) -> &'static str {
         match self {
             Self::Mm => "mm",
-            Self::Inch => "pouce",
+            Self::Inch => t!("pouce"),
         }
+    }
+}
+
+/// Monnaie des prix : celle de Windows, une de la liste ou un symbole saisi. Aucun prix déjà
+/// enregistré n'est converti.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReglageMonnaie {
+    /// `auto`, `autre` ou un code de `monnaie::LISTE`.
+    pub choix: String,
+    /// Symbole saisi (choix `autre`).
+    pub symbole: String,
+    /// Symbole devant le montant ; `None` : l'usage de la monnaie.
+    pub avant: Option<bool>,
+    /// Décimales ; `None` : l'usage de la monnaie.
+    pub decimales: Option<u8>,
+}
+
+impl Default for ReglageMonnaie {
+    fn default() -> Self {
+        Self { choix: monnaie::AUTO.to_owned(), symbole: String::new(), avant: None, decimales: None }
+    }
+}
+
+impl ReglageMonnaie {
+    pub fn monnaie(&self) -> Monnaie {
+        let mut m = if self.choix == monnaie::AUTRE {
+            Monnaie { symbole: self.symbole.trim().to_owned(), ..Monnaie::default() }
+        } else {
+            Monnaie::de_code(&self.choix).unwrap_or_else(Monnaie::du_systeme)
+        };
+        if let Some(a) = self.avant {
+            m.avant = a;
+        }
+        if let Some(d) = self.decimales {
+            m.decimales = d.min(monnaie::DECIMALES_MAX);
+        }
+        m
     }
 }
 
@@ -46,9 +86,9 @@ pub enum Mode {
 impl Mode {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Maker => "maker",
-            Self::Prof => "prof",
-            Self::Eleve => "élève",
+            Self::Maker => t!("maker"),
+            Self::Prof => t!("prof"),
+            Self::Eleve => t!("élève"),
         }
     }
 }
@@ -60,7 +100,10 @@ pub struct Prefs {
     pub mode: Mode,
     /// Équipements déclarés par machine (identifiant du profil de la banque).
     pub equipment: BTreeMap<String, Equipment>,
+    /// Langue de l'interface : `auto` (celle de Windows) ou le code d'un fichier de langue.
+    pub langue: String,
     pub units: Units,
+    pub monnaie: ReglageMonnaie,
     pub theme: ThemeChoice,
     /// Fichiers ouverts récemment, le plus récent d'abord.
     pub recents: Vec<PathBuf>,
@@ -104,6 +147,8 @@ pub struct Prefs {
     pub aide_contextuelle: bool,
     /// Format des programmes écrits, par machine (t088).
     pub sorties: crate::ateliers::cnc::Sorties,
+    /// Machines dont le G-code s'écrit en pouces (G20), en mm (G21) pour les autres (t195).
+    pub sorties_pouces: std::collections::BTreeSet<String>,
     /// Fraiseuse Isel à carte IMC4 : port, axes et vitesses (t089).
     pub isel: crate::ateliers::machines::isel::Reglages,
     /// Dossier commun de l'établissement où chercher les modules (Interface Charly) ; vide : aucun.
@@ -123,7 +168,9 @@ impl Default for Prefs {
         Self {
             mode: Mode::Maker,
             equipment: BTreeMap::new(),
+            langue: makercraft_langue::AUTO.to_owned(),
             units: Units::Mm,
+            monnaie: Default::default(),
             theme: ThemeChoice::Dark,
             recents: Vec::new(),
             recent_dirs: Vec::new(),
@@ -147,6 +194,7 @@ impl Default for Prefs {
             fiche_compacte: false,
             aide_contextuelle: true,
             sorties: Default::default(),
+            sorties_pouces: Default::default(),
             isel: Default::default(),
             dossier_modules: String::new(),
             maker_seul: false,
@@ -178,6 +226,21 @@ impl Prefs {
     /// Dossier proposé par défaut dans les fenêtres d'ouverture.
     pub fn start_dir(&self) -> Option<&Path> {
         self.recent_dirs.iter().find(|d| d.is_dir()).map(PathBuf::as_path)
+    }
+
+    /// Affiche la langue choisie. À faire avant de construire un texte.
+    pub fn activer_langue(&self) {
+        makercraft_langue::activer(&self.langue, sys_locale::get_locale().as_deref(), &makercraft_langue::dossiers(&Self::dir()));
+    }
+
+    /// Saisie et affichage en mm ou en pouces.
+    pub fn activer_unites(&self) {
+        makercraft_langue::unites::activer(self.units == Units::Inch);
+    }
+
+    /// Affiche les prix dans la monnaie choisie.
+    pub fn activer_monnaie(&self) {
+        monnaie::activer(self.monnaie.monnaie());
     }
 
     pub fn dir() -> PathBuf {
@@ -221,6 +284,15 @@ mod tests {
         assert_eq!(p.recents[0], PathBuf::from("C:/a/f5.c2d"));
         assert_eq!(p.recents.iter().filter(|r| r.as_path() == Path::new("C:/a/f5.c2d")).count(), 1);
         assert_eq!(p.recent_dirs, vec![PathBuf::from("C:/a")]);
+    }
+
+    #[test]
+    fn monnaie_choisie_puis_reglee() {
+        let r = |choix: &str, avant, decimales| ReglageMonnaie { choix: choix.into(), symbole: " CFP ".into(), avant, decimales }.monnaie().ecrire(8.5);
+        assert_eq!(r("USD", None, None), "$8,50");
+        assert_eq!(r("EUR", Some(true), Some(0)), "€ 8");
+        assert_eq!(r(monnaie::AUTRE, None, None), "8,50 CFP");
+        assert_eq!(ReglageMonnaie::default().choix, monnaie::AUTO);
     }
 
     #[test]

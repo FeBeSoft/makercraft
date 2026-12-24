@@ -2,11 +2,13 @@
 
 MakerCraft a trois modes. En mode maker, tout est permis et rien ne parle de classe. Le mode prof donne les mêmes droits, avec la gestion de la classe en plus. Le mode élève simplifie le ruban, ne propose que les outils ouverts aux élèves (case « Élèves » de l'atelier Outils), verrouille les vitesses et garde la fiche machine en lecture seule.
 
-Le choix se fait dans **Options > Classe**. L'interrupteur « Maker seulement » retire toute la partie prof et élèves de l'interface.
+Le choix se fait dans **Options > Mode d'utilisation**. L'interrupteur « Maker seulement » retire toute la partie prof et élèves de l'interface.
 
 ## Poser le mot de passe
 
 Sans mot de passe, chacun peut changer de mode. Avec un mot de passe, MakerCraft s'ouvre en mode élève sur ce poste, pour toutes les sessions Windows. Le bouton **Mode élève**, en haut à droite, permet au professeur de passer en mode prof ; le mode élève revient tout seul après dix minutes sans activité (durée réglable), sauf si un usinage est en cours.
+
+Pour retrouver le mode maker sur un poste protégé, choisissez **Revenir en mode maker** dans le menu **Mode prof** ou dans **Options > Mode d'utilisation**, puis donnez le mot de passe. La protection est suspendue pour toutes les sessions Windows du poste, sans rien effacer. **Remettre la protection**, au même endroit dans les options, la rétablit avec le même mot de passe.
 
 Après trois mots de passe refusés, il faut attendre avant de réessayer, et l'attente double à chaque échec.
 

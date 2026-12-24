@@ -4,6 +4,7 @@
 //! <https://github.com/gbulleryahen-hash/copo>). Le calcul est celui du tempérament égal : chaque
 //! frette raccourcit la corde de la racine douzième de deux.
 
+use makercraft_langue::{t, tf};
 use makercraft_geom::Vec2;
 
 use crate::text::Stroke;
@@ -51,15 +52,15 @@ impl Fretboard {
 
     pub fn build(&self) -> Result<Board, String> {
         if !(self.scale >= 100.0 && self.scale <= 1500.0 && (1..=36).contains(&self.frets)) {
-            return Err("diapason de 100 à 1500 mm, 36 frettes au plus".into());
+            return Err(t!("diapason de 100 à 1500 mm, 36 frettes au plus").into());
         }
         if !(self.nut >= 10.0 && self.twelfth >= 10.0 && self.tail >= 0.0 && self.inset >= 0.0 && self.inset < self.nut.min(self.twelfth) / 2.0 && self.dots >= 0.0) {
-            return Err("largeurs d'au moins 10 mm, retrait plus petit que la demi-largeur".into());
+            return Err(t!("largeurs d'au moins 10 mm, retrait plus petit que la demi-largeur").into());
         }
         let length = self.position(self.frets) + self.tail;
         let end_width = self.width(length);
         if end_width < 10.0 {
-            return Err("la touche se referme avant sa dernière frette".into());
+            return Err(t!("la touche se referme avant sa dernière frette").into());
         }
         let (a, b) = (self.nut / 2.0, end_width / 2.0);
         let p = Vec2::new;
@@ -82,7 +83,7 @@ impl Fretboard {
                 _ => continue,
             };
             if self.dots >= self.position(n) - self.position(n - 1) {
-                return Err(format!("repères trop gros : pas de place avant la frette {n}"));
+                return Err(tf!("repères trop gros : pas de place avant la frette {n}"));
             }
             for y in ys {
                 let points = (0..ROND).map(|i| std::f64::consts::TAU * f64::from(i) / f64::from(ROND)).map(|t| p(x + self.dots / 2.0 * t.cos(), y + self.dots / 2.0 * t.sin())).collect();

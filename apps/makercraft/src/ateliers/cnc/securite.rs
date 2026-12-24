@@ -2,6 +2,7 @@
 //! sabot d'aspiration, outils et vitesses, découpes sans ponts, zones trop étroites. Chaque
 //! contrôle dit ce qui ne va pas et comment y remédier.
 
+use makercraft_langue::{t, tf, unites};
 use makercraft_c2d::Contour;
 use makercraft_cam::gcode::num;
 use makercraft_cam::job::Job;
@@ -47,6 +48,8 @@ pub struct Controle {
 pub struct Reference {
     /// Longueur de coupe de la fraise (mm).
     pub longueur: Option<f64>,
+    /// Vitesse à ne pas dépasser avec cette fraise (tr/min).
+    pub rpm_max: Option<f64>,
     pub coupe: Option<CutParams>,
 }
 
@@ -54,6 +57,8 @@ pub struct Reference {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct References {
     pub tr_max: Option<f64>,
+    /// Vitesse la plus basse de la broche.
+    pub tr_min: Option<f64>,
     /// Une par parcours du projet, même rang.
     pub parcours: Vec<Reference>,
 }
@@ -67,12 +72,17 @@ impl References {
         let parcours = p
             .toolpaths
             .iter()
-            .map(|t| Reference {
-                longueur: db.tool(&t.tool.id).ok().and_then(|o| o.flute_length_mm),
-                coupe: outillage::coupe(db, &t.tool.id, &p.stock.material, &machine).ok().flatten(),
+            .map(|t| {
+                let fiche = db.tool(&t.tool.id).ok();
+                Reference {
+                    longueur: fiche.as_ref().and_then(|o| o.flute_length_mm),
+                    rpm_max: fiche.and_then(|o| o.rpm_max),
+                    coupe: outillage::coupe(db, &t.tool.id, &p.stock.material, &machine).ok().flatten(),
+                }
             })
             .collect();
-        Self { tr_max, parcours }
+        let tr_min = db.machine(classe).ok().map(|m| m.rpm_min);
+        Self { tr_max, tr_min, parcours }
     }
 }
 
@@ -152,12 +162,12 @@ pub fn controler(p: &Project, job: &Job, calques: &[(String, Vec<Contour>)], ref
             l.dire(
                 Niveau::Lire,
                 Some(e.parcours),
-                format!(
+                tf!(
                     "{} : des détails sont plus étroits que la fraise de {} mm, ils resteront pleins (en rouge sur le dessin)",
                     t.name,
                     num(t.tool.diameter)
                 ),
-                "Prendre une fraise plus petite, ou ajouter une reprise de matière avec une petite fraise.",
+                t!("Prendre une fraise plus petite, ou ajouter une reprise de matière avec une petite fraise."),
             );
         }
     }
@@ -179,13 +189,13 @@ fn course(l: &mut Liste, p: &Project, job: &Job, table: (f64, f64)) {
                 max = Vec2::new(max.x.max(q.x - table.0), max.y.max(q.y - table.1));
                 (haut, bas) = (haut.max(q.z), bas.min(q.z));
             }
-            let trop = [(-min.x, "à gauche"), (max.x - cx, "à droite"), (-min.y, "à l'avant"), (max.y - cy, "à l'arrière")];
+            let trop = [(-min.x, t!("à gauche")), (max.x - cx, t!("à droite")), (-min.y, t!("à l'avant")), (max.y - cy, t!("à l'arrière"))];
             for (d, ou) in trop.into_iter().filter(|(d, _)| *d > 0.01) {
                 l.dire(
                     Niveau::Bloquant,
                     Some(op.path),
-                    format!("{} sort de la course de la machine de {} mm {ou}", op.name, num(d)),
-                    "Déplacer le brut sur la table (étape Brut), ou réduire la pièce.",
+                    tf!("{} sort de la course de la machine de {} mm {ou}", op.name, num(d)),
+                    t!("Déplacer le brut sur la table (étape Brut), ou réduire la pièce."),
                 );
             }
         }
@@ -194,8 +204,8 @@ fn course(l: &mut Liste, p: &Project, job: &Job, table: (f64, f64)) {
         l.dire(
             Niveau::Bloquant,
             None,
-            format!("Il faut {} mm de course en Z, la machine en a {}", num(haut - bas), num(cz)),
-            "Baisser la hauteur de sécurité ou la profondeur.",
+            tf!("Il faut {} mm de course en Z, la machine en a {}", num(haut - bas), unites::nombre(cz)),
+            t!("Baisser la hauteur de sécurité ou la profondeur."),
         );
     }
 }
@@ -209,15 +219,15 @@ fn bridage(l: &mut Liste, p: &Project, op: &makercraft_cam::Operation, tp: &Tool
             l.dire(
                 Niveau::Bloquant,
                 Some(op.path),
-                format!("{} passe dans la zone de {}", tp.name, c.name),
-                "Déplacer la bride, ou raccourcir le parcours.",
+                tf!("{} passe dans la zone de {}", tp.name, c.name),
+                t!("Déplacer la bride, ou raccourcir le parcours."),
             );
         } else if toolpaths::path_hits(op, c, off, RAYON_ECROU.max(r), haut - sortie) {
             l.dire(
                 Niveau::Bloquant,
                 Some(op.path),
-                format!("{} : l'écrou de la pince descendrait sur {}", tp.name, c.name),
-                "Sortir davantage la fraise de la pince, ou éloigner la bride.",
+                tf!("{} : l'écrou de la pince descendrait sur {}", tp.name, c.name),
+                t!("Sortir davantage la fraise de la pince, ou éloigner la bride."),
             );
         }
         if let Some(libre) = p.machine.sabot
@@ -227,8 +237,8 @@ fn bridage(l: &mut Liste, p: &Project, op: &makercraft_cam::Operation, tp: &Tool
             l.dire(
                 Niveau::Corriger,
                 None,
-                format!("Avec le sabot d'aspiration, la brosse passe trop bas au-dessus de {}", c.name),
-                "Augmenter la hauteur de sécurité, ou retirer le sabot.",
+                tf!("Avec le sabot d'aspiration, la brosse passe trop bas au-dessus de {}", c.name),
+                t!("Augmenter la hauteur de sécurité, ou retirer le sabot."),
             );
         }
     }
@@ -243,21 +253,21 @@ fn profondeur(l: &mut Liste, p: &Project, rang: usize, tp: &Toolpath, fond: f64)
             Some(m) if entame >= m.size[2] - EPS => l.dire(
                 Niveau::Bloquant,
                 Some(rang),
-                format!("{} traverse le martyr ({e} mm sous le brut, martyr de {} mm) et touche la table", tp.name, num(m.size[2])),
-                "Réduire la profondeur du parcours.",
+                tf!("{} traverse le martyr ({e} mm sous le brut, martyr de {} mm) et touche la table", tp.name, num(m.size[2])),
+                t!("Réduire la profondeur du parcours."),
             ),
             Some(m) if entame > p.into_martyr + EPS => l.dire(
                 Niveau::Bloquant,
                 Some(rang),
-                format!("{} entre de {e} mm dans le martyr ({}), la limite est de {} mm", tp.name, m.material, num(p.into_martyr)),
-                "Réduire la profondeur, ou augmenter l'entame permise à l'étape Machine.",
+                tf!("{} entre de {e} mm dans le martyr ({}), la limite est de {} mm", tp.name, m.material, num(p.into_martyr)),
+                t!("Réduire la profondeur, ou augmenter l'entame permise à l'étape Machine."),
             ),
-            Some(_) => l.dire(Niveau::Lire, Some(rang), format!("{} entame le martyr de {e} mm", tp.name), ""),
+            Some(_) => l.dire(Niveau::Lire, Some(rang), tf!("{} entame le martyr de {e} mm", tp.name), ""),
             None => l.dire(
                 Niveau::Corriger,
                 Some(rang),
-                format!("{} descend {e} mm sous le brut, et aucun martyr n'est déclaré", tp.name),
-                "Déclarer le martyr à l'étape Machine s'il y en a un ; sinon la fraise touche la table.",
+                tf!("{} descend {e} mm sous le brut, et aucun martyr n'est déclaré", tp.name),
+                t!("Déclarer le martyr à l'étape Machine s'il y en a un ; sinon la fraise touche la table."),
             ),
         }
     }
@@ -267,8 +277,8 @@ fn profondeur(l: &mut Liste, p: &Project, rang: usize, tp: &Toolpath, fond: f64)
         l.dire(
             Niveau::Corriger,
             Some(rang),
-            format!("{} descend à {} mm, le sabot d'aspiration touche le brut à partir de {} mm", tp.name, num(fond), num(libre)),
-            "Retirer le sabot pour ce parcours, ou sortir davantage la fraise.",
+            tf!("{} descend à {} mm, le sabot d'aspiration touche le brut à partir de {} mm", tp.name, num(fond), num(libre)),
+            t!("Retirer le sabot pour ce parcours, ou sortir davantage la fraise."),
         );
     }
 }
@@ -281,47 +291,63 @@ fn outil(l: &mut Liste, rang: usize, tp: &Toolpath, fond: f64, sortie: f64, refs
         l.dire(
             Niveau::Corriger,
             Some(rang),
-            format!("{nom} descend à {} mm avec une fraise qui coupe sur {} mm", num(fond), num(longueur)),
-            "Prendre une fraise plus longue, ou réduire la profondeur.",
+            tf!("{nom} descend à {} mm avec une fraise qui coupe sur {} mm", num(fond), num(longueur)),
+            t!("Prendre une fraise plus longue, ou réduire la profondeur."),
         );
     }
     if fond > sortie + EPS {
         l.dire(
             Niveau::Corriger,
             Some(rang),
-            format!("{nom} descend à {} mm : l'écrou de la pince touche le brut si la fraise ne sort que de {} mm", num(fond), num(sortie)),
-            "Sortir davantage la fraise de la pince.",
+            tf!("{nom} descend à {} mm : l'écrou de la pince touche le brut si la fraise ne sort que de {} mm", num(fond), num(sortie)),
+            t!("Sortir davantage la fraise de la pince."),
         );
     }
     if let Some(m) = refs.tr_max.filter(|m| tp.rpm > m + EPS) {
         l.dire(
             Niveau::Corriger,
             Some(rang),
-            format!("{nom} demande {:.0} tr/min, la broche en fait {m:.0} au plus", tp.rpm),
-            "Baisser la rotation, et l'avance dans la même proportion.",
+            tf!("{nom} demande {:.0} tr/min, la broche en fait {m:.0} au plus", tp.rpm),
+            t!("Baisser la rotation, et l'avance dans la même proportion."),
+        );
+    }
+    if let Some(m) = r.rpm_max.filter(|m| tp.rpm > m + EPS) {
+        l.dire(
+            Niveau::Corriger,
+            Some(rang),
+            tf!("{nom} demande {:.0} tr/min, cette fraise en supporte {m:.0} au plus", tp.rpm),
+            t!("Baisser la rotation, et l'avance dans la même proportion."),
+        );
+    }
+    if let Some((m, mini)) = r.rpm_max.zip(refs.tr_min).filter(|(m, mini)| m < mini) {
+        l.dire(
+            Niveau::Corriger,
+            Some(rang),
+            tf!("{nom} : cette fraise tourne à {m:.0} tr/min au plus, la broche ne descend pas sous {mini:.0}"),
+            t!("Prendre une autre fraise, ou finir à la perceuse."),
         );
     }
     if tp.plunge > tp.feed + EPS && tp.kind != PathKind::Percage {
         l.dire(
             Niveau::Corriger,
             Some(rang),
-            format!("{nom} plonge plus vite ({:.0} mm/min) qu'il n'avance ({:.0} mm/min)", tp.plunge, tp.feed),
-            "Baisser la vitesse de plongée.",
+            tf!("{nom} plonge plus vite ({:.0} mm/min) qu'il n'avance ({:.0} mm/min)", tp.plunge, tp.feed),
+            t!("Baisser la vitesse de plongée."),
         );
     }
     let Some(c) = r.coupe else { return };
     let trop = |v: f64, conseil: f64| conseil > 0.0 && v > conseil * 1.1;
-    for (quoi, v, conseil, u) in [
-        ("l'avance", tp.feed, c.feed_mm_min, "mm/min"),
-        ("la plongée", tp.plunge, c.plunge_mm_min, "mm/min"),
-        ("la passe", tp.stepdown, c.stepdown_mm, "mm"),
+    for (quoi, v, conseil, ecrire) in [
+        (t!("l'avance"), tp.feed, c.feed_mm_min, unites::avance as fn(f64) -> String),
+        (t!("la plongée"), tp.plunge, c.plunge_mm_min, unites::avance),
+        (t!("la passe"), tp.stepdown, c.stepdown_mm, unites::longueur),
     ] {
         if trop(v, conseil) {
             l.dire(
                 Niveau::Lire,
                 Some(rang),
-                format!("{nom} : {quoi} est de {} {u}, la banque conseille {}", num(v), num((conseil * 100.0).round() / 100.0)),
-                "Reprendre les vitesses proposées, ou essayer d'abord dans une mousse posée sur le brut.",
+                tf!("{nom} : {quoi} est de {}, la banque conseille {}", ecrire(v), ecrire((conseil * 100.0).round() / 100.0)),
+                t!("Reprendre les vitesses proposées, ou essayer d'abord dans une mousse posée sur le brut."),
             );
         }
     }
@@ -341,31 +367,31 @@ fn decoupes(l: &mut Liste, p: &Project, calques: &[(String, Vec<Contour>)]) {
         if t.kind != PathKind::ContourInterieur && !petits.is_empty() {
             // petite pièce : le double face ne la retient presque pas, la surface collée est trop faible
             let (n, k) = ((petits.len() + grands.len()) * copies, petits.len() * copies);
-            let quoi = if n == 1 { "1 pièce sera libre".to_owned() } else { format!("{n} pièces seront libres") };
+            let quoi = if n == 1 { t!("1 pièce sera libre").to_owned() } else { tf!("{n} pièces seront libres") };
             l.dire(
                 Niveau::Corriger,
                 Some(i),
-                format!("{} : {quoi} en fin de coupe, sans pont, dont {k} de moins de 4 cm² que la fraise peut arracher", t.name),
-                "Ajouter des ponts d'attache. Un double face seul ne suffit pas sur une si petite surface.",
+                tf!("{} : {quoi} en fin de coupe, sans pont, dont {k} de moins de 4 cm² que la fraise peut arracher", t.name),
+                t!("Ajouter des ponts d'attache. Un double face seul ne suffit pas sur une si petite surface."),
             );
             continue;
         }
         if !grands.is_empty() {
             let n = grands.len() * copies;
-            let combien = if n == 1 { "la pièce ou la chute sera libre".to_owned() } else { format!("{n} pièces ou chutes seront libres") };
+            let combien = if n == 1 { t!("la pièce ou la chute sera libre").to_owned() } else { tf!("{n} pièces ou chutes seront libres") };
             l.dire(
                 if p.stock.tape { Niveau::Lire } else { Niveau::Corriger },
                 Some(i),
-                format!("{} traverse la plaque sans pont : {combien} sous la fraise", t.name),
-                "Ajouter des ponts d'attache, ou coller la pièce au double face.",
+                tf!("{} traverse la plaque sans pont : {combien} sous la fraise", t.name),
+                t!("Ajouter des ponts d'attache, ou coller la pièce au double face."),
             );
         }
         if !petits.is_empty() {
             l.dire(
                 Niveau::Lire,
                 Some(i),
-                format!("{} libère {} petit(s) morceau(x) qui peuvent être projetés", t.name, petits.len() * copies),
-                "Ajouter des ponts, laisser une peau de 0,2 mm au fond, ou vider la forme en poche.",
+                tf!("{} libère {} petit(s) morceau(x) qui peuvent être projetés", t.name, petits.len() * copies),
+                t!("Ajouter des ponts, laisser une peau de 0,2 mm au fond, ou vider la forme en poche."),
             );
         }
     }
@@ -377,8 +403,8 @@ fn projet(l: &mut Liste, p: &Project, job: &Job) {
         l.dire(
             Niveau::Lire,
             None,
-            "La matière du brut n'est pas choisie : les vitesses ne sont pas contrôlées".to_owned(),
-            "Choisir la matière à l'étape Brut.",
+            t!("La matière du brut n'est pas choisie : les vitesses ne sont pas contrôlées").to_owned(),
+            t!("Choisir la matière à l'étape Brut."),
         );
     }
     for (k, a) in job.groups.iter().enumerate() {
@@ -391,12 +417,12 @@ fn projet(l: &mut Liste, p: &Project, job: &Job) {
             l.dire(
                 Niveau::Corriger,
                 None,
-                format!("Deux outils différents portent le numéro T{} : {} et {}", a.tool.number, a.tool.name, b.tool.name),
-                "Changer l'un des deux numéros dans le magasin.",
+                tf!("Deux outils différents portent le numéro T{} : {} et {}", a.tool.number, makercraft_langue::banque(&a.tool.name), makercraft_langue::banque(&b.tool.name)),
+                t!("Changer l'un des deux numéros dans le magasin."),
             );
         }
     }
-    let ordre = |w: &String| (w.clone(), "Voir l'ordre conseillé à l'étape Parcours.");
+    let ordre = |w: &String| (w.clone(), t!("Voir l'ordre conseillé à l'étape Parcours."));
     for (w, remede) in gamme::alertes(p).iter().map(ordre).chain(job.warnings.iter().map(|w| (w.clone(), ""))) {
         l.dire(Niveau::Lire, None, w, remede);
     }
@@ -410,8 +436,8 @@ pub fn rapides(sim: &makercraft_cam::sim::Simulation, job: &Job) -> Vec<Controle
             l.dire(
                 Niveau::Bloquant,
                 Some(op.path),
-                format!("{} : un déplacement rapide traverse la matière", op.name),
-                "Augmenter la hauteur de dégagement du parcours.",
+                tf!("{} : un déplacement rapide traverse la matière", op.name),
+                t!("Augmenter la hauteur de dégagement du parcours."),
             );
         }
     }
@@ -428,14 +454,14 @@ pub struct Poussieres {
 pub fn poussieres(matiere: &str) -> Option<Poussieres> {
     let p = |danger, classe| Some(Poussieres { danger, classe });
     match matiere {
-        "bois_dur" => p("Poussières de bois dur (chêne, hêtre) cancérogènes par inhalation.", "M"),
-        "mdf" => p("Poussières très fines, avec colle et souvent du hêtre : cancérogènes par inhalation.", "M"),
-        "bois_tendre" | "contreplaque" | "osb" => p("Poussières de bois irritantes et inflammables.", "M"),
-        "pcb" => p("Fibre de verre et résine : poussières irritantes pour les poumons, la peau et les yeux.", "H"),
-        "plastique_dur" => p("PVC : ne jamais le laisser chauffer, il dégage du chlorure d'hydrogène.", "L"),
-        "pmma" | "bicouche" | "mousse" => p("Copeaux électrostatiques, qui collent partout : aspirer pendant la coupe.", "L"),
-        "alu" | "dibond" => p("Copeaux coupants et chauds : ne pas les aspirer avec des poussières de bois.", "L"),
-        "laiton" | "acier" => p("Copeaux coupants et brûlants : ne pas les aspirer, les retirer au pinceau.", "L"),
+        "bois_dur" => p(t!("Poussières de bois dur (chêne, hêtre) cancérogènes par inhalation."), "M"),
+        "mdf" => p(t!("Poussières très fines, avec colle et souvent du hêtre : cancérogènes par inhalation."), "M"),
+        "bois_tendre" | "contreplaque" | "osb" => p(t!("Poussières de bois irritantes et inflammables."), "M"),
+        "pcb" => p(t!("Fibre de verre et résine : poussières irritantes pour les poumons, la peau et les yeux."), "H"),
+        "plastique_dur" => p(t!("PVC : ne jamais le laisser chauffer, il dégage du chlorure d'hydrogène."), "L"),
+        "pmma" | "bicouche" | "mousse" => p(t!("Copeaux électrostatiques, qui collent partout : aspirer pendant la coupe."), "L"),
+        "alu" | "dibond" => p(t!("Copeaux coupants et chauds : ne pas les aspirer avec des poussières de bois."), "L"),
+        "laiton" | "acier" => p(t!("Copeaux coupants et brûlants : ne pas les aspirer, les retirer au pinceau."), "L"),
         _ => None,
     }
 }
@@ -443,24 +469,24 @@ pub fn poussieres(matiere: &str) -> Option<Poussieres> {
 /// Points à cocher avant de lancer (t076).
 pub fn liste_a_cocher(p: &Project, sortie: f64, ponts: bool) -> Vec<String> {
     let mut v = vec![
-        "Le brut est bien tenu, il ne bouge pas quand on le pousse à la main".to_owned(),
-        format!("La fraise sort de {} mm de la pince, et la pince est à son diamètre", num(sortie)),
-        "Le zéro pièce est pris avec cet outil".to_owned(),
+        t!("Le brut est bien tenu, il ne bouge pas quand on le pousse à la main").to_owned(),
+        tf!("La fraise sort de {} mm de la pince, et la pince est à son diamètre", num(sortie)),
+        t!("Le zéro pièce est pris avec cet outil").to_owned(),
     ];
     if p.stock.tape {
-        v.push("Le double face est pressé sur toute la surface".to_owned());
+        v.push(t!("Le double face est pressé sur toute la surface").to_owned());
     }
     if ponts {
-        v.push("Les ponts d'attache sont à leur place sur le dessin".to_owned());
+        v.push(t!("Les ponts d'attache sont à leur place sur le dessin").to_owned());
     }
     if p.machine.sabot.is_some() {
-        v.push("Le sabot passe au-dessus des brides sur tout le parcours".to_owned());
+        v.push(t!("Le sabot passe au-dessus des brides sur tout le parcours").to_owned());
     }
-    v.push("Le passage à vide a été fait, broche arrêtée".to_owned());
+    v.push(t!("Le passage à vide a été fait, broche arrêtée").to_owned());
     if let Some(x) = poussieres(&p.stock.material) {
-        v.push(format!("L'aspiration est en marche (aspirateur de classe {} au moins)", x.classe));
+        v.push(tf!("L'aspiration est en marche (aspirateur de classe {} au moins)", x.classe));
     }
-    v.push("Lunettes sur le nez, cheveux et manches attachés, une main près de l'arrêt".to_owned());
+    v.push(t!("Lunettes sur le nez, cheveux et manches attachés, une main près de l'arrêt").to_owned());
     v
 }
 
@@ -475,16 +501,16 @@ fn engagement(l: &mut Liste, p: &Project, rang: usize, tp: &Toolpath) {
         l.dire(
             Niveau::Lire,
             Some(rang),
-            format!("{} : recouvrement de {} mm, plus de 70 % de la fraise", tp.name, num(tp.stepover)),
-            "Rester sous 0,7 fois le diamètre : la fraise force moins et ne laisse pas de crêtes.",
+            tf!("{} : recouvrement de {} mm, plus de 70 % de la fraise", tp.name, num(tp.stepover)),
+            t!("Rester sous 0,7 fois le diamètre : la fraise force moins et ne laisse pas de crêtes."),
         );
     }
     if matches!(p.stock.material.as_str(), "alu" | "alu_fonte" | "laiton" | "acier" | "dibond") && tp.stepdown > 0.5 * d + EPS {
         l.dire(
             Niveau::Lire,
             Some(rang),
-            format!("{} : passe de {} mm dans du métal, plus de la moitié du diamètre", tp.name, num(tp.stepdown)),
-            "Viser 0,3 à 0,5 fois le diamètre en ébauche.",
+            tf!("{} : passe de {} mm dans du métal, plus de la moitié du diamètre", tp.name, num(tp.stepdown)),
+            t!("Viser 0,3 à 0,5 fois le diamètre en ébauche."),
         );
     }
 }
@@ -519,8 +545,8 @@ fn fil(l: &mut Liste, p: &Project, calques: &[(String, Vec<Contour>)]) {
             l.dire(
                 Niveau::Lire,
                 Some(i),
-                format!("{} : {n} détail(s) de moins de {} mm en travers du fil du bois, ils casseront facilement", t.name, num(FRAGILE)),
-                "Tourner la pièce de 90° sur le brut, ou élargir ces détails.",
+                tf!("{} : {n} détail(s) de moins de {} mm en travers du fil du bois, ils casseront facilement", t.name, num(FRAGILE)),
+                t!("Tourner la pièce de 90° sur le brut, ou élargir ces détails."),
             );
         }
     }
@@ -581,6 +607,7 @@ mod tests {
             warnings: Vec::new(),
             park: makercraft_cam::job::Park::default(),
             arcs: true,
+            pouces: false,
             approach: 0.0,
             z0_under: false,
             trial: makercraft_cam::job::Trial::default(),
@@ -644,9 +671,13 @@ mod tests {
         let (mut p, j) = essai(Vec2::new(10.0, 10.0), Vec2::new(90.0, 10.0), 9.0);
         p.machine.sabot = Some(8.0);
         p.toolpaths[0].rpm = 20000.0;
-        let refs = References { tr_max: Some(10000.0), parcours: vec![Reference { longueur: Some(6.0), coupe: None }] };
+        let refs = References {
+            tr_max: Some(10000.0),
+            tr_min: Some(1000.0),
+            parcours: vec![Reference { longueur: Some(6.0), rpm_max: Some(400.0), coupe: None }],
+        };
         let v = controler(&p, &j, &[], &refs, SORTIE);
-        for mot in ["sabot", "20000", "coupe sur 6"] {
+        for mot in ["sabot", "20000", "coupe sur 6", "supporte 400", "pas sous 1000"] {
             assert!(v.iter().any(|c| c.texte.contains(mot)), "{mot} : {v:?}");
         }
     }

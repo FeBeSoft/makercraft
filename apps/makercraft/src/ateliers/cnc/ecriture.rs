@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use eframe::egui::{self, RichText, Sense, Ui, vec2};
+use makercraft_langue::{t, tf};
 use makercraft_assistant_ui::{Aide, Assistant, Etape, Style, champs};
 use makercraft_c2d::Contour;
 use makercraft_cam::gcode::{Dialect, Extension, Iso, num};
@@ -81,7 +82,7 @@ impl Ecriture {
         for g in &job.groups {
             for o in &g.ops {
                 if !parcours.iter().any(|p| p.0 == o.path) {
-                    parcours.push((o.path, o.name.clone(), format!("T{}  Ø {} mm", g.tool.number, num(g.tool.diameter)), true));
+                    parcours.push((o.path, o.name.clone(), tf!("T{}  Ø {} mm", g.tool.number, num(g.tool.diameter)), true));
                 }
             }
         }
@@ -123,6 +124,18 @@ impl Ecriture {
         };
         e.controler();
         e
+    }
+
+    /// Unité retenue pour cette machine : G20 (pouces) ou G21 (mm). La carte IMC4 d'Isel reste en mm.
+    pub fn en_pouces(mut self, pouces: bool) -> Self {
+        self.job.pouces = pouces && self.choix_pouces();
+        self
+    }
+
+    /// L'unité du programme se choisit-elle pour cette sortie ?
+    fn choix_pouces(&self) -> bool {
+        let imc = self.project.machine.controller.to_lowercase().contains("imc");
+        !imc && matches!(self.dialecte, Dialect::Grbl | Dialect::Iso(_))
     }
 
     pub fn vers(mut self, envoi: bool, dialecte: Dialect, eleve: bool) -> Self {
@@ -186,8 +199,8 @@ impl Ecriture {
     fn essai(&self) -> &'static str {
         match self.mode {
             Mode::Piece => "",
-            Mode::Vide => " - a vide",
-            Mode::Mousse => " - essai mousse",
+            Mode::Vide => t!(" - a vide"),
+            Mode::Mousse => t!(" - essai mousse"),
         }
     }
 
@@ -223,7 +236,7 @@ impl Ecriture {
             self.format_charly(ui, st);
             return;
         }
-        champs::ligne(ui, st, "Format", |ui| {
+        champs::ligne(ui, st, t!("Format"), |ui| {
             egui::ComboBox::from_id_salt("ecriture-format").width(280.0).selected_text(self.dialecte.label()).show_ui(ui, |ui| {
                 ui.selectable_value(&mut self.dialecte, Dialect::Grbl, Dialect::Grbl.label());
                 ui.selectable_value(&mut self.dialecte, Dialect::Ncp, Dialect::Ncp.label());
@@ -234,28 +247,28 @@ impl Ecriture {
         });
         match &mut self.dialecte {
             Dialect::Iso(i) => {
-                champs::ligne(ui, st, "Extension", |ui| {
+                champs::ligne(ui, st, t!("Extension"), |ui| {
                     egui::ComboBox::from_id_salt("ecriture-extension").width(90.0).selected_text(format!(".{}", i.extension.texte())).show_ui(ui, |ui| {
                         for e in Extension::TOUTES {
                             ui.selectable_value(&mut i.extension, e, format!(".{}", e.texte()));
                         }
                     });
                 });
-                champs::ligne(ui, st, "Changeur d'outils", |ui| champs::coche(ui, st, &mut i.changeur, "T M6", "Pause M0"));
-                champs::ligne(ui, st, "Attente G4 P", |ui| champs::coche(ui, st, &mut i.attente_ms, "En millisecondes", "En secondes"));
-                champs::ligne(ui, st, "Fin", |ui| champs::coche(ui, st, &mut i.m30, "M30", "M2"));
-                champs::ligne(ui, st, "Lignes", |ui| {
-                    ui.checkbox(&mut i.numeros, "numérotées");
-                    ui.checkbox(&mut i.commentaires, "commentaires");
-                    ui.checkbox(&mut i.crlf, "fins de ligne Windows");
+                champs::ligne(ui, st, t!("Changeur d'outils"), |ui| champs::coche(ui, st, &mut i.changeur, "T M6", t!("Pause M0")));
+                champs::ligne(ui, st, t!("Attente G4 P"), |ui| champs::coche(ui, st, &mut i.attente_ms, t!("En millisecondes"), t!("En secondes")));
+                champs::ligne(ui, st, t!("Fin"), |ui| champs::coche(ui, st, &mut i.m30, "M30", "M2"));
+                champs::ligne(ui, st, t!("Lignes"), |ui| {
+                    ui.checkbox(&mut i.numeros, t!("numérotées"));
+                    ui.checkbox(&mut i.commentaires, t!("commentaires"));
+                    ui.checkbox(&mut i.crlf, t!("fins de ligne Windows"));
                 });
                 i.arcs = self.job.arcs;
-                champs::note(ui, st, "Ces réglages se trouvent dans la notice de la commande numérique. Ils sont retenus pour cette machine.");
+                champs::note(ui, st, t!("Ces réglages se trouvent dans la notice de la commande numérique. Ils sont retenus pour cette machine."));
             }
             Dialect::Ncp => champs::alerte(
                 ui,
                 st,
-                "Pour les logiciels Isel, Remote et ProNC. Sortie écrite d'après le format, jamais essayée sur une machine : premier passage à vide.",
+                t!("Pour les logiciels Isel, Remote et ProNC. Sortie écrite d'après le format, jamais essayée sur une machine : premier passage à vide."),
             ),
             _ => {}
         }
@@ -263,24 +276,24 @@ impl Ecriture {
 
     /// GPilote lit l'ISO et son propre format (t314), que l'Interface Charly écrit.
     fn format_charly(&mut self, ui: &mut Ui, st: &Style) {
-        champs::ligne(ui, st, "Format", |ui| {
-            ui.selectable_value(&mut self.pcb, false, "ISO (.iso)");
-            ui.add_enabled_ui(self.lecteur.is_some(), |ui| ui.selectable_value(&mut self.pcb, true, "GPilote (.pcb)"))
+        champs::ligne(ui, st, t!("Format"), |ui| {
+            ui.selectable_value(&mut self.pcb, false, t!("ISO (.iso)"));
+            ui.add_enabled_ui(self.lecteur.is_some(), |ui| ui.selectable_value(&mut self.pcb, true, t!("GPilote (.pcb)")))
                 .response
-                .on_disabled_hover_text("Avec l'Interface Charly 0.2 ou plus récente, à installer dans Options > Machines");
+                .on_disabled_hover_text(t!("Avec l'Interface Charly 0.2 ou plus récente, à installer dans Options > Machines"));
         });
         if self.pcb {
-            champs::ligne(ui, st, "Brut et matière", |ui| champs::coche(ui, st, &mut self.entete, "Écrits dans l'en-tête", "À saisir dans GPilote"));
+            champs::ligne(ui, st, t!("Brut et matière"), |ui| champs::coche(ui, st, &mut self.entete, t!("Écrits dans l'en-tête"), t!("À saisir dans GPilote")));
             champs::alerte(
                 ui,
                 st,
-                "Format relevé sur deux fichiers d'exemple, jamais ouvert dans GPilote : commencer par son mode « Test sans robot ». Z0 est sur le dessus du brut.",
+                t!("Format relevé sur deux fichiers d'exemple, jamais ouvert dans GPilote : commencer par son mode « Test sans robot ». Z0 est sur le dessus du brut."),
             );
         }
     }
 
     fn choix(&mut self, ui: &mut Ui, st: &Style) {
-        champs::groupe(ui, st, "Parcours", |ui| {
+        champs::groupe(ui, st, t!("Parcours"), |ui| {
             for (_, nom, outil, on) in &mut self.parcours {
                 ui.horizontal(|ui| {
                     ui.checkbox(on, nom.as_str());
@@ -289,33 +302,33 @@ impl Ecriture {
             }
         });
         let job = self.travail();
-        champs::groupe(ui, st, "Fichier", |ui| {
-            champs::ligne(ui, st, "Nom", |ui| champs::texte(ui, &mut self.nom, "nom du programme", 260.0));
+        champs::groupe(ui, st, t!("Fichier"), |ui| {
+            champs::ligne(ui, st, t!("Nom"), |ui| champs::texte(ui, &mut self.nom, t!("nom du programme"), 260.0));
             self.format(ui, st);
             if job.groups.len() > 1 && !self.dialecte.charly() {
-                champs::ligne(ui, st, "Changement d'outil", |ui| {
+                champs::ligne(ui, st, t!("Changement d'outil"), |ui| {
                     champs::coche(
                         ui,
                         st,
                         &mut self.un_par_outil,
-                        "Un fichier par outil, zéro Z refait entre deux",
-                        if self.dialecte.changeur() { "Un seul fichier, T M6 aux changements" } else { "Un seul fichier, avec une pause" },
+                        t!("Un fichier par outil, zéro Z refait entre deux"),
+                        if self.dialecte.changeur() { t!("Un seul fichier, T M6 aux changements") } else { t!("Un seul fichier, avec une pause") },
                     )
                 });
                 if !self.un_par_outil && self.dialecte == Dialect::Grbl {
                     champs::alerte(
                         ui,
                         st,
-                        "Grbl ne permet pas de refaire le zéro Z pendant une pause M0 : toutes les fraises doivent sortir de la même longueur.",
+                        t!("Envoyé par MakerCraft, le programme laisse refaire le Z à chaque pause M0. Avec un autre logiciel d'envoi, toutes les fraises doivent sortir de la même longueur."),
                     );
                 }
                 if self.un_par_outil && self.envoi {
-                    champs::ligne(ui, st, "Outil à envoyer", |ui| {
+                    champs::ligne(ui, st, t!("Outil à envoyer"), |ui| {
                         self.outil = self.outil.min(job.groups.len() - 1);
                         let nom = |i: usize| {
                             job.groups
                                 .get(i)
-                                .map_or_else(String::new, |g| format!("{} sur {} : T{} {}", i + 1, job.groups.len(), g.tool.number, g.tool.name))
+                                .map_or_else(String::new, |g| tf!("{} sur {} : T{} {}", i + 1, job.groups.len(), g.tool.number, makercraft_langue::banque(&g.tool.name)))
                         };
                         egui::ComboBox::from_id_salt("ecriture-outil").width(280.0).selected_text(nom(self.outil)).show_ui(ui, |ui| {
                             for i in 0..job.groups.len() {
@@ -325,67 +338,76 @@ impl Ecriture {
                     });
                 }
             }
-            if self.dialecte != Dialect::Ncp && !self.pcb {
-                champs::ligne(ui, st, "Courbes", |ui| champs::coche(ui, st, &mut self.job.arcs, "Arcs G2 / G3", "Petits segments G1"));
+            if self.choix_pouces() {
+                champs::ligne(ui, st, t!("Unité du programme"), |ui| {
+                    ui.selectable_value(&mut self.job.pouces, false, t!("Millimètres (G21)"));
+                    ui.selectable_value(&mut self.job.pouces, true, t!("Pouces (G20)"));
+                });
+                if self.job.pouces {
+                    champs::note(ui, st, t!("Coordonnées et avances écrites en pouces. Le choix est retenu pour cette machine, il ne dépend pas de l'unité d'affichage."));
+                }
             }
-            champs::ligne(ui, st, "Jeu des vis", |ui| {
+            if self.dialecte != Dialect::Ncp && !self.pcb {
+                champs::ligne(ui, st, t!("Courbes"), |ui| champs::coche(ui, st, &mut self.job.arcs, t!("Arcs G2 / G3"), t!("Petits segments G1")));
+            }
+            champs::ligne(ui, st, t!("Jeu des vis"), |ui| {
                 let mut on = self.job.approach > 0.0;
-                if champs::coche(ui, st, &mut on, "Plongées abordées toujours du même côté", "Déplacements au plus court").changed() {
+                if champs::coche(ui, st, &mut on, t!("Plongées abordées toujours du même côté"), t!("Déplacements au plus court")).changed() {
                     self.job.approach = if on { 1.0 } else { 0.0 };
                 }
             });
-            champs::ligne(ui, st, "Passes dans le vide", |ui| {
-                champs::coche(ui, st, &mut self.vide, "Accélérées là où tout est déjà enlevé", "À l'avance de coupe")
+            champs::ligne(ui, st, t!("Passes dans le vide"), |ui| {
+                champs::coche(ui, st, &mut self.vide, t!("Accélérées là où tout est déjà enlevé"), t!("À l'avance de coupe"))
             });
-            champs::ligne(ui, st, "Fin du programme", |ui| {
-                ui.selectable_value(&mut self.fin, Fin::Derriere, "Derrière le brut");
-                ui.selectable_value(&mut self.fin, Fin::Zero, "Au zéro pièce");
+            champs::ligne(ui, st, t!("Fin du programme"), |ui| {
+                ui.selectable_value(&mut self.fin, Fin::Derriere, t!("Derrière le brut"));
+                ui.selectable_value(&mut self.fin, Fin::Zero, t!("Au zéro pièce"));
             });
         });
-        champs::groupe(ui, st, "Comment le jouer", |ui| {
+        champs::groupe(ui, st, t!("Comment le jouer"), |ui| {
             ui.horizontal(|ui| {
-                ui.selectable_value(&mut self.mode, Mode::Piece, "Sur la pièce");
-                ui.selectable_value(&mut self.mode, Mode::Vide, "À vide, au-dessus");
-                ui.selectable_value(&mut self.mode, Mode::Mousse, "Dans une mousse");
+                ui.selectable_value(&mut self.mode, Mode::Piece, t!("Sur la pièce"));
+                ui.selectable_value(&mut self.mode, Mode::Vide, t!("À vide, au-dessus"));
+                ui.selectable_value(&mut self.mode, Mode::Mousse, t!("Dans une mousse"));
             });
             match self.mode {
                 Mode::Piece => {
                     champs::note(
                         ui,
                         st,
-                        "Nouvelle matière, nouvelle fraise ou avance jamais essayée : commencer par un passage à vide, ou par une mousse posée sur le brut.",
+                        t!("Nouvelle matière, nouvelle fraise ou avance jamais essayée : commencer par un passage à vide, ou par une mousse posée sur le brut."),
                     );
                 }
                 Mode::Vide => {
-                    champs::ligne(ui, st, "Relevé de", |ui| champs::nombre(ui, &mut self.releve, 1.0, 50.0, "mm"));
+                    champs::ligne(ui, st, t!("Relevé de"), |ui| champs::nombre(ui, &mut self.releve, 1.0, 50.0, "mm"));
                     champs::note(
                         ui,
                         st,
-                        "Broche arrêtée, le programme entier passe au-dessus. La fraise descend sous le dessus du brut si le relevé est plus petit que la profondeur.",
+                        t!("Broche arrêtée, le programme entier passe au-dessus. La fraise descend sous le dessus du brut si le relevé est plus petit que la profondeur."),
                     );
                 }
                 Mode::Mousse => {
-                    champs::ligne(ui, st, "Épaisseur de la mousse", |ui| champs::nombre(ui, &mut self.mousse, 1.0, 100.0, "mm"));
+                    champs::ligne(ui, st, t!("Épaisseur de la mousse"), |ui| champs::nombre(ui, &mut self.mousse, 1.0, 100.0, "mm"));
                     champs::note(
                         ui,
                         st,
-                        "Mousse ou polystyrène extrudé posé et fixé sur le brut. Le zéro Z reste pris sur le brut, le programme est relevé de l'épaisseur de la mousse.",
+                        t!("Mousse ou polystyrène extrudé posé et fixé sur le brut. Le zéro Z reste pris sur le brut, le programme est relevé de l'épaisseur de la mousse."),
                     );
                 }
             }
         });
         let s: f64 = job.groups.iter().map(|g| g.stats(job.heights).seconds).sum();
         let taille = securite::etendue(&job)
-            .map_or_else(String::new, |(a, b)| format!(", déplacements sur {} x {} mm", num((b.x - a.x).round()), num((b.y - a.y).round())));
+            .map_or_else(String::new, |(a, b)| tf!(", déplacements sur {} x {} mm", num((b.x - a.x).round()), num((b.y - a.y).round())));
         champs::note(
             ui,
             st,
-            &format!("Durée estimée {}, {} outil(s), {} mm de profondeur au plus{taille}.", duration(s), job.groups.len(), num(profondeur(&job))),
+            &tf!("Durée estimée {}, {} outil(s), {} mm de profondeur au plus{taille}.", duration(s), job.groups.len(), num(profondeur(&job))),
         );
     }
 
     fn liste_controles(&mut self, ui: &mut Ui, st: &Style) {
-        champs::ligne(ui, st, "Sortie de la fraise sous la pince", |ui| {
+        champs::ligne(ui, st, t!("Sortie de la fraise sous la pince"), |ui| {
             let r = champs::nombre(ui, &mut self.sortie, 3.0, 80.0, "mm");
             if r.drag_stopped() || r.lost_focus() || (r.changed() && !r.dragged() && !r.has_focus()) {
                 self.controler();
@@ -394,15 +416,15 @@ impl Ecriture {
         if self.rejeu.is_some() {
             ui.horizontal(|ui| {
                 ui.spinner();
-                champs::note(ui, st, "Recherche des déplacements rapides dans la matière...");
+                champs::note(ui, st, t!("Recherche des déplacements rapides dans la matière..."));
             });
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
         }
         if self.rejeu_perdu {
-            champs::alerte(ui, st, "Les déplacements rapides n'ont pas pu être contrôlés : regarder la simulation avant de lancer.");
+            champs::alerte(ui, st, t!("Les déplacements rapides n'ont pas pu être contrôlés : regarder la simulation avant de lancer."));
         }
         let v: Vec<Controle> = self.retenus().into_iter().cloned().collect();
-        for (n, titre) in [(Niveau::Bloquant, "Pourrait abîmer la machine"), (Niveau::Corriger, "À corriger"), (Niveau::Lire, "À lire")] {
+        for (n, titre) in [(Niveau::Bloquant, t!("Pourrait abîmer la machine")), (Niveau::Corriger, t!("À corriger")), (Niveau::Lire, t!("À lire"))] {
             if !v.iter().any(|c| c.niveau == n) {
                 continue;
             }
@@ -415,13 +437,13 @@ impl Ecriture {
         let pire = v.first().map(|c| c.niveau);
         match pire {
             None if self.rejeu.is_none() => {
-                champs::note(ui, st, "Aucune remarque.");
+                champs::note(ui, st, t!("Aucune remarque."));
             }
             Some(Niveau::Corriger) if !self.eleve => {
-                ui.checkbox(&mut self.lu, "J'ai lu ces remarques et j'assume de lancer quand même");
+                ui.checkbox(&mut self.lu, t!("J'ai lu ces remarques et j'assume de lancer quand même"));
             }
             Some(Niveau::Lire) => {
-                ui.checkbox(&mut self.lu, "J'ai lu ces remarques");
+                ui.checkbox(&mut self.lu, t!("J'ai lu ces remarques"));
             }
             _ => {}
         }
@@ -459,18 +481,18 @@ fn gcode_nom(s: &str) -> String {
 
 impl Assistant for Ecriture {
     fn titre(&self) -> String {
-        if self.envoi { "Avant d'envoyer à la machine" } else { "Avant d'écrire le programme" }.to_owned()
+        if self.envoi { t!("Avant d'envoyer à la machine") } else { t!("Avant d'écrire le programme") }.to_owned()
     }
 
     fn etapes(&self) -> Vec<Etape> {
-        vec![Etape::new("programme", "Programme", true), Etape::new("controles", "Contrôles", true), Etape::new("liste", "Avant de lancer", true)]
+        vec![Etape::new("programme", t!("Programme"), true), Etape::new("controles", t!("Contrôles"), true), Etape::new("liste", t!("Avant de lancer"), true)]
     }
 
     fn consigne(&self, etape: &str) -> String {
         match etape {
-            "programme" => "Ce qui sera écrit : un parcours décoché reste dans le projet, il n'est pas usiné cette fois.",
-            "controles" => "Une remarque rouge avec un panneau d'arrêt empêche d'écrire le programme.",
-            _ => "À vérifier devant la machine, juste avant d'appuyer sur Démarrer.",
+            "programme" => t!("Ce qui sera écrit : un parcours décoché reste dans le projet, il n'est pas usiné cette fois."),
+            "controles" => t!("Une remarque rouge avec un panneau d'arrêt empêche d'écrire le programme."),
+            _ => t!("À vérifier devant la machine, juste avant d'appuyer sur Démarrer."),
         }
         .to_owned()
     }
@@ -482,7 +504,7 @@ impl Assistant for Ecriture {
             "controles" => self.liste_controles(ui, st),
             _ => {
                 if let Some(p) = securite::poussieres(&self.project.stock.material) {
-                    champs::alerte(ui, st, &format!("{} Aspirateur de classe {} au moins.", p.danger, p.classe));
+                    champs::alerte(ui, st, &tf!("{} Aspirateur de classe {} au moins.", p.danger, p.classe));
                     ui.add_space(6.0);
                 }
                 for (t, on) in &mut self.a_cocher {
@@ -496,36 +518,36 @@ impl Assistant for Ecriture {
         match etape {
             "programme" => {
                 if !self.parcours.iter().any(|p| p.3) {
-                    return Some("Aucun parcours coché".to_owned());
+                    return Some(t!("Aucun parcours coché").to_owned());
                 }
                 (self.mode == Mode::Mousse && self.mousse < profondeur(&self.travail()))
-                    .then(|| "La mousse est plus mince que la profondeur usinée".to_owned())
+                    .then(|| t!("La mousse est plus mince que la profondeur usinée").to_owned())
             }
             "controles" => {
                 if self.rejeu.is_some() {
-                    return Some("Contrôle de la matière en cours".to_owned());
+                    return Some(t!("Contrôle de la matière en cours").to_owned());
                 }
                 match self.retenus().first().map(|c| c.niveau) {
-                    Some(Niveau::Bloquant) => Some("Une remarque bloque le programme".to_owned()),
-                    Some(Niveau::Corriger) if self.eleve => Some("À corriger avant de continuer, ou à voir avec le professeur".to_owned()),
-                    Some(_) if !self.lu => Some("Cocher la case après avoir lu les remarques".to_owned()),
+                    Some(Niveau::Bloquant) => Some(t!("Une remarque bloque le programme").to_owned()),
+                    Some(Niveau::Corriger) if self.eleve => Some(t!("À corriger avant de continuer, ou à voir avec le professeur").to_owned()),
+                    Some(_) if !self.lu => Some(t!("Cocher la case après avoir lu les remarques").to_owned()),
                     _ => None,
                 }
             }
             // un fichier peut s'écrire loin de la machine : la liste ne retient que l'envoi
-            _ => (self.envoi && self.a_cocher.iter().any(|(_, on)| !on)).then(|| "Tout cocher avant l'envoi".to_owned()),
+            _ => (self.envoi && self.a_cocher.iter().any(|(_, on)| !on)).then(|| t!("Tout cocher avant l'envoi").to_owned()),
         }
     }
 
     fn aide(&self, _etape: &str) -> Aide {
         Aide {
-            texte: "Les contrôles comparent le programme à la machine, au brut posé sur la table, aux brides et à la banque d'outils. Ils ne voient pas ce qui n'est pas déclaré dans le projet.".to_owned(),
+            texte: t!("Les contrôles comparent le programme à la machine, au brut posé sur la table, aux brides et à la banque d'outils. Ils ne voient pas ce qui n'est pas déclaré dans le projet.").to_owned(),
             page: Some(aide::url("cnc.usinage")),
         }
     }
 
     fn libelle_fin(&self) -> String {
-        if self.envoi { "Vers Machines" } else { "Écrire..." }.to_owned()
+        if self.envoi { t!("Vers Machines") } else { t!("Écrire...") }.to_owned()
     }
 
     fn terminer(&mut self) -> Result<(), String> {
@@ -570,17 +592,18 @@ impl Cnc {
     pub(super) fn ouvrir_ecriture(&mut self, envoi: bool, dialecte: Dialect, req: &mut Vec<Request>) {
         let job = self.job().clone();
         if job.groups.is_empty() {
-            req.push(Request::Status("Aucun parcours actif : rien à écrire".into()));
+            req.push(Request::Status(t!("Aucun parcours actif : rien à écrire").into()));
             return;
         }
         let project = self.project.clone();
         let refs = self.tooldb().map(|db| References::lire(db, &project)).unwrap_or_default();
         let calques = toolpaths::Drawing::read(&self.sketch).calques().to_vec();
         let nom = self.path.as_ref().and_then(|p| p.file_stem()).map_or_else(|| "projet".to_owned(), |s| s.to_string_lossy().into_owned());
-        let nom = if project.setup_count() > 1 { format!("{nom} - montage {}", project.setup + 1) } else { nom };
+        let nom = if project.setup_count() > 1 { tf!("{nom} - montage {}", project.setup + 1) } else { nom };
         let retenu = self.sorties.get(&project.machine.name).copied();
         let dialecte = if envoi || dialecte != Dialect::Grbl { dialecte } else { retenu.unwrap_or_default() };
-        let mut e = Ecriture::new(project, job, calques, refs, nom).vers(envoi, dialecte, self.eleve);
+        let en_pouces = self.sorties_pouces.contains(&project.machine.name);
+        let mut e = Ecriture::new(project, job, calques, refs, nom).vers(envoi, dialecte, self.eleve).en_pouces(en_pouces);
         e.lecteur.clone_from(&self.lecteur);
         self.ouvrir(super::fenetres::Ouverte::Ecriture(Box::new(e)), "cnc-ecriture");
     }
@@ -600,17 +623,26 @@ impl Cnc {
             self.sorties.insert(machine, e.dialecte);
             req.push(Request::Sorties(self.sorties.clone()));
         }
+        let machine = &self.project.machine.name;
+        if e.choix_pouces() && self.sorties_pouces.contains(machine) != e.job.pouces {
+            if e.job.pouces {
+                self.sorties_pouces.insert(machine.clone());
+            } else {
+                self.sorties_pouces.remove(machine);
+            }
+            req.push(Request::SortiesPouces(self.sorties_pouces.clone()));
+        }
         let ou: Vec<PathBuf> = if e.envoi {
             vec![std::env::temp_dir().join(format!("{}.{}", makercraft_cam::ext::file_stem_safe(&gcode_nom(&e.nom)), e.dialecte.extension()))]
         } else if fichiers.len() == 1 {
-            let (titre, filtre) = if charly { ("Écrire l'ISO pour GPilote (Charly)", "ISO GPilote") } else if e.dialecte == Dialect::Ncp { ("Écrire le NCP pour Isel", "Isel NCP") } else { ("Écrire le G-code", "G-code") };
+            let (titre, filtre) = if charly { (t!("Écrire l'ISO pour GPilote (Charly)"), "ISO GPilote") } else if e.dialecte == Dialect::Ncp { (t!("Écrire le NCP pour Isel"), t!("Isel NCP")) } else { (t!("Écrire le G-code"), t!("G-code")) };
             let mut d = rfd::FileDialog::new().set_title(titre).add_filter(filtre, &[e.dialecte.extension()]).set_file_name(&premier.0);
             if let Some(dir) = &dossier {
                 d = d.set_directory(dir);
             }
             d.save_file().into_iter().collect()
         } else {
-            let mut d = rfd::FileDialog::new().set_title(format!("Dossier des {} fichiers", fichiers.len()));
+            let mut d = rfd::FileDialog::new().set_title(tf!("Dossier des {} fichiers", fichiers.len()));
             if let Some(dir) = &dossier {
                 d = d.set_directory(dir);
             }
@@ -629,9 +661,9 @@ impl Cnc {
             .map(|()| chemin);
         match &r {
             Ok(p) if e.envoi => req.push(Request::SendProgram(p.clone())),
-            Ok(p) if ou.len() > 1 => req.push(Request::Status(format!("{} fichiers écrits, à lancer dans l'ordre : {}", ou.len(), p.display()))),
-            Ok(p) => req.push(Request::Status(format!("Programme écrit : {}", p.display()))),
-            Err(x) => req.push(Request::Status(format!("Échec : {x}"))),
+            Ok(p) if ou.len() > 1 => req.push(Request::Status(tf!("{} fichiers écrits, à lancer dans l'ordre : {}", ou.len(), p.display()))),
+            Ok(p) => req.push(Request::Status(tf!("Programme écrit : {}", p.display()))),
+            Err(x) => req.push(Request::Status(tf!("Échec : {x}"))),
         }
         self.written = Some(r);
     }
@@ -640,7 +672,7 @@ impl Cnc {
     fn ecrire_pcb(&mut self, e: &Ecriture, req: &mut Vec<Request>) {
         let Some(l) = &e.lecteur else { return };
         let mut d = rfd::FileDialog::new()
-            .set_title("Écrire le .pcb pour GPilote (Charly)")
+            .set_title(t!("Écrire le .pcb pour GPilote (Charly)"))
             .add_filter("GPilote", &["pcb"])
             .set_file_name(format!("{}{}.pcb", gcode_nom(&e.nom), e.essai()));
         if let Some(dir) = self.path.as_ref().and_then(|p| p.parent()) {
@@ -649,8 +681,8 @@ impl Cnc {
         let Some(p) = d.save_file() else { return };
         let r = l.ecrire(&p, &e.accelere(e.travail()), e.entete).map(|()| p);
         req.push(Request::Status(match &r {
-            Ok(p) => format!("Programme écrit : {}", p.display()),
-            Err(x) => format!("Échec : {x}"),
+            Ok(p) => tf!("Programme écrit : {}", p.display()),
+            Err(x) => tf!("Échec : {x}"),
         }));
         self.written = Some(r);
     }
@@ -659,8 +691,8 @@ impl Cnc {
 fn remplacer(n: usize) -> bool {
     let r = rfd::MessageDialog::new()
         .set_level(rfd::MessageLevel::Warning)
-        .set_title("Remplacer les fichiers")
-        .set_description(format!("{n} fichier(s) du même nom existe(nt) déjà dans ce dossier. Les remplacer ?"))
+        .set_title(t!("Remplacer les fichiers"))
+        .set_description(tf!("{n} fichier(s) du même nom existe(nt) déjà dans ce dossier. Les remplacer ?"))
         .set_buttons(rfd::MessageButtons::YesNo)
         .show();
     r == rfd::MessageDialogResult::Yes

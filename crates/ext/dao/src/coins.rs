@@ -2,6 +2,7 @@
 //! autre cote sans redessiner la forme. Un rectangle se reconnaît même tourné ; les autres formes
 //! gardent leurs coins vifs, seuls les coins déjà arrondis changent.
 
+use makercraft_langue::{t, tf};
 use crate::sketch::cgeom::{PolyVertex, Vec2};
 
 /// Ce que portent les coins.
@@ -196,11 +197,11 @@ impl Coins {
         let k = self.place(t);
         if k < 1.0 {
             // arrondi vers le bas, pour que la valeur annoncée passe
-            let c = |v: f64| format!("{}", (v * k * 100.0).floor() / 100.0).replace('.', ",");
+            let c = |v: f64| makercraft_langue::decimale(&((v * k * 100.0).floor() / 100.0).to_string());
             return Err(match t {
-                Taille::Arrondi(r) => format!("Rayon trop grand pour cette forme : {} mm au plus", c(r)),
-                Taille::Chanfrein(x, y) => format!("Chanfrein trop grand pour cette forme : {} x {} mm au plus", c(x), c(y)),
-                Taille::Droit => "forme trop petite".into(),
+                Taille::Arrondi(r) => tf!("Rayon trop grand pour cette forme : {} mm au plus", c(r)),
+                Taille::Chanfrein(x, y) => tf!("Chanfrein trop grand pour cette forme : {} x {} mm au plus", c(x), c(y)),
+                Taille::Droit => t!("forme trop petite").into(),
             });
         }
         let n = self.vifs.len();

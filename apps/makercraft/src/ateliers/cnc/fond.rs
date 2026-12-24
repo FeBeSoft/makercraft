@@ -6,6 +6,7 @@
 use std::collections::HashMap;
 
 use eframe::egui::{self, ColorImage, TextureHandle, TextureId, TextureOptions};
+use makercraft_langue::tf;
 use makercraft_dao::text::Stroke;
 use makercraft_geom::Vec2;
 use makercraft_mkc::Fond;
@@ -26,7 +27,7 @@ pub(super) struct ImageFond {
 impl ImageFond {
     /// Lit une image PNG ou JPEG ; renvoie sa taille en pixels.
     pub fn charger(&mut self, mime: &str, bytes: Vec<u8>) -> Result<(u32, u32), String> {
-        let img = image::load_from_memory(&bytes).map_err(|e| format!("image illisible : {e}"))?.to_rgba8();
+        let img = image::load_from_memory(&bytes).map_err(|e| tf!("image illisible : {e}"))?.to_rgba8();
         let taille = img.dimensions();
         self.image = Some(img);
         self.fichier = Some((mime.to_owned(), bytes));

@@ -4,16 +4,17 @@
 //! Le journal de coupe est rempli par l'atelier Machines à la fin de chaque programme. Les
 //! dates sont au format AAAA-MM-JJ, les bornes des requêtes sont incluses.
 
+use makercraft_langue::n;
 use rusqlite::{OptionalExtension, params};
 
 use crate::{Result, ToolDb};
 
 /// Causes de casse proposées dans la fenêtre Casse, dans l'ordre de la liste.
 pub const BREAK_CAUSES: [&str; 6] =
-    ["Plongée trop rapide", "Avance trop forte", "Pince mal serrée", "Collision avec une bride", "Matière inadaptée", "Autre"];
+    [n!("Plongée trop rapide"), n!("Avance trop forte"), n!("Pince mal serrée"), n!("Collision avec une bride"), n!("Matière inadaptée"), n!("Autre")];
 
 /// Libellé d'une casse sans cause choisie (anciens mouvements).
-pub const NO_CAUSE: &str = "Non précisée";
+pub const NO_CAUSE: &str = n!("Non précisée");
 
 /// Temps de coupe d'un outil pendant un programme.
 #[derive(Debug, Clone, Default, PartialEq)]

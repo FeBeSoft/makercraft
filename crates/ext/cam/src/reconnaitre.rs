@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 
+use makercraft_langue::{t, tf};
 use geo::algorithm::buffer::Buffer;
 use geo::{Area, BooleanOps, MultiPolygon, Polygon};
 use makercraft_c2d::Contour;
@@ -102,7 +103,7 @@ pub fn lire(m: &Maillage) -> Lecture {
     let mut l = Lecture::default();
     let h = -m.boite().0.z;
     if !h.is_finite() || h < 0.1 {
-        l.refus.push("pièce trop mince pour être lue".into());
+        l.refus.push(t!("pièce trop mince pour être lue").into());
         return l;
     }
     // fonds plats vus du dessus, regroupés par hauteur
@@ -151,10 +152,10 @@ pub fn lire(m: &Maillage) -> Lecture {
         haut = *b;
     }
     if perces > 0 {
-        l.refus.push("le maillage a des trous : certains contours manquent peut-être".into());
+        l.refus.push(t!("le maillage a des trous : certains contours manquent peut-être").into());
     }
     let Some(tour) = etages.last().map(plein).map(nettoyer).filter(|t| !t.0.is_empty()) else {
-        l.refus.push("aucun contour fermé dans cette pièce".into());
+        l.refus.push(t!("aucun contour fermé dans cette pièce").into());
         return l;
     };
 
@@ -215,7 +216,7 @@ pub fn lire(m: &Maillage) -> Lecture {
     l.usinages.sort_by(|a, b| a.de.total_cmp(&b.de).then(rang(a.genre).cmp(&rang(b.genre))).then(a.a.total_cmp(&b.a)));
     pentes(&inclines, &mut l);
     if dessous > 1.0 {
-        l.refus.push(format!("{dessous:.0} mm² regardent vers le bas : à usiner sur l'autre face, pièce retournée"));
+        l.refus.push(tf!("{dessous:.0} mm² regardent vers le bas : à usiner sur l'autre face, pièce retournée"));
     }
     l.usinages.push(Usinage {
         genre: Genre::Tour,
@@ -311,7 +312,7 @@ fn pentes(groupes: &[Pente], l: &mut Lecture) {
     }
     l.usinages.extend(trouves);
     if zones > 0 {
-        l.refus.push(format!("{zones} surface(s) en pente ou arrondie(s) ({reste:.0} mm²) : à finir avec un relief"));
+        l.refus.push(tf!("{zones} surface(s) en pente ou arrondie(s) ({reste:.0} mm²) : à finir avec un relief"));
     }
 }
 

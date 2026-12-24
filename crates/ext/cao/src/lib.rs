@@ -14,6 +14,7 @@ pub mod view3d;
 
 use std::path::Path;
 
+use makercraft_langue::{t, tf};
 use makercraft_ext_api::{CommandSpec, ExtError, Extension, Registry, Value, json};
 
 /// Version de SolidCraft greffée (doit suivre le tag de `Cargo.toml`).
@@ -53,7 +54,7 @@ pub fn step_summary_text(text: &str) -> Result<StepSummary, String> {
                 bbox_max: [m.bbox.max.x, m.bbox.max.y, m.bbox.max.z],
                 faces: m.faces,
             }),
-            Err(e) => out.warnings.push(format!("« {} » : mesure impossible ({e})", b.name)),
+            Err(e) => out.warnings.push(tf!("« {} » : mesure impossible ({e})", b.name)),
         }
     }
     Ok(out)
@@ -73,12 +74,12 @@ impl Extension for CaoExtension {
     }
 
     fn label(&self) -> &'static str {
-        "CAO 3D (SolidCraft)"
+        t!("CAO 3D (SolidCraft)")
     }
 
     fn register(&self, r: &mut Registry) -> Result<(), ExtError> {
-        r.add_command(CommandSpec { id: "cao.info", label: "Version de SolidCraft greffée", menu: "CAO", run: info })?;
-        r.add_command(CommandSpec { id: "cao.step_info", label: "Contenu d'un fichier STEP", menu: "CAO/Fichiers", run: step_info })
+        r.add_command(CommandSpec { id: "cao.info", label: t!("Version de SolidCraft greffée"), menu: t!("CAO"), run: info })?;
+        r.add_command(CommandSpec { id: "cao.step_info", label: t!("Contenu d'un fichier STEP"), menu: t!("CAO/Fichiers"), run: step_info })
     }
 }
 

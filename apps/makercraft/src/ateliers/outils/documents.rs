@@ -4,6 +4,7 @@
 use std::path::Path;
 
 use eframe::egui;
+use makercraft_langue::{t, tf};
 use makercraft_assistant_reception::{apercu::Apercu, magasin};
 use makercraft_assistant_ui::Style;
 use makercraft_fiches as fiches;
@@ -40,27 +41,27 @@ impl Outils {
     /// Compile le document demandé : titre, nom de fichier proposé, document.
     fn compiler_document(&self, v: Voulu, prefs: &Prefs) -> Result<(&'static str, String, fiches::Document), String> {
         let r = &prefs.fiches;
-        let logiciel = format!("MakerCraft {}", about::version_label());
-        let outil = |n: u32| self.items.iter().find(|i| i.number == n).ok_or_else(|| format!("T{n} introuvable"));
+        let logiciel = tf!("MakerCraft {}", about::version_label());
+        let outil = |n: u32| self.items.iter().find(|i| i.number == n).ok_or_else(|| tf!("T{n} introuvable"));
         let err = |e: fiches::Error| e.to_string();
         match v {
             Voulu::Fiche(n) => {
                 let it = outil(n)?;
                 let f = magasin::fiche_outil(it, self.tool_of(it), &today());
                 let doc = fiches::fiche_outil(&f, photo(&super::fiche::photo(it)), r, &logiciel).map_err(err)?;
-                Ok(("Fiche outil", fiches::nom_fichier(&r.motif, &f), doc))
+                Ok((t!("Fiche outil"), fiches::nom_fichier(&r.motif, &f), doc))
             }
             Voulu::Etiquette(n) => {
                 let it = outil(n)?;
                 let doc = fiches::etiquette(&magasin::etiquette(it, self.tool_of(it)), r, &logiciel).map_err(err)?;
-                Ok(("Étiquette 50 x 25 mm, à imprimer à 100 %", format!("Etiquette T{n}"), doc))
+                Ok((t!("Étiquette 50 x 25 mm, à imprimer à 100 %"), tf!("Etiquette T{n}"), doc))
             }
             Voulu::Accessoire(id) => {
-                let a = self.accessories.iter().find(|a| a.id == id).ok_or("accessoire introuvable")?;
+                let a = self.accessories.iter().find(|a| a.id == id).ok_or(t!("accessoire introuvable"))?;
                 let f = magasin::fiche_accessoire(a, &utilise_par(a, &self.items), &today());
                 let doc = fiches::fiche_accessoire(&f, photo(&modele(a)), r, &logiciel).map_err(err)?;
                 let nom = fiches::nom_propre(&a.name);
-                Ok(("Fiche accessoire", if nom.is_empty() { format!("Accessoire {id}") } else { nom }, doc))
+                Ok((t!("Fiche accessoire"), if nom.is_empty() { tf!("Accessoire {id}") } else { nom }, doc))
             }
         }
     }
@@ -69,7 +70,7 @@ impl Outils {
         if let Some(v) = self.doc_voulu.take() {
             match self.compiler_document(v, prefs) {
                 Ok((titre, nom, doc)) => self.apercu = Some(Apercu::new(ctx, titre, &nom, doc, prefs.fiches.effacer_apercu)),
-                Err(e) => req.push(Request::Status(format!("Document non produit : {e}"))),
+                Err(e) => req.push(Request::Status(tf!("Document non produit : {e}"))),
             }
         }
         let style = if pal.dark { Style::SOMBRE } else { Style::CLAIR };

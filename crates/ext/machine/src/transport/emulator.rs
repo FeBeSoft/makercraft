@@ -7,12 +7,14 @@
 //! - **une ligne exécutée par lecture** : les réponses arrivent avec du retard, le tampon se
 //!   remplit vraiment pendant un envoi ;
 //! - positions machine/travail (G90/G91, G92, G10 L20, `$J=`), pause `!`/`~`, reset Ctrl-X,
-//!   alarme verrouillée jusqu'à `$X` ou `$H`, codes d'erreur réalistes.
+//!   alarme verrouillée jusqu'à `$X` ou `$H`, codes d'erreur réalistes ;
+//! - des **pannes à la demande** ([`Pannes`]) : carte muette, « ok » perdus, redémarrage, ligne
+//!   lente à exécuter, freinage qui dure ; et `Bf:` annoncé seulement si `$10` le demande.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 use makercraft_geom::Vec3;
 
@@ -39,6 +41,37 @@ fn touche(p: Vec3) -> bool {
     p.z <= table_z(p.x, p.y) || (p.z <= BLOC_DESSUS && dans(p.x, 0) && dans(p.y, 1) && (p.x - c[0]).hypot(p.y - c[1]) >= r)
 }
 
+/// Pannes à provoquer pendant une session. Partagées : on les déclenche après avoir confié
+/// l'émulateur à un contrôleur.
+#[derive(Debug, Default)]
+pub struct Pannes {
+    /// La carte n'écoute plus et ne répond plus (câble débranché, carte figée).
+    pub muette: AtomicBool,
+    /// Nombre de « ok » à perdre en route : la ligne est exécutée, sa réponse n'arrive pas.
+    pub ok_perdus: AtomicUsize,
+    /// La carte redémarre d'elle-même (alimentation, parasite) à la prochaine lecture.
+    pub redemarre: AtomicBool,
+    /// Durée d'exécution d'une ligne, en millisecondes.
+    pub ligne_ms: AtomicU64,
+    /// Durée du freinage après `!` (`Hold:1`, puis `Hold:0`), en millisecondes.
+    pub freinage_ms: AtomicU64,
+    /// Octets temps réel et lignes reçus, dans l'ordre (`!`, `~`, `^X`, `G0X1`...), sans les `?`.
+    pub recu: Mutex<Vec<String>>,
+}
+
+impl Pannes {
+    fn noter(&self, quoi: &str) {
+        if let Ok(mut r) = self.recu.lock() {
+            r.push(quoi.to_owned());
+        }
+    }
+
+    /// Copie de ce que la carte a reçu jusqu'ici.
+    pub fn recu(&self) -> Vec<String> {
+        self.recu.lock().map(|r| r.clone()).unwrap_or_default()
+    }
+}
+
 pub struct GrblEmulator {
     open: bool,
     rx_size: usize,
@@ -48,13 +81,19 @@ pub struct GrblEmulator {
     queue: VecDeque<String>,
     out: VecDeque<String>,
     overflows: Arc<AtomicUsize>,
-    hold: bool,
+    pannes: Arc<Pannes>,
+    /// Depuis quand la machine est en pause.
+    hold: Option<Instant>,
+    /// Fin de la ligne en cours d'exécution.
+    occupee: Option<Instant>,
     check: bool,
     alarm: bool,
     absolute: bool,
     mpos: Vec3,
     wco: Vec3,
     feed: f64,
+    /// `G20` : les longueurs et les avances reçues sont en pouces.
+    pouces: bool,
     /// Vitesse demandée (S), et broche mise en marche (M3 / M4).
     spindle: f64,
     spindle_on: bool,
@@ -119,13 +158,16 @@ impl GrblEmulator {
             queue: VecDeque::new(),
             out: VecDeque::from([WELCOME.to_owned()]),
             overflows: Arc::new(AtomicUsize::new(0)),
-            hold: false,
+            pannes: Arc::default(),
+            hold: None,
+            occupee: None,
             check: false,
             alarm: false,
             absolute: true,
             mpos: Vec3::ZERO,
             wco: Vec3::ZERO,
             feed: 0.0,
+            pouces: false,
             spindle: 0.0,
             spindle_on: false,
             ov: [100, 100, 100],
@@ -137,6 +179,16 @@ impl GrblEmulator {
     /// l'émulateur à un contrôleur).
     pub fn overflow_counter(&self) -> Arc<AtomicUsize> {
         Arc::clone(&self.overflows)
+    }
+
+    /// Pannes à déclencher en cours de session.
+    pub fn pannes(&self) -> Arc<Pannes> {
+        Arc::clone(&self.pannes)
+    }
+
+    /// Une ligne est-elle encore en train de s'exécuter ?
+    fn en_route(&self) -> bool {
+        self.occupee.is_some_and(|t| Instant::now() < t)
     }
 
     /// Démarre en alarme, comme une carte avec prise d'origine obligatoire.
@@ -151,9 +203,9 @@ impl GrblEmulator {
             "Alarm"
         } else if self.check {
             "Check"
-        } else if self.hold {
-            "Hold:0"
-        } else if self.queue.is_empty() {
+        } else if let Some(t) = self.hold {
+            if t.elapsed() < Duration::from_millis(self.pannes.freinage_ms.load(Ordering::Relaxed)) { "Hold:1" } else { "Hold:0" }
+        } else if self.queue.is_empty() && !self.en_route() {
             "Idle"
         } else {
             "Run"
@@ -163,14 +215,18 @@ impl GrblEmulator {
     fn status(&self) -> String {
         let m = self.mpos;
         let w = self.wco;
+        // $10 : le bit 1 ajoute la place libre dans les tampons ; il vaut 1 par défaut, donc sans
+        let bf = if self.settings.get(&10).and_then(|v| v.parse::<u8>().ok()).is_some_and(|v| v & 2 != 0) {
+            format!("|Bf:{},{}", PLANNER_BLOCKS.saturating_sub(self.queue.len()), self.rx_size.saturating_sub(self.rx_used))
+        } else {
+            String::new()
+        };
         format!(
-            "<{}|MPos:{:.3},{:.3},{:.3}|Bf:{},{}|FS:{},{}{}|Ov:{},{},{}|WCO:{:.3},{:.3},{:.3}>",
+            "<{}|MPos:{:.3},{:.3},{:.3}{bf}|FS:{},{}{}|Ov:{},{},{}|WCO:{:.3},{:.3},{:.3}>",
             self.state(),
             m.x,
             m.y,
             m.z,
-            PLANNER_BLOCKS.saturating_sub(self.queue.len()),
-            self.rx_size.saturating_sub(self.rx_used),
             self.feed,
             if self.spindle_on { self.spindle } else { 0.0 },
             if touche(m) { "|Pn:P" } else { "" },
@@ -184,16 +240,26 @@ impl GrblEmulator {
     }
 
     fn reset(&mut self) {
+        // reset en plein mouvement : moteurs coupés net, la carte ne sait plus où elle est
+        let en_mouvement = matches!(self.state(), "Run" | "Hold:1");
+        self.occupee = None;
         self.queue.clear();
         self.partial.clear();
         self.rx_used = 0;
-        self.hold = false;
+        self.hold = None;
         self.spindle_on = false;
         self.check = false;
         self.absolute = true;
         self.ov = [100, 100, 100];
         self.out.clear();
+        if en_mouvement {
+            self.alarm = true;
+            self.out.push_back("ALARM:3".to_owned());
+        }
         self.out.push_back(WELCOME.to_owned());
+        if self.alarm {
+            self.out.push_back("[MSG:'$H'|'$X' to unlock]".to_owned());
+        }
     }
 
     fn realtime(&mut self, b: u8) {
@@ -203,9 +269,18 @@ impl GrblEmulator {
                 self.out.push_back(s);
                 return;
             }
-            rt::FEED_HOLD => self.hold = true,
-            rt::CYCLE_START => self.hold = false,
-            rt::SOFT_RESET => self.reset(),
+            rt::FEED_HOLD => {
+                self.pannes.noter("!");
+                self.hold.get_or_insert_with(Instant::now);
+            }
+            rt::CYCLE_START => {
+                self.pannes.noter("~");
+                self.hold = None;
+            }
+            rt::SOFT_RESET => {
+                self.pannes.noter("^X");
+                self.reset();
+            }
             _ => {}
         }
         let ov = &mut self.ov;
@@ -243,7 +318,7 @@ impl GrblEmulator {
                 Ok(())
             }
             "$G" => {
-                out.push(format!("[GC:G0 G54 G17 G21 {} G94 M5 M9 T0 F{} S{}]", if self.absolute { "G90" } else { "G91" }, self.feed, self.spindle));
+                out.push(format!("[GC:G0 G54 G17 {} {} G94 M5 M9 T0 F{} S{}]", if self.pouces { "G20" } else { "G21" }, if self.absolute { "G90" } else { "G91" }, self.feed, self.spindle));
                 Ok(())
             }
             "$#" => {
@@ -305,6 +380,7 @@ impl GrblEmulator {
         }
         let mut absolute = self.absolute;
         let mut machine = false;
+        let words = en_mm(words, &mut self.pouces.clone());
         for (l, v) in &words {
             match (l, code10(*v)) {
                 ('G', 900) => absolute = true,
@@ -320,7 +396,7 @@ impl GrblEmulator {
 
     /// Renvoie les lignes à écrire avant le `ok` (contact et alarme d'un palpage).
     fn gcode(&mut self, line: &str) -> Result<Vec<String>, u16> {
-        let words = parse_words(line)?;
+        let words = en_mm(parse_words(line)?, &mut self.pouces);
         let palpe = words.iter().find_map(|(l, v)| (*l == 'G' && (382..=383).contains(&code10(*v))).then_some(code10(*v) == 382));
         let direct = words.contains(&('G', 10.0)) && words.contains(&('L', 2.0));
         let (mut set_offset, mut machine, mut absolute) = (false, false, self.absolute);
@@ -350,7 +426,9 @@ impl GrblEmulator {
             return Ok(Vec::new());
         }
         self.spindle_on = spindle;
-        self.hold |= pause;
+        if pause {
+            self.hold.get_or_insert_with(Instant::now);
+        }
         if let Some(alarme) = palpe {
             return Ok(self.palper(&words, absolute, alarme));
         }
@@ -417,6 +495,24 @@ impl GrblEmulator {
     }
 }
 
+/// Longueurs et avances ramenées en mm. `G20` et `G21` valent pour toute la ligne ; `pouces` garde
+/// le mode pour les suivantes.
+fn en_mm(mut words: Vec<(char, f64)>, pouces: &mut bool) -> Vec<(char, f64)> {
+    for (l, v) in &words {
+        match (l, code10(*v)) {
+            ('G', 200) => *pouces = true,
+            ('G', 210) => *pouces = false,
+            _ => {}
+        }
+    }
+    if *pouces {
+        for (_, v) in words.iter_mut().filter(|(l, _)| matches!(l, 'X' | 'Y' | 'Z' | 'I' | 'J' | 'K' | 'R' | 'F')) {
+            *v *= 25.4;
+        }
+    }
+    words
+}
+
 /// G-code × 10 arrondi : G38.2 → 382, G90 → 900 (les sous-codes restent distincts).
 fn code10(v: f64) -> i64 {
     (v * 10.0).round() as i64
@@ -457,6 +553,9 @@ impl Transport for GrblEmulator {
         if !self.open {
             return Err(TransportError::Closed);
         }
+        if self.pannes.muette.load(Ordering::Relaxed) {
+            return Ok(());
+        }
         for &b in data {
             if rt::is_realtime(b) {
                 self.realtime(b);
@@ -469,6 +568,7 @@ impl Transport for GrblEmulator {
             if b == b'\n' {
                 let line = String::from_utf8_lossy(&self.partial).trim_end_matches('\r').to_owned();
                 self.partial.clear();
+                self.pannes.noter(&line);
                 self.queue.push_back(line);
             } else {
                 self.partial.push(b);
@@ -481,12 +581,32 @@ impl Transport for GrblEmulator {
         if !self.open {
             return Err(TransportError::Closed);
         }
+        if self.pannes.muette.load(Ordering::Relaxed) {
+            self.out.clear();
+            std::thread::sleep(timeout.min(Duration::from_millis(1)));
+            return Ok(None);
+        }
+        if self.pannes.redemarre.swap(false, Ordering::Relaxed) {
+            self.hold = Some(Instant::now());
+            self.reset();
+            self.mpos = Vec3::ZERO;
+        }
         if self.out.is_empty()
-            && !self.hold
+            && self.hold.is_none()
+            && !self.en_route()
             && let Some(line) = self.queue.pop_front()
         {
             self.rx_used = self.rx_used.saturating_sub(line.len() + 1);
-            let responses = self.execute(&line);
+            let mut responses = self.execute(&line);
+            let ms = self.pannes.ligne_ms.load(Ordering::Relaxed);
+            if ms > 0 {
+                self.occupee = Some(Instant::now() + Duration::from_millis(ms));
+            }
+            let perdus = &self.pannes.ok_perdus;
+            if responses.last().is_some_and(|r| r == "ok") && perdus.load(Ordering::Relaxed) > 0 {
+                perdus.fetch_sub(1, Ordering::Relaxed);
+                responses.pop();
+            }
             self.out.extend(responses);
         }
         match self.out.pop_front() {
@@ -534,7 +654,10 @@ mod tests {
         assert_eq!(e.mpos.x, 10.0);
         let _ = e.write(b"?");
         let status = drain(&mut e);
-        assert!(status[0].starts_with("<Idle|MPos:10.000,5.000,0.000|Bf:15,128|"), "{status:?}");
+        assert!(status[0].starts_with("<Idle|MPos:10.000,5.000,0.000|FS:"), "{status:?}");
+        // $10=3 : la carte ajoute la place libre dans ses tampons
+        assert_eq!(send(&mut e, "$10=3"), ["ok"]);
+        assert!(e.status().contains("|Bf:15,128|"), "{}", e.status());
     }
 
     #[test]
@@ -587,6 +710,28 @@ mod tests {
         assert_eq!(drain(&mut e), Vec::<String>::new());
         let _ = e.write(b"~");
         assert_eq!(drain(&mut e), ["ok"]);
+    }
+
+    #[test]
+    fn a_reset_while_moving_loses_the_position() {
+        let mut e = GrblEmulator::new();
+        drain(&mut e);
+        let p = e.pannes();
+        p.ligne_ms.store(10_000, Ordering::Relaxed);
+        p.freinage_ms.store(10_000, Ordering::Relaxed);
+        assert_eq!(send(&mut e, "G0X5"), ["ok"]);
+        assert_eq!(e.state(), "Run");
+        let _ = e.write(b"!");
+        assert_eq!(e.state(), "Hold:1");
+        p.freinage_ms.store(0, Ordering::Relaxed);
+        assert_eq!(e.state(), "Hold:0");
+        let _ = e.write(&[rt::SOFT_RESET]);
+        assert_eq!(drain(&mut e), [WELCOME]);
+        send(&mut e, "G0X6");
+        let _ = e.write(&[rt::SOFT_RESET]);
+        assert_eq!(drain(&mut e)[0], "ALARM:3");
+        assert_eq!(e.state(), "Alarm");
+        assert_eq!(p.recu(), ["G0X5", "!", "^X", "G0X6", "^X"]);
     }
 
     #[test]

@@ -16,6 +16,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, ComboBox, RichText, ScrollArea};
+use makercraft_langue::{t, tf};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -58,9 +59,9 @@ pub struct Fiche {
 
 impl Fiche {
     fn lire(texte: &str) -> Result<Self, String> {
-        let f: Self = serde_json::from_str(texte.trim_start_matches('\u{feff}')).map_err(|e| format!("fiche de version illisible : {e}"))?;
+        let f: Self = serde_json::from_str(texte.trim_start_matches('\u{feff}')).map_err(|e| tf!("fiche de version illisible : {e}"))?;
         if f.sha256.len() != 64 || !f.sha256.chars().all(|c| c.is_ascii_hexdigit()) {
-            return Err("fiche de version sans empreinte SHA-256".to_owned());
+            return Err(t!("fiche de version sans empreinte SHA-256").to_owned());
         }
         Ok(f)
     }
@@ -104,10 +105,10 @@ struct Prete {
 
 /// Contenu utile de l'archive : noms attendus seulement, à la racine ou dans un dossier.
 fn ouvrir_archive(zip: &[u8]) -> Result<BTreeMap<String, Vec<u8>>, String> {
-    let mut a = zip::ZipArchive::new(Cursor::new(zip)).map_err(|e| format!("archive illisible : {e}"))?;
+    let mut a = zip::ZipArchive::new(Cursor::new(zip)).map_err(|e| tf!("archive illisible : {e}"))?;
     let mut out = BTreeMap::new();
     for i in 0..a.len() {
-        let f = a.by_index(i).map_err(|e| format!("archive illisible : {e}"))?;
+        let f = a.by_index(i).map_err(|e| tf!("archive illisible : {e}"))?;
         // seul le nom compte, jamais le chemin écrit dans l'archive
         let nom = f.name().map_err(|e| e.to_string())?.rsplit(['/', '\\']).next().unwrap_or_default().to_owned();
         if !FICHIERS.contains(&nom.as_str()) {
@@ -116,13 +117,13 @@ fn ouvrir_archive(zip: &[u8]) -> Result<BTreeMap<String, Vec<u8>>, String> {
         let mut b = Vec::new();
         f.take(TAILLE_MAX + 1).read_to_end(&mut b).map_err(|e| format!("{nom} : {e}"))?;
         if b.len() as u64 > TAILLE_MAX {
-            return Err(format!("{nom} : fichier trop gros"));
+            return Err(tf!("{nom} : fichier trop gros"));
         }
         out.insert(nom, b);
     }
     for n in ["charly-interface.exe", "LICENCE.md"] {
         if !out.contains_key(n) {
-            return Err(format!("cette archive n'est pas celle de l'Interface Charly ({n} absent)"));
+            return Err(tf!("cette archive n'est pas celle de l'Interface Charly ({n} absent)"));
         }
     }
     Ok(out)
@@ -134,12 +135,12 @@ fn preparer(zip: &[u8], fiche: Option<Fiche>) -> Result<Prete, String> {
     let verifiee = fiche.is_some();
     let fiche = match fiche {
         Some(f) if !f.sha256.eq_ignore_ascii_case(&sha) => {
-            return Err(format!(
+            return Err(tf!(
                 "L'archive ne correspond pas à son empreinte SHA-256 : elle n'est pas installée.\nAttendue : {}\nCalculée : {sha}",
                 f.sha256
             ));
         }
-        Some(f) if f.interface != CONTRAT => return Err(format!("Cette version (contrat {}) demande une autre version de MakerCraft.", f.interface)),
+        Some(f) if f.interface != CONTRAT => return Err(tf!("Cette version (contrat {}) demande une autre version de MakerCraft.", f.interface)),
         Some(f) => f,
         None => Fiche { interface: CONTRAT, sha256: sha, ..Fiche::default() },
     };
@@ -161,17 +162,17 @@ fn telecharger(url: &str) -> Result<Vec<u8>, String> {
     cmd.args(["-s", "-f", "-L", "--proto", "=https", "--proto-redir", "=https", "--max-time", "120", "--max-filesize"]);
     cmd.args([TAILLE_MAX.to_string().as_str(), "-H", "User-Agent: MakerCraft", url]);
     sans_console(&mut cmd);
-    let out = cmd.output().map_err(|e| format!("curl introuvable ({e})"))?;
+    let out = cmd.output().map_err(|e| tf!("curl introuvable ({e})"))?;
     if out.status.success() {
         Ok(out.stdout)
     } else {
-        Err("pas de réponse de GitHub (connexion internet ou filtrage de l'établissement ?)".to_owned())
+        Err(t!("pas de réponse de GitHub (connexion internet ou filtrage de l'établissement ?)").to_owned())
     }
 }
 
 /// Adresse de `version.json` dans la version publiée la plus récente (préversions comprises).
 fn adresse_fiche(releases: &str) -> Result<String, String> {
-    let v: Value = serde_json::from_str(releases).map_err(|e| format!("réponse de GitHub illisible : {e}"))?;
+    let v: Value = serde_json::from_str(releases).map_err(|e| tf!("réponse de GitHub illisible : {e}"))?;
     let publiees = v.as_array().into_iter().flatten().filter(|r| r["draft"] != true);
     publiees
         .flat_map(|r| r["assets"].as_array().into_iter().flatten())
@@ -179,7 +180,7 @@ fn adresse_fiche(releases: &str) -> Result<String, String> {
         .find_map(|a| a["browser_download_url"].as_str())
         .filter(|u| u.starts_with(PREFIXE))
         .map(str::to_owned)
-        .ok_or_else(|| "Aucune version n'est encore publiée. Une archive reçue autrement s'installe avec « Installer depuis un fichier ».".to_owned())
+        .ok_or_else(|| t!("Aucune version n'est encore publiée. Une archive reçue autrement s'installe avec « Installer depuis un fichier ».").to_owned())
 }
 
 /// Fiche de la version publiée la plus récente, sans télécharger le programme.
@@ -210,7 +211,7 @@ fn derniere(installee: Option<&str>) -> Result<Trouvee, String> {
         return Ok(Trouvee::AJour(fiche.version));
     }
     if !fiche.archive.starts_with(PREFIXE) {
-        return Err("La fiche de version renvoie vers une adresse inattendue : rien n'est téléchargé.".to_owned());
+        return Err(t!("La fiche de version renvoie vers une adresse inattendue : rien n'est téléchargé.").to_owned());
     }
     preparer(&telecharger(&fiche.archive)?, Some(fiche)).map(|p| Trouvee::Nouvelle(Box::new(p)))
 }
@@ -219,7 +220,7 @@ fn derniere(installee: Option<&str>) -> Result<Trouvee, String> {
 fn depuis_fichier(f: &Path) -> Result<Prete, String> {
     let taille = std::fs::metadata(f).map_err(|e| format!("{} : {e}", f.display()))?.len();
     if taille > TAILLE_MAX {
-        return Err("archive trop grosse".to_owned());
+        return Err(t!("archive trop grosse").to_owned());
     }
     let zip = std::fs::read(f).map_err(|e| format!("{} : {e}", f.display()))?;
     let fiche = std::fs::read_to_string(f.with_file_name("version.json")).ok().map(|t| Fiche::lire(&t)).transpose()?;
@@ -276,7 +277,7 @@ impl Client {
         sans_console(&mut cmd);
         let mut enfant = cmd.spawn().map_err(|e| format!("{} : {e}", exe.display()))?;
         let entree = enfant.stdin.take();
-        let sortie = enfant.stdout.take().ok_or("sortie du programme indisponible")?;
+        let sortie = enfant.stdout.take().ok_or(t!("sortie du programme indisponible"))?;
         let (tx, lignes) = channel();
         std::thread::spawn(move || {
             for l in BufReader::new(sortie).lines() {
@@ -294,8 +295,8 @@ impl Client {
         self.suivant += 1;
         q["id"] = json!(id);
         q["cmd"] = json!(cmd);
-        let e = self.entree.as_mut().ok_or("programme fermé")?;
-        writeln!(e, "{q}").and_then(|()| e.flush()).map_err(|_| "L'Interface Charly s'est arrêtée.".to_owned())?;
+        let e = self.entree.as_mut().ok_or(t!("programme fermé"))?;
+        writeln!(e, "{q}").and_then(|()| e.flush()).map_err(|_| t!("L'Interface Charly s'est arrêtée.").to_owned())?;
         self.attente.insert(id, cmd);
         Ok(())
     }
@@ -304,7 +305,7 @@ impl Client {
     fn lire(&mut self, l: &str) -> Option<(&'static str, Result<Value, String>)> {
         let v: Value = serde_json::from_str(l).ok()?;
         let cmd = self.attente.remove(&v["id"].as_u64()?)?;
-        Some((cmd, if v["ok"] == true { Ok(v) } else { Err(v["erreur"].as_str().unwrap_or("demande refusée").to_owned()) }))
+        Some((cmd, if v["ok"] == true { Ok(v) } else { Err(v["erreur"].as_str().unwrap_or(t!("demande refusée")).to_owned()) }))
     }
 
     /// Premier échange, attendu : le programme répond et parle le même contrat.
@@ -312,7 +313,7 @@ impl Client {
         let r = self.echange("bonjour", json!({}), Duration::from_secs(10))?;
         match (r["interface"].as_u64(), r["famille"].as_str()) {
             (Some(CONTRAT), Some("charly")) => Ok(r),
-            _ => Err("Cette version de l'Interface Charly ne correspond pas à cette version de MakerCraft.".to_owned()),
+            _ => Err(t!("Cette version de l'Interface Charly ne correspond pas à cette version de MakerCraft.").to_owned()),
         }
     }
 
@@ -327,8 +328,8 @@ impl Client {
                         return r;
                     }
                 }
-                Err(RecvTimeoutError::Timeout) => return Err("L'Interface Charly ne répond pas.".to_owned()),
-                Err(RecvTimeoutError::Disconnected) => return Err("L'Interface Charly s'est arrêtée (antivirus ?).".to_owned()),
+                Err(RecvTimeoutError::Timeout) => return Err(t!("L'Interface Charly ne répond pas.").to_owned()),
+                Err(RecvTimeoutError::Disconnected) => return Err(t!("L'Interface Charly s'est arrêtée (antivirus ?).").to_owned()),
             }
         }
     }
@@ -418,10 +419,10 @@ impl InterfaceCharly {
     pub fn bouton(&mut self, commun: &str) -> (&'static str, bool) {
         let publiee = self.publiee.clone();
         match (self.installee(commun), publiee) {
-            (None, _) => ("Installer", true),
-            (Some(_), None) => ("Rechercher une mise à jour", true),
-            (Some(i), Some(p)) if a_installer(&p, Some(&i.version)) => ("Mettre à jour", true),
-            _ => ("À jour", false),
+            (None, _) => (t!("Installer"), true),
+            (Some(_), None) => (t!("Rechercher une mise à jour"), true),
+            (Some(i), Some(p)) if a_installer(&p, Some(&i.version)) => (t!("Mettre à jour"), true),
+            _ => (t!("À jour"), false),
         }
     }
 
@@ -441,7 +442,7 @@ impl InterfaceCharly {
                 self.vue = Vue::Preparation(rx);
             }
             Demande::Fichier => {
-                if let Some(f) = rfd::FileDialog::new().add_filter("Archive de l'Interface Charly", &["zip"]).pick_file() {
+                if let Some(f) = rfd::FileDialog::new().add_filter(t!("Archive de l'Interface Charly"), &["zip"]).pick_file() {
                     self.vue = match depuis_fichier(&f) {
                         Ok(p) => Vue::Licence(Box::new(p)),
                         Err(e) => Vue::Message(e, true),
@@ -470,7 +471,7 @@ impl InterfaceCharly {
                     Vue::Licence(p)
                 }
                 Ok(Trouvee::AJour(v)) => {
-                    let t = format!("L'Interface Charly est à jour : la dernière version publiée est la {v}.");
+                    let t = tf!("L'Interface Charly est à jour : la dernière version publiée est la {v}.");
                     self.publiee = Some(v);
                     Vue::Message(t, false)
                 }
@@ -481,7 +482,7 @@ impl InterfaceCharly {
                 Err(e) => Vue::Message(e, true),
             }),
             Vue::Installation(rx) => rx.try_recv().ok().map(|r| match r {
-                Ok(v) => Vue::Message(format!("Interface Charly {v} installée. Elle s'ouvre depuis Options > Machines."), false),
+                Ok(v) => Vue::Message(tf!("Interface Charly {v} installée. Elle s'ouvre depuis Options > Machines."), false),
                 Err(e) => Vue::Message(e, true),
             }),
             _ => None,
@@ -495,7 +496,7 @@ impl InterfaceCharly {
         }
         let mut suivante = None;
         let mut croix = true;
-        let mut fenetre = egui::Window::new("Interface Charly").resizable(false);
+        let mut fenetre = egui::Window::new(t!("Interface Charly")).resizable(false);
         if let Vue::Outil(o) = &self.vue {
             // on travaille à côté : elle se déplace et se replie ; la croix attend la fin de la liaison
             fenetre = fenetre.id(egui::Id::unique("charly-outil")).pivot(egui::Align2::CENTER_CENTER).default_pos(ctx.content_rect().center());
@@ -511,9 +512,9 @@ impl InterfaceCharly {
                 Vue::Fermee => {}
                 Vue::Preparation(_) | Vue::Installation(_) | Vue::Ouverture(_) => {
                     let t = match self.vue {
-                        Vue::Preparation(_) => "Recherche et contrôle de la dernière version...",
-                        Vue::Installation(_) => "Installation...",
-                        _ => "Lancement de l'Interface Charly...",
+                        Vue::Preparation(_) => t!("Recherche et contrôle de la dernière version..."),
+                        Vue::Installation(_) => t!("Installation..."),
+                        _ => t!("Lancement de l'Interface Charly..."),
                     };
                     ui.horizontal(|ui| {
                         ui.spinner();
@@ -524,22 +525,22 @@ impl InterfaceCharly {
                     ui.label(RichText::new(t.as_str()).color(if *erreur { pal.bad } else { pal.ok }));
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
-                        if ui.button("Fermer").clicked() {
+                        if ui.button(t!("Fermer")).clicked() {
                             suivante = Some(Vue::Fermee);
                         }
-                        if *erreur && ui.button("Page de l'Interface Charly").clicked() {
+                        if *erreur && ui.button(t!("Page de l'Interface Charly")).clicked() {
                             ui.ctx().open_url(egui::OpenUrl::new_tab(PAGE));
                         }
                     });
                 }
                 Vue::Licence(p) => {
                     let v = if p.fiche.version.is_empty() { String::new() } else { format!(" {}", p.fiche.version) };
-                    ui.label(RichText::new(format!("Installer l'Interface Charly{v}")).font(theme::bold(16.0)));
-                    ui.label("Programme séparé de MakerCraft, gratuit, en mode expérimental et sans garantie.");
+                    ui.label(RichText::new(tf!("Installer l'Interface Charly{v}")).font(theme::bold(16.0)));
+                    ui.label(t!("Programme séparé de MakerCraft, gratuit, en mode expérimental et sans garantie."));
                     if p.verifiee {
-                        ui.label(RichText::new("Empreinte SHA-256 vérifiée.").color(pal.ok));
+                        ui.label(RichText::new(t!("Empreinte SHA-256 vérifiée.")).color(pal.ok));
                     } else {
-                        ui.label(RichText::new("Pas de fichier version.json à côté de l'archive : comparer cette empreinte SHA-256 à celle de la page de téléchargement.").color(pal.orange));
+                        ui.label(RichText::new(t!("Pas de fichier version.json à côté de l'archive : comparer cette empreinte SHA-256 à celle de la page de téléchargement.")).color(pal.orange));
                         ui.label(RichText::new(&p.fiche.sha256).font(theme::mono(11.5)));
                     }
                     ui.add_space(6.0);
@@ -548,13 +549,13 @@ impl InterfaceCharly {
                         ui.label(RichText::new(licence).size(12.5));
                     });
                     ui.horizontal(|ui| {
-                        ui.hyperlink_to("English translation", format!("{PAGE}/blob/main/LICENSE-en.md"));
-                        ui.hyperlink_to("Pourquoi pas sous GPL", format!("{PAGE}/blob/main/POURQUOI-PAS-GPL.md"));
+                        ui.hyperlink_to(t!("English translation"), format!("{PAGE}/blob/main/LICENSE-en.md"));
+                        ui.hyperlink_to(t!("Pourquoi pas sous GPL"), format!("{PAGE}/blob/main/POURQUOI-PAS-GPL.md"));
                     });
-                    ui.checkbox(&mut p.accepte, "J'accepte la licence");
+                    ui.checkbox(&mut p.accepte, t!("J'accepte la licence"));
                     ui.add_space(6.0);
                     ui.horizontal(|ui| {
-                        if widgets::button(ui, pal, None, "Installer", Kind::Primary, p.accepte).clicked() {
+                        if widgets::button(ui, pal, None, t!("Installer"), Kind::Primary, p.accepte).clicked() {
                             let (tx, rx) = channel();
                             let pret = Prete { fiche: p.fiche.clone(), fichiers: std::mem::take(&mut p.fichiers), verifiee: p.verifiee, accepte: true };
                             std::thread::spawn(move || {
@@ -562,23 +563,23 @@ impl InterfaceCharly {
                             });
                             suivante = Some(Vue::Installation(rx));
                         }
-                        if widgets::button(ui, pal, None, "Annuler", Kind::Plain, true).clicked() {
+                        if widgets::button(ui, pal, None, t!("Annuler"), Kind::Plain, true).clicked() {
                             suivante = Some(Vue::Fermee);
                         }
                     });
                 }
                 Vue::Desinstaller => {
-                    ui.label("Désinstaller l'Interface Charly de ce poste ? Les journaux déjà enregistrés ne sont pas touchés.");
+                    ui.label(t!("Désinstaller l'Interface Charly de ce poste ? Les journaux déjà enregistrés ne sont pas touchés."));
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
-                        if widgets::button(ui, pal, None, "Désinstaller", Kind::Danger, true).clicked() {
+                        if widgets::button(ui, pal, None, t!("Désinstaller"), Kind::Danger, true).clicked() {
                             let d = dossier_local();
                             suivante = Some(match std::fs::remove_dir_all(&d) {
-                                Ok(()) => Vue::Message("Interface Charly désinstallée.".to_owned(), false),
+                                Ok(()) => Vue::Message(t!("Interface Charly désinstallée.").to_owned(), false),
                                 Err(e) => Vue::Message(format!("{} : {e}", d.display()), true),
                             });
                         }
-                        if widgets::button(ui, pal, None, "Annuler", Kind::Plain, true).clicked() {
+                        if widgets::button(ui, pal, None, t!("Annuler"), Kind::Plain, true).clicked() {
                             suivante = Some(Vue::Fermee);
                         }
                     });
@@ -647,7 +648,7 @@ impl Outil {
                 "etat" | "essai" => {
                     self.etat = match r["liaison"].as_str() {
                         Some("ecoute") => {
-                            format!("{} paquets : {} octets du PC, {} octets de la carte", r["paquets"], r["octets_pc"], r["octets_carte"])
+                            tf!("{} paquets : {} octets du PC, {} octets de la carte", r["paquets"], r["octets_pc"], r["octets_carte"])
                         }
                         Some("emulateur") => {
                             let p: Vec<String> = r["position_mm"]
@@ -655,17 +656,17 @@ impl Outil {
                                 .into_iter()
                                 .flatten()
                                 .filter_map(Value::as_f64)
-                                .map(|v| format!("{v:.2}").replace('.', ","))
+                                .map(|v| makercraft_langue::decimale(&format!("{v:.2}")))
                                 .collect();
-                            format!("Position simulée : {} mm", p.join(" ; "))
+                            tf!("Position simulée : {} mm", p.join(" ; "))
                         }
                         _ => String::new(),
                     };
                     if let Some(c) = r["coupure"].as_str() {
-                        (self.message, self.erreur) = (format!("Écoute coupée : {c}"), true);
+                        (self.message, self.erreur) = (tf!("Écoute coupée : {c}"), true);
                     }
                 }
-                "journal" => (self.message, self.erreur) = (format!("Journal enregistré : {}", r["fichier"].as_str().unwrap_or_default()), false),
+                "journal" => (self.message, self.erreur) = (tf!("Journal enregistré : {}", r["fichier"].as_str().unwrap_or_default()), false),
                 _ => {}
             }
         }
@@ -680,13 +681,13 @@ impl Outil {
             self.envoyer("etat", json!({}));
         }
         let mut garder = true;
-        ui.label(RichText::new(format!("Version {}", self.version)).color(pal.weak));
+        ui.label(RichText::new(tf!("Version {}", self.version)).color(pal.weak));
         ui.label(RichText::new(&self.avertissement).size(12.5).color(pal.orange));
         ui.add_space(6.0);
-        ui.label(RichText::new("Écouter GPilote et la machine").font(theme::bold(14.0)));
-        ui.label(RichText::new("Deux adaptateurs série sur un câble en Y, l'un sur ce qu'émet le PC, l'autre sur ce qu'émet la carte. Rien n'est émis vers la machine.").size(12.5).color(pal.weak));
+        ui.label(RichText::new(t!("Écouter GPilote et la machine")).font(theme::bold(14.0)));
+        ui.label(RichText::new(t!("Deux adaptateurs série sur un câble en Y, l'un sur ce qu'émet le PC, l'autre sur ce qu'émet la carte. Rien n'est émis vers la machine.")).size(12.5).color(pal.weak));
         ui.horizontal(|ui| {
-            for (nom, v) in [("PC", &mut self.pc), ("Carte", &mut self.carte)] {
+            for (nom, v) in [("PC", &mut self.pc), (t!("Carte"), &mut self.carte)] {
                 ui.label(nom);
                 ui.add_enabled_ui(!ouverte, |ui| {
                     ComboBox::from_id_salt(("charly-port", nom))
@@ -699,25 +700,25 @@ impl Outil {
                         });
                 });
             }
-            if ui.add_enabled(!ouverte, egui::Button::new("Actualiser")).clicked() {
+            if ui.add_enabled(!ouverte, egui::Button::new(t!("Actualiser"))).clicked() {
                 self.envoyer("ports", json!({}));
             }
         });
         ui.horizontal(|ui| {
             let prets = !ouverte && !self.pc.is_empty() && !self.carte.is_empty() && self.pc != self.carte;
-            if widgets::button(ui, pal, None, "Écouter", Kind::Component, prets).clicked() {
+            if widgets::button(ui, pal, None, t!("Écouter"), Kind::Component, prets).clicked() {
                 self.message.clear();
                 self.envoyer("ouvrir", json!({"mode": "ecoute", "pc": self.pc, "carte": self.carte}));
             }
-            if widgets::button(ui, pal, None, "Essai sans machine", Kind::Plain, !ouverte)
-                .on_hover_text("Prise d'origine et 10 mm en X sur une carte simulée : aucun port ouvert")
+            if widgets::button(ui, pal, None, t!("Essai sans machine"), Kind::Plain, !ouverte)
+                .on_hover_text(t!("Prise d'origine et 10 mm en X sur une carte simulée : aucun port ouvert"))
                 .clicked()
             {
                 self.message.clear();
                 self.envoyer("ouvrir", json!({"mode": "emulateur"}));
                 self.envoyer("essai", json!({}));
             }
-            if widgets::button(ui, pal, None, "Arrêter", Kind::Plain, ouverte).clicked() {
+            if widgets::button(ui, pal, None, t!("Arrêter"), Kind::Plain, ouverte).clicked() {
                 self.envoyer("fermer", json!({}));
             }
         });
@@ -729,12 +730,12 @@ impl Outil {
         }
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            if widgets::button(ui, pal, None, "Enregistrer le journal", Kind::Plain, !self.etat.is_empty()).clicked()
-                && let Some(f) = rfd::FileDialog::new().add_filter("Journal", &["txt"]).set_file_name("charly-trames.txt").save_file()
+            if widgets::button(ui, pal, None, t!("Enregistrer le journal"), Kind::Plain, !self.etat.is_empty()).clicked()
+                && let Some(f) = rfd::FileDialog::new().add_filter(t!("Journal"), &["txt"]).set_file_name("charly-trames.txt").save_file()
             {
                 self.envoyer("journal", json!({"fichier": f.display().to_string()}));
             }
-            if widgets::button(ui, pal, None, "Fermer", Kind::Plain, !ouverte).on_disabled_hover_text("Arrêter d'abord la liaison").clicked() {
+            if widgets::button(ui, pal, None, t!("Fermer"), Kind::Plain, !ouverte).on_disabled_hover_text(t!("Arrêter d'abord la liaison")).clicked() {
                 garder = false;
             }
         });

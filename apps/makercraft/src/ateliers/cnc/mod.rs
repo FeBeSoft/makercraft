@@ -43,9 +43,11 @@ mod importer;
 mod verif;
 pub mod view3d;
 
+use makercraft_assistant_ui::champs::Unite as _;
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, CornerRadius, Rect, ScrollArea, Sense, Ui, UiBuilder, pos2, vec2};
+use makercraft_langue::{t, tc, tf, unites};
 use makercraft_assistant_parcours::OutilDispo;
 use makercraft_cao::view3d::{Box3, Line3, Scene3};
 use makercraft_dao::Sketch;
@@ -70,6 +72,8 @@ pub enum Request {
     Recent(PathBuf),
     /// Mémoriser le format des programmes de chaque machine (t088).
     Sorties(Sorties),
+    /// Machines dont le G-code s'écrit en pouces, à retenir dans les préférences.
+    SortiesPouces(std::collections::BTreeSet<String>),
 }
 
 /// Format des programmes, par nom de machine.
@@ -106,15 +110,15 @@ impl Step {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Machine => "Machine",
-            Self::Brut => "Brut",
-            Self::Dessin => "Dessin",
-            Self::Outils => "Outils",
-            Self::Parcours => "Parcours",
-            Self::Imbrication => "Imbrication",
-            Self::Cout => "Coût",
-            Self::Simulation => "Simulation",
-            Self::Usinage => "Usinage",
+            Self::Machine => t!("Machine"),
+            Self::Brut => t!("Brut"),
+            Self::Dessin => t!("Dessin"),
+            Self::Outils => t!("Outils"),
+            Self::Parcours => t!("Parcours"),
+            Self::Imbrication => t!("Imbrication"),
+            Self::Cout => t!("Coût"),
+            Self::Simulation => t!("Simulation"),
+            Self::Usinage => t!("Usinage"),
         }
     }
 
@@ -130,12 +134,12 @@ impl Step {
 /// Fichiers que l'atelier ouvre.
 pub fn open_filters() -> Vec<(&'static str, Vec<&'static str>)> {
     vec![
-        ("Tout ce que MakerCraft ouvre", vec!["mkc", "dxf", "dwg", "step", "stp", "sc", "c2d", "svg", "nc", "gcode", "ngc", "tap"]),
-        ("Projet MakerCraft", vec!["mkc"]),
-        ("Projet Carbide Create", vec!["c2d"]),
-        ("Dessin CadCraft (DXF, DWG)", vec!["dxf", "dwg"]),
-        ("Dessin SVG", vec!["svg"]),
-        ("Pièce 3D (STEP, SolidCraft)", vec!["step", "stp", "sc"]),
+        (t!("Tout ce que MakerCraft ouvre"), vec!["mkc", "dxf", "dwg", "step", "stp", "sc", "c2d", "svg", "nc", "gcode", "ngc", "tap"]),
+        (t!("Projet MakerCraft"), vec!["mkc"]),
+        (t!("Projet Carbide Create"), vec!["c2d"]),
+        (t!("Dessin CadCraft (DXF, DWG)"), vec!["dxf", "dwg"]),
+        (t!("Dessin SVG"), vec!["svg"]),
+        (t!("Pièce 3D (STEP, SolidCraft)"), vec!["step", "stp", "sc"]),
     ]
 }
 
@@ -198,6 +202,8 @@ pub struct Cnc {
     pub(crate) lecteur: Option<Lecteur>,
     /// Format des programmes retenu pour chaque machine.
     sorties: Sorties,
+    /// Machines dont le G-code s'écrit en pouces (G20).
+    sorties_pouces: std::collections::BTreeSet<String>,
     tooldb: Option<Result<ToolDb, String>>,
     /// Ce que montre la vue 2D sur le parcours choisi.
     reperes: Reperes,
@@ -333,6 +339,7 @@ impl Default for Cnc {
             charly_z0_martyr: false,
             lecteur: None,
             sorties: Sorties::new(),
+            sorties_pouces: Default::default(),
             tooldb: None,
             reperes: Reperes::default(),
             copie: None,
@@ -383,7 +390,7 @@ fn doc_key(s: &Sketch) -> usize {
 
 impl Cnc {
     pub fn file_name(&self) -> Option<String> {
-        let name = self.path.as_ref().and_then(|p| p.file_name()).map_or_else(|| "Sans titre.mkc".to_owned(), |n| n.to_string_lossy().into_owned());
+        let name = self.path.as_ref().and_then(|p| p.file_name()).map_or_else(|| t!("Sans titre.mkc").to_owned(), |n| n.to_string_lossy().into_owned());
         Some(if self.dirty() { format!("{name} *") } else { name })
     }
 
@@ -404,7 +411,7 @@ impl Cnc {
         match &self.tooldb {
             Some(Ok(db)) => Ok(db),
             Some(Err(e)) => Err(e.clone()),
-            None => Err("banque d'outils indisponible".into()),
+            None => Err(t!("banque d'outils indisponible").into()),
         }
     }
 
@@ -445,6 +452,7 @@ impl Cnc {
             split: self.split,
             keep_gcode: self.keep_gcode,
             sorties: std::mem::take(&mut self.sorties),
+            sorties_pouces: std::mem::take(&mut self.sorties_pouces),
             lecteur: self.lecteur.take(),
             eleve: self.eleve,
             modeles_prof: self.modeles_prof.take(),
@@ -497,15 +505,15 @@ impl Cnc {
                 self.mark_saved();
                 let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 let mut msg = if f.source_format == 1 {
-                    format!("{name} ouvert (ancien format, converti ; l'original sera gardé en {name}.v1 au prochain enregistrement)")
+                    tf!("{name} ouvert (ancien format, converti ; l'original sera gardé en {name}.v1 au prochain enregistrement)")
                 } else {
-                    format!("{name} ouvert")
+                    tf!("{name} ouvert")
                 };
                 if stale {
-                    msg.push_str(" - le G-code rangé dans le projet est périmé (parcours modifiés depuis)");
+                    msg.push_str(t!(" - le G-code rangé dans le projet est périmé (parcours modifiés depuis)"));
                 }
                 if !f.warnings.is_empty() {
-                    msg.push_str(&format!(" - attention : {}", f.warnings.join(" ; ")));
+                    msg.push_str(&tf!(" - attention : {}", f.warnings.join(" ; ")));
                 }
                 Ok(msg)
             }
@@ -516,7 +524,7 @@ impl Cnc {
                 self.drawing_name = format!("dessin.{ext}");
                 self.fit_stock_to_drawing();
                 self.step = Step::Dessin;
-                Ok(format!(
+                Ok(tf!(
                     "Dessin {} importé dans un nouveau projet",
                     path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
                 ))
@@ -535,7 +543,7 @@ impl Cnc {
                 self.step = Step::Parcours;
                 Ok(msg)
             }
-            _ => Err(format!("format non pris en charge ici : .{ext}")),
+            _ => Err(tf!("format non pris en charge ici : .{ext}")),
         }
     }
 
@@ -544,8 +552,8 @@ impl Cnc {
             (Some(p), false) => p.clone(),
             _ => {
                 let Some(mut p) = rfd::FileDialog::new()
-                    .set_title("Enregistrer le projet")
-                    .add_filter("Projet MakerCraft", &["mkc"])
+                    .set_title(t!("Enregistrer le projet"))
+                    .add_filter(t!("Projet MakerCraft"), &["mkc"])
                     .set_file_name("projet.mkc")
                     .save_file()
                 else {
@@ -573,16 +581,16 @@ impl Cnc {
                 self.mkc_gcode = gcode;
                 self.path = Some(path.clone());
                 self.mark_saved();
-                req.push(Request::Status(format!("Projet enregistré : {}", path.display())));
+                req.push(Request::Status(tf!("Projet enregistré : {}", path.display())));
                 req.push(Request::Recent(path));
             }
-            Err(e) => req.push(Request::Status(format!("Échec de l'enregistrement : {e}"))),
+            Err(e) => req.push(Request::Status(tf!("Échec de l'enregistrement : {e}"))),
         }
     }
 
     /// Contenu du .mkc à écrire (enregistrement et copies automatiques).
     fn project_file(&mut self) -> Result<MkcFile, String> {
-        let drawing = self.sketch.to_bytes(&self.drawing_name).map_err(|e| format!("Dessin non écrit : {e}"))?;
+        let drawing = self.sketch.to_bytes(&self.drawing_name).map_err(|e| tf!("Dessin non écrit : {e}"))?;
         let gcode = if self.keep_gcode { self.gcode_for_project() } else { None };
         Ok(MkcFile {
             project: self.project.clone(),
@@ -626,7 +634,7 @@ impl Cnc {
     /// Projet à remettre au prof, avec ce que sa file d'attente affiche.
     pub fn travail(&mut self) -> Result<crate::classe::Travail, String> {
         if self.sketch.objects() == 0 {
-            return Err("Rien à remettre : le dessin est vide".into());
+            return Err(t!("Rien à remettre : le dessin est vide").into());
         }
         let contenu = self.octets()?;
         let job = self.job().clone();
@@ -664,7 +672,7 @@ impl Cnc {
         self.mkc_gcode = f.gcode;
         self.path.clone_from(&r.original);
         self.saved = (Project { safe_z: f64::NAN, ..Project::default() }, usize::MAX);
-        Ok(format!("Copie automatique de {} reprise : enregistrez pour la garder", r.name()))
+        Ok(tf!("Copie automatique de {} reprise : enregistrez pour la garder", r.name()))
     }
 
     /// G-code à ranger dans le projet : refait à partir des parcours ; s'il ne peut pas l'être
@@ -758,9 +766,9 @@ impl Cnc {
         // lignes de construction et cotes : sur leur contour de repère, jamais usiné ; le contour
         // courant revient quand la commande est finie
         let reference = if construction || matches!(name, "xline" | "ray") {
-            Some("Construction")
+            Some(t!("Construction"))
         } else if name.starts_with("dim") {
-            Some("Cotes")
+            Some(t!("Cotes"))
         } else {
             None
         };
@@ -785,7 +793,7 @@ impl Cnc {
                         self.sketch.session.set_selection(vec![h]);
                     }
                     self.side_tab = props::SideTab::Props;
-                    req.push(Request::Status("Réseau créé : colonnes, rangées et pas se règlent dans Propriétés".into()));
+                    req.push(Request::Status(t!("Réseau créé : colonnes, rangées et pas se règlent dans Propriétés").into()));
                 }
                 Err(e) => req.push(Request::Status(e.to_string())),
             }
@@ -812,10 +820,10 @@ impl Cnc {
             && self.sketch.session.running.is_some()
         {
             self.verrou = Some(name.to_owned());
-            req.push(Request::Status("Outil verrouillé : il se répète jusqu'à Échap".into()));
+            req.push(Request::Status(t!("Outil verrouillé : il se répète jusqu'à Échap").into()));
         } else if REPETABLES.contains(&id) && (self.fenetre.is_some() || self.shape.is_some()) {
             self.verrou_fenetre = Some(id.to_owned());
-            req.push(Request::Status("Commande verrouillée : sa fenêtre revient après chaque validation, jusqu'à Annuler ou Échap".into()));
+            req.push(Request::Status(t!("Commande verrouillée : sa fenêtre revient après chaque validation, jusqu'à Annuler ou Échap").into()));
         }
     }
 
@@ -840,8 +848,8 @@ impl Cnc {
             && self.sketch.objects() > avant
             && self.sketch.all_contours(0.05).last().is_some_and(|c| c.points.len() <= 4)
         {
-            let quoi = ["Rayon", "Chanfrein"][i];
-            req.push(Request::Status(format!("{quoi} de {} mm trop grand pour ce rectangle : coins laissés droits", format!("{}", self.coins[i]).replace('.', ","))));
+            let quoi = [t!("Rayon"), t!("Chanfrein")][i];
+            req.push(Request::Status(tf!("{quoi} de {} mm trop grand pour ce rectangle : coins laissés droits", makercraft_langue::decimale(&self.coins[i].to_string()))));
         }
         if let Some(name) = self.verrou.clone() {
             // objets suivants à choisir : on ne repart pas de la sélection précédente
@@ -940,9 +948,9 @@ impl Cnc {
         self.built();
         if let MarkEdit::Click(k) = e {
             if let (Some(i), Some(c)) = (self.corners_selected(), self.tab_marks().and_then(|m| m.get(k).copied())) {
-                self.retenir_suivi("dégagements d'angle");
+                self.retenir_suivi(t!("dégagements d'angle"));
                 let kind = self.project.toolpaths[i].relief.next([c.x, c.y]);
-                req.push(Request::Status(format!("Dégagement de ce coin : {}", kind.label().to_lowercase())));
+                req.push(Request::Status(tf!("Dégagement de ce coin : {}", kind.label().to_lowercase())));
             }
             return;
         }
@@ -967,12 +975,12 @@ impl Cnc {
             let mut v: Vec<[f64; 2]> =
                 self.project.toolpaths[i].lead.starts.iter().copied().filter(|s| contour(makercraft_geom::Vec2::new(s[0], s[1])) != place).collect();
             v.extend(pris.map(|q| [q.x, q.y]));
-            self.retenir_suivi("point de départ");
+            self.retenir_suivi(t!("point de départ"));
             self.project.toolpaths[i].lead.starts = v;
             req.push(Request::Status(if pris.is_some() {
-                "Point de départ choisi".to_owned()
+                t!("Point de départ choisi").to_owned()
             } else {
-                "Point de départ choisi d'office".to_owned()
+                t!("Point de départ choisi d'office").to_owned()
             }));
             return;
         }
@@ -996,22 +1004,22 @@ impl Cnc {
         let n = marks.len();
         self.retenir_suivi("ponts");
         self.project.toolpaths[i].tabs.points = Some(marks.iter().map(|m| [m.x, m.y]).collect());
-        req.push(Request::Status(format!("{n} pont(s), placés à la main")));
+        req.push(Request::Status(tf!("{n} pont(s), placés à la main")));
     }
 
     /// Autant de copies que le brut en contient à partir de la place du dessin.
     pub(crate) fn fill_plate(&mut self) -> String {
         let project = self.project.clone();
         let (columns, rows) = toolpaths::layout(&project, &self.sketch).fill(&project);
-        self.retenir("copies sur la plaque");
+        self.retenir(t!("copies sur la plaque"));
         self.project.grid.columns = columns;
         self.project.grid.rows = rows;
         self.project.grid.removed.clear();
         self.project.grid.placed.clear();
         self.copie = None;
         match self.project.grid.count() {
-            1 => "Pas de place pour une autre pièce à droite ou au-dessus du dessin".to_owned(),
-            n => format!("{n} pièces sur la plaque ({columns} x {rows})"),
+            1 => t!("Pas de place pour une autre pièce à droite ou au-dessus du dessin").to_owned(),
+            n => tf!("{n} pièces sur la plaque ({columns} x {rows})"),
         }
     }
 
@@ -1026,34 +1034,34 @@ impl Cnc {
         let has_paths = self.project.toolpaths.iter().any(|t| t.enabled);
         let has_tabs = self.cutout_selected().is_some_and(|i| self.project.toolpaths[i].tabs.enabled);
         let project = Group {
-            label: "Projet",
+            label: t!("Projet"),
             items: vec![
-                Item::large("cnc.nouveau", "Nouveau", Icon::New).tip("Nouveau projet (Ctrl+N)"),
-                Item::large("cnc.ouvrir", "Ouvrir", Icon::Open)
+                Item::large("cnc.nouveau", t!("Nouveau"), Icon::New).tip(t!("Nouveau projet (Ctrl+N)")),
+                Item::large("cnc.ouvrir", t!("Ouvrir"), Icon::Open)
                     .tone(Tone::Design)
-                    .tip("Ouvrir un projet .mkc, un dessin DXF/DWG ou une pièce STEP (Ctrl+O)"),
-                Item::large("cnc.enregistrer", "Enregistrer", Icon::Save).tone(Tone::Design).tip("Enregistrer le projet .mkc (Ctrl+S)"),
-                Item::small("cnc.enregistrer_sous", "Enregistrer sous", Icon::Save),
-                Item::small("cnc.projet.modele", "Modèles...", Icon::Copy).tip("Projet prêt à usiner : porte-clés, badge, et vos propres modèles"),
-                Item::small("cnc.projet.modele.garder", "Garder comme modèle", Icon::Library).tip("Ajouter ce projet à la liste des modèles"),
+                    .tip(t!("Ouvrir un projet .mkc, un dessin DXF/DWG ou une pièce STEP (Ctrl+O)")),
+                Item::large("cnc.enregistrer", t!("Enregistrer"), Icon::Save).tone(Tone::Design).tip(t!("Enregistrer le projet .mkc (Ctrl+S)")),
+                Item::small("cnc.enregistrer_sous", t!("Enregistrer sous"), Icon::Save),
+                Item::small("cnc.projet.modele", t!("Modèles..."), Icon::Copy).tip(t!("Projet prêt à usiner : porte-clés, badge, et vos propres modèles")),
+                Item::small("cnc.projet.modele.garder", t!("Garder comme modèle"), Icon::Library).tip(t!("Ajouter ce projet à la liste des modèles")),
             ],
         };
         let view = Group {
-            label: "Vue",
+            label: t!("Vue"),
             items: vec![
-                Item::small("cnc.ajuster", "Ajuster la 2D", Icon::Fit).tip("Cadrer le brut et le dessin"),
-                Item::small("cnc.vue3d", "Vue 3D de départ", Icon::Cube),
+                Item::small("cnc.ajuster", t!("Ajuster la 2D"), Icon::Fit).tip(t!("Cadrer le brut et le dessin")),
+                Item::small("cnc.vue3d", t!("Vue 3D de départ"), Icon::Cube),
             ],
         };
-        let montre = |id: &'static str, label: &'static str, icon: Icon, k: usize| Item::small(id, label, icon).checked(!self.hors3d[k]).tip(if k == 3 { "Montrer ou masquer le dessin, en 2D et en 3D" } else { "Montrer ou masquer dans la vue 3D" });
+        let montre = |id: &'static str, label: &'static str, icon: Icon, k: usize| Item::small(id, label, icon).checked(!self.hors3d[k]).tip(if k == 3 { t!("Montrer ou masquer le dessin, en 2D et en 3D") } else { t!("Montrer ou masquer dans la vue 3D") });
         let montrer = Group {
-            label: "Montrer",
+            label: t!("Montrer"),
             items: vec![
-                montre("cnc.montrer.table", "Table", Icon::Machines, 0),
-                montre("cnc.montrer.martyr", "Martyr", Icon::Layers, 4),
-                montre("cnc.montrer.brut", "Brut", Icon::Stock, 1),
-                montre("cnc.montrer.brides", "Brides", Icon::Clamp, 2),
-                montre("cnc.montrer.dessin", "Dessin", Icon::Rect, 3),
+                montre("cnc.montrer.table", t!("Table"), Icon::Machines, 0),
+                montre("cnc.montrer.martyr", t!("Martyr"), Icon::Layers, 4),
+                montre("cnc.montrer.brut", t!("Brut"), Icon::Stock, 1),
+                montre("cnc.montrer.brides", t!("Brides"), Icon::Clamp, 2),
+                montre("cnc.montrer.dessin", t!("Dessin"), Icon::Rect, 3),
             ],
         };
         let draw = |id: &'static str, label: &'static str, icon: Icon| Item::large(id, label, icon).tone(Tone::Design);
@@ -1061,14 +1069,14 @@ impl Cnc {
         let mut tabs = Vec::new();
         for step in Step::ALL {
             let groups = match step {
-                Step::Machine => vec![project_clone(&project), Group { label: "Machine", items: vec![Item::large("cnc.machine.choisir", "Choisir", Icon::Machines).tone(Tone::Component).tip("Machines de l'atelier et modèles de la banque")] }],
+                Step::Machine => vec![project_clone(&project), Group { label: t!("Machine"), items: vec![Item::large("cnc.machine.choisir", t!("Choisir"), Icon::Machines).tone(Tone::Component).tip(t!("Machines de l'atelier et modèles de la banque"))] }],
                 Step::Brut => vec![
-                    Group { label: "Brut", items: vec![Item::large("cnc.brut_dessin", "Ajuster au dessin", Icon::Stock).tone(Tone::Component).enabled(self.sketch.objects() > 0).tip("Brut = encombrement du dessin + 10 mm autour")] },
+                    Group { label: t!("Brut"), items: vec![Item::large("cnc.brut_dessin", t!("Ajuster au dessin"), Icon::Stock).tone(Tone::Component).enabled(self.sketch.objects() > 0).tip(t!("Brut = encombrement du dessin + 10 mm autour"))] },
                     Group {
-                        label: "Bridage",
+                        label: t!("Bridage"),
                         items: vec![
-                            Item::large("cnc.bride_ajouter", "Ajouter une bride", Icon::Clamp).tone(Tone::Component).tip("Zone interdite à l'outil"),
-                            Item::small("cnc.bride_supprimer", "Supprimer", Icon::Trash).enabled(has_clamp),
+                            Item::large("cnc.bride_ajouter", t!("Ajouter une bride"), Icon::Clamp).tone(Tone::Component).tip(t!("Zone interdite à l'outil")),
+                            Item::small("cnc.bride_supprimer", t!("Supprimer"), Icon::Trash).enabled(has_clamp),
                         ],
                     },
                     view_clone(&montrer),
@@ -1076,249 +1084,249 @@ impl Cnc {
                 ],
                 Step::Dessin => vec![
                     Group {
-                        label: "Fichier",
+                        label: t!("Fichier"),
                         items: vec![
-                            Item::large("cnc.importer", "Importer", Icon::Open).tone(Tone::Design).tip("Importer un dessin : choisir le format").menu().variants(vec![
-                            Variant::new("cnc.importer", "DXF ou DWG (AutoCAD, CadCraft...)", "Importer", Icon::Open),
-                            Variant::new("cnc.importer_c2d", "Carbide Create (.c2d), avec ses parcours", "c2d", Icon::Open),
+                            Item::large("cnc.importer", t!("Importer"), Icon::Open).tone(Tone::Design).tip(t!("Importer un dessin : choisir le format")).menu().variants(vec![
+                            Variant::new("cnc.importer", t!("DXF ou DWG (AutoCAD, CadCraft...)"), t!("Importer"), Icon::Open),
+                            Variant::new("cnc.importer_c2d", t!("Carbide Create (.c2d), avec ses parcours"), "c2d", Icon::Open),
                             if self.lecteur.is_some() {
-                                Variant::new("cnc.importer_charly", "Charly Robot (.cao, .fao, .pcb)", "Charly", Icon::Open)
+                                Variant::new("cnc.importer_charly", t!("Charly Robot (.cao, .fao, .pcb)"), t!("Charly"), Icon::Open)
                             } else {
-                                Variant::new("cnc.importer_charly", "Charly Robot (.cao, .fao, .pcb), avec l'Interface Charly", "Charly", Icon::Open).off()
+                                Variant::new("cnc.importer_charly", t!("Charly Robot (.cao, .fao, .pcb), avec l'Interface Charly"), t!("Charly"), Icon::Open).off()
                             },
-                            Variant::new("cnc.importer_gal", "Galaad (.gal)", "gal", Icon::Open).off(),
-                            Variant::new("cnc.importer_svg", "SVG (Inkscape...)", "svg", Icon::Open),
-                            Variant::new("cnc.importer_step", "Pièce 3D, dans la vue 3D (STEP, SolidCraft)", "step", Icon::Cube),
-                            Variant::new("cnc.importer_stl", "Pièce 3D et son contour à une hauteur (STL)", "stl", Icon::Cube),
+                            Variant::new("cnc.importer_gal", t!("Galaad (.gal)"), "gal", Icon::Open).off(),
+                            Variant::new("cnc.importer_svg", t!("SVG (Inkscape...)"), "svg", Icon::Open),
+                            Variant::new("cnc.importer_step", t!("Pièce 3D, dans la vue 3D (STEP, SolidCraft)"), "step", Icon::Cube),
+                            Variant::new("cnc.importer_stl", t!("Pièce 3D et son contour à une hauteur (STL)"), "stl", Icon::Cube),
                             if self.piece.present() {
-                                Variant::new("cnc.piece_usinages", "Usinages de la pièce 3D : contours et parcours...", "usinages", Icon::Cube)
+                                Variant::new("cnc.piece_usinages", t!("Usinages de la pièce 3D : contours et parcours..."), "usinages", Icon::Cube)
                             } else {
-                                Variant::new("cnc.piece_usinages", "Usinages de la pièce 3D : contours et parcours...", "usinages", Icon::Cube).off()
+                                Variant::new("cnc.piece_usinages", t!("Usinages de la pièce 3D : contours et parcours..."), "usinages", Icon::Cube).off()
                             },
                             if self.piece.present() {
-                                Variant::new("cnc.piece_retirer", "Retirer la pièce 3D", "retirer", Icon::Trash)
+                                Variant::new("cnc.piece_retirer", t!("Retirer la pièce 3D"), "retirer", Icon::Trash)
                             } else {
-                                Variant::new("cnc.piece_retirer", "Retirer la pièce 3D", "retirer", Icon::Trash).off()
+                                Variant::new("cnc.piece_retirer", t!("Retirer la pièce 3D"), "retirer", Icon::Trash).off()
                             },
                         ]),
-                            Item::large("cnc.exporter_dxf", "Exporter", Icon::Export).tone(Tone::Design).tip("Exporter le dessin : choisir le format").menu().variants(vec![
-                                Variant::new("cnc.exporter_dxf", "DXF, DWG ou SVG", "Exporter", Icon::Export),
-                                Variant::new("cnc.exporter_pdf", "PDF, échelle 1 si la page suffit", "PDF", Icon::Export),
+                            Item::large("cnc.exporter_dxf", t!("Exporter"), Icon::Export).tone(Tone::Design).tip(t!("Exporter le dessin : choisir le format")).menu().variants(vec![
+                                Variant::new("cnc.exporter_dxf", t!("DXF, DWG ou SVG"), t!("Exporter"), Icon::Export),
+                                Variant::new("cnc.exporter_pdf", t!("PDF, échelle 1 si la page suffit"), "PDF", Icon::Export),
                             ]),
                         ],
                     },
                     Group {
-                        label: "Dessiner",
+                        label: t!("Dessiner"),
                         items: vec![
-                            draw("cnc.cmd.line", "Ligne", Icon::Line),
-                            draw("cnc.cmd.pline", "Polyligne", Icon::Polyline),
-                            draw("cnc.cmd.rectang", "Rectangle", Icon::Rect).variants(vec![
-                                Variant::new("cnc.cmd.rectang", "Deux coins", "Rectangle", Icon::Rect),
-                                Variant::new("cnc.cmd.rectang.chamfer", "Coins chanfreinés", "Rect. chanfreiné", Icon::Rect),
-                                Variant::new("cnc.cmd.rectang.fillet", "Coins arrondis", "Rect. arrondi", Icon::Rect),
+                            draw("cnc.cmd.line", t!("Ligne"), Icon::Line),
+                            draw("cnc.cmd.pline", t!("Polyligne"), Icon::Polyline),
+                            draw("cnc.cmd.rectang", t!("Rectangle"), Icon::Rect).variants(vec![
+                                Variant::new("cnc.cmd.rectang", t!("Deux coins"), t!("Rectangle"), Icon::Rect),
+                                Variant::new("cnc.cmd.rectang.chamfer", t!("Coins chanfreinés"), t!("Rect. chanfreiné"), Icon::Rect),
+                                Variant::new("cnc.cmd.rectang.fillet", t!("Coins arrondis"), t!("Rect. arrondi"), Icon::Rect),
                             ]),
-                            draw("cnc.cmd.circle", "Cercle", Icon::Circle).variants(vec![
-                                Variant::new("cnc.cmd.circle", "Centre, rayon", "Cercle", Icon::Circle),
-                                Variant::new("cnc.cmd.circle.cd", "Centre, diamètre", "Cercle Ø", Icon::CircleCD),
-                                Variant::new("cnc.cmd.circle.2p", "2 points (diamètre)", "Cercle 2 pts", Icon::Circle2P),
-                                Variant::new("cnc.cmd.circle.3p", "3 points", "Cercle 3 pts", Icon::Circle3P),
-                                Variant::new("cnc.cmd.circle.ttr", "Tangent, tangent, rayon", "Cercle TTR", Icon::CircleTTR),
-                                Variant::new("cnc.cmd.circle.ttt", "3 tangentes", "Cercle TTT", Icon::CircleTTT),
+                            draw("cnc.cmd.circle", t!("Cercle"), Icon::Circle).variants(vec![
+                                Variant::new("cnc.cmd.circle", t!("Centre, rayon"), t!("Cercle"), Icon::Circle),
+                                Variant::new("cnc.cmd.circle.cd", t!("Centre, diamètre"), t!("Cercle Ø"), Icon::CircleCD),
+                                Variant::new("cnc.cmd.circle.2p", t!("2 points (diamètre)"), t!("Cercle 2 pts"), Icon::Circle2P),
+                                Variant::new("cnc.cmd.circle.3p", "3 points", t!("Cercle 3 pts"), Icon::Circle3P),
+                                Variant::new("cnc.cmd.circle.ttr", t!("Tangent, tangent, rayon"), t!("Cercle TTR"), Icon::CircleTTR),
+                                Variant::new("cnc.cmd.circle.ttt", "3 tangentes", t!("Cercle TTT"), Icon::CircleTTT),
                             ]),
-                            draw("cnc.cmd.arc", "Arc", Icon::Arc).variants(vec![
-                                Variant::new("cnc.cmd.arc", "3 points", "Arc", Icon::Arc3P),
-                                Variant::new("cnc.cmd.arc.sce", "Départ, centre, fin", "Arc DCF", Icon::ArcSCE),
-                                Variant::new("cnc.cmd.arc.sca", "Départ, centre, angle", "Arc DCA", Icon::ArcSCA),
-                                Variant::new("cnc.cmd.arc.scl", "Départ, centre, longueur de corde", "Arc DCL", Icon::ArcSCL),
-                                Variant::new("cnc.cmd.arc.sea", "Départ, fin, angle", "Arc DFA", Icon::ArcSEA),
-                                Variant::new("cnc.cmd.arc.sed", "Départ, fin, direction", "Arc DFD", Icon::ArcSED),
-                                Variant::new("cnc.cmd.arc.ser", "Départ, fin, rayon", "Arc DFR", Icon::ArcSER),
-                                Variant::new("cnc.cmd.arc.cse", "Centre, départ, fin", "Arc CDF", Icon::ArcCSE),
-                                Variant::new("cnc.cmd.arc.csa", "Centre, départ, angle", "Arc CDA", Icon::ArcCSA),
-                                Variant::new("cnc.cmd.arc.csl", "Centre, départ, longueur de corde", "Arc CDL", Icon::ArcCSL),
-                                Variant::new("cnc.cmd.arc.continue", "Dans la suite du dernier tracé", "Arc suite", Icon::ArcCont),
+                            draw("cnc.cmd.arc", t!("Arc"), Icon::Arc).variants(vec![
+                                Variant::new("cnc.cmd.arc", "3 points", t!("Arc"), Icon::Arc3P),
+                                Variant::new("cnc.cmd.arc.sce", t!("Départ, centre, fin"), t!("Arc DCF"), Icon::ArcSCE),
+                                Variant::new("cnc.cmd.arc.sca", t!("Départ, centre, angle"), t!("Arc DCA"), Icon::ArcSCA),
+                                Variant::new("cnc.cmd.arc.scl", t!("Départ, centre, longueur de corde"), t!("Arc DCL"), Icon::ArcSCL),
+                                Variant::new("cnc.cmd.arc.sea", t!("Départ, fin, angle"), t!("Arc DFA"), Icon::ArcSEA),
+                                Variant::new("cnc.cmd.arc.sed", t!("Départ, fin, direction"), t!("Arc DFD"), Icon::ArcSED),
+                                Variant::new("cnc.cmd.arc.ser", t!("Départ, fin, rayon"), t!("Arc DFR"), Icon::ArcSER),
+                                Variant::new("cnc.cmd.arc.cse", t!("Centre, départ, fin"), t!("Arc CDF"), Icon::ArcCSE),
+                                Variant::new("cnc.cmd.arc.csa", t!("Centre, départ, angle"), t!("Arc CDA"), Icon::ArcCSA),
+                                Variant::new("cnc.cmd.arc.csl", t!("Centre, départ, longueur de corde"), t!("Arc CDL"), Icon::ArcCSL),
+                                Variant::new("cnc.cmd.arc.continue", t!("Dans la suite du dernier tracé"), t!("Arc suite"), Icon::ArcCont),
                             ]),
-                            draw("cnc.cmd.ellipse", "Ellipse", Icon::Ellipse).more().variants(vec![
-                                Variant::new("cnc.cmd.ellipse", "Centre, axes", "Ellipse", Icon::Ellipse),
-                                Variant::new("cnc.cmd.ellipse.axis", "Axe, extrémité", "Ellipse axe", Icon::EllipseAxis),
-                                Variant::new("cnc.cmd.ellipse.arc", "Arc d'ellipse", "Arc d'ellipse", Icon::EllipseArc),
+                            draw("cnc.cmd.ellipse", t!("Ellipse"), Icon::Ellipse).more().variants(vec![
+                                Variant::new("cnc.cmd.ellipse", t!("Centre, axes"), t!("Ellipse"), Icon::Ellipse),
+                                Variant::new("cnc.cmd.ellipse.axis", t!("Axe, extrémité"), t!("Ellipse axe"), Icon::EllipseAxis),
+                                Variant::new("cnc.cmd.ellipse.arc", t!("Arc d'ellipse"), t!("Arc d'ellipse"), Icon::EllipseArc),
                             ]),
-                            draw("cnc.cmd.polygon", "Polygone", Icon::Polygon).more(),
-                            draw("cnc.cmd.point", "Point", Icon::Point).more().tip("Point : repère de perçage").variants(vec![
-                                Variant::new("cnc.cmd.point", "Un point", "Point", Icon::Point),
-                                Variant::new("cnc.cmd.point.multiple", "Plusieurs points (Entrée termine)", "Points", Icon::PointMulti),
+                            draw("cnc.cmd.polygon", t!("Polygone"), Icon::Polygon).more(),
+                            draw("cnc.cmd.point", t!("Point"), Icon::Point).more().tip(t!("Point : repère de perçage")).variants(vec![
+                                Variant::new("cnc.cmd.point", t!("Un point"), t!("Point"), Icon::Point),
+                                Variant::new("cnc.cmd.point.multiple", t!("Plusieurs points (Entrée termine)"), t!("Points"), Icon::PointMulti),
                             ]),
-                            draw("cnc.cmd.spline", "Spline", Icon::Spline).more(),
-                            draw("cnc.texte", "Texte", Icon::Text).tip("Texte à graver ou à découper : droit, sur un cercle ou le long d'un tracé"),
-                            draw("cnc.boite", "Boîte", Icon::FingerBox).more().tip("Boîte à tenons : panneaux qui s'emboîtent, à l'épaisseur réelle de la plaque"),
-                            draw("cnc.incrustation", "Incruster", Icon::Inlay).more().tip("Incrustation : un creux et une pièce qui s'emboîtent, à partir du motif sélectionné").variants(vec![
-                                Variant::new("cnc.incrustation", "Fraise en V : bords fins, joint invisible", "Incruster", Icon::Inlay),
-                                Variant::new("cnc.marqueterie", "Fraise droite : deux pièces à plat", "Incruster droit", Icon::Pocket),
+                            draw("cnc.cmd.spline", t!("Spline"), Icon::Spline).more(),
+                            draw("cnc.texte", t!("Texte"), Icon::Text).tip(t!("Texte à graver ou à découper : droit, sur un cercle ou le long d'un tracé")),
+                            draw("cnc.boite", t!("Boîte"), Icon::FingerBox).more().tip(t!("Boîte à tenons : panneaux qui s'emboîtent, à l'épaisseur réelle de la plaque")),
+                            draw("cnc.incrustation", t!("Incruster"), Icon::Inlay).more().tip(t!("Incrustation : un creux et une pièce qui s'emboîtent, à partir du motif sélectionné")).variants(vec![
+                                Variant::new("cnc.incrustation", t!("Fraise en V : bords fins, joint invisible"), t!("Incruster"), Icon::Inlay),
+                                Variant::new("cnc.marqueterie", t!("Fraise droite : deux pièces à plat"), t!("Incruster droit"), Icon::Pocket),
                             ]),
-                            draw("cnc.relief", "Relief", Icon::Texture).more().tip("Relief : dôme, image, couleurs ou pièce 3D, avec son ébauche et sa finition").variants(vec![
-                                Variant::new("cnc.relief", "Créer ou compléter un relief...", "Relief", Icon::Texture),
-                                Variant::new("cnc.relief.stl", "Exporter le relief en STL...", "Relief STL", Icon::Export),
-                                Variant::new("cnc.relief.retirer", "Retirer le relief et ses parcours", "Sans relief", Icon::Trash),
+                            draw("cnc.relief", t!("Relief"), Icon::Texture).more().tip(t!("Relief : dôme, image, couleurs ou pièce 3D, avec son ébauche et sa finition")).variants(vec![
+                                Variant::new("cnc.relief", t!("Créer ou compléter un relief..."), t!("Relief"), Icon::Texture),
+                                Variant::new("cnc.relief.stl", t!("Exporter le relief en STL..."), t!("Relief STL"), Icon::Export),
+                                Variant::new("cnc.relief.retirer", t!("Retirer le relief et ses parcours"), t!("Sans relief"), Icon::Trash),
                             ]),
-                            draw("cnc.touche", "Touche", Icon::Frets).more().tip("Touche de guitare : tour, frettes et repères d'après le diapason"),
-                            draw("cnc.etoile", "Étoile", Icon::Star).more().tip("Étoile : branches, rayons, rotation"),
-                            draw("cnc.oblong", "Oblong", Icon::Oblong).more().tip("Oblong (rainure, boutonnière) : longueur, largeur"),
+                            draw("cnc.touche", t!("Touche"), Icon::Frets).more().tip(t!("Touche de guitare : tour, frettes et repères d'après le diapason")),
+                            draw("cnc.etoile", t!("Étoile"), Icon::Star).more().tip(t!("Étoile : branches, rayons, rotation")),
+                            draw("cnc.oblong", t!("Oblong"), Icon::Oblong).more().tip(t!("Oblong (rainure, boutonnière) : longueur, largeur")),
                         ],
                     },
                     Group {
-                        label: "Modifier",
+                        label: t!("Modifier"),
                         items: vec![
-                            modify("cnc.cmd.move", "Déplacer", Icon::Move),
-                            modify("cnc.cmd.copy", "Copier", Icon::Copy),
-                            modify("cnc.cmd.rotate", "Rotation", Icon::Rotate),
-                            modify("cnc.cmd.mirror", "Miroir", Icon::Mirror).variants(vec![
-                                Variant::new("cnc.cmd.mirror", "Par deux points (copie ou non)", "Miroir", Icon::Mirror),
-                                Variant::new("cnc.retourner_h", "Retourner horizontalement (sur place)", "Retourner H", Icon::FlipH),
-                                Variant::new("cnc.retourner_v", "Retourner verticalement (sur place)", "Retourner V", Icon::FlipV),
+                            modify("cnc.cmd.move", t!("Déplacer"), Icon::Move),
+                            modify("cnc.cmd.copy", t!("Copier"), Icon::Copy),
+                            modify("cnc.cmd.rotate", t!("Rotation"), Icon::Rotate),
+                            modify("cnc.cmd.mirror", t!("Miroir"), Icon::Mirror).variants(vec![
+                                Variant::new("cnc.cmd.mirror", t!("Par deux points (copie ou non)"), t!("Miroir"), Icon::Mirror),
+                                Variant::new("cnc.retourner_h", t!("Retourner horizontalement (sur place)"), t!("Retourner H"), Icon::FlipH),
+                                Variant::new("cnc.retourner_v", t!("Retourner verticalement (sur place)"), t!("Retourner V"), Icon::FlipV),
                             ]),
-                            modify("cnc.cmd.offset", "Décaler", Icon::Offset),
-                            modify("cnc.cmd.fillet", "Raccord", Icon::Fillet),
-                            modify("cnc.cmd.scale", "Échelle", Icon::Scale).more(),
-                            modify("cnc.cmd.trim", "Ajuster", Icon::Trim).more(),
-                            modify("cnc.cmd.break", "Couper", Icon::Break).more(),
-                            modify("cnc.cmd.extend", "Prolonger", Icon::Extend).more(),
-                            modify("cnc.cmd.join", "Joindre", Icon::Join).more(),
-                            modify("cnc.cmd.explode", "Décomposer", Icon::Explode).more(),
-                            modify("cnc.cmd.chamfer", "Chanfrein", Icon::Chamfer).more(),
+                            modify("cnc.cmd.offset", t!("Décaler"), Icon::Offset),
+                            modify("cnc.cmd.fillet", t!("Raccord"), Icon::Fillet),
+                            modify("cnc.cmd.scale", t!("Échelle"), Icon::Scale).more(),
+                            modify("cnc.cmd.trim", t!("Ajuster"), Icon::Trim).more(),
+                            modify("cnc.cmd.break", t!("Couper"), Icon::Break).more(),
+                            modify("cnc.cmd.extend", t!("Prolonger"), Icon::Extend).more(),
+                            modify("cnc.cmd.join", t!("Joindre"), Icon::Join).more(),
+                            modify("cnc.cmd.explode", t!("Décomposer"), Icon::Explode).more(),
+                            modify("cnc.cmd.chamfer", t!("Chanfrein"), Icon::Chamfer).more(),
                             // le long d'un tracé : pas encore associatif dans CadCraft 0.20.1 (copies sans
                             // lien), donc pas proposé tant que le lien avec la forme d'origine ne tient pas
-                            modify("cnc.cmd.arrayrect", "Réseau", Icon::Array).more().variants(vec![
-                                Variant::new("cnc.cmd.arrayrect", "Rectangulaire", "Réseau", Icon::Array),
-                                Variant::new("cnc.cmd.arraypolar", "Circulaire", "Réseau circ.", Icon::ArrayPolar),
+                            modify("cnc.cmd.arrayrect", t!("Réseau"), Icon::Array).more().variants(vec![
+                                Variant::new("cnc.cmd.arrayrect", t!("Rectangulaire"), t!("Réseau"), Icon::Array),
+                                Variant::new("cnc.cmd.arraypolar", t!("Circulaire"), t!("Réseau circ."), Icon::ArrayPolar),
                             ]),
-                            modify("cnc.cmd.align", "Caler", Icon::AlignPts).more().tip("Caler la sélection : point source puis point cible (deux paires pour tourner, mise à l'échelle au choix)"),
-                            modify("cnc.cmd.stretch", "Étirer", Icon::Stretch).more().tip("Étirer : fenêtre de capture (de droite à gauche), puis déplacement"),
-                            modify("cnc.remplir_brut", "Remplir le brut", Icon::FillStock).more().tip("Mettre la sélection à l'échelle du brut, sans déformer, et la centrer"),
-                            modify("cnc.cmd.pedit", "Polyligne", Icon::Polyline).more().tip("Modifier une polyligne : fermer, ouvrir, joindre, lisser, sommets"),
-                            modify("cnc.cmd.divide", "Diviser", Icon::PointMulti).more().tip("Points régulièrement répartis sur un tracé (nombre de parts)"),
-                            modify("cnc.cmd.measure", "Jalonner", Icon::PointMulti).more().tip("Points tous les N mm le long d'un tracé"),
-                            modify("cnc.cmd.lengthen", "Allonger", Icon::Extend).more().tip("Allonger ou raccourcir un trait ou un arc"),
-                            modify("cnc.cmd.reverse", "Inverser le sens", Icon::Redo).more().tip("Inverser le sens de parcours d'un tracé (utile aux parcours d'usinage)"),
-                            modify("cnc.cmd.blend", "Raccord lisse", Icon::Spline).more().tip("Courbe de raccord continue entre deux tracés"),
-                            modify("cnc.cmd.overkill", "Doublons", Icon::Trash).more().tip("Supprimer les objets en double et les traits superposés"),
-                            modify("cnc.reparer", "Réparer", Icon::Repair).more().tip("Fermer les tracés presque fermés (0,05 mm) et joindre ceux qui se touchent"),
-                            modify("cnc.degagement", "Dégagements", Icon::Dogbone).more().tip("Dégagements d'angle pour l'assemblage : la fraise atteint le fond des coins").variants(vec![
-                                Variant::new("cnc.degagement", "Dogbone (selon la bissectrice)", "Dogbone", Icon::Dogbone),
-                                Variant::new("cnc.degagement_t", "T-bone (dans le prolongement d'un côté)", "T-bone", Icon::Dogbone),
+                            modify("cnc.cmd.align", t!("Caler"), Icon::AlignPts).more().tip(t!("Caler la sélection : point source puis point cible (deux paires pour tourner, mise à l'échelle au choix)")),
+                            modify("cnc.cmd.stretch", t!("Étirer"), Icon::Stretch).more().tip(t!("Étirer : fenêtre de capture (de droite à gauche), puis déplacement")),
+                            modify("cnc.remplir_brut", t!("Remplir le brut"), Icon::FillStock).more().tip(t!("Mettre la sélection à l'échelle du brut, sans déformer, et la centrer")),
+                            modify("cnc.cmd.pedit", t!("Polyligne"), Icon::Polyline).more().tip(t!("Modifier une polyligne : fermer, ouvrir, joindre, lisser, sommets")),
+                            modify("cnc.cmd.divide", t!("Diviser"), Icon::PointMulti).more().tip(t!("Points régulièrement répartis sur un tracé (nombre de parts)")),
+                            modify("cnc.cmd.measure", t!("Jalonner"), Icon::PointMulti).more().tip(t!("Points tous les N mm le long d'un tracé")),
+                            modify("cnc.cmd.lengthen", t!("Allonger"), Icon::Extend).more().tip(t!("Allonger ou raccourcir un trait ou un arc")),
+                            modify("cnc.cmd.reverse", t!("Inverser le sens"), Icon::Redo).more().tip(t!("Inverser le sens de parcours d'un tracé (utile aux parcours d'usinage)")),
+                            modify("cnc.cmd.blend", t!("Raccord lisse"), Icon::Spline).more().tip(t!("Courbe de raccord continue entre deux tracés")),
+                            modify("cnc.cmd.overkill", t!("Doublons"), Icon::Trash).more().tip(t!("Supprimer les objets en double et les traits superposés")),
+                            modify("cnc.reparer", t!("Réparer"), Icon::Repair).more().tip(t!("Fermer les tracés presque fermés (0,05 mm) et joindre ceux qui se touchent")),
+                            modify("cnc.degagement", t!("Dégagements"), Icon::Dogbone).more().tip(t!("Dégagements d'angle pour l'assemblage : la fraise atteint le fond des coins")).variants(vec![
+                                Variant::new("cnc.degagement", t!("Dogbone (selon la bissectrice)"), t!("Dogbone"), Icon::Dogbone),
+                                Variant::new("cnc.degagement_t", t!("T-bone (dans le prolongement d'un côté)"), t!("T-bone"), Icon::Dogbone),
                             ]),
-                            modify("cnc.cmd.erase", "Effacer", Icon::Trash).more(),
+                            modify("cnc.cmd.erase", t!("Effacer"), Icon::Trash).more(),
                         ],
                     },
                     Group {
-                        label: "Aides",
+                        label: t!("Aides"),
                         items: vec![
-                            modify("cnc.cmd.xline", "Construction", Icon::XLine).tip("Ligne de construction, sur le contour Construction (jamais usiné)").variants(vec![
-                                Variant::new("cnc.cmd.xline", "Ligne infinie", "Construction", Icon::XLine),
-                                Variant::new("cnc.cmd.ray", "Demi-droite", "Demi-droite", Icon::XLine),
-                                Variant::new("cnc.cmd.point.construction", "Points de construction (Entrée termine)", "Points constr.", Icon::PointMulti),
+                            modify("cnc.cmd.xline", t!("Construction"), Icon::XLine).tip(t!("Ligne de construction, sur le contour Construction (jamais usiné)")).variants(vec![
+                                Variant::new("cnc.cmd.xline", t!("Ligne infinie"), t!("Construction"), Icon::XLine),
+                                Variant::new("cnc.cmd.ray", t!("Demi-droite"), t!("Demi-droite"), Icon::XLine),
+                                Variant::new("cnc.cmd.point.construction", t!("Points de construction (Entrée termine)"), t!("Points constr."), Icon::PointMulti),
                             ]),
-                            modify("cnc.cmd.dimlinear", "Cote", Icon::Dim).tip("Cote, sur le contour Cotes (jamais usiné)").variants(vec![
-                                Variant::new("cnc.cmd.dimlinear", "Linéaire (horizontale, verticale)", "Cote", Icon::Dim),
-                                Variant::new("cnc.cmd.dimaligned", "Alignée", "Cote alignée", Icon::Dim),
-                                Variant::new("cnc.cmd.dimradius", "Rayon", "Cote R", Icon::Dim),
-                                Variant::new("cnc.cmd.dimdiameter", "Diamètre", "Cote Ø", Icon::Dim),
-                                Variant::new("cnc.cmd.dimangular", "Angle", "Cote angle", Icon::Dim),
+                            modify("cnc.cmd.dimlinear", t!("Cote"), Icon::Dim).tip(t!("Cote, sur le contour Cotes (jamais usiné)")).variants(vec![
+                                Variant::new("cnc.cmd.dimlinear", t!("Linéaire (horizontale, verticale)"), t!("Cote"), Icon::Dim),
+                                Variant::new("cnc.cmd.dimaligned", t!("Alignée"), t!("Cote alignée"), Icon::Dim),
+                                Variant::new("cnc.cmd.dimradius", t!("Rayon"), t!("Cote R"), Icon::Dim),
+                                Variant::new("cnc.cmd.dimdiameter", t!("Diamètre"), t!("Cote Ø"), Icon::Dim),
+                                Variant::new("cnc.cmd.dimangular", t!("Angle"), t!("Cote angle"), Icon::Dim),
                             ]),
-                            modify("cnc.cmd.autoconstrain", "Contraintes", Icon::Constraint).tip("Contraintes géométriques et cotes pilotantes de CadCraft").variants(vec![
-                                Variant::new("cnc.cmd.autoconstrain", "Automatiques (sur la sélection)", "Contraintes", Icon::Constraint),
-                                Variant::new("cnc.cmd.geomconstraint", "Géométrique (parallèle, perpendiculaire...)", "Contrainte", Icon::Constraint),
-                                Variant::new("cnc.cmd.dimconstraint", "Cote pilotante", "Cote pilote", Icon::Constraint),
-                                Variant::new("cnc.cmd.delconstraint", "Supprimer les contraintes", "Sans contrainte", Icon::Constraint),
+                            modify("cnc.cmd.autoconstrain", t!("Contraintes"), Icon::Constraint).tip(t!("Contraintes géométriques et cotes pilotantes de CadCraft")).variants(vec![
+                                Variant::new("cnc.cmd.autoconstrain", t!("Automatiques (sur la sélection)"), t!("Contraintes"), Icon::Constraint),
+                                Variant::new("cnc.cmd.geomconstraint", t!("Géométrique (parallèle, perpendiculaire...)"), t!("Contrainte"), Icon::Constraint),
+                                Variant::new("cnc.cmd.dimconstraint", t!("Cote pilotante"), t!("Cote pilote"), Icon::Constraint),
+                                Variant::new("cnc.cmd.delconstraint", t!("Supprimer les contraintes"), t!("Sans contrainte"), Icon::Constraint),
                             ]),
-                            modify("cnc.cmd.dist", "Mesurer", Icon::Measure).tip("Distance entre deux points ; le résultat s'affiche sous la vue").variants(vec![
-                                Variant::new("cnc.cmd.dist", "Distance", "Mesurer", Icon::Measure),
-                                Variant::new("cnc.cmd.area", "Aire et périmètre", "Aire", Icon::Measure),
+                            modify("cnc.cmd.dist", t!("Mesurer"), Icon::Measure).tip(t!("Distance entre deux points ; le résultat s'affiche sous la vue")).variants(vec![
+                                Variant::new("cnc.cmd.dist", t!("Distance"), t!("Mesurer"), Icon::Measure),
+                                Variant::new("cnc.cmd.area", t!("Aire et périmètre"), t!("Aire"), Icon::Measure),
                             ]),
                         ],
                     },
                     Group {
-                        label: "Organiser",
+                        label: t!("Organiser"),
                         items: vec![
-                            modify("cnc.grouper", "Grouper", Icon::Group).enabled(false).tip("À venir"),
-                            modify("cnc.booleens", "Booléens", Icon::Boolean).enabled(false).tip("À venir"),
-                            modify("cnc.aligner", "Aligner", Icon::Align).more().enabled(false).tip("À venir"),
-                            modify("cnc.repartir", "Répartir", Icon::Distribute).more().enabled(false).tip("À venir"),
+                            modify("cnc.grouper", t!("Grouper"), Icon::Group).enabled(false).tip(t!("À venir")),
+                            modify("cnc.booleens", t!("Booléens"), Icon::Boolean).enabled(false).tip(t!("À venir")),
+                            modify("cnc.aligner", t!("Aligner"), Icon::Align).more().enabled(false).tip(t!("À venir")),
+                            modify("cnc.repartir", t!("Répartir"), Icon::Distribute).more().enabled(false).tip(t!("À venir")),
                         ],
                     },
                     Group {
-                        label: "Contours",
-                        items: vec![Item::large("cnc.contour_nouveau", "Nouveau contour", Icon::Layers).tone(Tone::Design).tip("Un calque = un contour à usiner")],
+                        label: t!("Contours"),
+                        items: vec![Item::large("cnc.contour_nouveau", t!("Nouveau contour"), Icon::Layers).tone(Tone::Design).tip(t!("Un calque = un contour à usiner"))],
                     },
                     Group {
-                        label: "Historique",
+                        label: t!("Historique"),
                         items: vec![
-                            modify("cnc.annuler", "Annuler", Icon::Undo).enabled(!busy),
-                            modify("cnc.retablir", "Rétablir", Icon::Redo).enabled(!busy),
-                            modify("cnc.historique", "Historique", Icon::Journal).tip("Historique de construction, dans la colonne de droite (caché à la prochaine action)"),
+                            modify("cnc.annuler", tc!("historique", "Annuler"), Icon::Undo).enabled(!busy),
+                            modify("cnc.retablir", t!("Rétablir"), Icon::Redo).enabled(!busy),
+                            modify("cnc.historique", t!("Historique"), Icon::Journal).tip(t!("Historique de construction, dans la colonne de droite (caché à la prochaine action)")),
                         ],
                     },
                     view_clone(&view),
                 ],
                 Step::Outils => vec![
                     Group {
-                        label: "Outils de la pièce",
-                        items: vec![Item::large("cnc.outils", "Bibliothèque", Icon::Library).tone(Tone::Component).tip("Choisir les outils qui serviront à la pièce"),
-                            Item::large("cnc.forme", "Outil de forme", Icon::Chamfer).tone(Tone::Component).tip("Fraise à moulurer ou à profil spécial, d'après un demi-profil dessiné"),
+                        label: t!("Outils de la pièce"),
+                        items: vec![Item::large("cnc.outils", t!("Bibliothèque"), Icon::Library).tone(Tone::Component).tip(t!("Choisir les outils qui serviront à la pièce")),
+                            Item::large("cnc.forme", t!("Outil de forme"), Icon::Chamfer).tone(Tone::Component).tip(t!("Fraise à moulurer ou à profil spécial, d'après un demi-profil dessiné")),
                         ],
                     },
                     view_clone(&view),
                 ],
                 Step::Parcours => vec![
                     Group {
-                        label: "Ajouter un parcours",
+                        label: t!("Ajouter un parcours"),
                         items: vec![
-                            Item::large("cnc.parcours.ext", "Contour extérieur", Icon::Rect).tone(Tone::Component),
-                            Item::large("cnc.parcours.detourage", "Détourage", Icon::Rect).tone(Tone::Component).tip("Sortir la pièce de la plaque en un clic : contour traversant, ponts conseillés et passe de finition à la cote"),
-                            Item::large("cnc.parcours.poche", "Poche", Icon::Pocket).tone(Tone::Component),
-                            Item::small("cnc.parcours.int", "Contour intérieur", Icon::Offset),
-                            Item::small("cnc.parcours.trait", "Sur le trait", Icon::Line),
-                            Item::small("cnc.parcours.gravure", "Gravure", Icon::Engrave),
-                            Item::small("cnc.parcours.vcarve", "Gravure en V", Icon::VCarve).tip("Lettres et motifs à la fraise en V : la profondeur suit la largeur du trait, les coins restent vifs"),
-                            Item::small("cnc.parcours.chanfrein", "Chanfrein", Icon::Chamfer).tip("Abat l'arête d'une pièce ou d'un trou avec une fraise en V"),
-                            Item::small("cnc.parcours.texture", "Texture", Icon::Texture).tip("Remplit une forme de petits coups de gouge"),
-                            Item::large("cnc.parcours.percage", "Perçage", Icon::Drill).tone(Tone::Component),
-                            Item::large("cnc.parcours.surfacer", "Surfaçage", Icon::Stock).tone(Tone::Component).tip("Dresse le dessus du brut, sans calque à choisir"),
-                            Item::small("cnc.piece_usinages", "Pièce 3D", Icon::Cube).enabled(self.piece.present()).tip("Trouve les usinages de la pièce 3D : tour, poches, trous et chanfreins, à valider un par un"),
+                            Item::large("cnc.parcours.ext", t!("Contour extérieur"), Icon::Rect).tone(Tone::Component),
+                            Item::large("cnc.parcours.detourage", t!("Détourage"), Icon::Rect).tone(Tone::Component).tip(t!("Sortir la pièce de la plaque en un clic : contour traversant, ponts conseillés et passe de finition à la cote")),
+                            Item::large("cnc.parcours.poche", t!("Poche"), Icon::Pocket).tone(Tone::Component),
+                            Item::small("cnc.parcours.int", t!("Contour intérieur"), Icon::Offset),
+                            Item::small("cnc.parcours.trait", t!("Sur le trait"), Icon::Line),
+                            Item::small("cnc.parcours.gravure", t!("Gravure"), Icon::Engrave),
+                            Item::small("cnc.parcours.vcarve", t!("Gravure en V"), Icon::VCarve).tip(t!("Lettres et motifs à la fraise en V : la profondeur suit la largeur du trait, les coins restent vifs")),
+                            Item::small("cnc.parcours.chanfrein", t!("Chanfrein"), Icon::Chamfer).tip(t!("Abat l'arête d'une pièce ou d'un trou avec une fraise en V")),
+                            Item::small("cnc.parcours.texture", t!("Texture"), Icon::Texture).tip(t!("Remplit une forme de petits coups de gouge")),
+                            Item::large("cnc.parcours.percage", t!("Perçage"), Icon::Drill).tone(Tone::Component),
+                            Item::large("cnc.parcours.surfacer", t!("Surfaçage"), Icon::Stock).tone(Tone::Component).tip(t!("Dresse le dessus du brut, sans calque à choisir")),
+                            Item::small("cnc.piece_usinages", t!("Pièce 3D"), Icon::Cube).enabled(self.piece.present()).tip(t!("Trouve les usinages de la pièce 3D : tour, poches, trous et chanfreins, à valider un par un")),
                         ],
                     },
                     Group {
-                        label: "Parcours",
+                        label: t!("Parcours"),
                         items: vec![
-                            Item::large("cnc.parcours.regler", "Réglages", Icon::Machines).enabled(has_path).tip("Outil, profondeurs, vitesses et ponts (ou double-clic dans l'arbre)"),
-                            Item::large("cnc.parcours.ordre", "Ordre conseillé", Icon::Journal).enabled(self.project.toolpaths.len() > 1).tip("Ordre selon la gamme d'usinage, avec la raison de chaque place"),
-                            Item::small("cnc.parcours.vitesses", "Proposer les vitesses", Icon::Check).enabled(has_path).tip("Avance, plongée, rotation et passes d'après la banque d'outils"),
-                            Item::small("cnc.parcours.cote", "Corriger la cote...", Icon::Check).enabled(has_path).tip("Mesurer la pièce usinée : MakerCraft en déduit le diamètre réel de la fraise"),
-                            Item::small("cnc.parcours.dupliquer", "Dupliquer", Icon::Copy).enabled(has_path),
-                            Item::small("cnc.parcours.supprimer", "Supprimer", Icon::Trash).enabled(has_path),
-                            Item::small("cnc.parcours.modele.enregistrer", "Enregistrer comme modèle", Icon::Save).enabled(has_path).tip("Garder les réglages de ce parcours, sans ses contours, pour un autre projet"),
-                            Item::small("cnc.parcours.modele.tous", "Tous en un modèle", Icon::Save).enabled(self.project.toolpaths.len() > 1).tip("Garder tous les parcours du projet ; ils se recalent sur les contours du même nom"),
-                            Item::small("cnc.parcours.modele.ouvrir", "Depuis un modèle", Icon::Open).tip("Recharger un parcours enregistré comme modèle, puis choisir ses contours"),
+                            Item::large("cnc.parcours.regler", t!("Réglages"), Icon::Machines).enabled(has_path).tip(t!("Outil, profondeurs, vitesses et ponts (ou double-clic dans l'arbre)")),
+                            Item::large("cnc.parcours.ordre", t!("Ordre conseillé"), Icon::Journal).enabled(self.project.toolpaths.len() > 1).tip(t!("Ordre selon la gamme d'usinage, avec la raison de chaque place")),
+                            Item::small("cnc.parcours.vitesses", t!("Proposer les vitesses"), Icon::Check).enabled(has_path).tip(t!("Avance, plongée, rotation et passes d'après la banque d'outils")),
+                            Item::small("cnc.parcours.cote", t!("Corriger la cote..."), Icon::Check).enabled(has_path).tip(t!("Mesurer la pièce usinée : MakerCraft en déduit le diamètre réel de la fraise")),
+                            Item::small("cnc.parcours.dupliquer", t!("Dupliquer"), Icon::Copy).enabled(has_path),
+                            Item::small("cnc.parcours.supprimer", t!("Supprimer"), Icon::Trash).enabled(has_path),
+                            Item::small("cnc.parcours.modele.enregistrer", t!("Enregistrer comme modèle"), Icon::Save).enabled(has_path).tip(t!("Garder les réglages de ce parcours, sans ses contours, pour un autre projet")),
+                            Item::small("cnc.parcours.modele.tous", t!("Tous en un modèle"), Icon::Save).enabled(self.project.toolpaths.len() > 1).tip(t!("Garder tous les parcours du projet ; ils se recalent sur les contours du même nom")),
+                            Item::small("cnc.parcours.modele.ouvrir", t!("Depuis un modèle"), Icon::Open).tip(t!("Recharger un parcours enregistré comme modèle, puis choisir ses contours")),
                         ],
                     },
                     Group {
-                        label: "Pièces",
+                        label: t!("Pièces"),
                         items: vec![
-                            Item::small("cnc.departs", "Points de départ", Icon::Zero)
+                            Item::small("cnc.departs", t!("Points de départ"), Icon::Zero)
                                 .checked(self.reperes == Reperes::Departs)
                                 .enabled(self.cutout_selected().is_some())
-                                .tip("Montrer où la fraise entre dans chaque contour, et déplacer ces points dans le dessin"),
-                            Item::small("cnc.coins", "Dégagements", Icon::Dogbone)
+                                .tip(t!("Montrer où la fraise entre dans chaque contour, et déplacer ces points dans le dessin")),
+                            Item::small("cnc.coins", t!("Dégagements"), Icon::Dogbone)
                                 .checked(self.reperes == Reperes::Coins)
                                 .enabled(self.corners_selected().is_some())
-                                .tip("Montrer les coins que la fraise laisse arrondis ; un clic sur un coin change son dégagement"),
-                            Item::small("cnc.ponts", "Ponts d'attache", Icon::Link).checked(has_tabs).enabled(self.cutout_selected().is_some()).tip("Laisser de la matière au fond de la découpe pour retenir la pièce"),
+                                .tip(t!("Montrer les coins que la fraise laisse arrondis ; un clic sur un coin change son dégagement")),
+                            Item::small("cnc.ponts", t!("Ponts d'attache"), Icon::Link).checked(has_tabs).enabled(self.cutout_selected().is_some()).tip(t!("Laisser de la matière au fond de la découpe pour retenir la pièce")),
                         ],
                     },
                     Group {
-                        label: "Historique",
+                        label: t!("Historique"),
                         items: vec![
-                            Item::small("cnc.annuler", "Annuler", Icon::Undo).enabled(undo).tip("Annuler le dernier changement de parcours (Ctrl+Z)"),
-                            Item::small("cnc.retablir", "Rétablir", Icon::Redo).enabled(redo),
+                            Item::small("cnc.annuler", tc!("historique", "Annuler"), Icon::Undo).enabled(undo).tip(t!("Annuler le dernier changement de parcours (Ctrl+Z)")),
+                            Item::small("cnc.retablir", t!("Rétablir"), Icon::Redo).enabled(redo),
                         ],
                     },
                     view_clone(&view),
@@ -1327,28 +1335,28 @@ impl Cnc {
                     let choisie = self.copie.is_some_and(|k| k + 1 < self.project.grid.count() as usize);
                     vec![
                         Group {
-                            label: "Copies",
+                            label: t!("Copies"),
                             items: vec![
-                                Item::large("cnc.imbrication", "Imbriquer", Icon::Nest).tone(Tone::Component).enabled(has_paths).tip("Ranger des copies de la pièce au plus serré, ou en rangées, sur la plaque"),
-                                Item::small("cnc.grille", "Grille...", Icon::Copy).enabled(has_paths).tip("Colonnes, rangées et écart des copies sur la plaque"),
-                                Item::small("cnc.grille.remplir", "Remplir la plaque", Icon::Array).enabled(has_paths).tip("Répéter la pièce en colonnes et rangées, autant que le brut en contient"),
-                                Item::small("cnc.grille.centrer", "Recentrer", Icon::Fit).enabled(has_paths).tip("Mettre l'ensemble des pièces au milieu du brut, sans changer leur disposition"),
-                                Item::small("cnc.grille.une", "Une seule pièce", Icon::Rect).enabled(self.project.grid.count() > 1).tip("Retirer toutes les copies"),
+                                Item::large("cnc.imbrication", t!("Imbriquer"), Icon::Nest).tone(Tone::Component).enabled(has_paths).tip(t!("Ranger des copies de la pièce au plus serré, ou en rangées, sur la plaque")),
+                                Item::small("cnc.grille", t!("Grille..."), Icon::Copy).enabled(has_paths).tip(t!("Colonnes, rangées et écart des copies sur la plaque")),
+                                Item::small("cnc.grille.remplir", t!("Remplir la plaque"), Icon::Array).enabled(has_paths).tip(t!("Répéter la pièce en colonnes et rangées, autant que le brut en contient")),
+                                Item::small("cnc.grille.centrer", t!("Recentrer"), Icon::Fit).enabled(has_paths).tip(t!("Mettre l'ensemble des pièces au milieu du brut, sans changer leur disposition")),
+                                Item::small("cnc.grille.une", t!("Une seule pièce"), Icon::Rect).enabled(self.project.grid.count() > 1).tip(t!("Retirer toutes les copies")),
                             ],
                         },
                         Group {
-                            label: "Copie choisie",
+                            label: t!("Copie choisie"),
                             items: vec![
-                                Item::small("cnc.copie.quart", "Tourner de 90°", Icon::Rotate).enabled(choisie).tip("Quart de tour autour de son centre, sens trigonométrique"),
-                                Item::small("cnc.copie.demi", "Demi-tour", Icon::Rotate).enabled(choisie).tip("Tourner de 180° par rapport au plateau"),
-                                Item::small("cnc.copie.retirer", "Retirer", Icon::Trash).enabled(choisie).tip("Retirer cette copie de la plaque (Suppr dans la vue)"),
+                                Item::small("cnc.copie.quart", t!("Tourner de 90°"), Icon::Rotate).enabled(choisie).tip(t!("Quart de tour autour de son centre, sens trigonométrique")),
+                                Item::small("cnc.copie.demi", t!("Demi-tour"), Icon::Rotate).enabled(choisie).tip(t!("Tourner de 180° par rapport au plateau")),
+                                Item::small("cnc.copie.retirer", t!("Retirer"), Icon::Trash).enabled(choisie).tip(t!("Retirer cette copie de la plaque (Suppr dans la vue)")),
                             ],
                         },
                         Group {
-                            label: "Historique",
+                            label: t!("Historique"),
                             items: vec![
-                                Item::small("cnc.annuler", "Annuler", Icon::Undo).enabled(undo).tip("Annuler le dernier changement (Ctrl+Z)"),
-                                Item::small("cnc.retablir", "Rétablir", Icon::Redo).enabled(redo),
+                                Item::small("cnc.annuler", tc!("historique", "Annuler"), Icon::Undo).enabled(undo).tip(t!("Annuler le dernier changement (Ctrl+Z)")),
+                                Item::small("cnc.retablir", t!("Rétablir"), Icon::Redo).enabled(redo),
                             ],
                         },
                         view_clone(&view),
@@ -1356,36 +1364,36 @@ impl Cnc {
                 }
                 Step::Cout => vec![
                     Group {
-                        label: "Coût de revient",
+                        label: t!("Coût de revient"),
                         items: vec![
-                            Item::large("cnc.gamme", "Fiche de gamme", Icon::Export).enabled(has_paths).tip("La fiche de gamme reprend les outils et la durée estimée, en PDF à imprimer"),
-                            Item::small("cnc.etape.simulation", "Vers la simulation", Icon::Play).tip("Étape suivante : vérifier les parcours et regarder l'enlèvement de matière"),
+                            Item::large("cnc.gamme", t!("Fiche de gamme"), Icon::Export).enabled(has_paths).tip(t!("La fiche de gamme reprend les outils et la durée estimée, en PDF à imprimer")),
+                            Item::small("cnc.etape.simulation", t!("Vers la simulation"), Icon::Play).tip(t!("Étape suivante : vérifier les parcours et regarder l'enlèvement de matière")),
                         ],
                     },
                     view_clone(&view),
                 ],
                 Step::Simulation => vec![
-                    Group { label: "Affichage", items: vec![
-                            Item::small("cnc.trajets", "Trajectoires", Icon::Spline).checked(self.montrer_trajets).tip("Chemin du centre de la fraise, du clair en surface au foncé au fond"),
-                            Item::small("cnc.rapides", "Déplacements rapides", Icon::Rapids).checked(self.show_rapids),
+                    Group { label: t!("Affichage"), items: vec![
+                            Item::small("cnc.trajets", t!("Trajectoires"), Icon::Spline).checked(self.montrer_trajets).tip(t!("Chemin du centre de la fraise, du clair en surface au foncé au fond")),
+                            Item::small("cnc.rapides", t!("Déplacements rapides"), Icon::Rapids).checked(self.show_rapids),
                         ] },
                     Group {
-                        label: "Atelier",
+                        label: t!("Atelier"),
                         items: vec![
-                            Item::large("cnc.gamme", "Fiche de gamme", Icon::Export).enabled(has_paths).tip("Brut, bridage, zéro, outils, parcours dans l'ordre et points de vigilance, en PDF à imprimer"),
-                            Item::large("cnc.controle_brut", "Contrôle du brut", Icon::Export).enabled(has_paths).tip("Petit programme sans broche : tour du brut à la hauteur de sécurité, pause à chaque coin"),
-                            Item::large("cnc.gabarit", "Gabarit papier", Icon::Export).tip("Contour de la pièce et croix du zéro à l'échelle 1, à poser sur le brut (PDF, plusieurs feuilles si besoin)"),
+                            Item::large("cnc.gamme", t!("Fiche de gamme"), Icon::Export).enabled(has_paths).tip(t!("Brut, bridage, zéro, outils, parcours dans l'ordre et points de vigilance, en PDF à imprimer")),
+                            Item::large("cnc.controle_brut", t!("Contrôle du brut"), Icon::Export).enabled(has_paths).tip(t!("Petit programme sans broche : tour du brut à la hauteur de sécurité, pause à chaque coin")),
+                            Item::large("cnc.gabarit", t!("Gabarit papier"), Icon::Export).tip(t!("Contour de la pièce et croix du zéro à l'échelle 1, à poser sur le brut (PDF, plusieurs feuilles si besoin)")),
                         ],
                     },
                     view_clone(&view),
                 ],
                 Step::Usinage => vec![Group {
-                    label: "G-code",
+                    label: t!("G-code"),
                     items: vec![
-                        Item::large("cnc.gcode", "Écrire le .nc", Icon::Export).tone(Tone::Component).enabled(has_paths).tip("Programme Grbl, pause M0 aux changements d'outil"),
-                        Item::large("cnc.envoyer", "Vers Machines", Icon::Play).tone(Tone::Component).enabled(has_paths).tip("Ouvrir le programme dans l'atelier Machines"),
-                        Item::large("cnc.gcode.charly", "Pour GPilote", Icon::Export).enabled(has_paths).tip("Charly Robot, expérimental et sans garantie : fichier .iso pour GPilote, ou .pcb avec l'Interface Charly"),
-                        Item::small("cnc.charly.martyr", "Z0 sur le martyr", Icon::Export).checked(self.charly_z0_martyr).tip("ISO GPilote : coché, tout remonte de l'épaisseur du brut (saisir 0 dans GPilote) ; décoché, Z0 = dessus du brut (saisir l'épaisseur dans GPilote)"),
+                        Item::large("cnc.gcode", t!("Écrire le .nc"), Icon::Export).tone(Tone::Component).enabled(has_paths).tip(t!("Programme Grbl, pause M0 aux changements d'outil")),
+                        Item::large("cnc.envoyer", t!("Vers Machines"), Icon::Play).tone(Tone::Component).enabled(has_paths).tip(t!("Ouvrir le programme dans l'atelier Machines")),
+                        Item::large("cnc.gcode.charly", t!("Pour GPilote"), Icon::Export).enabled(has_paths).tip(t!("Charly Robot, expérimental et sans garantie : fichier .iso pour GPilote, ou .pcb avec l'Interface Charly")),
+                        Item::small("cnc.charly.martyr", t!("Z0 sur le martyr"), Icon::Export).checked(self.charly_z0_martyr).tip(t!("ISO GPilote : coché, tout remonte de l'épaisseur du brut (saisir 0 dans GPilote) ; décoché, Z0 = dessus du brut (saisir l'épaisseur dans GPilote)")),
                     ],
                 }],
             };
@@ -1397,7 +1405,7 @@ impl Cnc {
     /// Exécute une commande du ruban ou de la barre d'accès rapide.
     pub fn command(&mut self, id: &str, req: &mut Vec<Request>) {
         if self.eleve && RESERVEES.contains(&id) {
-            req.push(Request::Status("Commande réservée au professeur".into()));
+            req.push(Request::Status(t!("Commande réservée au professeur").into()));
             return;
         }
         if self.verrou_fenetre.as_deref().is_some_and(|v| v != id) {
@@ -1410,7 +1418,7 @@ impl Cnc {
         match id {
             "cnc.nouveau" => {
                 self.new_project();
-                req.push(Request::Status("Nouveau projet".into()));
+                req.push(Request::Status(t!("Nouveau projet").into()));
             }
             "cnc.ouvrir" => req.push(Request::OpenDialog),
             "cnc.enregistrer" => self.save(false, req),
@@ -1434,24 +1442,24 @@ impl Cnc {
                     self.selected_clamp = None;
                 }
             }
-            "cnc.importer" => self.ouvrir_import("Importer un dessin", "Dessin CadCraft (DXF, DWG)", &["dxf", "dwg"], req),
+            "cnc.importer" => self.ouvrir_import(t!("Importer un dessin"), t!("Dessin CadCraft (DXF, DWG)"), &["dxf", "dwg"], req),
             "cnc.montrer.table" => self.hors3d[0] ^= true,
             "cnc.montrer.martyr" => self.hors3d[4] ^= true,
             "cnc.montrer.brut" => self.hors3d[1] ^= true,
             "cnc.montrer.brides" => self.hors3d[2] ^= true,
             "cnc.montrer.dessin" => self.hors3d[3] ^= true,
-            "cnc.importer_charly" => self.ouvrir_import("Importer un fichier de Charly Robot", "Charly Robot", &EXTENSIONS, req),
+            "cnc.importer_charly" => self.ouvrir_import(t!("Importer un fichier de Charly Robot"), t!("Charly Robot"), &EXTENSIONS, req),
             "cnc.importer_step" => self.import_step(req),
             "cnc.importer_c2d" => self.import_c2d(req),
-            "cnc.importer_svg" => self.ouvrir_import("Importer un dessin SVG", "Dessin SVG", &["svg"], req),
-            "cnc.importer_stl" => self.ouvrir_import("Importer une pièce STL", "Pièce en triangles (STL)", &["stl"], req),
+            "cnc.importer_svg" => self.ouvrir_import(t!("Importer un dessin SVG"), t!("Dessin SVG"), &["svg"], req),
+            "cnc.importer_stl" => self.ouvrir_import(t!("Importer une pièce STL"), t!("Pièce en triangles (STL)"), &["stl"], req),
             "cnc.piece_retirer" => self.remove_piece(),
             "cnc.piece_usinages" => self.ouvrir_usinages(req),
             "cnc.exporter_dxf" | "cnc.exporter_pdf" => self.ouvrir_export(id == "cnc.exporter_pdf", req),
             "cnc.contour_nouveau" => {
                 let name = self.sketch.next_contour_name();
                 self.sketch.set_current_layer(&name);
-                req.push(Request::Status(format!("Calque courant : {name}")));
+                req.push(Request::Status(tf!("Calque courant : {name}")));
             }
             // une fenêtre est ouverte : elle a son propre bouton Annuler
             "cnc.annuler" | "cnc.retablir" if self.fenetre.is_some() => {}
@@ -1498,8 +1506,8 @@ impl Cnc {
             }
             "cnc.parcours.dupliquer" => {
                 if let Some((i, tp)) = self.selected_path.and_then(|i| Some((i, self.project.toolpaths.get(i)?.clone()))) {
-                    self.retenir(&format!("copie de « {} »", tp.name));
-                    self.project.toolpaths.insert(i + 1, Toolpath { name: format!("{} (copie)", tp.name), ..tp });
+                    self.retenir(&tf!("copie de « {} »", tp.name));
+                    self.project.toolpaths.insert(i + 1, Toolpath { name: tf!("{} (copie)", tp.name), ..tp });
                     self.selected_path = Some(i + 1);
                 }
             }
@@ -1516,13 +1524,13 @@ impl Cnc {
             "cnc.departs" => {
                 self.reperes = if self.reperes == Reperes::Departs { Reperes::Ponts } else { Reperes::Departs };
                 if self.reperes == Reperes::Departs {
-                    req.push(Request::Status("Points de départ : glisse-les, ou clique sur un contour pour en choisir un".to_owned()));
+                    req.push(Request::Status(t!("Points de départ : glisse-les, ou clique sur un contour pour en choisir un").to_owned()));
                 }
             }
             "cnc.coins" => {
                 self.reperes = if self.reperes == Reperes::Coins { Reperes::Ponts } else { Reperes::Coins };
                 if self.reperes == Reperes::Coins {
-                    req.push(Request::Status("Dégagements : clique sur un coin pour passer de 45° à horizontal, vertical ou aucun".to_owned()));
+                    req.push(Request::Status(t!("Dégagements : clique sur un coin pour passer de 45° à horizontal, vertical ou aucun").to_owned()));
                 }
             }
             "cnc.ponts" => {
@@ -1545,7 +1553,7 @@ impl Cnc {
             }
             "cnc.grille.centrer" => self.recentrer_pieces(req),
             "cnc.grille.une" => {
-                self.retenir("copies sur la plaque");
+                self.retenir(t!("copies sur la plaque"));
                 (self.project.grid.columns, self.project.grid.rows) = (1, 1);
                 self.project.grid.removed.clear();
                 self.project.grid.placed.clear();
@@ -1570,7 +1578,7 @@ impl Cnc {
             "cnc.reparer" => {
                 if let Some((sel, _)) = self.selection_box(req) {
                     match self.sketch.repair(&sel, 0.05) {
-                        Ok(n) => req.push(Request::Status(format!("Réparé : {n} tracé(s) fermé(s), tracés qui se touchent joints"))),
+                        Ok(n) => req.push(Request::Status(tf!("Réparé : {n} tracé(s) fermé(s), tracés qui se touchent joints"))),
                         Err(e) => req.push(Request::Status(e)),
                     }
                 }
@@ -1631,6 +1639,7 @@ impl Cnc {
         self.assistants.clone_from(&p.assistants);
         self.fiches_reglages.clone_from(&p.fiches);
         self.sorties.clone_from(&p.sorties);
+        self.sorties_pouces.clone_from(&p.sorties_pouces);
     }
 
     // ------------------------------------------------------------------ fenêtre
@@ -1944,12 +1953,12 @@ impl Cnc {
         // 3D
         let scene = self.scene3d(pal);
         let caption = match self.step {
-            Step::Machine => "courses de la machine",
-            Step::Brut => "brut et brides",
-            Step::Dessin => "contours posés sur le brut",
-            Step::Outils | Step::Parcours | Step::Imbrication | Step::Cout | Step::Usinage => "trajectoires de l'outil",
-            Step::Simulation if self.montrer_trajets => "matière restante et trajectoires",
-            Step::Simulation => "matière restante",
+            Step::Machine => t!("courses de la machine"),
+            Step::Brut => t!("brut et brides"),
+            Step::Dessin => t!("contours posés sur le brut"),
+            Step::Outils | Step::Parcours | Step::Imbrication | Step::Cout | Step::Usinage => t!("trajectoires de l'outil"),
+            Step::Simulation if self.montrer_trajets => t!("matière restante et trajectoires"),
+            Step::Simulation => t!("matière restante"),
         };
         self.view3d.show(ui, r3d, pal, &scene, caption);
     }
@@ -1965,25 +1974,25 @@ impl Cnc {
             let mut undo_to = None;
             ScrollArea::vertical().id_salt("cnc-historique").auto_shrink([false, false]).show(&mut cui, |ui| {
                 ui.set_max_width(r.width() - 12.0);
-                crate::widgets::card(ui, pal, Some("Historique de construction"), |ui| {
+                crate::widgets::card(ui, pal, Some(t!("Historique de construction")), |ui| {
                     let steps: Vec<String> =
                         self.sketch.session.state().map(|st| st.undo.iter().map(|s| s.label.clone()).collect()).unwrap_or_default();
                     if steps.is_empty() {
-                        ui.label(egui::RichText::new("Aucune étape depuis l'ouverture.").color(pal.weak));
+                        ui.label(egui::RichText::new(t!("Aucune étape depuis l'ouverture.")).color(pal.weak));
                     }
                     let n = steps.len();
                     for (i, s) in steps.iter().enumerate().rev() {
                         let label = format!("{}. {}", i + 1, props::step_label(s));
                         if ui
                             .selectable_label(i + 1 == n, label)
-                            .on_hover_text("Revenir juste après cette étape (les suivantes restent en Rétablir)")
+                            .on_hover_text(t!("Revenir juste après cette étape (les suivantes restent en Rétablir)"))
                             .clicked()
                         {
                             undo_to = Some(n - (i + 1));
                         }
                     }
                     ui.label(
-                        egui::RichText::new("Clic sur une étape : revenir juste après. Caché à la prochaine action.").size(12.0).color(pal.weak),
+                        egui::RichText::new(t!("Clic sur une étape : revenir juste après. Caché à la prochaine action.")).size(12.0).color(pal.weak),
                     );
                 });
             });
@@ -1996,13 +2005,13 @@ impl Cnc {
         }
         if self.side_tab == props::SideTab::View3d {
             let scene = self.scene3d(pal);
-            self.view3d.show(ui, body, pal, &scene, "contours posés sur le brut");
+            self.view3d.show(ui, body, pal, &scene, t!("contours posés sur le brut"));
         } else {
             let mut cui = ui.new_child(UiBuilder::new().max_rect(body));
             ScrollArea::vertical().id_salt(("cnc-droite", self.side_tab.label())).auto_shrink([false, false]).show(&mut cui, |ui| {
                 ui.set_max_width(body.width() - 12.0);
                 if self.side_tab == props::SideTab::Props {
-                    crate::widgets::card(ui, pal, Some("Propriétés"), |ui| {
+                    crate::widgets::card(ui, pal, Some(t!("Propriétés")), |ui| {
                         let sel = self.sketch.editable(&self.sketch.session.selection());
                         let b = self.view2d.bbox_of(&self.sketch, &sel);
                         if let Some(m) = props::editor(ui, pal, &mut self.props, &mut self.sketch, &sel, b) {
@@ -2012,7 +2021,7 @@ impl Cnc {
                 } else {
                     let layer =
                         self.sketch.session.selection().first().and_then(|h| self.sketch.layer_of(*h)).unwrap_or_else(|| self.sketch.current_layer());
-                    crate::widgets::card(ui, pal, Some("Commentaires"), |ui| props::comments(ui, pal, &mut self.project.comments, &layer));
+                    crate::widgets::card(ui, pal, Some(t!("Commentaires")), |ui| props::comments(ui, pal, &mut self.project.comments, &layer));
                 }
             });
         }
@@ -2029,7 +2038,7 @@ impl Cnc {
         match self.view2d.bbox_of(&self.sketch, &sel) {
             Some(b) if !sel.is_empty() => Some((sel, b)),
             _ => {
-                req.push(Request::Status("Choisir d'abord les objets (clic ou rectangle dans la vue)".into()));
+                req.push(Request::Status(t!("Choisir d'abord les objets (clic ou rectangle dans la vue)").into()));
                 None
             }
         }
@@ -2053,7 +2062,7 @@ impl Cnc {
         let (w, h) = (b[2] - b[0], b[3] - b[1]);
         let k = [(w, s[2] - s[0]), (h, s[3] - s[1])].iter().filter(|(a, _)| *a > 1e-9).map(|(a, t)| t / a).fold(f64::INFINITY, f64::min);
         if !k.is_finite() || k <= 0.0 {
-            req.push(Request::Status("Sélection sans largeur ni hauteur".into()));
+            req.push(Request::Status(t!("Sélection sans largeur ni hauteur").into()));
             return;
         }
         let c = cg((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0);
@@ -2062,7 +2071,7 @@ impl Cnc {
             .execute(&mut self.sketch, &sel)
             .and_then(|()| select_frame::Xform::Move(cg(target.x - c.x, target.y - c.y)).execute(&mut self.sketch, &sel));
         match r {
-            Ok(()) => req.push(Request::Status(format!("Sélection mise à l'échelle du brut (x {k:.3}) et centrée"))),
+            Ok(()) => req.push(Request::Status(tf!("Sélection mise à l'échelle du brut (x {k:.3}) et centrée"))),
             Err(e) => req.push(Request::Status(e)),
         }
     }
@@ -2073,7 +2082,7 @@ impl Cnc {
         let mut open = true;
         let mut place = false;
         let mut cancel = false;
-        let title = if d.star { "Étoile" } else { "Oblong" };
+        let title = if d.star { t!("Étoile") } else { t!("Oblong") };
         egui::Window::new(title).collapsible(false).resizable(false).open(&mut open).show(ui.ctx(), |ui| {
             let row = |ui: &mut Ui, label: &str, v: &mut f64, min: f64, suffix: &str| {
                 ui.horizontal(|ui| {
@@ -2084,39 +2093,39 @@ impl Cnc {
                             .range(min..=1e5)
                             .speed(0.1)
                             .max_decimals(3)
-                            .suffix(suffix),
+                            .unite(suffix),
                     );
                 });
             };
             if d.star {
                 ui.horizontal(|ui| {
-                    ui.add_sized(vec2(140.0, 20.0), egui::Label::new("Branches"));
+                    ui.add_sized(vec2(140.0, 20.0), egui::Label::new(t!("Branches")));
                     ui.add(egui::DragValue::new(&mut d.branches).custom_parser(makercraft_assistant_ui::champs::lire_nombre).range(3..=64));
                 });
-                row(ui, "Rayon extérieur", &mut d.outer, 0.01, " mm");
-                row(ui, "Rayon intérieur", &mut d.inner, 0.01, " mm");
+                row(ui, t!("Rayon extérieur"), &mut d.outer, 0.01, " mm");
+                row(ui, t!("Rayon intérieur"), &mut d.inner, 0.01, " mm");
             } else {
                 ui.horizontal(|ui| {
-                    ui.add_sized(vec2(140.0, 20.0), egui::Label::new("Longueur"));
-                    ui.radio_value(&mut d.overall, true, "hors tout");
-                    ui.radio_value(&mut d.overall, false, "entraxe");
+                    ui.add_sized(vec2(140.0, 20.0), egui::Label::new(t!("Longueur")));
+                    ui.radio_value(&mut d.overall, true, t!("hors tout"));
+                    ui.radio_value(&mut d.overall, false, t!("entraxe"));
                 });
-                row(ui, "Longueur", &mut d.length, 0.01, " mm");
-                row(ui, "Largeur", &mut d.width, 0.01, " mm");
+                row(ui, t!("Longueur"), &mut d.length, 0.01, " mm");
+                row(ui, t!("Largeur"), &mut d.width, 0.01, " mm");
             }
-            row(ui, "Rotation", &mut d.rot, -360.0, "°");
-            row(ui, "Centre X", &mut d.cx, -1e5, " mm");
-            row(ui, "Centre Y", &mut d.cy, -1e5, " mm");
+            row(ui, t!("Rotation"), &mut d.rot, -360.0, "°");
+            row(ui, t!("Centre X"), &mut d.cx, -1e5, " mm");
+            row(ui, t!("Centre Y"), &mut d.cy, -1e5, " mm");
             ui.label(
-                egui::RichText::new("Posée sur le contour courant ; elle se déplace ensuite avec le cadre de sélection ou dans Propriétés.")
+                egui::RichText::new(t!("Posée sur le contour courant ; elle se déplace ensuite avec le cadre de sélection ou dans Propriétés."))
                     .size(12.0)
                     .weak(),
             );
             ui.horizontal(|ui| {
-                if ui.button("Placer").clicked() {
+                if ui.button(t!("Placer")).clicked() {
                     place = true;
                 }
-                if ui.button("Annuler").clicked() {
+                if ui.button(t!("Annuler")).clicked() {
                     cancel = true;
                 }
             });
@@ -2150,18 +2159,18 @@ impl Cnc {
         let mut go = None;
         egui::Modal::new(egui::Id::unique("degagements")).show(ui.ctx(), |ui| {
             ui.set_width(360.0);
-            ui.label(egui::RichText::new(if tbone { "Dégagements T-bone" } else { "Dégagements dogbone" }).strong().size(15.0));
-            ui.label("À chaque coin saillant des tracés fermés choisis (poche, trou, mortaise) : une boucle du diamètre de la fraise, pour que la pièce qui s'emboîte aille jusqu'au fond.");
+            ui.label(egui::RichText::new(if tbone { t!("Dégagements T-bone") } else { t!("Dégagements dogbone") }).strong().size(15.0));
+            ui.label(t!("À chaque coin saillant des tracés fermés choisis (poche, trou, mortaise) : une boucle du diamètre de la fraise, pour que la pièce qui s'emboîte aille jusqu'au fond."));
             ui.horizontal(|ui| {
-                ui.label("Rayon de la fraise");
-                ui.add(egui::DragValue::new(&mut r).custom_parser(makercraft_assistant_ui::champs::lire_nombre).range(0.05..=25.0).speed(0.01).max_decimals(4).suffix(" mm"));
-                ui.label(egui::RichText::new(format!("(Ø {})", (r * 2000.0).round() / 1000.0)).weak());
+                ui.label(t!("Rayon de la fraise"));
+                ui.add(egui::DragValue::new(&mut r).custom_parser(makercraft_assistant_ui::champs::lire_nombre).range(0.05..=25.0).speed(0.01).max_decimals(4).unite(" mm"));
+                ui.label(egui::RichText::new(format!("(Ø {})", unites::nombre(r * 2.0))).weak());
             });
             ui.horizontal(|ui| {
-                if ui.button("Appliquer").clicked() {
+                if ui.button(t!("Appliquer")).clicked() {
                     go = Some(true);
                 }
-                if ui.button("Annuler").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                if ui.button(t!("Annuler")).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     go = Some(false);
                 }
             });
@@ -2172,8 +2181,8 @@ impl Cnc {
                 self.relief = None;
                 let sel = self.sketch.editable(&self.sketch.session.selection());
                 match self.sketch.relieve_corners(&sel, r, tbone) {
-                    Ok(0) => req.push(Request::Status("Aucun coin à dégager : il faut des polylignes fermées sans arcs".into())),
-                    Ok(n) => req.push(Request::Status(format!("{n} dégagement(s) ajouté(s)"))),
+                    Ok(0) => req.push(Request::Status(t!("Aucun coin à dégager : il faut des polylignes fermées sans arcs").into())),
+                    Ok(n) => req.push(Request::Status(tf!("{n} dégagement(s) ajouté(s)"))),
                     Err(e) => req.push(Request::Status(e)),
                 }
             }
@@ -2190,15 +2199,15 @@ impl Cnc {
         let mut choice = None;
         egui::Modal::new(egui::Id::unique("decomposer-reseau")).show(ui.ctx(), |ui| {
             ui.set_width(380.0);
-            ui.label(egui::RichText::new("Décomposer le réseau ?").strong().size(15.0));
+            ui.label(egui::RichText::new(t!("Décomposer le réseau ?")).strong().size(15.0));
             ui.add_space(4.0);
-            ui.label("Ses exemplaires deviennent des objets séparés : le réseau ne sera plus modifiable, et la forme d'origine ne le pilotera plus.");
+            ui.label(t!("Ses exemplaires deviennent des objets séparés : le réseau ne sera plus modifiable, et la forme d'origine ne le pilotera plus."));
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                if ui.button("Décomposer").clicked() {
+                if ui.button(t!("Décomposer")).clicked() {
                     choice = Some(true);
                 }
-                if ui.button("Annuler").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                if ui.button(t!("Annuler")).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     choice = Some(false);
                 }
             });
@@ -2223,7 +2232,7 @@ impl Cnc {
         let b = self.view2d.bbox_of(&self.sketch, &sel);
         let mut open = true;
         let mut close = false;
-        egui::Window::new("Cotes de la sélection")
+        egui::Window::new(t!("Cotes de la sélection"))
             .collapsible(false)
             .resizable(false)
             .default_pos(r2d.center() - vec2(150.0, 120.0))
@@ -2233,7 +2242,7 @@ impl Cnc {
                 if let Some(m) = props::editor(ui, pal, &mut self.props, &mut self.sketch, &sel, b) {
                     req.push(Request::Status(m));
                 }
-                if ui.button("Fermer (Échap)").clicked() {
+                if ui.button(t!("Fermer (Échap)")).clicked() {
                     close = true;
                 }
             });

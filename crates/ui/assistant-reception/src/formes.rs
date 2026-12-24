@@ -4,9 +4,40 @@
 
 use std::collections::BTreeMap;
 
+use makercraft_langue::n;
 use serde::Deserialize;
 
 const TABLE: &str = include_str!("formes.toml");
+
+/// Les textes de la table : la table garde le français, ces entrées les portent dans les fichiers
+/// de langue.
+const TEXTES: &[&str] = &[
+    n!("Fraise plate"),
+    n!("Fraise boule"),
+    n!("Fraise torique"),
+    n!("Fraise en V (chanfrein)"),
+    n!("Pointe à graver"),
+    n!("Foret"),
+    n!("Foret à lamer"),
+    n!("Fraise de forme"),
+    n!("Ø de coupe"),
+    n!("Longueur de coupe"),
+    n!("Longueur totale"),
+    n!("Ø de queue"),
+    n!("Ø de pointe"),
+    n!("Angle de pointe"),
+    n!("Rayon de bout"),
+    n!("Nombre de dents"),
+    n!("La longueur de coupe L2 doit rester plus petite que la longueur totale L1."),
+    n!("Le rayon de bout R1 ne peut pas dépasser la moitié du Ø de coupe D1."),
+    n!("Le Ø de pointe D3 doit rester plus petit que le Ø de coupe D1."),
+    n!("Le Ø de pointe D3 doit rester plus petit que le Ø de queue D2."),
+];
+
+/// Un texte de la table dans la langue choisie.
+pub fn traduit(s: &str) -> &str {
+    TEXTES.iter().find(|x| **x == s).map_or(s, |x| makercraft_langue::t(x))
+}
 
 /// Définition commune d'une cote (code D1, L2...).
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -128,7 +159,7 @@ impl Forme {
                 };
                 !ok
             })
-            .map(|r| r.message.clone())
+            .map(|r| traduit(&r.message).to_owned())
             .collect()
     }
 }
@@ -153,6 +184,15 @@ mod tests {
             }
             assert!(f.erreurs(&f.valeurs_defaut(&t)).is_empty(), "{} : valeurs par défaut incohérentes", f.id);
             assert!(makercraft_tooldb::supported(&f.kind) || f.kind == "form" || f.kind == "counterbore", "{} : type {}", f.id, f.kind);
+        }
+    }
+
+    #[test]
+    fn tous_les_textes_se_traduisent() {
+        let t = Formes::integrees();
+        let regles = t.forme.iter().flat_map(|f| f.regles.iter().map(|r| &r.message));
+        for x in t.forme.iter().map(|f| &f.nom).chain(t.cote.values().map(|c| &c.nom)).chain(regles) {
+            assert!(TEXTES.contains(&x.as_str()), "{x} manque dans TEXTES");
         }
     }
 

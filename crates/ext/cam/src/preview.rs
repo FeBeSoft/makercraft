@@ -3,6 +3,7 @@
 
 use std::fmt::Write as _;
 
+use makercraft_langue::tf;
 use makercraft_geom::{Vec2, Vec3};
 
 use crate::job::Job;
@@ -65,7 +66,7 @@ pub fn svg(job: &Job) -> String {
     let _ = writeln!(
         s,
         r#"<text x="{MARGIN}" y="{y:.0}">{}</text>"#,
-        esc(&format!("{} - brut {} x {} mm - gris : dessin, pointillés : rapides", job.title, w, h))
+        esc(&tf!("{} - brut {} x {} mm - gris : dessin, pointillés : rapides", job.title, w, h))
     );
     for (color, label) in legend {
         y += 18.0;

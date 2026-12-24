@@ -1,6 +1,7 @@
 //! TCP / Telnet (cartes ESP32, grblHAL réseau, FluidNC). Équivalent de LaserGRBL
 //! `ComWrapper/Telnet.cs` et Candle `connections/telnetconnection.cpp`.
 
+use makercraft_langue::tf;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::time::{Duration, Instant};
@@ -23,7 +24,7 @@ impl TcpTransport {
             .to_socket_addrs()
             .map_err(|e| TransportError::Open(format!("{full} : {e}")))?
             .next()
-            .ok_or_else(|| TransportError::Open(format!("{full} : adresse introuvable")))?;
+            .ok_or_else(|| TransportError::Open(tf!("{full} : adresse introuvable")))?;
         let stream = TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT).map_err(|e| TransportError::Open(format!("{full} : {e}")))?;
         let _ = stream.set_nodelay(true);
         stream.set_read_timeout(Some(Duration::from_millis(5))).map_err(|e| TransportError::Io(e.to_string()))?;

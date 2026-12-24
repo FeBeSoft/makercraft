@@ -2,9 +2,11 @@
 //! table (t032, t275), brides, vis, étau et double face (t034, t035, t038, t269), arrêts entre deux
 //! parcours (t250), montages successifs (t192), contrôle de planéité (t267) et nid (t268).
 
+use makercraft_assistant_ui::champs::Unite as _;
 use std::collections::BTreeMap;
 
 use eframe::egui::{self, DragValue, RichText, Ui};
+use makercraft_langue::{n, t, tf};
 use makercraft_assistant_ui::{Aide, Assistant, Etape, Style, champs};
 use makercraft_cam::gcode::num;
 use makercraft_cao::view3d::{Box3, Line3, Scene3};
@@ -22,7 +24,7 @@ use crate::widgets::{self, Kind};
 fn champ(ui: &mut Ui, pal: &Palette, nom: &str, v: &mut f64, range: std::ops::RangeInclusive<f64>) {
     ui.horizontal(|ui| {
         ui.add_sized([120.0, 18.0], egui::Label::new(RichText::new(nom).size(13.0).color(pal.weak)).halign(egui::Align::LEFT));
-        ui.add(DragValue::new(v).custom_parser(champs::lire_nombre).range(range).speed(0.2).max_decimals(2).suffix(" mm"));
+        ui.add(DragValue::new(v).custom_parser(champs::lire_nombre).range(range).speed(0.2).max_decimals(2).unite(" mm"));
     });
 }
 
@@ -72,61 +74,61 @@ pub(super) fn carte_table(c: &mut Cnc, ui: &mut Ui, pal: &Palette, req: &mut Vec
     let eleve = c.eleve;
     let p = &mut c.project;
     let travel = p.machine.travel;
-    super::onglets::carte(ui, pal, "Martyr", "Martyr", |ui| {
+    super::onglets::carte(ui, pal, t!("Martyr"), t!("Martyr"), |ui| {
         let mut pose = p.machine.martyr.is_some();
-        if ui.checkbox(&mut pose, "Une plaque martyre est posée sur la table").changed() {
+        if ui.checkbox(&mut pose, t!("Une plaque martyre est posée sur la table")).changed() {
             p.machine.martyr = pose.then(|| super::plateau::de(&p.machine).martyr(travel));
         }
         if let Some(m) = &mut p.machine.martyr {
-            champ(ui, pal, "Largeur (X)", &mut m.size[0], 10.0..=5000.0);
-            champ(ui, pal, "Profondeur (Y)", &mut m.size[1], 10.0..=5000.0);
-            champ(ui, pal, "Épaisseur", &mut m.size[2], 0.5..=100.0);
-            champ(ui, pal, "À gauche de", &mut m.at[0], -500.0..=5000.0);
-            champ(ui, pal, "En avant de", &mut m.at[1], -500.0..=5000.0);
+            champ(ui, pal, t!("Largeur (X)"), &mut m.size[0], 10.0..=5000.0);
+            champ(ui, pal, t!("Profondeur (Y)"), &mut m.size[1], 10.0..=5000.0);
+            champ(ui, pal, t!("Épaisseur"), &mut m.size[2], 0.5..=100.0);
+            champ(ui, pal, t!("À gauche de"), &mut m.at[0], -500.0..=5000.0);
+            champ(ui, pal, t!("En avant de"), &mut m.at[1], -500.0..=5000.0);
             ui.horizontal(|ui| {
-                widgets::caption(ui, pal, "Matière");
+                widgets::caption(ui, pal, t!("Matière"));
                 ui.text_edit_singleline(&mut m.material);
             });
         }
         // un élève ne change pas ce qui protège la table
-        ui.add_enabled_ui(!eleve, |ui| champ(ui, pal, "Entame permise", &mut p.into_martyr, 0.0..=10.0));
+        ui.add_enabled_ui(!eleve, |ui| champ(ui, pal, t!("Entame permise"), &mut p.into_martyr, 0.0..=10.0));
         petit(
             ui,
             pal,
-            "Une découpe traversante entre un peu dans le martyr pour être franche. Au-delà de l'entame permise, le programme n'est pas écrit.",
+            t!("Une découpe traversante entre un peu dans le martyr pour être franche. Au-delà de l'entame permise, le programme n'est pas écrit."),
         );
     });
     let mut retirer = None;
-    super::onglets::carte(ui, pal, "Zones", "Zones fixes de la table", |ui| {
+    super::onglets::carte(ui, pal, t!("Zones"), t!("Zones fixes de la table"), |ui| {
         petit(
             ui,
             pal,
-            "Ce que la fraise ne doit jamais toucher, quel que soit le brut. Position depuis le coin avant gauche de la table, hauteur au-dessus du martyr.",
+            t!("Ce que la fraise ne doit jamais toucher, quel que soit le brut. Position depuis le coin avant gauche de la table, hauteur au-dessus du martyr."),
         );
         for (i, z) in p.machine.zones.iter_mut().enumerate() {
             egui::CollapsingHeader::new(&z.name).id_salt(("zone-table", i)).show(ui, |ui| {
                 ui.text_edit_singleline(&mut z.name);
                 champ(ui, pal, "X", &mut z.x, -500.0..=5000.0);
                 champ(ui, pal, "Y", &mut z.y, -500.0..=5000.0);
-                champ(ui, pal, "Largeur", &mut z.w, 0.5..=1000.0);
-                champ(ui, pal, "Profondeur", &mut z.h, 0.5..=1000.0);
-                champ(ui, pal, "Hauteur", &mut z.height, 0.0..=200.0);
-                champ(ui, pal, "Jeu autour", &mut z.margin, 0.0..=50.0);
-                ui.checkbox(&mut z.round, "Ronde");
-                if ui.button("Supprimer cette zone").clicked() {
+                champ(ui, pal, t!("Largeur"), &mut z.w, 0.5..=1000.0);
+                champ(ui, pal, t!("Profondeur"), &mut z.h, 0.5..=1000.0);
+                champ(ui, pal, t!("Hauteur"), &mut z.height, 0.0..=200.0);
+                champ(ui, pal, t!("Jeu autour"), &mut z.margin, 0.0..=50.0);
+                ui.checkbox(&mut z.round, t!("Ronde"));
+                if ui.button(t!("Supprimer cette zone")).clicked() {
                     retirer = Some(i);
                 }
             });
         }
         ui.horizontal_wrapped(|ui| {
-            if ui.button("Ajouter une zone").clicked() {
+            if ui.button(t!("Ajouter une zone")).clicked() {
                 let n = p.machine.zones.len() + 1;
-                p.machine.zones.push(Clamp { name: format!("Zone {n}"), kind: ClampKind::Zone, ..Clamp::default() });
+                p.machine.zones.push(Clamp { name: tf!("Zone {n}"), kind: ClampKind::Zone, ..Clamp::default() });
             }
             let deja = p.machine.zones.iter().any(|z| z.name.starts_with("Vis M6 du martyr"));
             if let Some(m) = p.machine.martyr.clone()
                 && !deja
-                && ui.button("4 vis M6 du martyr").on_hover_text("Vis FHC M6 à tête noyée, aux distances des bords prévues pour cette machine : à ajuster ensuite").clicked()
+                && ui.button(t!("4 vis M6 du martyr")).on_hover_text(t!("Vis FHC M6 à tête noyée, aux distances des bords prévues pour cette machine : à ajuster ensuite")).clicked()
             {
                 p.machine.zones.extend(m.screws(super::plateau::de(&p.machine).vis()));
             }
@@ -135,24 +137,24 @@ pub(super) fn carte_table(c: &mut Cnc, ui: &mut Ui, pal: &Palette, req: &mut Vec
     if let Some(i) = retirer {
         p.machine.zones.remove(i);
     }
-    super::onglets::carte(ui, pal, "Aspiration", "Aspiration", |ui| {
+    super::onglets::carte(ui, pal, t!("Aspiration"), t!("Aspiration"), |ui| {
         let mut monte = p.machine.sabot.is_some();
-        if ui.checkbox(&mut monte, "Un sabot d'aspiration est monté").changed() {
+        if ui.checkbox(&mut monte, t!("Un sabot d'aspiration est monté")).changed() {
             p.machine.sabot = monte.then_some(8.0);
         }
         if let Some(h) = &mut p.machine.sabot {
-            champ(ui, pal, "Libre sous la brosse", h, 0.0..=100.0);
-            petit(ui, pal, "Longueur de fraise qui dépasse sous la brosse : au-delà, le sabot appuie sur le brut.");
+            champ(ui, pal, t!("Libre sous la brosse"), h, 0.0..=100.0);
+            petit(ui, pal, t!("Longueur de fraise qui dépasse sous la brosse : au-delà, le sabot appuie sur le brut."));
         }
     });
     if !eleve
-        && widgets::button(ui, pal, Some(Icon::Save), "Garder pour cette machine", Kind::Plain, true)
-            .on_hover_text("Le martyr, les zones fixes et le sabot reviendront au choix de cette machine")
+        && widgets::button(ui, pal, Some(Icon::Save), t!("Garder pour cette machine"), Kind::Plain, true)
+            .on_hover_text(t!("Le martyr, les zones fixes et le sabot reviendront au choix de cette machine"))
             .clicked()
     {
         req.push(Request::Status(match garder_table(&c.project) {
-            Ok(()) => format!("Table de « {} » gardée : les prochains projets la reprendront", c.project.machine.name),
-            Err(e) => format!("Table non gardée : {e}"),
+            Ok(()) => tf!("Table de « {} » gardée : les prochains projets la reprendront", makercraft_langue::banque(&c.project.machine.name)),
+            Err(e) => tf!("Table non gardée : {e}"),
         }));
     }
 }
@@ -219,11 +221,11 @@ impl AjoutBride {
     /// Brides posées, dans le repère du brut. `deja` : noms pris.
     pub fn brides(&self, deja: &[Clamp]) -> Vec<Clamp> {
         let nom = match self.kind {
-            ClampKind::Zone => "Zone",
-            ClampKind::Vis => "Vis",
-            ClampKind::Mors => "Mors",
-            ClampKind::Butee => "Butée",
-            ClampKind::Bride | ClampKind::BrideT => "Bride",
+            ClampKind::Zone => t!("Zone"),
+            ClampKind::Vis => t!("Vis"),
+            ClampKind::Mors => t!("Mors"),
+            ClampKind::Butee => t!("Butée"),
+            ClampKind::Bride | ClampKind::BrideT => t!("Bride"),
         };
         let mut n = 0;
         let mut libre = || {
@@ -278,18 +280,18 @@ impl AjoutBride {
 
 impl Assistant for AjoutBride {
     fn titre(&self) -> String {
-        "Ajouter une bride".to_owned()
+        t!("Ajouter une bride").to_owned()
     }
 
     fn etapes(&self) -> Vec<Etape> {
-        vec![Etape::new("modele", "Modèle", true), Etape::new("place", "Nombre et place", true)]
+        vec![Etape::new("modele", t!("Modèle"), true), Etape::new("place", t!("Nombre et place"), true)]
     }
 
     fn consigne(&self, etape: &str) -> String {
         if etape == "modele" {
-            "Mesurer ce qui est vraiment monté : la hauteur protège la fraise et l'écrou de la pince."
+            t!("Mesurer ce qui est vraiment monté : la hauteur protège la fraise et l'écrou de la pince.")
         } else {
-            "Cocher les endroits du brut, vus de dessus."
+            t!("Cocher les endroits du brut, vus de dessus.")
         }
         .to_owned()
     }
@@ -301,15 +303,15 @@ impl Assistant for AjoutBride {
                     self.modele(k);
                 }
             }
-            champs::groupe(ui, st, "Cotes", |ui| {
+            champs::groupe(ui, st, t!("Cotes"), |ui| {
                 if self.kind == ClampKind::Vis {
                     let avant = (self.tete, self.taille);
-                    champs::ligne(ui, st, "Tête", |ui| {
+                    champs::ligne(ui, st, t!("Tête"), |ui| {
                         for t in ScrewHead::ALL {
                             ui.selectable_value(&mut self.tete, t, t.label());
                         }
                     });
-                    champs::ligne(ui, st, "Taille", |ui| {
+                    champs::ligne(ui, st, t!("Taille"), |ui| {
                         for m in 3..=6 {
                             ui.selectable_value(&mut self.taille, m, format!("M{m}"));
                         }
@@ -317,16 +319,16 @@ impl Assistant for AjoutBride {
                     if avant != (self.tete, self.taille) {
                         self.vis();
                     }
-                    champs::ligne(ui, st, "Ø de la tête", |ui| champs::nombre(ui, &mut self.w, 1.0, 50.0, "mm"));
-                    champs::ligne(ui, st, "Du bord en X", |ui| champs::nombre(ui, &mut self.bords[0], 0.0, 500.0, "mm"));
-                    champs::ligne(ui, st, "Du bord en Y", |ui| champs::nombre(ui, &mut self.bords[1], 0.0, 500.0, "mm"));
+                    champs::ligne(ui, st, t!("Ø de la tête"), |ui| champs::nombre(ui, &mut self.w, 1.0, 50.0, "mm"));
+                    champs::ligne(ui, st, t!("Du bord en X"), |ui| champs::nombre(ui, &mut self.bords[0], 0.0, 500.0, "mm"));
+                    champs::ligne(ui, st, t!("Du bord en Y"), |ui| champs::nombre(ui, &mut self.bords[1], 0.0, 500.0, "mm"));
                 } else {
-                    champs::ligne(ui, st, "Longueur vers le brut", |ui| champs::nombre(ui, &mut self.w, 1.0, 1000.0, "mm"));
-                    champs::ligne(ui, st, "Largeur", |ui| champs::nombre(ui, &mut self.h, 1.0, 1000.0, "mm"));
-                    champs::ligne(ui, st, "Recouvre le brut de", |ui| champs::nombre(ui, &mut self.prise, 0.0, 500.0, "mm"));
+                    champs::ligne(ui, st, t!("Longueur vers le brut"), |ui| champs::nombre(ui, &mut self.w, 1.0, 1000.0, "mm"));
+                    champs::ligne(ui, st, t!("Largeur"), |ui| champs::nombre(ui, &mut self.h, 1.0, 1000.0, "mm"));
+                    champs::ligne(ui, st, t!("Recouvre le brut de"), |ui| champs::nombre(ui, &mut self.prise, 0.0, 500.0, "mm"));
                 }
-                champs::ligne(ui, st, "Hauteur sur le brut", |ui| champs::nombre(ui, &mut self.haut, 0.0, 200.0, "mm"));
-                champs::ligne(ui, st, "Jeu autour", |ui| champs::nombre(ui, &mut self.jeu, 0.0, 50.0, "mm"));
+                champs::ligne(ui, st, t!("Hauteur sur le brut"), |ui| champs::nombre(ui, &mut self.haut, 0.0, 200.0, "mm"));
+                champs::ligne(ui, st, t!("Jeu autour"), |ui| champs::nombre(ui, &mut self.jeu, 0.0, 50.0, "mm"));
             });
             return;
         }
@@ -339,22 +341,22 @@ impl Assistant for AjoutBride {
             }
         });
         let n = self.places.iter().filter(|p| **p).count();
-        champs::note(ui, st, &format!("{n} pièce(s) de bridage. Chacune se règle ensuite dans le panneau de l'étape Brut."));
+        champs::note(ui, st, &tf!("{n} pièce(s) de bridage. Chacune se règle ensuite dans le panneau de l'étape Brut."));
     }
 
     fn bloque(&self, etape: &str) -> Option<String> {
-        (etape == "place" && !self.places.contains(&true)).then(|| "Cocher au moins un endroit".to_owned())
+        (etape == "place" && !self.places.contains(&true)).then(|| t!("Cocher au moins un endroit").to_owned())
     }
 
     fn aide(&self, _etape: &str) -> Aide {
         Aide {
-            texte: "La zone interdite est la bride et son jeu. La fraise ne la traverse qu'au-dessus de sa hauteur.".to_owned(),
+            texte: t!("La zone interdite est la bride et son jeu. La fraise ne la traverse qu'au-dessus de sa hauteur.").to_owned(),
             page: Some(aide::url("cnc.brut")),
         }
     }
 
     fn libelle_fin(&self) -> String {
-        "Ajouter".to_owned()
+        t!("Ajouter").to_owned()
     }
 
     fn terminer(&mut self) -> Result<(), String> {
@@ -378,9 +380,9 @@ fn vis_posee(ui: &mut Ui, pal: &Palette, cl: &mut Clamp, brut: [f64; 3]) {
         champ(ui, pal, nom, &mut d, -500.0..=5000.0);
         if loin { l - d } else { d }
     };
-    let (nx, ny) = (bord(ui, "Du bord en X", cx, brut[0]), bord(ui, "Du bord en Y", cy, brut[1]));
+    let (nx, ny) = (bord(ui, t!("Du bord en X"), cx, brut[0]), bord(ui, t!("Du bord en Y"), cy, brut[1]));
     let mut d = cl.w;
-    champ(ui, pal, "Ø de la tête", &mut d, 1.0..=50.0);
+    champ(ui, pal, t!("Ø de la tête"), &mut d, 1.0..=50.0);
     if (nx, ny, d) != (cx, cy, cl.w) {
         (cl.x, cl.y, cl.w, cl.h) = (nx - d / 2.0, ny - d / 2.0, d, d);
     }
@@ -391,9 +393,9 @@ pub(super) fn carte_brides(c: &mut Cnc, ui: &mut Ui, pal: &Palette) {
     let brut = c.project.stock.size;
     let mut retirer = None;
     let mut ajouter = false;
-    super::onglets::carte(ui, pal, "Bridage", "Bridage", |ui| {
+    super::onglets::carte(ui, pal, t!("Bridage"), t!("Bridage"), |ui| {
         if c.project.clamps.is_empty() {
-            petit(ui, pal, "Aucune bride. La fraise contourne ou survole tout ce qui est déclaré ici.");
+            petit(ui, pal, t!("Aucune bride. La fraise contourne ou survole tout ce qui est déclaré ici."));
         }
         for (i, cl) in c.project.clamps.iter_mut().enumerate() {
             let sel = c.selected_clamp == Some(i);
@@ -402,7 +404,7 @@ pub(super) fn carte_brides(c: &mut Cnc, ui: &mut Ui, pal: &Palette) {
                     c.selected_clamp = if sel { None } else { Some(i) };
                 }
                 ui.label(RichText::new(cl.kind.label()).size(12.0).color(pal.weak));
-                if ui.small_button("x").on_hover_text("Supprimer").clicked() {
+                if ui.small_button("x").on_hover_text(t!("Supprimer")).clicked() {
                     retirer = Some(i);
                 }
             });
@@ -413,17 +415,17 @@ pub(super) fn carte_brides(c: &mut Cnc, ui: &mut Ui, pal: &Palette) {
                 } else {
                     champ(ui, pal, "X", &mut cl.x, -2000.0..=5000.0);
                     champ(ui, pal, "Y", &mut cl.y, -2000.0..=5000.0);
-                    champ(ui, pal, "Largeur", &mut cl.w, 1.0..=1000.0);
-                    champ(ui, pal, "Profondeur", &mut cl.h, 1.0..=1000.0);
+                    champ(ui, pal, t!("Largeur"), &mut cl.w, 1.0..=1000.0);
+                    champ(ui, pal, t!("Profondeur"), &mut cl.h, 1.0..=1000.0);
                 }
-                champ(ui, pal, "Hauteur", &mut cl.height, 0.0..=200.0);
-                champ(ui, pal, "Jeu autour", &mut cl.margin, 0.0..=50.0);
+                champ(ui, pal, t!("Hauteur"), &mut cl.height, 0.0..=200.0);
+                champ(ui, pal, t!("Jeu autour"), &mut cl.margin, 0.0..=50.0);
             }
         }
-        ajouter = widgets::button(ui, pal, Some(Icon::Clamp), "Ajouter une bride...", Kind::Component, true).clicked();
-        ui.checkbox(&mut c.project.stock.tape, "Double face sous le brut")
-            .on_hover_text("Se combine avec les vis et les brides. Aucune zone interdite, mais des ponts d'attache restent conseillés.");
-        champ(ui, pal, "Cales dessous", &mut c.project.stock.shims, 0.0..=200.0);
+        ajouter = widgets::button(ui, pal, Some(Icon::Clamp), t!("Ajouter une bride..."), Kind::Component, true).clicked();
+        ui.checkbox(&mut c.project.stock.tape, t!("Double face sous le brut"))
+            .on_hover_text(t!("Se combine avec les vis et les brides. Aucune zone interdite, mais des ponts d'attache restent conseillés."));
+        champ(ui, pal, t!("Cales dessous"), &mut c.project.stock.shims, 0.0..=200.0);
     });
     if let Some(i) = retirer {
         c.project.clamps.remove(i);
@@ -442,7 +444,7 @@ impl Cnc {
 
     pub(super) fn poser_brides(&mut self, a: &AjoutBride, req: &mut Vec<Request>) {
         let v = a.brides(&self.project.clamps);
-        req.push(Request::Status(format!("{} : {} ajoutée(s)", a.kind.label(), v.len())));
+        req.push(Request::Status(tf!("{} : {} ajoutée(s)", a.kind.label(), v.len())));
         self.project.clamps.extend(v);
         self.selected_clamp = self.project.clamps.len().checked_sub(1);
         self.step = super::Step::Brut;
@@ -458,11 +460,11 @@ pub(super) fn carte_arret(c: &mut Cnc, ui: &mut Ui, pal: &Palette) {
     let montages: Vec<String> = c.project.setups.iter().map(|s| s.name.clone()).collect();
     let avant = c.project.toolpaths[i].clone();
     let mut t = avant.clone();
-    super::onglets::carte(ui, pal, "Avant", "Avant ce parcours", |ui| {
+    super::onglets::carte(ui, pal, t!("Avant"), t!("Avant ce parcours"), |ui| {
         ui.label(RichText::new(&t.name).strong());
         if montages.len() > 1 {
             ui.horizontal(|ui| {
-                widgets::caption(ui, pal, "Montage");
+                widgets::caption(ui, pal, t!("Montage"));
                 egui::ComboBox::from_id_salt("montage-parcours").selected_text(montages.get(t.setup).map_or("", String::as_str)).show_ui(ui, |ui| {
                     for (k, nom) in montages.iter().enumerate() {
                         ui.selectable_value(&mut t.setup, k, nom);
@@ -471,17 +473,17 @@ pub(super) fn carte_arret(c: &mut Cnc, ui: &mut Ui, pal: &Palette) {
             });
         }
         let mut arret = t.stop.is_some();
-        if ui.checkbox(&mut arret, "Arrêter la machine et attendre").changed() {
+        if ui.checkbox(&mut arret, t!("Arrêter la machine et attendre")).changed() {
             t.stop = arret.then(Stop::default);
         }
         let Some(s) = &mut t.stop else {
-            petit(ui, pal, "Pour contrôler, mesurer, ou changer une bride de place sans perdre le zéro.");
+            petit(ui, pal, t!("Pour contrôler, mesurer, ou changer une bride de place sans perdre le zéro."));
             return;
         };
-        ui.add(egui::TextEdit::singleline(&mut s.note).hint_text("Consigne : mesurer la poche..."));
+        ui.add(egui::TextEdit::singleline(&mut s.note).hint_text(t!("Consigne : mesurer la poche...")));
         if !brides.is_empty() {
             egui::Grid::new("arret-brides").show(ui, |ui| {
-                for h in ["Bride", "Poser", "Retirer"] {
+                for h in [t!("Bride"), t!("Poser"), t!("Retirer")] {
                     ui.label(RichText::new(h).size(12.0).color(pal.weak));
                 }
                 ui.end_row();
@@ -495,12 +497,12 @@ pub(super) fn carte_arret(c: &mut Cnc, ui: &mut Ui, pal: &Palette) {
             petit(
                 ui,
                 pal,
-                "Une bride à poser ici n'existe pas pour les parcours d'avant, une bride retirée ne gêne plus ceux d'après. Poser d'abord, retirer ensuite.",
+                t!("Une bride à poser ici n'existe pas pour les parcours d'avant, une bride retirée ne gêne plus ceux d'après. Poser d'abord, retirer ensuite."),
             );
         }
     });
     if t != avant {
-        c.retenir_suivi(&format!("arrêt avant « {} »", t.name));
+        c.retenir_suivi(&tf!("arrêt avant « {} »", t.name));
         c.project.toolpaths[i] = t;
     }
 }
@@ -523,28 +525,28 @@ pub(super) fn carte_montages(c: &mut Cnc, ui: &mut Ui, pal: &Palette) {
     let p = &mut c.project;
     let mut voir = None;
     let (mut ajouter, mut retirer) = (false, false);
-    super::onglets::carte(ui, pal, "Montages", "Montages", |ui| {
+    super::onglets::carte(ui, pal, t!("Montages"), t!("Montages"), |ui| {
         if p.setups.len() < 2 {
             petit(
                 ui,
                 pal,
-                "Un seul montage. En ajouter un pour usiner le dessous, ou pour tenir la pièce autrement en cours de route : chacun a son brut, son zéro, ses brides et son programme.",
+                t!("Un seul montage. En ajouter un pour usiner le dessous, ou pour tenir la pièce autrement en cours de route : chacun a son brut, son zéro, ses brides et son programme."),
             );
         }
         for (i, s) in p.setups.iter().enumerate() {
             let n = p.toolpaths.iter().filter(|t| t.setup == i).count();
-            if ui.radio(p.setup == i, format!("{}  ({n} parcours)", s.name)).clicked() {
+            if ui.radio(p.setup == i, tf!("{}  ({n} parcours)", s.name)).clicked() {
                 voir = Some(i);
             }
         }
         if p.setups.len() > 1 {
             let k = p.setup;
             if let Some(s) = p.setups.get_mut(k) {
-                ui.add(egui::TextEdit::singleline(&mut s.name).hint_text("Nom"));
+                ui.add(egui::TextEdit::singleline(&mut s.name).hint_text(t!("Nom")));
                 ui.add(
                     egui::TextEdit::multiline(&mut s.note)
                         .desired_rows(2)
-                        .hint_text("Consigne : démonter les brides, visser par les trous 1 et 2, refaire le zéro..."),
+                        .hint_text(t!("Consigne : démonter les brides, visser par les trous 1 et 2, refaire le zéro...")),
                 );
             }
             if k > 0 {
@@ -556,14 +558,14 @@ pub(super) fn carte_montages(c: &mut Cnc, ui: &mut Ui, pal: &Palette) {
                 petit(
                     ui,
                     pal,
-                    "Le dessin reste vu du dessus du premier montage ; la vue 3D et le programme sont retournés. Reprendre le même bord de référence, ou des trous de repérage percés au premier montage.",
+                    t!("Le dessin reste vu du dessus du premier montage ; la vue 3D et le programme sont retournés. Reprendre le même bord de référence, ou des trous de repérage percés au premier montage."),
                 );
             }
         }
         ui.horizontal_wrapped(|ui| {
-            ajouter = ui.button("Ajouter un montage").clicked();
+            ajouter = ui.button(t!("Ajouter un montage")).clicked();
             retirer =
-                p.setups.len() > 1 && p.setup > 0 && ui.button("Retirer celui-ci").on_hover_text("Ses parcours passent au premier montage").clicked();
+                p.setups.len() > 1 && p.setup > 0 && ui.button(t!("Retirer celui-ci")).on_hover_text(t!("Ses parcours passent au premier montage")).clicked();
         });
     });
     if voir.is_some() || ajouter || retirer {
@@ -589,7 +591,7 @@ pub(super) struct Planeite {
     pub(super) ouvert: bool,
 }
 
-const POINTS: [&str; 5] = ["Avant gauche", "Avant droit", "Arrière droit", "Arrière gauche", "Centre"];
+const POINTS: [&str; 5] = [n!("Avant gauche"), n!("Avant droit"), n!("Arrière droit"), n!("Arrière gauche"), n!("Centre")];
 /// Écart au-delà duquel il faut agir (mm).
 const SEUIL: f64 = 0.2;
 
@@ -606,47 +608,47 @@ impl Planeite {
     /// Conseil d'après l'écart et la profondeur du parcours le moins profond.
     fn conseil(&self, mince: Option<f64>) -> String {
         let e = self.ecart();
-        let haut = POINTS[self.plus_haut()].to_lowercase();
+        let haut = t!(POINTS[self.plus_haut()]).to_lowercase();
         if e < SEUIL / 2.0 {
-            return "Brut bien à plat.".to_owned();
+            return t!("Brut bien à plat.").to_owned();
         }
         let gravure = mince
             .filter(|m| *m < 4.0 * e)
-            .map(|m| format!(" Le parcours le moins profond fait {} mm : sa profondeur variera à l'œil nu.", num(m)))
+            .map(|m| tf!(" Le parcours le moins profond fait {} mm : sa profondeur variera à l'œil nu.", num(m)))
             .unwrap_or_default();
         if e <= SEUIL {
-            return format!("Écart faible : prendre le zéro Z au point le plus haut ({haut}).{gravure}");
+            return tf!("Écart faible : prendre le zéro Z au point le plus haut ({haut}).{gravure}");
         }
         // un coin bas isolé se cale, une bosse se surface
         let bosse = self.plus_haut() == 4;
         let remede = if bosse {
-            "La plaque est bombée : la tenir au centre, ou la surfacer."
+            t!("La plaque est bombée : la tenir au centre, ou la surfacer.")
         } else {
-            "Caler les points bas, resserrer, puis mesurer de nouveau ; sinon surfacer le brut."
+            t!("Caler les points bas, resserrer, puis mesurer de nouveau ; sinon surfacer le brut.")
         };
-        format!("{remede} Zéro Z au point le plus haut ({haut}).{gravure}")
+        tf!("{remede} Zéro Z au point le plus haut ({haut}).{gravure}")
     }
 }
 
 pub(super) fn carte_planeite(c: &mut Cnc, ui: &mut Ui, pal: &Palette) {
     let mince = c.project.toolpaths.iter().filter(|t| t.enabled).map(|t| t.depth).filter(|d| *d > 0.0).reduce(f64::min);
     let r = &mut c.planeite;
-    super::onglets::carte(ui, pal, "Planéité", "Planéité du brut posé", |ui| {
-        ui.checkbox(&mut r.ouvert, "Contrôler avant d'usiner");
+    super::onglets::carte(ui, pal, t!("Planéité"), t!("Planéité du brut posé"), |ui| {
+        ui.checkbox(&mut r.ouvert, t!("Contrôler avant d'usiner"));
         if !r.ouvert {
             return;
         }
         petit(
             ui,
             pal,
-            "Faire le zéro Z au premier point avec une feuille de papier, puis descendre au même frottement sur les autres et noter le Z affiché.",
+            t!("Faire le zéro Z au premier point avec une feuille de papier, puis descendre au même frottement sur les autres et noter le Z affiché."),
         );
         for (nom, z) in POINTS.iter().zip(&mut r.z) {
-            champ(ui, pal, nom, z, -20.0..=20.0);
+            champ(ui, pal, t!(nom), z, -20.0..=20.0);
         }
         let e = r.ecart();
         let (i, coul) = if e > SEUIL { (Icon::Warn, pal.warn) } else { (Icon::Ok, pal.ok) };
-        widgets::status_line(ui, pal, i, coul, &format!("Écart de {} mm. {}", num((e * 100.0).round() / 100.0), r.conseil(mince)));
+        widgets::status_line(ui, pal, i, coul, &tf!("Écart de {} mm. {}", num((e * 100.0).round() / 100.0), r.conseil(mince)));
     });
 }
 
@@ -692,9 +694,9 @@ impl Nid {
             diameter: t.tool.diameter,
             angle: 0.0,
         };
-        let op = Operation { name: "Nid".into(), kind: "Poche".into(), rpm: t.rpm, steps, warnings, ..Operation::default() };
+        let op = Operation { name: t!("Nid").into(), kind: t!("Poche").into(), rpm: t.rpm, steps, warnings, ..Operation::default() };
         let job = Job {
-            title: "Nid dans le martyr - zero : coin avant gauche du nid, Z0 sur le martyr".into(),
+            title: t!("Nid dans le martyr - zero : coin avant gauche du nid, Z0 sur le martyr").into(),
             stock_size: (p.stock.size[0], p.stock.size[1], self.fond),
             stock_corner: (0.0, 0.0),
             machine: p.machine.name.clone(),
@@ -704,6 +706,7 @@ impl Nid {
             warnings: Vec::new(),
             park: job::Park::Stock { margin: 0.0 },
             arcs: true,
+            pouces: false,
             approach: 0.0,
             z0_under: false,
             trial: job::Trial::None,
@@ -717,28 +720,28 @@ pub(super) fn carte_nid(c: &mut Cnc, ui: &mut Ui, pal: &Palette, req: &mut Vec<R
     let fraise = c.project.toolpaths.iter().filter(|t| t.tool.kind == "flat").max_by(|a, b| a.tool.diameter.total_cmp(&b.tool.diameter)).cloned();
     let ep = c.project.machine.martyr.as_ref().map(|m| m.size[2]);
     let mut ecrire = false;
-    super::onglets::carte(ui, pal, "Nid", "Nid dans le martyr", |ui| {
-        ui.checkbox(&mut c.nid.ouvert, "Creuser une empreinte du brut");
+    super::onglets::carte(ui, pal, t!("Nid"), t!("Nid dans le martyr"), |ui| {
+        ui.checkbox(&mut c.nid.ouvert, t!("Creuser une empreinte du brut"));
         if !c.nid.ouvert {
-            petit(ui, pal, "Pour une série : chacun pose son brut dans l'empreinte, sans refaire le zéro X Y.");
+            petit(ui, pal, t!("Pour une série : chacun pose son brut dans l'empreinte, sans refaire le zéro X Y."));
             return;
         }
-        champ(ui, pal, "Profondeur", &mut c.nid.fond, 0.2..=20.0);
-        champ(ui, pal, "Jeu autour", &mut c.nid.jeu, 0.0..=2.0);
+        champ(ui, pal, t!("Profondeur"), &mut c.nid.fond, 0.2..=20.0);
+        champ(ui, pal, t!("Jeu autour"), &mut c.nid.jeu, 0.0..=2.0);
         let souci = match (&fraise, ep) {
-            (None, _) => Some("Créer d'abord un parcours avec une fraise droite : sa taille et ses vitesses serviront."),
-            (_, None) => Some("Déclarer le martyr à l'étape Machine."),
-            (_, Some(e)) if c.nid.fond > e - 2.0 => Some("Il faut garder au moins 2 mm de martyr sous l'empreinte."),
+            (None, _) => Some(t!("Créer d'abord un parcours avec une fraise droite : sa taille et ses vitesses serviront.")),
+            (_, None) => Some(t!("Déclarer le martyr à l'étape Machine.")),
+            (_, Some(e)) if c.nid.fond > e - 2.0 => Some(t!("Il faut garder au moins 2 mm de martyr sous l'empreinte.")),
             _ => None,
         };
         if let Some(s) = souci {
             widgets::status_line(ui, pal, Icon::Warn, pal.warn, s);
         }
-        ecrire = widgets::button(ui, pal, Some(Icon::Export), "Programme du nid...", Kind::Plain, souci.is_none()).clicked();
+        ecrire = widgets::button(ui, pal, Some(Icon::Export), t!("Programme du nid..."), Kind::Plain, souci.is_none()).clicked();
         petit(
             ui,
             pal,
-            "Zéro au coin avant gauche de l'empreinte, Z0 sur le martyr. Attention aux vis du martyr : elles ne doivent pas se trouver dessous.",
+            t!("Zéro au coin avant gauche de l'empreinte, Z0 sur le martyr. Attention aux vis du martyr : elles ne doivent pas se trouver dessous."),
         );
     });
     let (true, Some(t)) = (ecrire, fraise) else { return };
@@ -751,15 +754,15 @@ pub(super) fn carte_nid(c: &mut Cnc, ui: &mut Ui, pal: &Palette, req: &mut Vec<R
         .iter()
         .find(|z| z.x - z.margin < zone[2] && z.x + z.w + z.margin > zone[0] && z.y - z.margin < zone[3] && z.y + z.h + z.margin > zone[1])
     {
-        req.push(Request::Status(format!("Nid non écrit : « {} » se trouve dans l'empreinte, déplacer le brut sur la table", z.name)));
+        req.push(Request::Status(tf!("Nid non écrit : « {} » se trouve dans l'empreinte, déplacer le brut sur la table", z.name)));
         return;
     }
     let texte = c.nid.programme(p, &t);
-    let Some(f) = rfd::FileDialog::new().set_title("Programme du nid").add_filter("G-code", &["nc"]).set_file_name("nid.nc").save_file() else {
+    let Some(f) = rfd::FileDialog::new().set_title(t!("Programme du nid")).add_filter(t!("G-code"), &["nc"]).set_file_name("nid.nc").save_file() else {
         return;
     };
     req.push(Request::Status(match std::fs::write(&f, texte) {
-        Ok(()) => format!("Nid écrit : {}", f.display()),
+        Ok(()) => tf!("Nid écrit : {}", f.display()),
         Err(e) => format!("{} : {e}", f.display()),
     }));
 }

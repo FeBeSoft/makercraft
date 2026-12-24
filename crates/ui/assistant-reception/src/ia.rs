@@ -9,6 +9,7 @@
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
+use makercraft_langue::{t, tf};
 use serde::{Deserialize, Serialize};
 
 /// Mode de l'IA.
@@ -26,8 +27,8 @@ impl ModeIa {
 
     pub fn libelle(self) -> &'static str {
         match self {
-            Self::CopierColler => "Copier-coller",
-            Self::Directe => "Requête directe",
+            Self::CopierColler => t!("Copier-coller"),
+            Self::Directe => t!("Requête directe"),
         }
     }
 }
@@ -194,9 +195,9 @@ pub fn lancer(r: &ReglagesIa, reference: &str, lien: &str, texte: &str) -> Recei
             if let Some(k) = cle() {
                 req = req.header("Authorization", &format!("Bearer {k}"));
             }
-            let mut rep = req.send_json(&corps).map_err(|e| format!("requête refusée : {e}"))?;
-            let v: serde_json::Value = rep.body_mut().read_json().map_err(|e| format!("réponse illisible : {e}"))?;
-            v["choices"][0]["message"]["content"].as_str().map(str::to_owned).ok_or_else(|| "réponse sans texte".to_owned())
+            let mut rep = req.send_json(&corps).map_err(|e| tf!("requête refusée : {e}"))?;
+            let v: serde_json::Value = rep.body_mut().read_json().map_err(|e| tf!("réponse illisible : {e}"))?;
+            v["choices"][0]["message"]["content"].as_str().map(str::to_owned).ok_or_else(|| t!("réponse sans texte").to_owned())
         })();
         let _ = tx.send(res);
     });
@@ -210,7 +211,7 @@ pub fn telecharger_image(lien: &str) -> Result<(Vec<u8>, String), String> {
     let ext = match image::guess_format(&octets) {
         Ok(image::ImageFormat::Png) => "png",
         Ok(image::ImageFormat::Jpeg) => "jpg",
-        _ => return Err("ce n'est pas une image PNG ou JPEG".to_owned()),
+        _ => return Err(t!("ce n'est pas une image PNG ou JPEG").to_owned()),
     };
     Ok((octets, ext.to_owned()))
 }

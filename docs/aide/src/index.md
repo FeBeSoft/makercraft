@@ -1,6 +1,6 @@
 # Aide de MakerCraft
 
-MakerCraft est un atelier numérique libre (GPL-3.0) pour Windows 10 / 11 : on y dessine, on prépare les parcours d'usinage et on pilote la machine, dans un seul logiciel. Cette aide accompagne la version test 0.3.0 bêta 20261223. Elle s'écrit au fil des versions : les pages manquantes arrivent avec les prochaines.
+MakerCraft est un atelier numérique libre (GPL-3.0) pour Windows 10 / 11 : on y dessine, on prépare les parcours d'usinage et on pilote la machine, dans un seul logiciel. Cette aide accompagne la version test 0.4.0 bêta 20261224. Elle s'écrit au fil des versions : les pages manquantes arrivent avec les prochaines.
 
 ## Bien démarrer
 

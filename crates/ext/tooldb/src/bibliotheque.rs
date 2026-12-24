@@ -6,11 +6,12 @@
 //! Les modèles sont copiés au premier besoin dans le dossier de bibliothèque de l'utilisateur ;
 //! un fichier déjà présent n'est jamais remplacé.
 
+use makercraft_langue::n;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
 /// Modèles livrés : nom du fichier, famille d'accessoires servie, octets.
-pub const MODELES: &[(&str, &str, &[u8])] = &[("ER11.sc", "Pinces ER11", include_bytes!("../../../../banque/modeles/ER11.sc"))];
+pub const MODELES: &[(&str, &str, &[u8])] = &[("ER11.sc", n!("Pinces ER11"), include_bytes!("../../../../banque/modeles/ER11.sc"))];
 
 /// Copie les modèles livrés absents dans `dir`.
 pub fn installer_bibliotheque(dir: &Path) -> std::io::Result<()> {

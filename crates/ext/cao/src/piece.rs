@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use makercraft_langue::{t, tf};
 use makercraft_cam::maillage::Maillage;
 use solidcore_record::Vec3;
 use solidcore_tess::{Mesh, MeshTolerance};
@@ -71,7 +72,7 @@ impl Piece {
                 Ok(m) if !m.positions.is_empty() => m,
                 Ok(_) => continue,
                 Err(e) => {
-                    warnings.push(format!("« {} » : corps non affiché ({e})", b.name));
+                    warnings.push(tf!("« {} » : corps non affiché ({e})", b.name));
                     continue;
                 }
             };
@@ -85,7 +86,7 @@ impl Piece {
             meshes.push((b.name.clone(), mesh, rgb));
         }
         if meshes.is_empty() {
-            return Err("aucun volume à afficher dans ce fichier".to_owned());
+            return Err(t!("aucun volume à afficher dans ce fichier").to_owned());
         }
         let shift = Vec3::new(-(min[0] + max[0]) / 2.0, -(min[1] + max[1]) / 2.0, -max[2]);
         let bodies = meshes.into_iter().map(|(name, m, rgb)| PieceBody { name, mesh: Arc::new(moved(&m, shift)), rgb }).collect();

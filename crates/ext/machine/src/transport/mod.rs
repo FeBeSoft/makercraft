@@ -4,6 +4,7 @@
 //! `connections/connection.h` et UGS 2.1.27 `connection/ConnectionDriver.java` : ouvrir, écrire
 //! des octets, lire des lignes, fermer. Le protocole (Grbl…) est au-dessus, dans `controller`.
 
+use makercraft_langue::{t, tf};
 use std::time::Duration;
 
 pub mod emulator;
@@ -14,13 +15,13 @@ pub mod tcp;
 /// Erreur de transport.
 #[derive(Debug, thiserror::Error, Clone, PartialEq, Eq)]
 pub enum TransportError {
-    #[error("port introuvable ou occupé : {0}")]
+    #[error("{}", tf!("port introuvable ou occupé : {v0}", v0 = .0))]
     Open(String),
-    #[error("erreur de communication : {0}")]
+    #[error("{}", tf!("erreur de communication : {v0}", v0 = .0))]
     Io(String),
-    #[error("connexion fermée par la machine")]
+    #[error("{}", t!("connexion fermée par la machine"))]
     Closed,
-    #[error("transport non disponible dans cette version : {0}")]
+    #[error("{}", tf!("transport non disponible dans cette version : {v0}", v0 = .0))]
     Unsupported(&'static str),
 }
 
@@ -54,7 +55,7 @@ impl TransportConfig {
             #[cfg(feature = "serial")]
             Self::Serial { port, baud } => Ok(Box::new(serial::SerialTransport::open(port, *baud)?)),
             #[cfg(not(feature = "serial"))]
-            Self::Serial { .. } => Err(TransportError::Unsupported("port série")),
+            Self::Serial { .. } => Err(TransportError::Unsupported(t!("port série"))),
             Self::Tcp { address } => Ok(Box::new(tcp::TcpTransport::open(address)?)),
             Self::Emulator => Ok(Box::new(emulator::GrblEmulator::new())),
         }
@@ -115,7 +116,7 @@ pub fn list_ports() -> Result<Vec<PortInfo>, TransportError> {
     }
     #[cfg(not(feature = "serial"))]
     {
-        Err(TransportError::Unsupported("port série"))
+        Err(TransportError::Unsupported(t!("port série")))
     }
 }
 

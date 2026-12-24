@@ -3,6 +3,7 @@
 //! pièce, l'ébauche peut être usinée seule, mesurée, puis finie avec la fraise corrigée.
 
 use eframe::egui::Ui;
+use makercraft_langue::{t, tf};
 use makercraft_assistant_ui::{Aide, Assistant, Etape, Style, champs};
 use makercraft_cam::gcode::num;
 use makercraft_mkc::{PathKind, Toolpath};
@@ -65,75 +66,75 @@ impl Cote {
     fn souci(&self) -> Option<String> {
         let d = self.reel();
         (d < self.nominal * 0.85 || d > self.nominal * 1.1)
-            .then(|| format!("Diamètre déduit : {} mm pour une fraise de {} mm. L'écart est trop grand pour de l'usure : vérifier la mesure, la fraise montée et les pas par mm.", num(d), num(self.nominal)))
+            .then(|| tf!("Diamètre déduit : {} mm pour une fraise de {} mm. L'écart est trop grand pour de l'usure : vérifier la mesure, la fraise montée et les pas par mm.", num(d), num(self.nominal)))
     }
 }
 
 impl Assistant for Cote {
     fn titre(&self) -> String {
-        "Corriger la cote".to_owned()
+        t!("Corriger la cote").to_owned()
     }
 
     fn etapes(&self) -> Vec<Etape> {
-        vec![Etape::new("choix", "Quand mesurer", true), Etape::new("mesure", "Mesure", !self.preparer)]
+        vec![Etape::new("choix", t!("Quand mesurer"), true), Etape::new("mesure", t!("Mesure"), !self.preparer)]
     }
 
     fn consigne(&self, etape: &str) -> String {
         if etape == "choix" {
-            format!("Parcours « {} », fraise {}.", self.nom, self.outil)
+            tf!("Parcours « {} », fraise {}.", self.nom, self.outil)
         } else {
-            "Mesurer au pied à coulisse, à mi-hauteur, une cote que ce parcours a coupée des deux côtés.".to_owned()
+            t!("Mesurer au pied à coulisse, à mi-hauteur, une cote que ce parcours a coupée des deux côtés.").to_owned()
         }
     }
 
     fn contenu(&mut self, ui: &mut Ui, etape: &str, st: &Style) {
         if etape == "choix" {
-            ui.radio_value(&mut self.preparer, false, "La pièce est usinée, je saisis ce que je mesure");
+            ui.radio_value(&mut self.preparer, false, t!("La pièce est usinée, je saisis ce que je mesure"));
             ui.add_enabled_ui(!self.deja_prepare, |ui| {
-                ui.radio_value(&mut self.preparer, true, "Préparer une première pièce : ébauche, mesure, puis finition corrigée")
+                ui.radio_value(&mut self.preparer, true, t!("Préparer une première pièce : ébauche, mesure, puis finition corrigée"))
             });
             if self.preparer {
                 champs::note(
                     ui,
                     st,
-                    &format!(
+                    &tf!(
                         "Le parcours laissera {} mm sur les flancs, et une finition est ajoutée après lui, décochée. Usiner l'ébauche, mesurer sans débrider ni perdre le zéro, puis revenir ici : la finition sera cochée avec la fraise corrigée.",
                         num(SUREPAISSEUR)
                     ),
                 );
             } else if self.reste > 0.0 {
-                champs::note(ui, st, &format!("Ce parcours laisse {} mm sur chaque flanc : MakerCraft en tient compte.", num(self.reste)));
+                champs::note(ui, st, &tf!("Ce parcours laisse {} mm sur chaque flanc : MakerCraft en tient compte.", num(self.reste)));
             }
             return;
         }
-        champs::groupe(ui, st, if self.dehors { "Largeur de la pièce" } else { "Largeur de l'ouverture" }, |ui| {
-            champs::ligne(ui, st, "Cote du dessin", |ui| champs::nombre(ui, &mut self.voulue, 0.1, 5000.0, "mm"));
-            champs::ligne(ui, st, "Cote mesurée", |ui| champs::nombre(ui, &mut self.mesuree, 0.1, 5000.0, "mm"));
+        champs::groupe(ui, st, if self.dehors { t!("Largeur de la pièce") } else { t!("Largeur de l'ouverture") }, |ui| {
+            champs::ligne(ui, st, t!("Cote du dessin"), |ui| champs::nombre(ui, &mut self.voulue, 0.1, 5000.0, "mm"));
+            champs::ligne(ui, st, t!("Cote mesurée"), |ui| champs::nombre(ui, &mut self.mesuree, 0.1, 5000.0, "mm"));
         });
         match self.souci() {
             Some(s) => champs::alerte(ui, st, &s),
             None => champs::note(
                 ui,
                 st,
-                &format!("Diamètre réel de la fraise : {} mm (nominal {} mm).", num((self.reel() * 1000.0).round() / 1000.0), num(self.nominal)),
+                &tf!("Diamètre réel de la fraise : {} mm (nominal {} mm).", num((self.reel() * 1000.0).round() / 1000.0), num(self.nominal)),
             ),
         }
-        champs::note(ui, st, "Si l'écart grandit avec la longueur mesurée, ce n'est pas la fraise : refaire les pas par mm dans Machines.");
+        champs::note(ui, st, t!("Si l'écart grandit avec la longueur mesurée, ce n'est pas la fraise : refaire les pas par mm dans Machines."));
     }
 
     fn bloque(&self, etape: &str) -> Option<String> {
-        (etape == "mesure" && self.souci().is_some()).then(|| "L'écart est trop grand".to_owned())
+        (etape == "mesure" && self.souci().is_some()).then(|| t!("L'écart est trop grand").to_owned())
     }
 
     fn aide(&self, _etape: &str) -> Aide {
         Aide {
-            texte: "La correction reste dans la fiche de l'outil jusqu'au prochain exemplaire neuf.".to_owned(),
+            texte: t!("La correction reste dans la fiche de l'outil jusqu'au prochain exemplaire neuf.").to_owned(),
             page: Some(aide::url("cnc.parcours")),
         }
     }
 
     fn libelle_fin(&self) -> String {
-        if self.preparer { "Préparer" } else { "Corriger" }.to_owned()
+        if self.preparer { t!("Préparer") } else { t!("Corriger") }.to_owned()
     }
 
     fn terminer(&mut self) -> Result<(), String> {
@@ -159,35 +160,35 @@ impl Cnc {
     pub(super) fn poser_cote(&mut self, a: &Cote, req: &mut Vec<Request>) {
         let i = a.parcours;
         let Some(t) = self.project.toolpaths.get(i).cloned() else { return };
-        self.retenir(&format!("cote de « {} »", t.name));
+        self.retenir(&tf!("cote de « {} »", t.name));
         if a.preparer {
             let mut f = t.clone();
-            f.name = format!("{} (finition)", t.name);
+            f.name = tf!("{} (finition)", t.name);
             f.enabled = false;
             (f.finish.roughing, f.finish.side, f.finish.side_stock) = (false, true, SUREPAISSEUR);
             // les ponts se coupent avec la finition, pas avant la mesure
             let e = &mut self.project.toolpaths[i];
             (e.finish.roughing, e.finish.side, e.finish.side_stock) = (true, false, SUREPAISSEUR);
             self.project.toolpaths.insert(i + 1, f);
-            req.push(Request::Status("Première pièce préparée : usiner l'ébauche, mesurer, puis « Corriger la cote »".to_owned()));
+            req.push(Request::Status(t!("Première pièce préparée : usiner l'ébauche, mesurer, puis « Corriger la cote »").to_owned()));
             return;
         }
         let reel = (a.reel() * 1000.0).round() / 1000.0;
         for x in self.project.tools.iter_mut().chain(self.project.toolpaths.iter_mut().map(|x| &mut x.tool)).filter(|x| x.same(&t.tool)) {
             x.measured = Some(reel);
         }
-        let mut msg = format!("Fraise corrigée à {} mm", num(reel));
+        let mut msg = tf!("Fraise corrigée à {} mm", num(reel));
         if finition_en_attente(&self.project.toolpaths, i) {
             self.project.toolpaths[i].enabled = false;
             self.project.toolpaths[i + 1].enabled = true;
-            msg.push_str(", finition cochée et ébauche décochée : écrire le programme sans toucher au zéro");
+            msg.push_str(t!(", finition cochée et ébauche décochée : écrire le programme sans toucher au zéro"));
         }
         if let Some(n) = t.tool.number {
             let date = crate::ateliers::machines::equip::today();
             let r = self.tooldb().and_then(|db| db.set_real_diameter(n, Some(reel), &date).map_err(|e| e.to_string()));
             match r {
-                Ok(()) => msg.push_str(&format!(", noté dans la fiche T{n}")),
-                Err(e) => msg.push_str(&format!(" ; fiche T{n} pas modifiée ({e})")),
+                Ok(()) => msg.push_str(&tf!(", noté dans la fiche T{n}")),
+                Err(e) => msg.push_str(&tf!(" ; fiche T{n} pas modifiée ({e})")),
             }
         }
         req.push(Request::Status(msg));

@@ -6,14 +6,16 @@
 //! reviennent par [`Machines::contacts`], qui les donne à la procédure ouverte. Une alarme, un arrêt
 //! ou une coupure abandonne la suite.
 
+use makercraft_langue::unites;
 use eframe::egui::{self, Align2, FontId, Sense, Stroke, Ui, Vec2, pos2, vec2};
+use makercraft_langue::{n, t, tf};
 use makercraft_assistant_ui::{Aide, Assistant, Etape, Fenetre, Issue, Reglages, Style, champs};
 use makercraft_ext_machine::{Geste, MachineState, Pilote, correct};
 
 use super::calibrage::ZeroStep;
 use super::equip::{self, CalResult, Procedure, Reference};
 use super::pilotage::step_label;
-use super::{Confirm, Machines, Request, Run, journal};
+use super::{Confirm, Machines, Request, journal};
 use crate::theme::Palette;
 
 /// Première approche, puis seconde touche plus lente (mm/min).
@@ -24,7 +26,7 @@ const TRAJET: f64 = 600.0;
 /// Hauteur de passage au-dessus du martyr ou de la sonde (mm).
 const DEGAGE: f64 = 10.0;
 const AXES: [&str; 3] = ["X", "Y", "Z"];
-const COINS: [&str; 5] = ["Avant gauche", "Avant droit", "Arrière droit", "Arrière gauche", "Centre"];
+const COINS: [&str; 5] = [n!("Avant gauche"), n!("Avant droit"), n!("Arrière droit"), n!("Arrière gauche"), n!("Centre")];
 
 /// Suite de palpage envoyée, en attente de ses contacts.
 #[derive(Debug, Default)]
@@ -45,13 +47,13 @@ pub(super) enum Cible {
 
 impl Cible {
     const TOUTES: [(Self, &'static str); 7] = [
-        (Self::Dessus, "Dessus de la pièce (Z)"),
-        (Self::Coin, "Coin avant gauche (X, Y et Z)"),
-        (Self::Trou, "Centre d'un trou (X et Y)"),
-        (Self::Bord(0, true), "Bord gauche (X)"),
-        (Self::Bord(0, false), "Bord droit (X)"),
-        (Self::Bord(1, true), "Bord avant (Y)"),
-        (Self::Bord(1, false), "Bord arrière (Y)"),
+        (Self::Dessus, n!("Dessus de la pièce (Z)")),
+        (Self::Coin, n!("Coin avant gauche (X, Y et Z)")),
+        (Self::Trou, n!("Centre d'un trou (X et Y)")),
+        (Self::Bord(0, true), n!("Bord gauche (X)")),
+        (Self::Bord(0, false), n!("Bord droit (X)")),
+        (Self::Bord(1, true), n!("Bord avant (Y)")),
+        (Self::Bord(1, false), n!("Bord arrière (Y)")),
     ];
 }
 
@@ -225,11 +227,12 @@ impl Machines {
 
     /// Rien en cours sur la machine : une procédure peut la faire bouger.
     pub(super) fn libre(&self) -> bool {
-        self.connected() && self.run != Run::Running && self.attente.is_none() && self.status.state == MachineState::Idle
+        self.connected() && !self.occupe() && self.attente.is_none() && self.status.state == MachineState::Idle
     }
 
     /// Enchaîne des gestes qui comptent `attendus` contacts.
     fn palper(&mut self, gestes: &[Geste]) {
+        self.a_bouge();
         let attendus = gestes.iter().filter(|g| matches!(g, Geste::Palper { .. })).count();
         let Some(c) = &self.ctrl else { return };
         c.enchainer(gestes);
@@ -243,7 +246,7 @@ impl Machines {
     pub(super) fn contact(&mut self, at: [f64; 3], touche: bool) {
         let Some(a) = &mut self.attente else { return };
         if !touche {
-            self.abandonner("la sonde n'a rien touché");
+            self.abandonner(t!("la sonde n'a rien touché"));
             return;
         }
         a.points.push(at);
@@ -257,9 +260,9 @@ impl Machines {
     /// Abandonne la suite en cours (alarme, arrêt, liaison coupée).
     pub(super) fn abandonner(&mut self, pourquoi: &str) {
         if self.attente.take().is_some() {
-            self.log(format!("Palpage abandonné : {pourquoi}"));
+            self.log(tf!("Palpage abandonné : {pourquoi}"));
             self.souci =
-                Some(format!("Palpage abandonné : {pourquoi}. Remonter l'outil, déverrouiller si la machine est en alarme, puis recommencer."));
+                Some(tf!("Palpage abandonné : {pourquoi}. Remonter l'outil, déverrouiller si la machine est en alarme, puis recommencer."));
             if let Some(Ouverte { proc: Proc::Piece(p), .. }) = &mut self.proc {
                 p.phase = 0;
                 p.zero = [None; 3];
@@ -440,26 +443,26 @@ impl Vue<'_> {
             champs::note(
                 ui,
                 st,
-                "La machine descend lentement jusqu'au contact, remonte d'un millimètre et touche une seconde fois. La broche doit être arrêtée, la main près de l'arrêt.",
+                t!("La machine descend lentement jusqu'au contact, remonte d'un millimètre et touche une seconde fois. La broche doit être arrêtée, la main près de l'arrêt."),
             );
             return true;
         }
         champs::alerte(
             ui,
             st,
-            "Relier la pince à l'outil, puis toucher l'outil avec la sonde, à la main. Le palpage s'ouvre quand MakerCraft a vu ce contact.",
+            t!("Relier la pince à l'outil, puis toucher l'outil avec la sonde, à la main. Le palpage s'ouvre quand MakerCraft a vu ce contact."),
         );
         false
     }
 
     fn pas_a_pas(&mut self, ui: &mut Ui, st: &Style, pas: &[f64], xy: bool) {
-        champs::groupe(ui, st, "Déplacer", |ui| self.m.wizard_jog(ui, self.pal, pas, xy));
+        champs::groupe(ui, st, t!("Déplacer"), |ui| self.m.wizard_jog(ui, self.pal, pas, xy));
     }
 
     fn table_sue(&self, ui: &mut Ui, st: &Style) -> bool {
         let ok = self.m.reference == Reference::TableZero;
         if !ok {
-            champs::alerte(ui, st, "Cette procédure se déplace sur toute la table : faire d'abord le zéro table.");
+            champs::alerte(ui, st, t!("Cette procédure se déplace sur toute la table : faire d'abord le zéro table."));
         }
         ok
     }
@@ -481,7 +484,7 @@ impl Vue<'_> {
         if let Some(c) = &self.m.ctrl {
             c.spindle(false, 0.0);
         }
-        self.m.log(format!("{} repère(s) percé(s) à {} mm dans le martyr", ou.len(), mm(prof)));
+        self.m.log(tf!("{} repère(s) percé(s) à {} mm dans le martyr", ou.len(), mm(prof)));
     }
 
     /// Validation d'un déplacement sans zéro valable, à la place du contenu.
@@ -490,16 +493,16 @@ impl Vue<'_> {
         champs::alerte(
             ui,
             st,
-            &format!(
+            &tf!(
                 "La position machine n'est pas référencée : vérifier qu'il y a la place pour ce déplacement (validation {n} sur {of}, valable pour la séance)."
             ),
         );
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            if champs::bouton(ui, st, "Valider", true, true).clicked() {
+            if champs::bouton(ui, st, t!("Valider"), true, true).clicked() {
                 self.m.confirm_go();
             }
-            if champs::bouton(ui, st, "Ne pas bouger", false, true).clicked() {
+            if champs::bouton(ui, st, t!("Ne pas bouger"), false, true).clicked() {
                 self.m.confirm = None;
             }
         });
@@ -512,22 +515,22 @@ impl Vue<'_> {
             "xy" => {
                 self.pas_a_pas(ui, st, &[0.1, 1.0, 5.0], true);
                 ui.horizontal(|ui| {
-                    if champs::bouton(ui, st, "Retenir X et Y", false, can).clicked() {
+                    if champs::bouton(ui, st, t!("Retenir X et Y"), false, can).clicked() {
                         self.m.zero_validate_xy();
                     }
                     if let Some(ZeroStep::Z { xy }) = self.m.zero_step {
-                        ui.label(format!("Retenu : X {}, Y {} (machine)", mm(xy[0]), mm(xy[1])));
+                        ui.label(tf!("Retenu : X {}, Y {} (machine)", unites::nombre(xy[0]), unites::nombre(xy[1])));
                     }
                 });
             }
             "z" => {
                 self.m.shim_row(ui);
                 self.pas_a_pas(ui, st, &[0.1, 0.01], false);
-                if champs::bouton(ui, st, "Prendre le zéro table", false, can && matches!(self.m.zero_step, Some(ZeroStep::Z { .. }))).clicked() {
+                if champs::bouton(ui, st, t!("Prendre le zéro table"), false, can && matches!(self.m.zero_step, Some(ZeroStep::Z { .. }))).clicked() {
                     self.m.zero_validate_z(self.req);
                 }
                 if self.m.zero_step == Some(ZeroStep::Corners) {
-                    champs::note(ui, st, "Zéro table pris.");
+                    champs::note(ui, st, t!("Zéro table pris."));
                 }
             }
             _ => {
@@ -538,8 +541,8 @@ impl Vue<'_> {
                             self.m.zero_goto_corner(name, at);
                         }
                     }
-                    if champs::bouton(ui, st, "Coin de départ", false, on).clicked() {
-                        self.m.zero_goto_corner("de départ", [0.0, 0.0]);
+                    if champs::bouton(ui, st, t!("Coin de départ"), false, on).clicked() {
+                        self.m.zero_goto_corner(t!("de départ"), [0.0, 0.0]);
                     }
                 });
             }
@@ -550,11 +553,11 @@ impl Vue<'_> {
         let Proc::Entrees { vues, collees } = &*self.proc else { return };
         let e = &self.m.equipment;
         let lignes = [
-            ("Sonde", 'P', e.probe),
-            ("Fin de course X", 'X', e.limits[0]),
-            ("Fin de course Y", 'Y', e.limits[1]),
-            ("Fin de course Z", 'Z', e.limits[2]),
-            ("Arrêt d'urgence", ' ', e.estop),
+            (t!("Sonde"), 'P', e.probe),
+            (t!("Fin de course X"), 'X', e.limits[0]),
+            (t!("Fin de course Y"), 'Y', e.limits[1]),
+            (t!("Fin de course Z"), 'Z', e.limits[2]),
+            (t!("Arrêt d'urgence"), ' ', e.estop),
         ];
         for (i, (nom, lettre, declare)) in lignes.into_iter().enumerate() {
             champs::ligne(ui, st, nom, |ui| {
@@ -563,13 +566,13 @@ impl Vue<'_> {
                 ui.painter().circle_filled(r.center(), 7.0, if actif { st.accent } else { st.filet });
                 let colle = collees.as_ref().is_some_and(|c| c.contains(lettre));
                 let (t, c) = if colle {
-                    ("déjà actif sans y toucher : contact inversé ou en court-circuit", st.mauvais)
+                    (t!("déjà actif sans y toucher : contact inversé ou en court-circuit"), st.mauvais)
                 } else if vues[i] {
                     ("vu", st.ok)
                 } else if declare {
-                    ("à actionner", st.texte)
+                    (t!("à actionner"), st.texte)
                 } else {
-                    ("absent de la fiche", st.faible)
+                    (t!("absent de la fiche"), st.faible)
                 };
                 ui.colored_label(c, t);
             });
@@ -578,7 +581,7 @@ impl Vue<'_> {
         champs::note(
             ui,
             st,
-            "Actionner chaque contact à la main, une seconde au moins : la carte donne l'état de ses entrées deux fois par seconde. L'arrêt d'urgence peut aussi couper la carte ou la redémarrer ; dans ce cas la liaison tombe, et c'est bon signe.",
+            t!("Actionner chaque contact à la main, une seconde au moins : la carte donne l'état de ses entrées deux fois par seconde. L'arrêt d'urgence peut aussi couper la carte ou la redémarrer ; dans ce cas la liaison tombe, et c'est bon signe."),
         );
     }
 
@@ -589,12 +592,12 @@ impl Vue<'_> {
             champs::note(
                 ui,
                 st,
-                "Avec une fraise conique ou un foret fin, la machine perce cinq points en croix, espacés de 5 mm, à 0,5 mm de profondeur. Une chute vissée sur le martyr évite de le marquer.",
+                t!("Avec une fraise conique ou un foret fin, la machine perce cinq points en croix, espacés de 5 mm, à 0,5 mm de profondeur. Une chute vissée sur le martyr évite de le marquer."),
             );
             let rpm = self.m.rpm.min(self.m.rpm_max());
-            let clic = self.agir(ui, st, "Percer la croix ici", table);
+            let clic = self.agir(ui, st, t!("Percer la croix ici"), table);
             if !table {
-                champs::note(ui, st, "Le perçage demande le zéro table. Sans lui, poser la pointe de l'outil sur un repère tracé au crayon.");
+                champs::note(ui, st, t!("Le perçage demande le zéro table. Sans lui, poser la pointe de l'outil sur un repère tracé au crayon."));
             }
             self.pas_a_pas(ui, st, &[0.1, 1.0, 5.0], true);
             if clic {
@@ -603,43 +606,43 @@ impl Vue<'_> {
                 self.percer(&[[c[0] - 5.0, c[1]], [c[0] + 5.0, c[1]], [c[0], c[1] - 5.0], [c[0], c[1] + 5.0], c], 0.5, rpm);
                 *self.proc = Proc::Laser { broche: Some([m.x, m.y]) };
             }
-            if self.agir(ui, st, "L'outil est sur le repère", true) {
+            if self.agir(ui, st, t!("L'outil est sur le repère"), true) {
                 *self.proc = Proc::Laser { broche: Some([m.x, m.y]) };
             }
         } else {
             champs::alerte(
                 ui,
                 st,
-                "Un laser croix à 5 mW est de classe 3R : ne jamais regarder le faisceau ni son reflet. En classe, il se manipule par le professeur.",
+                t!("Un laser croix à 5 mW est de classe 3R : ne jamais regarder le faisceau ni son reflet. En classe, il se manipule par le professeur."),
             );
             self.pas_a_pas(ui, st, &[0.1, 1.0, 5.0], true);
         }
         if let Proc::Laser { broche: Some(b) } = &*self.proc {
-            champs::note(ui, st, &format!("Repère retenu. Décalage actuel : X {}, Y {} mm", mm(b[0] - m.x), mm(b[1] - m.y)));
+            champs::note(ui, st, &tf!("Repère retenu. Décalage actuel : X {}, Y {} mm", mm(b[0] - m.x), mm(b[1] - m.y)));
         }
     }
 
     fn pas(&mut self, ui: &mut Ui, etape: &str, st: &Style) {
         let Proc::Pas { mut axe, mut distance, mut mesure } = *self.proc else { return };
         if etape == "bouger" {
-            champs::ligne(ui, st, "Axe", |ui| {
+            champs::ligne(ui, st, t!("Axe"), |ui| {
                 for (i, a) in AXES.iter().enumerate() {
                     ui.selectable_value(&mut axe, i, *a);
                 }
             });
-            champs::ligne(ui, st, "Distance", |ui| champs::nombre(ui, &mut distance, 5.0, 250.0, "mm"));
+            champs::ligne(ui, st, t!("Distance"), |ui| champs::nombre(ui, &mut distance, 5.0, 250.0, "mm"));
             champs::note(
                 ui,
                 st,
-                "Avancer d'abord de 2 mm dans le même sens rattrape le jeu de la vis. Mesurer ensuite entre deux positions, au pied à coulisse ou au réglet, sur la plus grande distance possible.",
+                t!("Avancer d'abord de 2 mm dans le même sens rattrape le jeu de la vis. Mesurer ensuite entre deux positions, au pied à coulisse ou au réglet, sur la plus grande distance possible."),
             );
             let sens = if axe == 2 { 1.0 } else { distance.signum() };
             let mut d = [0.0; 3];
             ui.horizontal(|ui| {
-                if self.agir(ui, st, "Rattraper le jeu (2 mm)", true) {
+                if self.agir(ui, st, t!("Rattraper le jeu (2 mm)"), true) {
                     d[axe] = 2.0 * sens;
                 }
-                if self.agir(ui, st, &format!("Avancer de {} mm", mm(distance)), true) {
+                if self.agir(ui, st, &tf!("Avancer de {} mm", mm(distance)), true) {
                     d[axe] = distance * sens;
                 }
             });
@@ -648,15 +651,15 @@ impl Vue<'_> {
                 self.m.jog(d, false);
             }
         } else {
-            champs::ligne(ui, st, "Distance demandée", |ui| ui.label(format!("{} mm sur {}", mm(distance), AXES[axe])));
-            champs::ligne(ui, st, "Distance mesurée", |ui| champs::nombre(ui, &mut mesure, 1.0, 300.0, "mm"));
+            champs::ligne(ui, st, t!("Distance demandée"), |ui| ui.label(tf!("{} mm sur {}", mm(distance), AXES[axe])));
+            champs::ligne(ui, st, t!("Distance mesurée"), |ui| champs::nombre(ui, &mut mesure, 1.0, 300.0, "mm"));
             ui.add_space(6.0);
             let n = 100 + axe as u16;
             match self.m.pas_corriges(axe, distance, mesure) {
                 Ok((avant, apres)) => champs::note(
                     ui,
                     st,
-                    &format!(
+                    &tf!(
                         "${n} passe de {} à {} pas par mm. La valeur s'écrit dans la carte en terminant ; le zéro table sera à refaire.",
                         mm(avant),
                         mm(apres)
@@ -672,9 +675,9 @@ impl Vue<'_> {
         let Proc::Equerrage { mut prof, mut rpm, mut marge, mut mesures, mut ecrire } = *self.proc else { return };
         let [l, h] = rectangle(self.m.travel(), marge);
         if etape == "reperes" {
-            champs::ligne(ui, st, "Marge au bord", |ui| {
+            champs::ligne(ui, st, t!("Marge au bord"), |ui| {
                 for v in [20.0, 25.0] {
-                    ui.selectable_value(&mut marge, v, format!("{v} mm"));
+                    ui.selectable_value(&mut marge, v, unites::texte(format!("{v} mm")));
                 }
             });
             let [l2, h2] = rectangle(self.m.travel(), marge);
@@ -682,12 +685,12 @@ impl Vue<'_> {
                 let d = l2.hypot(h2);
                 mesures = [l2, l2, h2, h2, d, d];
             }
-            champs::ligne(ui, st, "Profondeur", |ui| champs::nombre(ui, &mut prof, 0.2, 6.0, "mm"));
-            champs::ligne(ui, st, "Broche", |ui| champs::nombre(ui, &mut rpm, 1000.0, self.m.rpm_max(), "tr/min"));
+            champs::ligne(ui, st, t!("Profondeur"), |ui| champs::nombre(ui, &mut prof, 0.2, 6.0, "mm"));
+            champs::ligne(ui, st, t!("Broche"), |ui| champs::nombre(ui, &mut rpm, 1000.0, self.m.rpm_max(), t!("tr/min")));
             champs::note(
                 ui,
                 st,
-                &format!(
+                &tf!(
                     "Quatre coins d'un rectangle de {} x {} mm et son centre. Une fraise conique à 0,5 mm laisse des points fins. Un foret de 4 mm à 6 mm de profondeur accepte des goupilles, plus faciles à mesurer.",
                     mm(l2),
                     mm(h2)
@@ -695,39 +698,39 @@ impl Vue<'_> {
             );
             let ok = self.table_sue(ui, st);
             if ok {
-                champs::note(ui, st, "L'outil monté doit être celui du zéro table : la profondeur se compte depuis lui.");
+                champs::note(ui, st, t!("L'outil monté doit être celui du zéro table : la profondeur se compte depuis lui."));
             }
-            if self.agir(ui, st, "Percer les cinq repères", ok) {
+            if self.agir(ui, st, t!("Percer les cinq repères"), ok) {
                 self.percer(&points(self.m.travel(), marge), prof, rpm);
             }
         } else if etape == "mesures" {
-            let noms = ["Côté avant", "Côté arrière", "Côté gauche", "Côté droit", "Diagonale avant gauche", "Diagonale avant droite"];
+            let noms = [t!("Côté avant"), t!("Côté arrière"), t!("Côté gauche"), t!("Côté droit"), t!("Diagonale avant gauche"), t!("Diagonale avant droite")];
             for (nom, v) in noms.into_iter().zip(&mut mesures) {
                 champs::ligne(ui, st, nom, |ui| champs::nombre(ui, v, 1.0, 5000.0, "mm"));
             }
-            champs::note(ui, st, "La diagonale avant gauche part du coin avant gauche et rejoint l'arrière droit. Mesurer de centre à centre.");
+            champs::note(ui, st, t!("La diagonale avant gauche part du coin avant gauche et rejoint l'arrière droit. Mesurer de centre à centre."));
         } else {
             let (k, sx, sy) = bilan_equerrage(&mesures, l, h);
-            champs::ligne(ui, st, "Équerrage", |ui| ui.label(format!("Y dévie de {} mm vers X sur 100 mm", mm(k * 100.0))));
-            champs::ligne(ui, st, "Longueur en X", |ui| ui.label(format!("{} mm pour {}", mm((mesures[0] + mesures[1]) / 2.0), mm(l))));
-            champs::ligne(ui, st, "Longueur en Y", |ui| ui.label(format!("{} mm pour {}", mm((mesures[2] + mesures[3]) / 2.0), mm(h))));
+            champs::ligne(ui, st, t!("Équerrage"), |ui| ui.label(tf!("Y dévie de {} mm vers X sur 100 mm", mm(k * 100.0))));
+            champs::ligne(ui, st, t!("Longueur en X"), |ui| ui.label(tf!("{} mm pour {}", mm((mesures[0] + mesures[1]) / 2.0), unites::nombre(l))));
+            champs::ligne(ui, st, t!("Longueur en Y"), |ui| ui.label(tf!("{} mm pour {}", mm((mesures[2] + mesures[3]) / 2.0), unites::nombre(h))));
             if k.abs() > correct::LIMITE {
                 champs::alerte(
                     ui,
                     st,
-                    "Un tel écart ne se corrige pas par le calcul : desserrer le portique, le remettre d'équerre, puis recommencer.",
+                    t!("Un tel écart ne se corrige pas par le calcul : desserrer le portique, le remettre d'équerre, puis recommencer."),
                 );
             } else {
                 champs::note(
                     ui,
                     st,
-                    "L'équerrage est corrigé dans chaque programme envoyé, sans toucher au fichier. L'interrupteur est dans la fiche de la machine.",
+                    t!("L'équerrage est corrigé dans chaque programme envoyé, sans toucher au fichier. L'interrupteur est dans la fiche de la machine."),
                 );
             }
             if (sx - 1.0).abs() > 1e-4 || (sy - 1.0).abs() > 1e-4 {
-                champs::coche(ui, st, &mut ecrire, "Corriger aussi les pas par mm ($100 et $101)", "Ne pas toucher aux pas par mm");
+                champs::coche(ui, st, &mut ecrire, t!("Corriger aussi les pas par mm ($100 et $101)"), t!("Ne pas toucher aux pas par mm"));
                 if ecrire && self.m.valeur_reglage(100).is_none() {
-                    champs::alerte(ui, st, "Les réglages de la carte n'ont pas été lus : les pas par mm ne seront pas corrigés.");
+                    champs::alerte(ui, st, t!("Les réglages de la carte n'ont pas été lus : les pas par mm ne seront pas corrigés."));
                 }
             }
         }
@@ -737,14 +740,14 @@ impl Vue<'_> {
     fn planeite(&mut self, ui: &mut Ui, etape: &str, st: &Style) {
         let Proc::Planeite { mut marge, mut sonde, mut z, mut point } = *self.proc else { return };
         if etape == "reglages" {
-            champs::ligne(ui, st, "Mesurer avec", |ui| {
-                ui.add_enabled_ui(self.m.equipment.probe, |ui| ui.selectable_value(&mut sonde, true, "La sonde"));
-                ui.selectable_value(&mut sonde, false, "L'outil et une cale");
+            champs::ligne(ui, st, t!("Mesurer avec"), |ui| {
+                ui.add_enabled_ui(self.m.equipment.probe, |ui| ui.selectable_value(&mut sonde, true, t!("La sonde")));
+                ui.selectable_value(&mut sonde, false, t!("L'outil et une cale"));
             });
             let avant = marge;
-            champs::ligne(ui, st, "Marge au bord", |ui| {
+            champs::ligne(ui, st, t!("Marge au bord"), |ui| {
                 for v in [20.0, 25.0] {
-                    ui.selectable_value(&mut marge, v, format!("{v} mm"));
+                    ui.selectable_value(&mut marge, v, unites::texte(format!("{v} mm")));
                 }
             });
             if (marge - avant).abs() > 1e-9 {
@@ -757,18 +760,18 @@ impl Vue<'_> {
             champs::note(
                 ui,
                 st,
-                "Un gabarit en L calé dans chaque coin, puis tourné de 90° au suivant, place la sonde toujours à la même distance des bords. Mesurer une première fois sur la table nue, puis avec le martyr, dit lequel des deux est en cause.",
+                t!("Un gabarit en L calé dans chaque coin, puis tourné de 90° au suivant, place la sonde toujours à la même distance des bords. Mesurer une première fois sur la table nue, puis avec le martyr, dit lequel des deux est en cause."),
             );
         } else if etape == "points" {
             let on = self.table_sue(ui, st) && self.m.equipment.probe_height_mm > 0.0;
             for (i, nom) in COINS.into_iter().enumerate() {
-                champs::ligne(ui, st, nom, |ui| {
+                champs::ligne(ui, st, t!(nom), |ui| {
                     ui.selectable_value(
                         &mut point,
                         i,
-                        z[i].map_or_else(|| "à mesurer".to_owned(), |v| format!("{} mm", mm(v - self.m.table_origin[2]))),
+                        z[i].map_or_else(|| t!("à mesurer").to_owned(), |v| unites::texte(format!("{} mm", mm(v - self.m.table_origin[2])))),
                     );
-                    if self.agir(ui, st, "Y aller", on) {
+                    if self.agir(ui, st, t!("Y aller"), on) {
                         point = i;
                         let (o, p) = (self.m.table_origin, points(self.m.travel(), marge)[i]);
                         let dessus = o[2] + DEGAGE + if sonde { self.m.equipment.probe_height_mm } else { 0.0 };
@@ -783,34 +786,34 @@ impl Vue<'_> {
             ui.add_space(4.0);
             if sonde {
                 let pret = self.sonde_prete(ui, st);
-                if self.agir(ui, st, &format!("Palper : {}", COINS[point].to_lowercase()), pret) {
+                if self.agir(ui, st, &tf!("Palper : {}", t!(COINS[point]).to_lowercase()), pret) {
                     self.m.palper(&deux_touches(2, -1.0, DEGAGE + 10.0, DEGAGE));
                 }
             } else {
                 self.pas_a_pas(ui, st, &[1.0, 0.1, 0.01], false);
-                if self.agir(ui, st, &format!("Relever ici : {}", COINS[point].to_lowercase()), true) {
+                if self.agir(ui, st, &tf!("Relever ici : {}", t!(COINS[point]).to_lowercase()), true) {
                     z[point] = Some(self.m.status.mpos.z - self.m.shim_mm);
                     point = z.iter().position(Option::is_none).unwrap_or(point);
                 }
             }
         } else if let Some(b) = self.m.bilan_planeite(marge, &z) {
-            champs::ligne(ui, st, "Du plus bas au plus haut", |ui| ui.label(format!("{} mm", mm(b.ecart))));
-            champs::ligne(ui, st, "Pente", |ui| ui.label(format!("{} mm sur 100 mm en X, {} en Y", mm(b.pente[0] * 100.0), mm(b.pente[1] * 100.0))));
-            champs::ligne(ui, st, "Reste après correction", |ui| ui.label(format!("{} mm", mm(b.reste))));
+            champs::ligne(ui, st, t!("Du plus bas au plus haut"), |ui| ui.label(unites::texte(format!("{} mm", mm(b.ecart)))));
+            champs::ligne(ui, st, t!("Pente"), |ui| ui.label(tf!("{} mm sur 100 mm en X, {} en Y", mm(b.pente[0] * 100.0), unites::nombre(b.pente[1] * 100.0))));
+            champs::ligne(ui, st, t!("Reste après correction"), |ui| ui.label(unites::texte(format!("{} mm", mm(b.reste)))));
             if b.reste > 0.1 {
                 champs::alerte(
                     ui,
                     st,
-                    "Le martyr est creux ou bombé : aucune pente ne le corrige. Le surfacer sur 0,3 à 0,5 mm avec un parcours Surfaçage, puis mesurer de nouveau.",
+                    t!("Le martyr est creux ou bombé : aucune pente ne le corrige. Le surfacer sur 0,3 à 0,5 mm avec un parcours Surfaçage, puis mesurer de nouveau."),
                 );
             } else if b.ecart > 0.05 {
                 champs::note(
                     ui,
                     st,
-                    "La pente sera suivie dans chaque programme envoyé. Après un surfaçage du martyr par cette machine, refaire la mesure : elle ramène la correction à zéro.",
+                    t!("La pente sera suivie dans chaque programme envoyé. Après un surfaçage du martyr par cette machine, refaire la mesure : elle ramène la correction à zéro."),
                 );
             } else {
-                champs::note(ui, st, "Le martyr est plan à l'échelle de la machine, il n'y a rien à corriger.");
+                champs::note(ui, st, t!("Le martyr est plan à l'échelle de la machine, il n'y a rien à corriger."));
             }
         }
         // un palpage arrivé pendant cette image est rangé dans la procédure à la prochaine lecture
@@ -821,13 +824,13 @@ impl Vue<'_> {
         let Proc::RefaireZ { sonde, contact } = self.proc else { return };
         match etape {
             "methode" => {
-                ui.add_enabled_ui(self.m.equipment.probe, |ui| ui.selectable_value(sonde, true, "Avec la sonde de Z"));
-                ui.selectable_value(sonde, false, "Avec une cale (papier ou lame)");
+                ui.add_enabled_ui(self.m.equipment.probe, |ui| ui.selectable_value(sonde, true, t!("Avec la sonde de Z")));
+                ui.selectable_value(sonde, false, t!("Avec une cale (papier ou lame)"));
                 ui.add_space(6.0);
                 champs::note(
                     ui,
                     st,
-                    "Un outil neuf n'a jamais la même longueur que le précédent. Seul le Z change ici : X et Y restent ceux de la pièce.",
+                    t!("Un outil neuf n'a jamais la même longueur que le précédent. Seul le Z change ici : X et Y restent ceux de la pièce."),
                 );
             }
             "cale" => {
@@ -836,17 +839,17 @@ impl Vue<'_> {
             }
             _ => {
                 let vu = *contact;
-                champs::ligne(ui, st, "Hauteur de la sonde", |ui| champs::nombre(ui, &mut self.m.equipment.probe_height_mm, 0.5, 60.0, "mm"));
+                champs::ligne(ui, st, t!("Hauteur de la sonde"), |ui| champs::nombre(ui, &mut self.m.equipment.probe_height_mm, 0.5, 60.0, "mm"));
                 let pret = self.sonde_prete(ui, st);
                 self.pas_a_pas(ui, st, &[0.1, 1.0, 5.0], true);
-                if self.agir(ui, st, "Palper", pret) {
+                if self.agir(ui, st, t!("Palper"), pret) {
                     self.m.palper(&deux_touches(2, -1.0, 20.0, 5.0));
                 }
                 if let Some(z) = vu {
                     champs::note(
                         ui,
                         st,
-                        &format!("Contact à Z {} (machine). Le dessus de la pièce est {} mm plus bas.", mm(z), mm(self.m.equipment.probe_height_mm)),
+                        &tf!("Contact à Z {} (machine). Le dessus de la pièce est {} mm plus bas.", unites::nombre(z), mm(self.m.equipment.probe_height_mm)),
                     );
                 }
             }
@@ -858,7 +861,7 @@ impl Vue<'_> {
         if etape == "cible" {
             let avant = p.cible;
             for (c, nom) in Cible::TOUTES {
-                ui.radio_value(&mut p.cible, c, nom);
+                ui.radio_value(&mut p.cible, c, t!(nom));
             }
             if p.cible != avant {
                 (p.phase, p.zero) = (0, [None; 3]);
@@ -867,21 +870,21 @@ impl Vue<'_> {
         }
         if etape == "sonde" {
             if p.cible != Cible::Dessus {
-                champs::ligne(ui, st, "Diamètre de l'outil", |ui| champs::nombre(ui, &mut p.outil_mm, 0.1, 25.0, "mm"));
-                champs::ligne(ui, st, "Course sur le côté", |ui| champs::nombre(ui, &mut p.course_mm, 3.0, 40.0, "mm"));
+                champs::ligne(ui, st, t!("Diamètre de l'outil"), |ui| champs::nombre(ui, &mut p.outil_mm, 0.1, 25.0, "mm"));
+                champs::ligne(ui, st, t!("Course sur le côté"), |ui| champs::nombre(ui, &mut p.course_mm, 3.0, 40.0, "mm"));
             }
             if matches!(p.cible, Cible::Coin | Cible::Bord(..)) {
-                champs::ligne(ui, st, "Épaisseur sur les côtés", |ui| champs::nombre(ui, &mut p.cote_mm, 0.0, 30.0, "mm"));
+                champs::ligne(ui, st, t!("Épaisseur sur les côtés"), |ui| champs::nombre(ui, &mut p.cote_mm, 0.0, 30.0, "mm"));
                 champs::note(
                     ui,
                     st,
-                    "Épaisseur de la sonde entre l'outil et le bord de la pièce ; 0 si l'outil touche directement une pièce en métal reliée à la pince.",
+                    t!("Épaisseur de la sonde entre l'outil et le bord de la pièce ; 0 si l'outil touche directement une pièce en métal reliée à la pince."),
                 );
             }
             if matches!(p.cible, Cible::Dessus | Cible::Coin) {
-                champs::ligne(ui, st, "Épaisseur en Z", |ui| champs::nombre(ui, &mut self.m.equipment.probe_height_mm, 0.0, 60.0, "mm"));
+                champs::ligne(ui, st, t!("Épaisseur en Z"), |ui| champs::nombre(ui, &mut self.m.equipment.probe_height_mm, 0.0, 60.0, "mm"));
             }
-            champs::note(ui, st, "Une queue cylindrique ou un pion lisse donne une mesure plus juste que des dents de fraise.");
+            champs::note(ui, st, t!("Une queue cylindrique ou un pion lisse donne une mesure plus juste que des dents de fraise."));
             return;
         }
         let (quoi, zero, fini) = (p.cible, p.zero, p.fini());
@@ -889,17 +892,17 @@ impl Vue<'_> {
             ui,
             st,
             match quoi {
-                Cible::Dessus => "Sonde posée à plat sur la pièce, outil au-dessus.",
+                Cible::Dessus => t!("Sonde posée à plat sur la pièce, outil au-dessus."),
                 Cible::Coin => {
-                    "Sonde calée sur le coin avant gauche, outil au-dessus d'elle et à moins de 10 mm de ses deux bords. La machine palpe le dessus, puis passe à gauche, puis devant : dégager 25 mm de ces deux côtés."
+                    t!("Sonde calée sur le coin avant gauche, outil au-dessus d'elle et à moins de 10 mm de ses deux bords. La machine palpe le dessus, puis passe à gauche, puis devant : dégager 25 mm de ces deux côtés.")
                 }
-                Cible::Trou => "Outil descendu dans le trou, à peu près au milieu. Il touche quatre fois la paroi et revient au centre.",
-                Cible::Bord(..) => "Outil descendu à côté du bord, plus bas que le dessus de la pièce, à moins de la course choisie.",
+                Cible::Trou => t!("Outil descendu dans le trou, à peu près au milieu. Il touche quatre fois la paroi et revient au centre."),
+                Cible::Bord(..) => t!("Outil descendu à côté du bord, plus bas que le dessus de la pièce, à moins de la course choisie."),
             },
         );
         let pret = self.sonde_prete(ui, st);
         self.pas_a_pas(ui, st, &[0.1, 1.0, 5.0], true);
-        if self.agir(ui, st, "Palper", pret) {
+        if self.agir(ui, st, t!("Palper"), pret) {
             let m = self.m.status.mpos;
             if let Proc::Piece(p) = &mut *self.proc {
                 let g = p.debut([m.x, m.y, m.z], 20.0);
@@ -908,11 +911,11 @@ impl Vue<'_> {
         }
         for (a, v) in AXES.iter().zip(zero) {
             if let Some(v) = v {
-                champs::note(ui, st, &format!("Zéro {a} trouvé à {} (machine)", mm(v)));
+                champs::note(ui, st, &tf!("Zéro {a} trouvé à {} (machine)", mm(v)));
             }
         }
         if fini && self.m.attente.is_none() {
-            champs::note(ui, st, "Terminer pose ce zéro ; les autres axes ne changent pas.");
+            champs::note(ui, st, t!("Terminer pose ce zéro ; les autres axes ne changent pas."));
         }
     }
 }
@@ -940,10 +943,10 @@ impl Machines {
     /// Pas par mm d'un axe, avant et après la mesure.
     fn pas_corriges(&self, axe: usize, demande: f64, mesure: f64) -> Result<(f64, f64), String> {
         let avant =
-            self.valeur_reglage(100 + axe as u16).ok_or("Les réglages de la carte n'ont pas été lus : se connecter, puis rouvrir cette fenêtre.")?;
+            self.valeur_reglage(100 + axe as u16).ok_or(t!("Les réglages de la carte n'ont pas été lus : se connecter, puis rouvrir cette fenêtre."))?;
         let k = demande / mesure;
         if !(0.2..=5.0).contains(&k) {
-            return Err("Mesure trop éloignée de la distance demandée : vérifier l'axe et l'unité.".to_owned());
+            return Err(t!("Mesure trop éloignée de la distance demandée : vérifier l'axe et l'unité.").to_owned());
         }
         Ok((avant, avant * k))
     }
@@ -962,6 +965,9 @@ impl Machines {
     pub(super) fn z_pris_ici(&mut self) {
         let m = self.status.mpos;
         self.z_pris = Some([m.x, m.y]);
+        if let Some(p) = &mut self.pause_m0 {
+            (p.bouge, p.z_refait) = (true, true);
+        }
         // le décalage pièce qui va avec doit arriver avant l'envoi d'un programme
         if let Some(c) = &self.ctrl {
             c.read_position();
@@ -972,8 +978,8 @@ impl Machines {
 impl Assistant for Vue<'_> {
     fn titre(&self) -> String {
         match &*self.proc {
-            Proc::RefaireZ { .. } => "Refaire le Z".to_owned(),
-            Proc::Piece(_) => "Zéro pièce à la sonde".to_owned(),
+            Proc::RefaireZ { .. } => t!("Refaire le Z").to_owned(),
+            Proc::Piece(_) => t!("Zéro pièce à la sonde").to_owned(),
             p => p.procedure().map_or_else(String::new, |p| p.label().to_owned()),
         }
     }
@@ -981,54 +987,54 @@ impl Assistant for Vue<'_> {
     fn etapes(&self) -> Vec<Etape> {
         let e = Etape::new;
         match &*self.proc {
-            Proc::ZeroTable => vec![e("xy", "X et Y", true), e("z", "Z à la cale", true), e("coins", "Vérification", true)],
-            Proc::Entrees { .. } => vec![e("entrees", "Contacts", true)],
-            Proc::Laser { .. } => vec![e("repere", "Repère à l'outil", true), e("laser", "Laser sur le repère", true)],
-            Proc::Pas { .. } => vec![e("bouger", "Déplacement", true), e("mesurer", "Mesure", true)],
-            Proc::Equerrage { .. } => vec![e("reperes", "Repères", true), e("mesures", "Mesures", true), e("bilan", "Bilan", true)],
-            Proc::Planeite { .. } => vec![e("reglages", "Réglages", true), e("points", "Cinq points", true), e("bilan", "Bilan", true)],
-            Proc::Broche { .. } => vec![e("broche", "Comparateur", true)],
-            Proc::Sonde { .. } => vec![e("table", "Table à la cale", true), e("palper", "Sonde", true)],
-            Proc::Jeu(_) => vec![e("jeu", "Comparateur", true)],
-            Proc::RefaireZ { sonde, .. } => vec![e("methode", "Méthode", true), e("cale", "Cale", !sonde), e("sonde", "Palpage", *sonde)],
-            Proc::Piece(_) => vec![e("cible", "Que chercher", true), e("sonde", "Outil et sonde", true), e("palper", "Palpage", true)],
+            Proc::ZeroTable => vec![e("xy", t!("X et Y"), true), e("z", t!("Z à la cale"), true), e("coins", t!("Vérification"), true)],
+            Proc::Entrees { .. } => vec![e("entrees", t!("Contacts"), true)],
+            Proc::Laser { .. } => vec![e("repere", t!("Repère à l'outil"), true), e("laser", t!("Laser sur le repère"), true)],
+            Proc::Pas { .. } => vec![e("bouger", t!("Déplacement"), true), e("mesurer", t!("Mesure"), true)],
+            Proc::Equerrage { .. } => vec![e("reperes", t!("Repères"), true), e("mesures", t!("Mesures"), true), e("bilan", t!("Bilan"), true)],
+            Proc::Planeite { .. } => vec![e("reglages", t!("Réglages"), true), e("points", t!("Cinq points"), true), e("bilan", t!("Bilan"), true)],
+            Proc::Broche { .. } => vec![e("broche", t!("Comparateur"), true)],
+            Proc::Sonde { .. } => vec![e("table", t!("Table à la cale"), true), e("palper", t!("Sonde"), true)],
+            Proc::Jeu(_) => vec![e("jeu", t!("Comparateur"), true)],
+            Proc::RefaireZ { sonde, .. } => vec![e("methode", t!("Méthode"), true), e("cale", t!("Cale"), !sonde), e("sonde", t!("Palpage"), *sonde)],
+            Proc::Piece(_) => vec![e("cible", t!("Que chercher"), true), e("sonde", t!("Outil et sonde"), true), e("palper", t!("Palpage"), true)],
         }
     }
 
     fn consigne(&self, etape: &str) -> String {
         let laser = self.m.equipment.laser_cross;
         match (&*self.proc, etape) {
-            (Proc::ZeroTable, "xy") if laser => "Amener le laser croix sur la croix gravée du coin avant gauche. Son décalage, réglé dans la fiche, est déduit.",
-            (Proc::ZeroTable, "xy") => "Amener la pointe de l'outil juste au-dessus du coin avant gauche du martyr.",
-            (Proc::ZeroTable, "z") => "Glisser la cale sous l'outil, descendre par pas de 0,1 puis 0,01 mm, et s'arrêter quand elle frotte légèrement.",
-            (Proc::ZeroTable, _) => "Facultatif : l'outil remonte de 5 mm et va voir les autres coins. Un coin décalé signale un martyr de travers ou un défaut d'équerrage.",
-            (Proc::Entrees { .. }, _) => "Actionner chaque contact, un par un, et regarder son voyant.",
-            (Proc::Laser { .. }, "repere") => "La broche marque ou pointe un repère fin.",
-            (Proc::Laser { .. }, _) => "Allumer le laser et amener sa croix sur ce même repère.",
-            (Proc::Pas { .. }, "bouger") => "Faire parcourir à l'axe une distance connue.",
-            (Proc::Pas { .. }, _) => "Donner la distance réellement parcourue.",
-            (Proc::Equerrage { .. }, "reperes") => "La machine perce un rectangle dans le martyr.",
-            (Proc::Equerrage { .. }, "mesures") => "Mesurer les quatre côtés et les deux diagonales.",
-            (Proc::Equerrage { .. }, _) | (Proc::Planeite { .. }, "bilan") => "Ce que MakerCraft va retenir.",
-            (Proc::Planeite { .. }, "reglages") => "Cinq hauteurs, aux quatre coins et au centre.",
-            (Proc::Planeite { .. }, _) => "Aller à chaque point, poser la sonde ou la cale, et mesurer.",
-            (Proc::Broche { .. }, _) => "Comparateur fixé à la broche arrêtée, touche sur la table. Tourner la broche à la main et noter l'écart d'un côté à l'autre.",
-            (Proc::Sonde { .. }, "table") => "Poser l'outil sur la table avec une cale : c'est la hauteur de référence.",
-            (Proc::Sonde { .. }, _) => "Poser la sonde au même endroit et la palper.",
-            (Proc::Jeu(_), _) => "Comparateur sur la table, touche contre le porte-outil.",
-            (Proc::RefaireZ { .. }, "methode") => "Outil changé : retrouver le dessus de la pièce.",
-            (Proc::RefaireZ { .. }, "cale") => "Glisser la cale sous l'outil, descendre jusqu'à ce qu'elle frotte légèrement, puis terminer.",
-            (Proc::RefaireZ { .. }, _) => "Poser la sonde sur la pièce, sous l'outil.",
-            (Proc::Piece(_), "cible") => "Choisir ce que l'outil va toucher.",
-            (Proc::Piece(_), "sonde") => "Les cotes de l'outil et de la sonde se déduisent du contact.",
-            (Proc::Piece(_), _) => "Placer l'outil, puis palper.",
+            (Proc::ZeroTable, "xy") if laser => t!("Amener le laser croix sur la croix gravée du coin avant gauche. Son décalage, réglé dans la fiche, est déduit."),
+            (Proc::ZeroTable, "xy") => t!("Amener la pointe de l'outil juste au-dessus du coin avant gauche du martyr."),
+            (Proc::ZeroTable, "z") => t!("Glisser la cale sous l'outil, descendre par pas de 0,1 puis 0,01 mm, et s'arrêter quand elle frotte légèrement."),
+            (Proc::ZeroTable, _) => t!("Facultatif : l'outil remonte de 5 mm et va voir les autres coins. Un coin décalé signale un martyr de travers ou un défaut d'équerrage."),
+            (Proc::Entrees { .. }, _) => t!("Actionner chaque contact, un par un, et regarder son voyant."),
+            (Proc::Laser { .. }, "repere") => t!("La broche marque ou pointe un repère fin."),
+            (Proc::Laser { .. }, _) => t!("Allumer le laser et amener sa croix sur ce même repère."),
+            (Proc::Pas { .. }, "bouger") => t!("Faire parcourir à l'axe une distance connue."),
+            (Proc::Pas { .. }, _) => t!("Donner la distance réellement parcourue."),
+            (Proc::Equerrage { .. }, "reperes") => t!("La machine perce un rectangle dans le martyr."),
+            (Proc::Equerrage { .. }, "mesures") => t!("Mesurer les quatre côtés et les deux diagonales."),
+            (Proc::Equerrage { .. }, _) | (Proc::Planeite { .. }, "bilan") => t!("Ce que MakerCraft va retenir."),
+            (Proc::Planeite { .. }, "reglages") => t!("Cinq hauteurs, aux quatre coins et au centre."),
+            (Proc::Planeite { .. }, _) => t!("Aller à chaque point, poser la sonde ou la cale, et mesurer."),
+            (Proc::Broche { .. }, _) => t!("Comparateur fixé à la broche arrêtée, touche sur la table. Tourner la broche à la main et noter l'écart d'un côté à l'autre."),
+            (Proc::Sonde { .. }, "table") => t!("Poser l'outil sur la table avec une cale : c'est la hauteur de référence."),
+            (Proc::Sonde { .. }, _) => t!("Poser la sonde au même endroit et la palper."),
+            (Proc::Jeu(_), _) => t!("Comparateur sur la table, touche contre le porte-outil."),
+            (Proc::RefaireZ { .. }, "methode") => t!("Outil changé : retrouver le dessus de la pièce."),
+            (Proc::RefaireZ { .. }, "cale") => t!("Glisser la cale sous l'outil, descendre jusqu'à ce qu'elle frotte légèrement, puis terminer."),
+            (Proc::RefaireZ { .. }, _) => t!("Poser la sonde sur la pièce, sous l'outil."),
+            (Proc::Piece(_), "cible") => t!("Choisir ce que l'outil va toucher."),
+            (Proc::Piece(_), "sonde") => t!("Les cotes de l'outil et de la sonde se déduisent du contact."),
+            (Proc::Piece(_), _) => t!("Placer l'outil, puis palper."),
         }
         .to_owned()
     }
 
     fn contenu(&mut self, ui: &mut Ui, etape: &str, st: &Style) {
         if !self.m.connected() && !matches!(self.proc, Proc::Broche { .. }) {
-            champs::alerte(ui, st, "Se connecter à la machine, ou à l'émulateur pour s'entraîner.");
+            champs::alerte(ui, st, t!("Se connecter à la machine, ou à l'émulateur pour s'entraîner."));
             ui.add_space(6.0);
         }
         if self.confirmer(ui, st) {
@@ -1039,7 +1045,7 @@ impl Assistant for Vue<'_> {
             ui.horizontal(|ui| {
                 if self.m.status.state == MachineState::Alarm
                     && self.m.rights().unlock
-                    && champs::bouton(ui, st, "Déverrouiller", false, true).clicked()
+                    && champs::bouton(ui, st, t!("Déverrouiller"), false, true).clicked()
                 {
                     self.m.command("machine.deverrouiller", self.req);
                 }
@@ -1048,8 +1054,8 @@ impl Assistant for Vue<'_> {
         }
         if self.m.attente.is_some() {
             ui.horizontal(|ui| {
-                ui.colored_label(st.accent, "Palpage en cours...");
-                if champs::bouton(ui, st, "Arrêter", false, true).clicked() {
+                ui.colored_label(st.accent, t!("Palpage en cours..."));
+                if champs::bouton(ui, st, t!("Arrêter"), false, true).clicked() {
                     self.m.command("machine.arret", self.req);
                 }
             });
@@ -1062,13 +1068,13 @@ impl Assistant for Vue<'_> {
             Proc::Equerrage { .. } => self.equerrage(ui, etape, st),
             Proc::Planeite { .. } => self.planeite(ui, etape, st),
             Proc::Broche { diametre, ecarts } => {
-                champs::ligne(ui, st, "Diamètre balayé", |ui| champs::nombre(ui, diametre, 20.0, 400.0, "mm"));
-                champs::ligne(ui, st, "Droite moins gauche", |ui| champs::nombre(ui, &mut ecarts[0], -5.0, 5.0, "mm"));
-                champs::ligne(ui, st, "Arrière moins avant", |ui| champs::nombre(ui, &mut ecarts[1], -5.0, 5.0, "mm"));
+                champs::ligne(ui, st, t!("Diamètre balayé"), |ui| champs::nombre(ui, diametre, 20.0, 400.0, "mm"));
+                champs::ligne(ui, st, t!("Droite moins gauche"), |ui| champs::nombre(ui, &mut ecarts[0], -5.0, 5.0, "mm"));
+                champs::ligne(ui, st, t!("Arrière moins avant"), |ui| champs::nombre(ui, &mut ecarts[1], -5.0, 5.0, "mm"));
                 champs::note(
                     ui,
                     st,
-                    &format!(
+                    &tf!(
                         "Soit {} mm en X et {} mm en Y pour 100 mm. Au-delà de 0,1 mm, un surfaçage laisse des marches : caler la broche avec du clinquant. Cette mesure est notée, elle ne se corrige pas par le calcul.",
                         mm(ecarts[0] / *diametre * 100.0),
                         mm(ecarts[1] / *diametre * 100.0)
@@ -1080,36 +1086,36 @@ impl Assistant for Vue<'_> {
                 if etape == "table" {
                     self.m.shim_row(ui);
                     self.pas_a_pas(ui, st, &[1.0, 0.1, 0.01], true);
-                    if self.agir(ui, st, "La cale frotte : retenir", true) {
+                    if self.agir(ui, st, t!("La cale frotte : retenir"), true) {
                         *self.proc = Proc::Sonde { plateau: Some(self.m.status.mpos.z - self.m.shim_mm), contact: None };
                     }
                     if let Some(p) = p {
-                        champs::note(ui, st, &format!("Table à Z {} (machine)", mm(p)));
+                        champs::note(ui, st, &tf!("Table à Z {} (machine)", unites::nombre(p)));
                     }
                 } else {
                     let pret = self.sonde_prete(ui, st);
                     self.pas_a_pas(ui, st, &[1.0, 5.0], false);
-                    if self.agir(ui, st, "Palper", pret && p.is_some()) {
+                    if self.agir(ui, st, t!("Palper"), pret && p.is_some()) {
                         self.m.palper(&deux_touches(2, -1.0, 20.0, 5.0));
                     }
                     if let (Some(p), Some(c)) = (p, c) {
                         champs::note(
                             ui,
                             st,
-                            &format!("Hauteur mesurée : {} mm ; la fiche disait {} mm.", mm(c - p), mm(self.m.equipment.probe_height_mm)),
+                            &tf!("Hauteur mesurée : {} mm ; la fiche disait {} mm.", mm(c - p), mm(self.m.equipment.probe_height_mm)),
                         );
                     }
                 }
             }
             Proc::Jeu(jeu) => {
                 for (a, v) in AXES.iter().zip(jeu.iter_mut()) {
-                    champs::ligne(ui, st, &format!("Jeu en {a}"), |ui| champs::nombre(ui, v, 0.0, 2.0, "mm"));
+                    champs::ligne(ui, st, &tf!("Jeu en {a}"), |ui| champs::nombre(ui, v, 0.0, 2.0, "mm"));
                 }
-                champs::groupe(ui, st, "Aller et retour", |ui| {
+                champs::groupe(ui, st, t!("Aller et retour"), |ui| {
                     for (i, a) in AXES.iter().enumerate() {
                         ui.horizontal(|ui| {
                             for (texte, v) in
-                                [(format!("{a} : avancer de 5"), 5.0), ("avancer de 1".to_owned(), 1.0), ("revenir de 1".to_owned(), -1.0)]
+                                [(tf!("{a} : avancer de 5"), 5.0), (t!("avancer de 1").to_owned(), 1.0), (t!("revenir de 1").to_owned(), -1.0)]
                             {
                                 if self.agir(ui, st, &texte, true) {
                                     let mut d = [0.0; 3];
@@ -1123,7 +1129,7 @@ impl Assistant for Vue<'_> {
                 champs::note(
                     ui,
                     st,
-                    "Avancer de 5 mm, mettre le comparateur à zéro, avancer de 1 mm, puis revenir de 1 mm. L'écart lu est le jeu. Grbl ne le compense pas ; la fenêtre d'écriture du .nc propose d'aborder les trous et les plongées toujours du même côté.",
+                    t!("Avancer de 5 mm, mettre le comparateur à zéro, avancer de 1 mm, puis revenir de 1 mm. L'écart lu est le jeu. Grbl ne le compense pas ; la fenêtre d'écriture du .nc propose d'aborder les trous et les plongées toujours du même côté."),
                 );
             }
             Proc::RefaireZ { .. } => self.refaire_z(ui, etape, st),
@@ -1158,27 +1164,27 @@ impl Assistant for Vue<'_> {
             p.circle_filled(en(*q), 5.0, if fait { st.accent } else { st.discret });
             if let Some(v) = z.and_then(|z| z[i]) {
                 let sous = if i < 2 { vec2(0.0, -14.0) } else { vec2(0.0, 14.0) };
-                p.text(en(*q) + sous, Align2::CENTER_CENTER, mm(v - self.m.table_origin[2]), FontId::proportional(11.5), st.texte);
+                p.text(en(*q) + sous, Align2::CENTER_CENTER, unites::nombre(v - self.m.table_origin[2]), FontId::proportional(11.5), st.texte);
             }
         }
     }
 
     fn bloque(&self, etape: &str) -> Option<String> {
         if self.m.attente.is_some() {
-            return Some("Palpage en cours".to_owned());
+            return Some(t!("Palpage en cours").to_owned());
         }
         let t = match (&*self.proc, etape) {
-            (Proc::ZeroTable, "xy") if matches!(self.m.zero_step, Some(ZeroStep::Xy) | None) => "Retenir d'abord X et Y",
-            (Proc::ZeroTable, "z") if self.m.zero_step != Some(ZeroStep::Corners) => "Prendre d'abord le zéro table",
-            (Proc::Laser { broche: None }, "repere") => "Marquer ou pointer d'abord le repère",
-            (Proc::Pas { distance, mesure, axe }, "mesurer") if self.m.pas_corriges(*axe, *distance, *mesure).is_err() => "Mesure inutilisable",
-            (Proc::Planeite { .. }, "reglages") if self.m.reference != Reference::TableZero => "Faire d'abord le zéro table",
-            (Proc::Planeite { z, .. }, "points") if z.iter().any(Option::is_none) => "Il manque des points",
-            (Proc::Sonde { plateau: None, .. }, "table") => "Retenir d'abord la hauteur de la table",
-            (Proc::Sonde { contact: None, .. }, "palper") => "Palper d'abord la sonde",
-            (Proc::RefaireZ { contact: None, .. }, "sonde") => "Palper d'abord",
-            (Proc::RefaireZ { .. }, "cale") if !self.m.libre() => "Machine occupée ou déconnectée",
-            (Proc::Piece(p), "palper") if !p.fini() => "Palper d'abord",
+            (Proc::ZeroTable, "xy") if matches!(self.m.zero_step, Some(ZeroStep::Xy) | None) => t!("Retenir d'abord X et Y"),
+            (Proc::ZeroTable, "z") if self.m.zero_step != Some(ZeroStep::Corners) => t!("Prendre d'abord le zéro table"),
+            (Proc::Laser { broche: None }, "repere") => t!("Marquer ou pointer d'abord le repère"),
+            (Proc::Pas { distance, mesure, axe }, "mesurer") if self.m.pas_corriges(*axe, *distance, *mesure).is_err() => t!("Mesure inutilisable"),
+            (Proc::Planeite { .. }, "reglages") if self.m.reference != Reference::TableZero => t!("Faire d'abord le zéro table"),
+            (Proc::Planeite { z, .. }, "points") if z.iter().any(Option::is_none) => t!("Il manque des points"),
+            (Proc::Sonde { plateau: None, .. }, "table") => t!("Retenir d'abord la hauteur de la table"),
+            (Proc::Sonde { contact: None, .. }, "palper") => t!("Palper d'abord la sonde"),
+            (Proc::RefaireZ { contact: None, .. }, "sonde") => t!("Palper d'abord"),
+            (Proc::RefaireZ { .. }, "cale") if !self.m.libre() => t!("Machine occupée ou déconnectée"),
+            (Proc::Piece(p), "palper") if !p.fini() => t!("Palper d'abord"),
             _ => return None,
         };
         Some(t.to_owned())
@@ -1187,23 +1193,23 @@ impl Assistant for Vue<'_> {
     fn aide(&self, _etape: &str) -> Aide {
         let texte = match &*self.proc {
             Proc::ZeroTable => {
-                "Le zéro table dit à MakerCraft où se trouve la broche par rapport au martyr. Il vaut pour la séance et se perd après une alarme, un arrêt ou une coupure."
+                t!("Le zéro table dit à MakerCraft où se trouve la broche par rapport au martyr. Il vaut pour la séance et se perd après une alarme, un arrêt ou une coupure.")
             }
             Proc::Entrees { .. } => {
-                "Un contact qui ne s'allume jamais est mal relié ou mal déclaré. Un contact toujours allumé est inversé : voir $5 (fins de course) et $6 (sonde)."
+                t!("Un contact qui ne s'allume jamais est mal relié ou mal déclaré. Un contact toujours allumé est inversé : voir $5 (fins de course) et $6 (sonde).")
             }
-            Proc::Laser { .. } => "Le laser croix sert à viser. Il est fixé à côté de la broche ; cette procédure mesure l'écart entre les deux.",
+            Proc::Laser { .. } => t!("Le laser croix sert à viser. Il est fixé à côté de la broche ; cette procédure mesure l'écart entre les deux."),
             Proc::Pas { .. } => {
-                "Une vis qui avance de 8 mm par tour, un moteur de 200 pas et des micropas donnent un nombre de pas par mm. S'il est faux, toutes les cotes le sont dans la même proportion."
+                t!("Une vis qui avance de 8 mm par tour, un moteur de 200 pas et des micropas donnent un nombre de pas par mm. S'il est faux, toutes les cotes le sont dans la même proportion.")
             }
-            Proc::Equerrage { .. } => "Les deux diagonales d'un vrai rectangle sont égales. Leur différence donne l'angle entre X et Y.",
-            Proc::Planeite { .. } => "Sur un martyr en pente, une gravure de 0,2 mm disparaît d'un côté et devient trop profonde de l'autre.",
-            Proc::Broche { .. } => "Une broche penchée laisse des marches quand on surface, et des trous légèrement de travers.",
-            Proc::Sonde { .. } => "Une erreur sur la hauteur de la sonde se retrouve telle quelle dans la profondeur de toutes les pièces.",
-            Proc::Jeu(_) => "Quand un axe change de sens, la vis tourne un peu avant d'entraîner la table : c'est le jeu.",
-            Proc::RefaireZ { .. } => "À faire à chaque changement d'outil. Si le dessus de la pièce a été usiné, prendre le Z sur une zone intacte.",
+            Proc::Equerrage { .. } => t!("Les deux diagonales d'un vrai rectangle sont égales. Leur différence donne l'angle entre X et Y."),
+            Proc::Planeite { .. } => t!("Sur un martyr en pente, une gravure de 0,2 mm disparaît d'un côté et devient trop profonde de l'autre."),
+            Proc::Broche { .. } => t!("Une broche penchée laisse des marches quand on surface, et des trous légèrement de travers."),
+            Proc::Sonde { .. } => t!("Une erreur sur la hauteur de la sonde se retrouve telle quelle dans la profondeur de toutes les pièces."),
+            Proc::Jeu(_) => t!("Quand un axe change de sens, la vis tourne un peu avant d'entraîner la table : c'est le jeu."),
+            Proc::RefaireZ { .. } => t!("À faire à chaque changement d'outil. Si le dessus de la pièce a été usiné, prendre le Z sur une zone intacte."),
             Proc::Piece(_) => {
-                "Au contact, l'outil ferme un circuit électrique et la carte arrête l'axe. MakerCraft déduit le rayon de l'outil et l'épaisseur de la sonde."
+                t!("Au contact, l'outil ferme un circuit électrique et la carte arrête l'axe. MakerCraft déduit le rayon de l'outil et l'épaisseur de la sonde.")
             }
         };
         Aide { texte: texte.to_owned(), page: Some(crate::aide::url("machines.calibrage")) }
@@ -1211,11 +1217,11 @@ impl Assistant for Vue<'_> {
 
     fn libelle_fin(&self) -> String {
         match &*self.proc {
-            Proc::RefaireZ { .. } => "Valider le Z",
-            Proc::Piece(_) => "Poser le zéro",
-            Proc::ZeroTable => "Terminer",
-            Proc::Pas { .. } => "Écrire dans la carte",
-            _ => "Enregistrer",
+            Proc::RefaireZ { .. } => t!("Valider le Z"),
+            Proc::Piece(_) => t!("Poser le zéro"),
+            Proc::ZeroTable => t!("Terminer"),
+            Proc::Pas { .. } => t!("Écrire dans la carte"),
+            _ => t!("Enregistrer"),
         }
         .to_owned()
     }
@@ -1223,36 +1229,36 @@ impl Assistant for Vue<'_> {
     fn terminer(&mut self) -> Result<(), String> {
         let droit = self.m.rights().edit_fiche;
         if !droit && self.proc.procedure().is_some() {
-            return Err("Réservé au professeur".to_owned());
+            return Err(t!("Réservé au professeur").to_owned());
         }
         let m = self.m.status.mpos;
         match self.proc.clone() {
             Proc::ZeroTable => {}
             Proc::Entrees { vues, collees } => {
-                let noms = ["sonde", "fin de course X", "fin de course Y", "fin de course Z", "arrêt d'urgence"];
+                let noms = ["sonde", t!("fin de course X"), t!("fin de course Y"), t!("fin de course Z"), t!("arrêt d'urgence")];
                 let vus: Vec<&str> = noms.iter().zip(vues).filter_map(|(n, v)| v.then_some(*n)).collect();
-                let mut t = if vus.is_empty() { "aucun contact vu".to_owned() } else { format!("vus : {}", vus.join(", ")) };
+                let mut t = if vus.is_empty() { t!("aucun contact vu").to_owned() } else { tf!("vus : {}", vus.join(", ")) };
                 if let Some(c) = collees.filter(|c| !c.is_empty()) {
-                    t.push_str(&format!(" ; toujours actifs : {c}"));
+                    t.push_str(&tf!(" ; toujours actifs : {c}"));
                 }
                 self.m.noter_mesure(Procedure::Inputs, t, None, self.req);
             }
             Proc::Laser { broche } => {
-                let b = broche.ok_or("Repère manquant")?;
+                let b = broche.ok_or(t!("Repère manquant"))?;
                 let d = [b[0] - m.x, b[1] - m.y];
                 self.m.equipment.laser_offset_mm = d;
                 self.m.equipment.laser_cross = true;
-                self.m.noter_mesure(Procedure::LaserOffset, format!("X {} mm, Y {} mm", mm(d[0]), mm(d[1])), None, self.req);
+                self.m.noter_mesure(Procedure::LaserOffset, unites::texte(format!("X {} mm, Y {} mm", mm(d[0]), mm(d[1]))), None, self.req);
             }
             Proc::Pas { axe, distance, mesure } => {
                 let (avant, apres) = self.m.pas_corriges(axe, distance, mesure)?;
                 if !self.m.libre() {
-                    return Err("Machine occupée ou déconnectée".to_owned());
+                    return Err(t!("Machine occupée ou déconnectée").to_owned());
                 }
                 self.m.reglage_ecrire(100 + axe as u16, &format!("{apres:.3}"));
-                self.m.lose_reference("pas par mm changés");
-                let t = format!("{} : {} mm mesurés pour {}", AXES[axe], mm(mesure), mm(distance));
-                self.m.noter_mesure(Procedure::StepsPerMm, t, Some(format!("${} de {} à {}", 100 + axe, mm(avant), mm(apres))), self.req);
+                self.m.lose_reference(t!("pas par mm changés"));
+                let t = tf!("{} : {} mm mesurés pour {}", AXES[axe], mm(mesure), unites::nombre(distance));
+                self.m.noter_mesure(Procedure::StepsPerMm, t, Some(tf!("${} de {} à {}", 100 + axe, mm(avant), mm(apres))), self.req);
             }
             Proc::Equerrage { marge, mesures, ecrire, .. } => {
                 let [l, h] = rectangle(self.m.travel(), marge);
@@ -1261,68 +1267,68 @@ impl Assistant for Vue<'_> {
                 self.m.equipment.skew = if faisable { k } else { 0.0 };
                 let mut fixe = Vec::new();
                 if faisable && k != 0.0 {
-                    fixe.push(format!("{} mm sur 100 mm à l'envoi", mm(k * 100.0)));
+                    fixe.push(tf!("{} mm sur 100 mm à l'envoi", mm(k * 100.0)));
                 }
                 if ecrire && self.m.libre() {
                     for (i, s) in [sx, sy].into_iter().enumerate() {
                         if let Some(v) = self.m.valeur_reglage(100 + i as u16).filter(|_| (0.8..1.25).contains(&s) && (s - 1.0).abs() > 1e-4) {
                             self.m.reglage_ecrire(100 + i as u16, &format!("{:.3}", v * s));
                             fixe.push(format!("${} à {}", 100 + i, mm(v * s)));
-                            self.m.lose_reference("pas par mm changés");
+                            self.m.lose_reference(t!("pas par mm changés"));
                         }
                     }
                 }
-                let t = format!("Y dévie de {} mm sur 100 mm, diagonales {} et {} mm", mm(k * 100.0), mm(mesures[4]), mm(mesures[5]));
+                let t = tf!("Y dévie de {} mm sur 100 mm, diagonales {} et {} mm", mm(k * 100.0), mm(mesures[4]), mm(mesures[5]));
                 self.m.noter_mesure(Procedure::Squareness, t, (!fixe.is_empty()).then(|| fixe.join(", ")), self.req);
             }
             Proc::Planeite { marge, z, .. } => {
-                let b = self.m.bilan_planeite(marge, &z).ok_or("Il manque des points")?;
+                let b = self.m.bilan_planeite(marge, &z).ok_or(t!("Il manque des points"))?;
                 let utile = b.ecart > 0.05 && b.pente.iter().all(|p| p.abs() <= correct::LIMITE);
                 self.m.equipment.slope = if utile { b.pente } else { [0.0; 2] };
-                let t = format!("{} mm du plus bas au plus haut, {} mm hors pente", mm(b.ecart), mm(b.reste));
+                let t = tf!("{} mm du plus bas au plus haut, {} mm hors pente", mm(b.ecart), mm(b.reste));
                 let c =
-                    utile.then(|| format!("pente de {} mm en X et {} mm en Y sur 100 mm à l'envoi", mm(b.pente[0] * 100.0), mm(b.pente[1] * 100.0)));
+                    utile.then(|| tf!("pente de {} mm en X et {} mm en Y sur 100 mm à l'envoi", mm(b.pente[0] * 100.0), mm(b.pente[1] * 100.0)));
                 self.m.noter_mesure(Procedure::Flatness, t, c, self.req);
             }
             Proc::Broche { diametre, ecarts } => {
-                let t = format!("X {} mm, Y {} mm sur un cercle de {} mm", mm(ecarts[0]), mm(ecarts[1]), mm(diametre));
+                let t = tf!("X {} mm, Y {} mm sur un cercle de {} mm", mm(ecarts[0]), mm(ecarts[1]), mm(diametre));
                 self.m.noter_mesure(Procedure::SpindleSquare, t, None, self.req);
             }
             Proc::Sonde { plateau, contact } => {
-                let (p, c) = plateau.zip(contact).ok_or("Mesure incomplète")?;
+                let (p, c) = plateau.zip(contact).ok_or(t!("Mesure incomplète"))?;
                 let h = c - p;
                 if !(0.2..=80.0).contains(&h) {
-                    return Err(format!("Hauteur invraisemblable : {} mm", mm(h)));
+                    return Err(tf!("Hauteur invraisemblable : {} mm", mm(h)));
                 }
                 self.m.equipment.probe_height_mm = (h * 1000.0).round() / 1000.0;
-                self.m.noter_mesure(Procedure::ProbeHeight, format!("{} mm", mm(h)), None, self.req);
+                self.m.noter_mesure(Procedure::ProbeHeight, unites::texte(format!("{} mm", mm(h))), None, self.req);
             }
             Proc::Jeu(j) => {
-                let t = format!("X {} mm, Y {} mm, Z {} mm au comparateur", mm(j[0]), mm(j[1]), mm(j[2]));
+                let t = tf!("X {} mm, Y {} mm, Z {} mm au comparateur", mm(j[0]), mm(j[1]), mm(j[2]));
                 self.m.noter_mesure(Procedure::Backlash, t, None, self.req);
             }
             Proc::RefaireZ { sonde, contact } => {
-                let c = self.m.ctrl.as_ref().ok_or("Machine déconnectée")?;
+                let c = self.m.ctrl.as_ref().ok_or(t!("Machine déconnectée"))?;
                 let comment = if sonde {
-                    let z = contact.ok_or("Palper d'abord")? - self.m.equipment.probe_height_mm;
+                    let z = contact.ok_or(t!("Palper d'abord"))? - self.m.equipment.probe_height_mm;
                     c.set_work_origin(None, None, Some(z));
-                    format!("sonde de {} mm déduite", mm(self.m.equipment.probe_height_mm))
+                    tf!("sonde de {} mm déduite", mm(self.m.equipment.probe_height_mm))
                 } else {
                     c.set_work_z(self.m.shim_mm);
-                    format!("cale de {} mm déduite", mm(self.m.shim_mm))
+                    tf!("cale de {} mm déduite", mm(self.m.shim_mm))
                 };
                 self.m.z_pris_ici();
-                self.m.log(format!("Z refait : dessus de la pièce = Z0 ({comment}), X et Y gardés"));
+                self.m.log(tf!("Z refait : dessus de la pièce = Z0 ({comment}), X et Y gardés"));
             }
             Proc::Piece(p) => {
-                let c = self.m.ctrl.as_ref().ok_or("Machine déconnectée")?;
+                let c = self.m.ctrl.as_ref().ok_or(t!("Machine déconnectée"))?;
                 let [x, y, z] = p.zero;
                 c.set_work_origin(x, y, z);
                 if z.is_some() {
                     self.m.z_pris = Some([p.depart[0], p.depart[1]]);
                 }
-                let t: Vec<String> = AXES.iter().zip(p.zero).filter_map(|(a, v)| v.map(|v| format!("{a} {}", mm(v)))).collect();
-                self.m.log(format!("Zéro pièce posé à la sonde : {} (machine)", t.join(", ")));
+                let t: Vec<String> = AXES.iter().zip(p.zero).filter_map(|(a, v)| v.map(|v| format!("{a} {}", unites::nombre(v)))).collect();
+                self.m.log(tf!("Zéro pièce posé à la sonde : {} (machine)", t.join(", ")));
             }
         }
         Ok(())
@@ -1337,6 +1343,7 @@ impl Assistant for Vue<'_> {
 mod tests {
     use std::time::Duration;
 
+    use super::super::Run;
     use super::*;
 
     fn attendre(m: &mut Machines, quoi: impl Fn(&Machines) -> bool) {

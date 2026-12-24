@@ -9,6 +9,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use makercraft_langue::{t, tf};
 use makercraft_c2d::{self as c2d, ToolKind, ToolpathKind};
 use makercraft_dao::text::Stroke;
 use makercraft_geom::Vec2;
@@ -19,8 +20,8 @@ use super::{Cnc, Request};
 impl Cnc {
     /// Ruban, Importer > Carbide Create : ajoute le projet .c2d au projet en cours.
     pub(super) fn import_c2d(&mut self, req: &mut Vec<Request>) {
-        let Some(p) = rfd::FileDialog::new().set_title("Importer un projet Carbide Create").add_filter("Carbide Create", &["c2d"]).pick_file() else { return };
-        let msg = self.poser_c2d(&p).unwrap_or_else(|e| format!("Import impossible : {e}"));
+        let Some(p) = rfd::FileDialog::new().set_title(t!("Importer un projet Carbide Create")).add_filter(t!("Carbide Create"), &["c2d"]).pick_file() else { return };
+        let msg = self.poser_c2d(&p).unwrap_or_else(|e| tf!("Import impossible : {e}"));
         req.push(Request::Status(msg));
     }
 
@@ -42,7 +43,7 @@ impl Cnc {
             let libre = self.sketch.free_layer_name(voulu);
             let v: Vec<Stroke> = traces.iter().map(|t| Stroke { points: t.points.iter().map(|p| *p + decalage).collect(), closed: t.closed }).collect();
             formes += v.len();
-            self.sketch.add_strokes("Import Carbide Create", &libre, &v)?;
+            self.sketch.add_strokes(t!("Import Carbide Create"), &libre, &v)?;
             noms.insert(voulu.clone(), libre);
         }
         let n = i.parcours.len();
@@ -56,9 +57,9 @@ impl Cnc {
             self.project.toolpaths.push(tp);
         }
         let nom = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let mut msg = format!("{nom} importé : {formes} tracés sur {} contours, {n} parcours (trajectoires recalculées par MakerCraft)", i.calques.len());
+        let mut msg = tf!("{nom} importé : {formes} tracés sur {} contours, {n} parcours (trajectoires recalculées par MakerCraft)", i.calques.len());
         if !i.remarques.is_empty() {
-            msg.push_str(&format!(" - à vérifier : {}", i.remarques.join(" ; ")));
+            msg.push_str(&tf!(" - à vérifier : {}", i.remarques.join(" ; ")));
         }
         Ok(msg)
     }
@@ -80,7 +81,7 @@ pub(super) struct Import {
 
 fn calque_de(e: &c2d::Element) -> String {
     let n = e.layer_name.trim();
-    if n.is_empty() || n == e.layer_uuid { "Carbide Create".to_owned() } else { n.to_owned() }
+    if n.is_empty() || n == e.layer_uuid { t!("Carbide Create").to_owned() } else { n.to_owned() }
 }
 
 fn nom_parcours(tp: &c2d::Toolpath) -> String {
@@ -94,7 +95,7 @@ fn outil(t: &c2d::Tool) -> PathTool {
         ToolKind::Ball => "ballnose",
         ToolKind::VBit => "vbit",
     };
-    let name = if t.name.trim().is_empty() { format!("Outil Carbide Create n° {}", t.number) } else { t.name.trim().to_owned() };
+    let name = if t.name.trim().is_empty() { tf!("Outil Carbide Create n° {}", t.number) } else { t.name.trim().to_owned() };
     PathTool { id: String::new(), name, kind: kind.into(), diameter: t.diameter, angle: if t.kind == ToolKind::VBit { t.angle } else { 0.0 }, ..PathTool::default() }
 }
 
@@ -125,7 +126,7 @@ pub(super) fn convertir(p: &c2d::Project) -> Import {
             ToolpathKind::Drill => PathKind::Percage,
             ToolpathKind::VCarve => PathKind::GravureV,
             ToolpathKind::Other(t) => {
-                out.remarques.push(format!("Parcours « {nom} » ({t}) non repris : type inconnu de MakerCraft."));
+                out.remarques.push(tf!("Parcours « {nom} » ({t}) non repris : type inconnu de MakerCraft."));
                 continue;
             }
         };
@@ -143,10 +144,10 @@ pub(super) fn convertir(p: &c2d::Project) -> Import {
             }
         }
         if melange {
-            out.remarques.push(format!("« {nom} » usine des contours entiers : des formes choisies une à une y côtoient d'autres formes, à vérifier."));
+            out.remarques.push(tf!("« {nom} » usine des contours entiers : des formes choisies une à une y côtoient d'autres formes, à vérifier."));
         }
         if layers.is_empty() {
-            out.remarques.push(format!("Parcours « {nom} » sans forme : gardé, contours à choisir."));
+            out.remarques.push(tf!("Parcours « {nom} » sans forme : gardé, contours à choisir."));
         }
         let profondeur = (tp.end_depth - tp.start_depth).max(0.0);
         let mut t = Toolpath {
@@ -175,13 +176,13 @@ pub(super) fn convertir(p: &c2d::Project) -> Import {
         let attaches = p.elements_for(tp).iter().any(|e| e.has_tabs);
         if attaches && !tp.ignore_tabs && matches!(kind, PathKind::ContourExterieur | PathKind::ContourInterieur) {
             t.tabs.enabled = true;
-            out.remarques.push(format!("« {nom} » : attaches dessinées dans Carbide Create, remplacées par des ponts placés tout seuls."));
+            out.remarques.push(tf!("« {nom} » : attaches dessinées dans Carbide Create, remplacées par des ponts placés tout seuls."));
         }
         out.parcours.push(t);
     }
     for e in &p.elements {
         if e.contours.is_empty() {
-            out.remarques.push(format!("Forme {} ({}) sans tracé lisible, laissée de côté.", e.id, e.kind));
+            out.remarques.push(tf!("Forme {} ({}) sans tracé lisible, laissée de côté.", e.id, e.kind));
             continue;
         }
         let c = place.get(e.id.as_str()).cloned().unwrap_or_else(|| calque_de(e));

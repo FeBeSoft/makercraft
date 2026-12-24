@@ -6,6 +6,7 @@
 //! touchent ceux du creux ; il reste un jeu de colle au fond, et de quoi scier au-dessus.
 
 use eframe::egui::{self, Ui, Vec2, vec2};
+use makercraft_langue::{t, tf};
 use makercraft_assistant_parcours::OutilDispo;
 use makercraft_assistant_ui::{Aide, Assistant, Etape, Style, champs};
 use makercraft_dao::lutherie::{Board, Fretboard};
@@ -33,34 +34,34 @@ impl Touche {
 
 impl Assistant for Touche {
     fn titre(&self) -> String {
-        "Touche de guitare".to_owned()
+        t!("Touche de guitare").to_owned()
     }
 
     fn etapes(&self) -> Vec<Etape> {
-        vec![Etape::new("touche", "Touche", true)]
+        vec![Etape::new("touche", t!("Touche"), true)]
     }
 
     fn consigne(&self, _etape: &str) -> String {
-        "Trois contours sont posés : le tour, les frettes et les repères.".to_owned()
+        t!("Trois contours sont posés : le tour, les frettes et les repères.").to_owned()
     }
 
     fn contenu(&mut self, ui: &mut Ui, _etape: &str, st: &Style) {
         let s = &mut self.spec;
-        champs::ligne(ui, st, "Diapason", |ui| champs::nombre(ui, &mut s.scale, 100.0, 1500.0, "mm"));
-        champs::ligne(ui, st, "Frettes", |ui| champs::entier(ui, &mut s.frets, 1, 36, ""));
-        champs::ligne(ui, st, "Largeur au sillet", |ui| champs::nombre(ui, &mut s.nut, 10.0, 200.0, "mm"));
-        champs::ligne(ui, st, "Largeur à la 12e frette", |ui| champs::nombre(ui, &mut s.twelfth, 10.0, 200.0, "mm"));
-        champs::ligne(ui, st, "Après la dernière frette", |ui| champs::nombre(ui, &mut s.tail, 0.0, 200.0, "mm"));
-        champs::ligne(ui, st, "Retrait des traits au bord", |ui| champs::nombre(ui, &mut s.inset, 0.0, 20.0, "mm"));
-        champs::ligne(ui, st, "Sillet", |ui| champs::coche(ui, st, &mut s.zero, "Frette zéro", "Sans trait"));
-        champs::ligne(ui, st, "Diamètre des repères", |ui| champs::nombre(ui, &mut s.dots, 0.0, 20.0, "mm, 0 : aucun"));
+        champs::ligne(ui, st, t!("Diapason"), |ui| champs::nombre(ui, &mut s.scale, 100.0, 1500.0, "mm"));
+        champs::ligne(ui, st, t!("Frettes"), |ui| champs::entier(ui, &mut s.frets, 1, 36, ""));
+        champs::ligne(ui, st, t!("Largeur au sillet"), |ui| champs::nombre(ui, &mut s.nut, 10.0, 200.0, "mm"));
+        champs::ligne(ui, st, t!("Largeur à la 12e frette"), |ui| champs::nombre(ui, &mut s.twelfth, 10.0, 200.0, "mm"));
+        champs::ligne(ui, st, t!("Après la dernière frette"), |ui| champs::nombre(ui, &mut s.tail, 0.0, 200.0, "mm"));
+        champs::ligne(ui, st, t!("Retrait des traits au bord"), |ui| champs::nombre(ui, &mut s.inset, 0.0, 20.0, "mm"));
+        champs::ligne(ui, st, t!("Sillet"), |ui| champs::coche(ui, st, &mut s.zero, t!("Frette zéro"), t!("Sans trait")));
+        champs::ligne(ui, st, t!("Diamètre des repères"), |ui| champs::nombre(ui, &mut s.dots, 0.0, 20.0, t!("mm, 0 : aucun")));
         self.resultat = s.build();
         ui.add_space(6.0);
         match &self.resultat {
             Ok(b) => {
-                champs::note(ui, st, &format!("Longueur {:.1} mm, 12e frette à {:.2} mm, {:.1} mm de large au bout.", b.length, s.position(12), b.end_width));
+                champs::note(ui, st, &tf!("Longueur {:.1} mm, 12e frette à {:.2} mm, {:.1} mm de large au bout.", b.length, s.position(12), b.end_width));
                 if b.length > self.brut[0] || b.end_width.max(s.nut) > self.brut[1] {
-                    champs::alerte(ui, st, "Plus grande que le brut du projet : l'agrandir à l'étape Brut.");
+                    champs::alerte(ui, st, t!("Plus grande que le brut du projet : l'agrandir à l'étape Brut."));
                 }
                 let v: Vec<Stroke> = b.frets.iter().chain(&b.dots).cloned().collect();
                 apercu(ui, st, 130.0, &v, Some(&b.outline));
@@ -74,11 +75,11 @@ impl Assistant for Touche {
     }
 
     fn aide(&self, _etape: &str) -> Aide {
-        Aide { texte: "Les traits se gravent en un passage, avec une fraise de la largeur du tenon des frettes, souvent 0,6 mm.".to_owned(), page: Some(aide::url("cnc.touche")) }
+        Aide { texte: t!("Les traits se gravent en un passage, avec une fraise de la largeur du tenon des frettes, souvent 0,6 mm.").to_owned(), page: Some(aide::url("cnc.touche")) }
     }
 
     fn libelle_fin(&self) -> String {
-        "Placer".to_owned()
+        t!("Placer").to_owned()
     }
 
     fn terminer(&mut self) -> Result<(), String> {
@@ -140,16 +141,16 @@ impl Incrustation {
     }
 
     fn souci(&self) -> Option<String> {
-        let Some(o) = self.outils.get(self.choisi) else { return Some("Il faut une fraise en V dans la banque d'outils".to_owned()) };
+        let Some(o) = self.outils.get(self.choisi) else { return Some(t!("Il faut une fraise en V dans la banque d'outils").to_owned()) };
         if self.appui() < 0.2 {
-            return Some("Le jeu de colle prend presque toute la profondeur du creux".to_owned());
+            return Some(t!("Le jeu de colle prend presque toute la profondeur du creux").to_owned());
         }
         if self.creux > self.epaisseur || self.fond() > self.epaisseur {
-            return Some(format!("Le brut ne fait que {:.1} mm d'épaisseur", self.epaisseur));
+            return Some(tf!("Le brut ne fait que {:.1} mm d'épaisseur", self.epaisseur));
         }
         let portee = (o.outil.angle / 2.0).to_radians().tan() * self.fond().max(self.creux);
         if portee > o.outil.diameter / 2.0 {
-            return Some(format!("À cette profondeur, la fraise ouvre {:.1} mm de large : plus que son diamètre", 2.0 * portee));
+            return Some(tf!("À cette profondeur, la fraise ouvre {:.1} mm de large : plus que son diamètre", 2.0 * portee));
         }
         None
     }
@@ -176,48 +177,48 @@ impl Incrustation {
         }
         tp.stepover = tp.stepover.clamp(0.1, 0.5);
         vec![
-            Toolpath { name: "Incrustation, creux".into(), layers: self.calques.clone(), start_depth: 0.0, depth: self.creux, ..tp.clone() },
-            Toolpath { name: "Incrustation, tampon".into(), layers: vec![calque_tampon.to_owned()], start_depth: self.appui(), depth: self.fond(), plug: true, ..tp },
+            Toolpath { name: t!("Incrustation, creux").into(), layers: self.calques.clone(), start_depth: 0.0, depth: self.creux, ..tp.clone() },
+            Toolpath { name: t!("Incrustation, tampon").into(), layers: vec![calque_tampon.to_owned()], start_depth: self.appui(), depth: self.fond(), plug: true, ..tp },
         ]
     }
 }
 
 impl Assistant for Incrustation {
     fn titre(&self) -> String {
-        "Incrustation en V".to_owned()
+        t!("Incrustation en V").to_owned()
     }
 
     fn etapes(&self) -> Vec<Etape> {
-        vec![Etape::new("incrustation", "Réglages", true)]
+        vec![Etape::new("incrustation", t!("Réglages"), true)]
     }
 
     fn consigne(&self, _etape: &str) -> String {
-        "Un creux et un tampon qui s'emboîtent, gravés avec la même fraise en V.".to_owned()
+        t!("Un creux et un tampon qui s'emboîtent, gravés avec la même fraise en V.").to_owned()
     }
 
     fn contenu(&mut self, ui: &mut Ui, _etape: &str, st: &Style) {
-        champs::ligne(ui, st, "Motif", |ui| ui.label(format!("{} ({} forme(s) fermée(s))", self.calques.join(", "), self.motif.len())));
-        champs::ligne(ui, st, "Fraise en V", |ui| {
-            let nom = |o: &OutilDispo| format!("{} ({:.0}°)", o.outil.name, o.outil.angle);
+        champs::ligne(ui, st, t!("Motif"), |ui| ui.label(tf!("{} ({} forme(s) fermée(s))", self.calques.join(", "), self.motif.len())));
+        champs::ligne(ui, st, t!("Fraise en V"), |ui| {
+            let nom = |o: &OutilDispo| format!("{} ({:.0}°)", makercraft_langue::banque(&o.outil.name), o.outil.angle);
             egui::ComboBox::from_id_salt("incrustation-outil").width(300.0).selected_text(self.outils.get(self.choisi).map(nom).unwrap_or_default()).show_ui(ui, |ui| {
                 for (i, o) in self.outils.iter().enumerate() {
                     ui.selectable_value(&mut self.choisi, i, nom(o));
                 }
             });
         });
-        champs::ligne(ui, st, "Profondeur du creux", |ui| champs::nombre(ui, &mut self.creux, 0.3, 50.0, "mm"));
-        champs::ligne(ui, st, "Jeu de colle au fond", |ui| champs::nombre(ui, &mut self.colle, 0.0, 5.0, "mm"));
-        champs::ligne(ui, st, "Reste à scier au-dessus", |ui| champs::nombre(ui, &mut self.scie, 0.2, 20.0, "mm"));
-        champs::ligne(ui, st, "Marge autour du tampon", |ui| champs::nombre(ui, &mut self.marge, 2.0, 100.0, "mm"));
+        champs::ligne(ui, st, t!("Profondeur du creux"), |ui| champs::nombre(ui, &mut self.creux, 0.3, 50.0, "mm"));
+        champs::ligne(ui, st, t!("Jeu de colle au fond"), |ui| champs::nombre(ui, &mut self.colle, 0.0, 5.0, "mm"));
+        champs::ligne(ui, st, t!("Reste à scier au-dessus"), |ui| champs::nombre(ui, &mut self.scie, 0.2, 20.0, "mm"));
+        champs::ligne(ui, st, t!("Marge autour du tampon"), |ui| champs::nombre(ui, &mut self.marge, 2.0, 100.0, "mm"));
         ui.add_space(4.0);
-        champs::note(ui, st, &format!("Le tampon s'enfonce de {:.1} mm. Son dessus est retourné sur le creux, puis le support est scié à {:.1} mm de la plaque et l'excédent poncé.", self.appui().max(0.0), self.scie));
+        champs::note(ui, st, &tf!("Le tampon s'enfonce de {:.1} mm. Son dessus est retourné sur le creux, puis le support est scié à {:.1} mm de la plaque et l'excédent poncé.", self.appui().max(0.0), self.scie));
         if let Some(e) = self.souci() {
             champs::alerte(ui, st, &e);
         }
         let mut v = self.motif.clone();
         v.extend(self.tampon());
         apercu(ui, st, 230.0, &v, None);
-        champs::note(ui, st, "À gauche le creux, à droite le tampon en miroir. Il se fait souvent dans un autre bois : n'activez alors qu'un des deux parcours à la fois.");
+        champs::note(ui, st, t!("À gauche le creux, à droite le tampon en miroir. Il se fait souvent dans un autre bois : n'activez alors qu'un des deux parcours à la fois."));
     }
 
     fn bloque(&self, _etape: &str) -> Option<String> {
@@ -225,11 +226,11 @@ impl Assistant for Incrustation {
     }
 
     fn aide(&self, _etape: &str) -> Aide {
-        Aide { texte: "Une fraise étroite (60° ou moins) donne des bords plus droits et un collage plus sûr.".to_owned(), page: Some(aide::url("cnc.incrustation")) }
+        Aide { texte: t!("Une fraise étroite (60° ou moins) donne des bords plus droits et un collage plus sûr.").to_owned(), page: Some(aide::url("cnc.incrustation")) }
     }
 
     fn libelle_fin(&self) -> String {
-        "Créer".to_owned()
+        t!("Créer").to_owned()
     }
 
     fn terminer(&mut self) -> Result<(), String> {
@@ -256,18 +257,18 @@ impl Cnc {
         let d = P2::new(r[0] + ((r[2] - r[0] - b.length) / 2.0).max(0.0), (r[1] + r[3]) / 2.0);
         let place = |v: &[Stroke]| -> Vec<Stroke> { v.iter().map(|s| Stroke { points: s.points.iter().map(|p| *p + d).collect(), closed: s.closed }).collect() };
         let mut noms = Vec::new();
-        for (nom, v) in [("Touche tour", std::slice::from_ref(&b.outline)), ("Touche frettes", &b.frets), ("Touche repères", &b.dots)] {
+        for (nom, v) in [(t!("Touche tour"), std::slice::from_ref(&b.outline)), (t!("Touche frettes"), &b.frets), (t!("Touche repères"), &b.dots)] {
             if v.is_empty() {
                 continue;
             }
             let calque = self.sketch.free_layer_name(nom);
-            if let Err(e) = self.sketch.add_strokes("Touche de guitare", &calque, &place(v)) {
+            if let Err(e) = self.sketch.add_strokes(t!("Touche de guitare"), &calque, &place(v)) {
                 req.push(Request::Status(e));
                 return;
             }
-            noms.push(format!("« {calque} »"));
+            noms.push(tf!("« {calque} »"));
         }
-        req.push(Request::Status(format!("Touche posée sur les contours {}", noms.join(", "))));
+        req.push(Request::Status(tf!("Touche posée sur les contours {}", noms.join(", "))));
     }
 
     /// Contours de la sélection et leurs formes fermées.
@@ -286,7 +287,7 @@ impl Cnc {
     pub(super) fn ouvrir_incrustation(&mut self, req: &mut Vec<Request>) {
         let (calques, motif) = self.motif();
         if motif.is_empty() {
-            req.push(Request::Status("Incrustation : sélectionnez d'abord le motif, en formes fermées".into()));
+            req.push(Request::Status(t!("Incrustation : sélectionnez d'abord le motif, en formes fermées").into()));
             return;
         }
         let mut b = Bounds2::default();
@@ -297,9 +298,9 @@ impl Cnc {
     }
 
     pub(super) fn poser_incrustation(&mut self, i: &Incrustation, req: &mut Vec<Request>) {
-        let calque = self.sketch.free_layer_name("Incrustation tampon");
+        let calque = self.sketch.free_layer_name(t!("Incrustation tampon"));
         let v = i.tampon();
-        if let Err(e) = self.sketch.add_strokes("Incrustation", &calque, &v) {
+        if let Err(e) = self.sketch.add_strokes(t!("Incrustation"), &calque, &v) {
             req.push(Request::Status(e));
             return;
         }
@@ -313,7 +314,7 @@ impl Cnc {
         }
         self.selected_path = Some(self.project.toolpaths.len() - 1);
         self.step = Step::Parcours;
-        let suite = if dehors { ". Le tampon sort du brut : déplacez-le ou agrandissez la plaque" } else { "" };
-        req.push(Request::Status(format!("Incrustation : deux gravures en V ajoutées{suite}")));
+        let suite = if dehors { t!(". Le tampon sort du brut : déplacez-le ou agrandissez la plaque") } else { "" };
+        req.push(Request::Status(tf!("Incrustation : deux gravures en V ajoutées{suite}")));
     }
 }

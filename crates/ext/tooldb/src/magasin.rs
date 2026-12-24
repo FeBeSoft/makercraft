@@ -7,6 +7,7 @@
 //! comprise) et n'est jamais réattribué, même quand l'outil passe en fin de stock. Ce numéro
 //! est le `T` du G-code et celui de l'étiquette.
 
+use makercraft_langue::{n, t, tf};
 use rusqlite::{OptionalExtension, params};
 
 use crate::{Error, Result, ToolDb};
@@ -25,10 +26,10 @@ impl State {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Neuf => "neufs",
-            Self::Service => "en service",
-            Self::Use => "usés",
-            Self::Rebut => "rebut",
+            Self::Neuf => t!("neufs"),
+            Self::Service => t!("en service"),
+            Self::Use => t!("usés"),
+            Self::Rebut => t!("rebut"),
         }
     }
 
@@ -154,13 +155,13 @@ impl MoveKind {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Entree => "entrée",
-            Self::MiseEnService => "mise en service",
-            Self::Casse => "casse",
-            Self::Usure => "usure",
-            Self::RemiseEnService => "remise en service",
-            Self::Rebut => "mise au rebut",
-            Self::Inventaire => "inventaire",
+            Self::Entree => t!("entrée"),
+            Self::MiseEnService => t!("mise en service"),
+            Self::Casse => t!("casse"),
+            Self::Usure => t!("usure"),
+            Self::RemiseEnService => t!("remise en service"),
+            Self::Rebut => t!("mise au rebut"),
+            Self::Inventaire => t!("inventaire"),
         }
     }
 }
@@ -224,7 +225,7 @@ pub struct AccessoryLine {
 }
 
 /// Familles d'accessoires, dans l'ordre de l'atelier.
-pub const ACCESSORY_FAMILIES: [&str; 6] = ["Pinces ER11", "Écrous et clés", "Brides", "Sondes", "Martyrs", "Pièces à imprimer"];
+pub const ACCESSORY_FAMILIES: [&str; 6] = [n!("Pinces ER11"), n!("Écrous et clés"), n!("Brides"), n!("Sondes"), n!("Martyrs"), n!("Pièces à imprimer")];
 
 /// Commande passée à un fournisseur.
 #[derive(Debug, Clone, PartialEq)]
@@ -363,7 +364,7 @@ impl ToolDb {
         self.conn
             .query_row(&format!("SELECT {ITEM_COLS} FROM perso.stock_item WHERE number=?1"), [number], row_item)
             .optional()?
-            .ok_or_else(|| Error::NotFound(format!("outil T{number} du magasin")))
+            .ok_or_else(|| Error::NotFound(tf!("outil T{number} du magasin")))
     }
 
     /// Prochain numéro libre : jamais un numéro déjà donné, même à un outil en fin de stock.
@@ -389,7 +390,7 @@ impl ToolDb {
     /// au magasin, sinon nouvel outil avec un nouveau numéro. Renvoie le numéro.
     pub fn receive(&self, r: &Reception, date: &str) -> Result<u32> {
         if r.qty == 0 {
-            return Err(stock_err("quantité reçue nulle"));
+            return Err(stock_err(t!("quantité reçue nulle")));
         }
         self.tool(&r.tool_id)?;
         self.ensure_supplier(&r.supplier)?;
@@ -452,7 +453,7 @@ impl ToolDb {
     /// Un numéro déjà pris ou un outil déjà au magasin est laissé tel quel. Renvoie le nombre
     /// d'outils ajoutés.
     pub fn import_profile(&self, profile: &str, date: &str) -> Result<u32> {
-        let note = format!("inventaire de l'atelier {profile}");
+        let note = tf!("inventaire de l'atelier {profile}");
         let mut added = 0;
         for pt in self.profile_tools(profile)? {
             if self.profile_tool_taken(pt.number, &pt.tool.id)? {
@@ -493,7 +494,7 @@ impl ToolDb {
                 it.photo
             ],
         )?;
-        if n == 0 { Err(Error::NotFound(format!("outil T{} du magasin", it.number))) } else { Ok(()) }
+        if n == 0 { Err(Error::NotFound(tf!("outil T{} du magasin", it.number))) } else { Ok(()) }
     }
 
     /// Enregistre un mouvement et met les quantités à jour. Pour un inventaire, `qty` est le
@@ -512,7 +513,7 @@ impl ToolDb {
         let take = |c: &mut [u32; 4], s: State, what: &str| -> Result<()> {
             let v = &mut c[s as usize];
             if *v == 0 {
-                return Err(stock_err(format!("T{number} : aucun exemplaire {} pour « {what} »", s.label())));
+                return Err(stock_err(tf!("T{number} : aucun exemplaire {} pour « {what} »", s.label())));
             }
             *v -= 1;
             Ok(())
@@ -560,7 +561,7 @@ impl ToolDb {
         let before = it.counts;
         it.counts = counts;
         self.write_counts(&it)?;
-        let note = format!(
+        let note = tf!(
             "avant {} / {} / {} / {}, compté {} / {} / {} / {}",
             before[0], before[1], before[2], before[3], counts[0], counts[1], counts[2], counts[3]
         );
@@ -633,9 +634,9 @@ impl ToolDb {
             if qty == 0 {
                 continue;
             }
-            let mut reason = format!("{neuf} neuf(s), seuil {}", it.threshold);
+            let mut reason = tf!("{neuf} neuf(s), seuil {}", it.threshold);
             if worn {
-                reason.push_str(&format!(", exemplaire en service usé à {:.0} %", it.wear() * 100.0));
+                reason.push_str(&tf!(", exemplaire en service usé à {:.0} %", it.wear() * 100.0));
             }
             out.push(PurchaseLine {
                 number: it.number,
@@ -766,7 +767,7 @@ impl ToolDb {
             if qty == 0 {
                 continue;
             }
-            let reason = if a.wanted >= low { "ajouté à la liste".to_owned() } else { format!("{} en stock, seuil {}", a.qty, a.threshold) };
+            let reason = if a.wanted >= low { t!("ajouté à la liste").to_owned() } else { tf!("{} en stock, seuil {}", a.qty, a.threshold) };
             out.push(AccessoryLine { id: a.id, family: a.family, name: a.name, supplier: a.supplier, qty, reason, price_eur: a.price_eur });
         }
         out.sort_by(|a, b| a.supplier.cmp(&b.supplier).then(a.name.cmp(&b.name)));
@@ -787,7 +788,7 @@ impl ToolDb {
     /// Passe une commande d'après des lignes de la liste d'achat ; renvoie son id.
     pub fn place_order(&self, supplier: &str, lines: &[(u32, u32)], date: &str) -> Result<i64> {
         if lines.is_empty() {
-            return Err(stock_err("commande vide"));
+            return Err(stock_err(t!("commande vide")));
         }
         self.conn.execute("INSERT INTO perso.stock_order(date,supplier) VALUES(?1,?2)", params![date, supplier])?;
         let id = self.conn.last_insert_rowid();
@@ -819,7 +820,7 @@ impl ToolDb {
             return Err(Error::NotFound(format!("commande {id}")));
         };
         if o.received.is_some() {
-            return Err(stock_err(format!("commande {id} déjà reçue")));
+            return Err(stock_err(tf!("commande {id} déjà reçue")));
         }
         for (n, q) in &o.lines {
             self.record_move(*n, MoveKind::Entree, *q, &format!("commande {id}"), date)?;
