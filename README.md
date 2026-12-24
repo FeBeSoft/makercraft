@@ -120,6 +120,7 @@ Interopérabilité : MakerCraft lit les fichiers d'autres logiciels dans le resp
 ## Liens / Links
 
 - Site : [makercraft.fe-be.fr](https://makercraft.fe-be.fr)
+- Auteur / Author : FIRRE Emmanuel (FeBe, [@FeBeSoft](https://github.com/FeBeSoft))
 - Contact : [makercraft@fe-be.fr](mailto:makercraft@fe-be.fr)
 - Soutien / Support : [Patreon FeBeSoft](https://www.patreon.com/c/FeBeSoft) (le logiciel est et restera gratuit / the software is and will remain free)
 
