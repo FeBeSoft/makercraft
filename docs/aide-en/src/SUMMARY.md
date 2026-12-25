@@ -40,3 +40,7 @@
 
 - [Modes, students and queue](classe.md)
 - [Storing projects in the Nuage](classe-webdav.md)
+
+# Taking part
+
+- [Translating MakerCraft](traduire.md)

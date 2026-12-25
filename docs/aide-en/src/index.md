@@ -8,6 +8,8 @@ MakerCraft opens in the language of Windows, or in English if there is no transl
 
 A language is a plain text file (TSV), opened with Excel or any editor. To add one, copy `langues/modele.tsv` under the code of the language (`de.tsv`, `es.tsv`...), fill in the last column and leave the words between braces as they are. Lines left empty are shown in English. The names of the supplied tools, the PDF sheets and the labels follow the chosen language too; names you typed yourself stay as they are.
 
+Is your language missing? We are looking for volunteers: see [Translating MakerCraft](traduire.md).
+
 ## Getting started
 
 MakerCraft opens on a screen with your recent projects, an empty project and the templates. You can bring it back from the File menu, and turn it off in Options, General.

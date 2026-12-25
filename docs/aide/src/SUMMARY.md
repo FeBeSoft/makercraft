@@ -40,3 +40,7 @@
 
 - [Modes, élèves et file d'attente](classe.md)
 - [Ranger ses projets dans le Nuage](classe-webdav.md)
+
+# Participer
+
+- [Traduire MakerCraft](traduire.md)
