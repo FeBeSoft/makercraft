@@ -1,6 +1,6 @@
 # Dessin
 
-On trace ici les contours que la fraise suivra. Un contour est un calque : mettez les perçages sur l'un, la découpe sur un autre, et chaque parcours prendra le sien.
+On trace ici les contours que la fraise suivra. Un contour est un calque : mettez les perçages sur l'un, la découpe sur un autre, et chaque parcours prendra le sien. Dans la liste des contours, glissez un nom ou sa pastille de couleur pour changer l'ordre ; il est gardé avec le projet.
 
 Lancez une commande depuis le ruban, puis cliquez les points dans la vue ou tapez leurs valeurs. La ligne sous la vue dit toujours ce que la commande attend. Pendant qu'elle tourne, cette zone d'aide montre la page de la commande.
 

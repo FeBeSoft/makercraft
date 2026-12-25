@@ -1,12 +1,14 @@
-//! Perçage pas à pas : le trou (contour et type), l'outil, la configuration du perçage, la
-//! fraisure au second outil s'il en faut un, puis les valeurs de coupe. La vue en coupe du trou
+//! Perçage pas à pas (t416) : le contour, le type de trou, l'outil, le perçage (diamètre et
+//! profondeurs), la fraisure au second outil s'il en faut un, puis l'ébauche et la finition. La vue en coupe du trou
 //! obtenu reste à droite, sur toute la hauteur de l'assistant, à chaque étape.
 
-use eframe::egui::{self, Align2, CornerRadius, FontFamily, FontId, Rect, RichText, Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
+use eframe::egui::{self, FontFamily, FontId, Rect, RichText, Sense, Ui, vec2};
 use makercraft_langue::{t, tc, tf, unites};
+use makercraft_assistant_ui::dessins::Planche;
 use makercraft_assistant_ui::{Etape, Style, champs};
 use makercraft_mkc::{Counterbore, Countersink, HoleKind, Keyhole, METRIC_THREADS, PathKind, ThreadMill, Toolpath};
 
+use super::types::{carte, rangees};
 use super::{Cone, Parcours, valeur};
 use crate::coupe::{Trou, coupe_trou, niveaux};
 use crate::outils::{cote, proposer, proposer_genres, proposer_pointage};
@@ -137,6 +139,17 @@ impl Parcours {
         self.tp.drill.diameter.filter(|d| *d > 0.0).or_else(|| self.diametre())
     }
 
+    /// Le diamètre des trous se règle ici, sans toucher au dessin (t399) ; le taraudage et
+    /// l'alésage ont déjà leur propre cote.
+    pub(super) fn diametre_libre(&self) -> bool {
+        !matches!(self.trou, TypeTrou::Taraude | TypeTrou::Alesage | TypeTrou::Pointage | TypeTrou::Serrure)
+    }
+
+    /// Diamètre d'où partent les réglages du type de trou.
+    pub(super) fn diametre_de_base(&self) -> Option<f64> {
+        if self.diametre_libre() { self.diametre_usine() } else { self.diametre() }
+    }
+
     /// Vis dont le trou de passage, ou le diamètre nominal, va à `d`.
     pub(super) fn vis(d: f64) -> Option<(f64, f64, f64, f64, f64)> {
         VIS.iter().copied().find(|v| (v.1 - d).abs() < 0.16 || (v.0 - d).abs() < 0.05)
@@ -149,7 +162,8 @@ impl Parcours {
 
     /// Outil proposé selon le type de trou et la méthode.
     pub(super) fn proposer_trou(&self) -> Option<(usize, String)> {
-        let (ctx, l, only) = (&self.ctx, &self.tp.layers, self.tp.drill.only);
+        let only = self.tp.drill.diameter.filter(|d| self.diametre_libre() && *d > 0.0).or(self.tp.drill.only);
+        let (ctx, l) = (&self.ctx, &self.tp.layers);
         match self.trou {
             TypeTrou::Pointage => proposer_pointage(ctx, l),
             TypeTrou::Taraude if self.tp.drill.thread.is_some() => proposer_genres(&["thread"], ctx, l, None, false),
@@ -169,13 +183,14 @@ impl Parcours {
         }
         self.regler_profond();
         self.tp.drill.hole = self.trou.genre();
-        let d = self.diametre().unwrap_or(self.tp.tool.diameter);
+        let d = self.diametre_de_base().unwrap_or(self.tp.tool.diameter);
+        let libre = self.diametre_libre();
         let vis = Self::vis(d);
         let tete = vis.map_or((d * 20.0).round() / 10.0, |v| v.2);
         let (lame, lame_prof) = vis.map_or(((d * 19.0).round() / 10.0, d), |v| (v.3, v.4));
         let seule = self.tp.interpolated();
         let drill = &mut self.tp.drill;
-        if !matches!(self.trou, TypeTrou::Taraude | TypeTrou::Alesage) {
+        if !libre && !matches!(self.trou, TypeTrou::Taraude | TypeTrou::Alesage) {
             drill.diameter = None;
         }
         if self.trou != TypeTrou::Taraude {
@@ -320,6 +335,13 @@ impl Parcours {
         }
     }
 
+    /// La fraise tourne dans le trou : elle a une passe de finition. Un foret, ou une fraise au
+    /// diamètre du trou, n'en a pas : l'outil y plonge.
+    fn finit(&self) -> bool {
+        let d = &self.tp.drill;
+        self.tp.interpolated() && (d.countersink.is_some() || d.counterbore.is_some() || self.diametre_usine().is_none_or(|x| x >= self.tp.tool.diameter + 0.02))
+    }
+
     pub(super) fn etapes_percage(&self) -> Vec<Etape> {
         let deux = self.deux_outils();
         let second = match self.trou {
@@ -328,21 +350,25 @@ impl Parcours {
             _ => t!("Fraisure, outil 2"),
         };
         vec![
-            Etape::new("trou", t!("Trou à percer"), true),
+            Etape::new("contour", t!("Contour à percer"), true),
+            Etape::new("trou", t!("Type de trou"), true),
             Etape::new("profil", t!("Profil"), !self.profils_compatibles().is_empty()),
             Etape::new("outil", if deux { t!("Outil 1, le perçage") } else { t!("Outil") }, true),
             Etape::new("percage", if deux { t!("Perçage, outil 1") } else { t!("Perçage") }, true),
             Etape::new("fraisure", second, deux),
-            Etape::new("coupe", t!("Valeurs de coupe"), true),
+            Etape::new("ebauche", if self.finit() { t!("Coupe : ébauche") } else { t!("Valeurs de coupe") }, true),
+            Etape::new("finition", t!("Coupe : finition"), self.finit()),
         ]
     }
 
     pub(super) fn consigne_percage(&self, etape: &str) -> String {
         match etape {
-            "trou" => t!("Choisis le contour qui porte les cercles, puis le type de trou."),
+            "contour" => t!("Choisis le contour qui porte les cercles à percer. Il reste modifiable plus tard, dans les réglages du parcours."),
+            "trou" => t!("Choisis le type de trou ; l'aperçu à droite suit."),
             "profil" => t!("Des réglages déjà enregistrés conviennent à ce trou."),
             "outil" => t!("L'outil proposé peut être remplacé par un autre de la liste."),
-            "percage" => t!("Profondeur du trou, depuis le dessus du brut, et façon de le faire."),
+            "percage" => t!("Diamètre et profondeur du trou, et façon de le faire."),
+            "finition" => t!("La même fraise reprend la paroi en hélice, pour un trou net et à la cote."),
             "fraisure" if self.trou == TypeTrou::Lame => t!("La fraise à lamer creuse la place de la tête de vis, avant le perçage."),
             "fraisure" if self.trou == TypeTrou::Chanfrein => t!("La fraise conique casse l'arête du trou, avant le perçage."),
             "fraisure" => t!("La fraise conique fait le cône de la tête de vis, avant le perçage."),
@@ -354,6 +380,7 @@ impl Parcours {
     pub(super) fn contenu_percage(&mut self, ui: &mut Ui, etape: &str, st: &Style) {
         self.accorder();
         match etape {
+            "contour" => self.page_contour(ui, st),
             "trou" => self.page_trou(ui, st),
             "profil" => self.page_profils(ui, st),
             "outil" => {
@@ -362,16 +389,22 @@ impl Parcours {
             }
             "percage" => self.page_config(ui, st),
             "fraisure" => self.page_fraisure(ui, st),
+            "finition" => {
+                self.page_finir(ui, st);
+                self.groupe_garder(ui, st);
+            }
             _ => {
                 self.page_valeurs(ui, st);
-                self.groupe_garder(ui, st);
+                if !self.finit() {
+                    self.groupe_garder(ui, st);
+                }
             }
         }
     }
 
     pub(super) fn bloque_percage(&self, etape: &str) -> Option<String> {
         match etape {
-            "trou" if self.tp.layers.is_empty() => Some(t!("Choisir le contour à percer").to_owned()),
+            "contour" if self.tp.layers.is_empty() => Some(t!("Choisir le contour à percer").to_owned()),
             "outil" if self.tp.tool.diameter <= 0.0 || (!self.outil_choisi && self.conseil.is_none()) => Some(t!("Choisir un outil").to_owned()),
             "percage" if self.tp.start_depth >= self.tp.depth - 1e-6 => Some(t!("La profondeur totale doit dépasser celle de départ").to_owned()),
             "percage" if self.trou == TypeTrou::Etage && self.tp.drill.steps.is_empty() => Some(t!("Ajouter au moins un étage").to_owned()),
@@ -382,8 +415,36 @@ impl Parcours {
         }
     }
 
-    /// Étape 1 : nom, contour, cercles et type de trou.
-    fn page_trou(&mut self, ui: &mut Ui, st: &Style) {
+    /// Diamètre des trous choisis, modifiable sans toucher au dessin ; vrai s'il change.
+    fn choix_diametre(&mut self, ui: &mut Ui, st: &Style) -> bool {
+        let Some(dessine) = self.diametre().filter(|_| self.diametre_libre()) else { return false };
+        let avant = self.diametre_usine().unwrap_or(dessine);
+        let mut d = avant;
+        champs::ligne(ui, st, t!("Diamètre des trous"), |ui| {
+            champs::nombre(ui, &mut d, 0.2, 200.0, "mm");
+            if champs::bouton(ui, st, t!("Comme le dessin"), false, (d - dessine).abs() > 1e-6).clicked() {
+                d = dessine;
+            }
+        });
+        if (d - avant).abs() < 1e-9 {
+            if (d - dessine).abs() > 1e-6 {
+                champs::note(ui, st, &tf!("Les cercles dessinés font Ø {} mm. Le dessin ne change pas, seul ce parcours perce à Ø {} mm.", cote(dessine), cote(d)));
+            }
+            return false;
+        }
+        self.tp.drill.diameter = ((d - dessine).abs() > 1e-6).then_some(d);
+        // fraisure, chanfrein et lamage suivent le nouveau diamètre
+        self.tp.drill.countersink = None;
+        self.tp.drill.counterbore = None;
+        if self.rang.is_none() {
+            self.cone = None;
+        }
+        self.accorder();
+        true
+    }
+
+    /// Étape 1 : nom, contour et cercles à percer ; le dessin est à droite.
+    fn page_contour(&mut self, ui: &mut Ui, st: &Style) {
         champs::ligne(ui, st, t!("Nom du parcours"), |ui| champs::texte(ui, &mut self.tp.name, t!("nom"), 260.0));
         ui.add_space(4.0);
         if self.ctx.calques.is_empty() {
@@ -407,58 +468,50 @@ impl Parcours {
         };
         let mut pris = None;
         champs::ligne(ui, st, t!("Contour"), |ui| {
-            egui::ComboBox::from_id_salt("percage-contour").width(320.0).selected_text(choisi).show_ui(ui, |ui| {
+            egui::ComboBox::from_id_salt("percage-contour").width(300.0).selected_text(choisi).show_ui(ui, |ui| {
                 for i in &liste {
                     let c = &self.ctx.calques[*i];
                     let seul = self.tp.layers.len() == 1 && self.tp.layers[0] == c.nom;
                     if ui.selectable_label(seul, texte(c)).clicked() {
-                        pris = Some(c.nom.clone());
+                        pris = Some(*i);
                     }
                 }
             });
         });
-        let mut change = false;
-        if let Some(nom) = pris {
-            self.tp.layers = vec![nom];
-            self.tp.drill.only = None;
-            change = true;
+        if let Some(i) = pris {
+            self.basculer_calque(i);
         }
-        if !self.ctx.eleve {
-            change |= self.choix_trous(ui, st);
+        if !self.ctx.eleve && self.choix_trous(ui, st) {
+            self.contour_change();
         }
-        if change && self.rang.is_none() {
-            self.proposer_outil();
+        if let Some(d) = self.diametre() {
+            champs::note(ui, st, &tf!("Cercles de Ø {} mm au dessin. Le diamètre percé se règle à l'étape Perçage.", cote(d)));
         }
-        ui.add_space(8.0);
-        champs::groupe(ui, st, t!("Type de trou"), |ui| {
-            let mut pris = None;
-            ui.horizontal_wrapped(|ui| {
-                for t in TypeTrou::TOUS {
-                    if vignette(ui, st, t, self.trou == t).clicked() {
-                        pris = Some(t);
-                    }
-                }
-            });
-            if let Some(t) = pris {
-                self.choisir_type(t);
-            }
-            ui.add_space(4.0);
-            champs::note(
-                ui,
-                st,
-                match self.trou {
-                    TypeTrou::Simple => t!("Un trou droit. Au foret à son diamètre, ou à la fraise droite plus petite qui tourne dans le trou."),
-                    TypeTrou::Fraise => t!("Un trou droit évasé en haut pour noyer la tête d'une vis. Avec un foret, une fraise conique fait la fraisure avant : deux parcours liés. Avec une fraise droite plus petite que le trou, tout se fait en un seul parcours."),
-                    TypeTrou::Chanfrein => t!("Un trou droit dont l'arête du haut est cassée en cône : plus propre, et la vis entre mieux. Fraise conique à part, ou la même fraise droite."),
-                    TypeTrou::Lame => t!("Un trou droit avec un logement cylindrique en haut, pour une vis à tête cylindrique (CHC). Fraise à lamer au diamètre du lamage, ou une seule fraise droite qui tourne."),
-                    TypeTrou::Taraude => t!("Pour une vis qui se visse dans la pièce. L'avant-trou au bon diamètre, taraudé ensuite à la main, ou le filet usiné avec une fraise à fileter."),
-                    TypeTrou::Alesage => t!("Un trou déjà fait, agrandi et fini à une cote précise par une fraise droite qui tourne dedans."),
-                    TypeTrou::Pointage => t!("Une petite empreinte de 0,5 mm à la pointe à graver : le foret qui passe ensuite ne dévie pas."),
-                    TypeTrou::Etage => t!("Plusieurs diamètres dans le même axe, du plus large en haut au plus étroit au fond. Une seule fraise droite qui tourne, ou un outil par étage."),
-                    TypeTrou::Serrure => t!("Une fente au dos de la pièce, plus large au fond, pour l'accrocher au mur sur une tête de vis. La fraise en T plonge au centre du cercle, glisse, puis revient avant de remonter."),
-                },
-            );
-        });
+    }
+
+    /// Étape 2 : le type de trou, par une vignette.
+    fn page_trou(&mut self, ui: &mut Ui, st: &Style) {
+        let actuel = self.trou;
+        let pris = rangees(ui, TypeTrou::TOUS.len(), |ui, i, large| vignette(ui, st, TypeTrou::TOUS[i], TypeTrou::TOUS[i] == actuel, large).clicked());
+        if let Some(i) = pris {
+            self.choisir_type(TypeTrou::TOUS[i]);
+        }
+        ui.add_space(6.0);
+        champs::note(
+            ui,
+            st,
+            match self.trou {
+                TypeTrou::Simple => t!("Un trou droit. Au foret à son diamètre, ou à la fraise droite plus petite qui tourne dans le trou."),
+                TypeTrou::Fraise => t!("Un trou droit évasé en haut pour noyer la tête d'une vis. Avec un foret, une fraise conique fait la fraisure avant : deux parcours liés. Avec une fraise droite plus petite que le trou, tout se fait en un seul parcours."),
+                TypeTrou::Chanfrein => t!("Un trou droit dont l'arête du haut est cassée en cône : plus propre, et la vis entre mieux. Fraise conique à part, ou la même fraise droite."),
+                TypeTrou::Lame => t!("Un trou droit avec un logement cylindrique en haut, pour une vis à tête cylindrique (CHC). Fraise à lamer au diamètre du lamage, ou une seule fraise droite qui tourne."),
+                TypeTrou::Taraude => t!("Pour une vis qui se visse dans la pièce. L'avant-trou au bon diamètre, taraudé ensuite à la main, ou le filet usiné avec une fraise à fileter."),
+                TypeTrou::Alesage => t!("Un trou déjà fait, agrandi et fini à une cote précise par une fraise droite qui tourne dedans."),
+                TypeTrou::Pointage => t!("Une petite empreinte de 0,5 mm à la pointe à graver : le foret qui passe ensuite ne dévie pas."),
+                TypeTrou::Etage => t!("Plusieurs diamètres dans le même axe, du plus large en haut au plus étroit au fond. Une seule fraise droite qui tourne, ou un outil par étage."),
+                TypeTrou::Serrure => t!("Une fente au dos de la pièce, plus large au fond, pour l'accrocher au mur sur une tête de vis. La fraise en T plonge au centre du cercle, glisse, puis revient avant de remonter."),
+            },
+        );
     }
 
     /// Étape Outil d'un trou évasé ou taraudé : la méthode, avant la liste des outils.
@@ -505,7 +558,7 @@ impl Parcours {
 
     /// Réglages propres au type de trou : vis, filetage, cote d'alésage.
     fn groupe_type(&mut self, ui: &mut Ui, st: &Style) {
-        let dessine = self.diametre();
+        let dessine = self.diametre_de_base();
         let seule = self.tp.interpolated();
         match self.trou {
             TypeTrou::Taraude => {
@@ -590,8 +643,14 @@ impl Parcours {
         }
     }
 
-    /// Étape 3 : profondeurs, hauteur du brut, et façon de faire le trou avec l'outil 1.
+    /// Diamètre, profondeurs, hauteur du brut, et façon de faire le trou avec l'outil 1.
     fn page_config(&mut self, ui: &mut Ui, st: &Style) {
+        if self.diametre_libre() && self.diametre().is_some() {
+            let change = champs::groupe(ui, st, t!("Diamètre"), |ui| self.choix_diametre(ui, st));
+            if change && self.rang.is_none() {
+                self.proposer_outil();
+            }
+        }
         self.groupe_type(ui, st);
         let epaisseur = self.ctx.epaisseur;
         let trou = self.diametre_usine();
@@ -715,7 +774,7 @@ impl Parcours {
         });
     }
 
-    /// Étape 4, deux outils seulement : la fraisure à la fraise conique.
+    /// Deux outils seulement : la fraisure à la fraise conique.
     fn page_fraisure(&mut self, ui: &mut Ui, st: &Style) {
         let min = self.tp.tool.diameter;
         let libelle = match self.trou {
@@ -772,7 +831,7 @@ impl Parcours {
         }
     }
 
-    /// Dernière étape : ébauche et finition de l'outil 1, puis l'outil 2.
+    /// Ébauche de l'outil 1, puis l'outil 2.
     fn page_valeurs(&mut self, ui: &mut Ui, st: &Style) {
         let second = self.nom_second();
         let origine = self.origine();
@@ -795,22 +854,6 @@ impl Parcours {
             let n = if interpole { niveaux_ebauche(&self.tp) } else { niveaux(&self.tp).len() };
             champs::note(ui, st, &if interpole { tf!("{n} niveau(x) d'ébauche par trou.") } else { tf!("{n} plongée(s) par trou.") });
         });
-        if interpole {
-            let d = &mut self.tp.drill;
-            let fraisure = d.countersink.is_some();
-            champs::groupe(ui, st, t!("Finition, même outil"), |ui| {
-                champs::ligne(ui, st, t!("Surépaisseur laissée"), |ui| champs::nombre(ui, &mut d.finish_stock, 0.0, 1.0, "mm"));
-                if d.finish_stock <= 0.0 {
-                    champs::note(ui, st, t!("Sans surépaisseur, l'ébauche va directement au diamètre : pas de passe de finition."));
-                } else {
-                    champs::note(ui, st, t!("L'ébauche laisse cette épaisseur sur la paroi ; une hélice la reprend ensuite jusqu'au fond, à la même avance."));
-                }
-                if fraisure {
-                    champs::ligne(ui, st, t!("Passes dans la fraisure"), |ui| champs::nombre(ui, &mut d.cone_pass_pct, 1.0, 50.0, t!("% de sa profondeur")));
-                    champs::note(ui, st, t!("La fraise droite descend dans le cône par passes et y laisse de petites marches. Chaque passe vaut ce pourcentage de la profondeur de la fraisure : 10 % par défaut, à affiner par des essais."));
-                }
-            });
-        }
         if let Some(c) = self.cone.as_mut().filter(|c| c.outil) {
             let o = self.ctx.outils.iter().find(|o| o.outil.same(&c.tp.tool)).and_then(|o| o.coupe.clone());
             let o = o.as_ref();
@@ -826,6 +869,24 @@ impl Parcours {
         }
     }
 
+    /// Finition d'un trou fait en tournant.
+    fn page_finir(&mut self, ui: &mut Ui, st: &Style) {
+        let d = &mut self.tp.drill;
+        let fraisure = d.countersink.is_some();
+        champs::groupe(ui, st, t!("Finition, même outil"), |ui| {
+            champs::ligne(ui, st, t!("Surépaisseur laissée"), |ui| champs::nombre(ui, &mut d.finish_stock, 0.0, 1.0, "mm"));
+            if d.finish_stock <= 0.0 {
+                champs::note(ui, st, t!("Sans surépaisseur, l'ébauche va directement au diamètre : pas de passe de finition."));
+            } else {
+                champs::note(ui, st, t!("L'ébauche laisse cette épaisseur sur la paroi ; une hélice la reprend ensuite jusqu'au fond, à la même avance."));
+            }
+            if fraisure {
+                champs::ligne(ui, st, t!("Passes dans la fraisure"), |ui| champs::nombre(ui, &mut d.cone_pass_pct, 1.0, 50.0, t!("% de sa profondeur")));
+                champs::note(ui, st, t!("La fraise droite descend dans le cône par passes et y laisse de petites marches. Chaque passe vaut ce pourcentage de la profondeur de la fraisure : 10 % par défaut, à affiner par des essais."));
+            }
+        });
+    }
+
     /// Vue en coupe du trou, sur toute la hauteur, et ce que fait chaque outil.
     pub(super) fn apercu_percage(&mut self, ui: &mut Ui, st: &Style) {
         self.accorder();
@@ -839,10 +900,19 @@ impl Parcours {
         let t = Trou { tp: &self.tp, fraisure, diametre: self.diametre_usine(), epaisseur: self.ctx.epaisseur };
         let bas = 118.0;
         let h = (ui.available_height() - bas).max(160.0);
+        let haut = ui.cursor().min;
+        let cadre = Rect::from_min_size(haut, vec2(ui.available_width(), h));
         if self.relief {
             t.relief(ui, st, h);
         } else {
             coupe_trou(ui, st, &t, h);
+        }
+        // un clic sur la vue passe de la coupe au relief, et retour
+        let clic = ui.interact(cadre, ui.scope_id().with("percage-vue"), Sense::click());
+        clic.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, t!("Changer de vue")));
+        let clic = clic.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(if self.relief { t!("Un clic : la coupe cotée") } else { t!("Un clic : la vue en relief") });
+        if clic.clicked() {
+            self.relief = !self.relief;
         }
         ui.add_space(6.0);
         let deux = fraisure.is_some();
@@ -856,9 +926,13 @@ impl Parcours {
         }
         let quoi = if deux { t!("2. Perçage") } else { t!("Perçage") };
         let detail = if self.tp.interpolated() {
-            let fin = if self.tp.drill.finish_stock > 0.0 { t!(" puis hélice de finition") } else { "" };
+            let fin = if self.finit() && self.tp.drill.finish_stock > 0.0 { t!(" puis hélice de finition") } else { "" };
             let cone = if self.tp.drill.countersink.is_some() { t!(", fraisure comprise") } else { "" };
-            tf!("{}, tourne dans le trou : {} niveau(x){fin}{cone}", nom_outil(&self.tp), niveaux_ebauche(&self.tp))
+            if self.finit() {
+                tf!("{}, tourne dans le trou : {} niveau(x){fin}{cone}", nom_outil(&self.tp), niveaux_ebauche(&self.tp))
+            } else {
+                tf!("{}, {} plongée(s) par trou", nom_outil(&self.tp), niveaux_ebauche(&self.tp))
+            }
         } else {
             tf!("{}, {} plongée(s) par trou", nom_outil(&self.tp), niveaux(&self.tp).len())
         };
@@ -869,12 +943,14 @@ impl Parcours {
 /// Texte d'aide de chaque étape.
 pub(super) fn aide(etape: &str) -> &'static str {
     match etape {
-        "trou" => t!("Un contour = un calque du dessin. Seuls ses cercles sont percés ; « Cercles à percer » en garde un seul diamètre quand il y en a plusieurs."),
+        "contour" => t!("Un contour = un calque du dessin. Seuls ses cercles sont percés ; « Cercles à percer » en garde un seul diamètre quand il y en a plusieurs."),
         "outil" => t!("Un foret au diamètre des trous va le plus vite. Une fraise droite plus petite tourne dans le trou : elle fait n'importe quel diamètre, et même la fraisure."),
+        "trou" => t!("Le type décide de la forme du haut et du fond du trou, et de l'outil proposé à l'étape suivante. Il se change à tout moment."),
+        "finition" => t!("Une finition légère (0,1 mm) donne une paroi nette et un diamètre juste. Mesure le premier trou, puis corrige."),
         "profil" => t!("Un profil garde l'outil, les profondeurs et les vitesses d'un perçage déjà réglé. Il n'apparaît que pour le même type de trou, au même diamètre."),
-        "percage" => t!("La profondeur se compte depuis le dessus du brut. « Tout le brut » perce juste l'épaisseur ; 0,2 mm de plus garantit que le trou débouche."),
+        "percage" => t!("La profondeur se compte depuis le dessus du brut. Le diamètre est celui du dessin tant que tu ne le changes pas. « Tout le brut » perce juste l'épaisseur ; 0,2 mm de plus garantit que le trou débouche."),
         "fraisure" => t!("Une vis à tête conique métrique demande 90°, son diamètre en surface est celui de la tête. Un lamage pour vis CHC fait la tête plus un jeu, et sa profondeur la hauteur de la tête plus 0,4 mm."),
-        _ => t!("La profondeur par niveau et la rotation viennent de la banque d'outils. Une finition légère (0,1 mm) donne une paroi nette et un diamètre juste."),
+        _ => t!("La profondeur par niveau et la rotation viennent de la banque d'outils."),
     }
 }
 
@@ -889,140 +965,17 @@ fn nom_outil(tp: &Toolpath) -> String {
     format!("{}{}", tp.tool.number.map(|n| format!("T{n} ")).unwrap_or_default(), makercraft_langue::banque(&tp.tool.name))
 }
 
-/// Vignette d'un type de trou : un petit dessin en coupe et son nom.
-fn vignette(ui: &mut Ui, st: &Style, t: TypeTrou, choisi: bool) -> egui::Response {
-    let (r, resp) = ui.allocate_exact_size(vec2(132.0, 118.0), Sense::click());
-    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, choisi, t.titre()));
-    if !ui.is_rect_visible(r) {
-        return resp;
-    }
-    let p = ui.painter();
-    let fond = if choisi { st.accent_doux } else if resp.hovered() { st.survol } else { st.carte };
-    p.rect_filled(r, CornerRadius::same(10), fond);
-    p.rect_stroke(r, CornerRadius::same(10), Stroke::new(if choisi { 1.6 } else { 1.0 }, if choisi { st.accent } else { st.filet }), StrokeKind::Inside);
-    // le brut en coupe
-    let zone = Rect::from_min_size(r.min + vec2(20.0, 14.0), vec2(r.width() - 40.0, 58.0));
-    let brut = Rect::from_min_max(pos2(zone.left(), zone.top() + 14.0), zone.max);
-    p.rect_filled(brut, CornerRadius::same(2), Style::melange(st.carte, st.texte, 0.25));
-    let c = brut.center().x;
-    let (h, b) = (brut.top(), brut.bottom());
-    let trait_trou = Stroke::new(1.6, if choisi { st.accent } else { st.texte });
-    // le trou : morceaux convexes remplis, puis le profil en un seul trait
-    let mut morceaux = vec![];
-    let profil: Vec<egui::Pos2> = match t {
-        TypeTrou::Simple => {
-            morceaux.push(vec![pos2(c - 7.0, h), pos2(c + 7.0, h), pos2(c + 7.0, b), pos2(c - 7.0, b)]);
-            vec![pos2(c - 7.0, h), pos2(c - 7.0, b), pos2(c + 7.0, b), pos2(c + 7.0, h)]
+/// Dessins des types de trou, dans l'ordre de [`TypeTrou::TOUS`].
+const DESSINS: &[u8] = include_bytes!("../../../../../assets/branding/percage.png");
+
+/// Vignette d'un type de trou : son dessin en coupe et son nom.
+fn vignette(ui: &mut Ui, st: &Style, t: TypeTrou, choisi: bool, large: f32) -> egui::Response {
+    let planche = TypeTrou::TOUS.iter().position(|x| *x == t).zip(Planche::charger(ui.ctx(), "percage", DESSINS));
+    carte(ui, st, t.titre(), t.detail(), choisi, large, |p, zone, etat| {
+        if let Some((k, d)) = planche {
+            // l'orange marque la surface usinée, le bleu l'outil
+            let encres = [st.accent, Style::melange(st.carte, st.texte, 0.78), st.bleu];
+            d.peindre(p, zone, k, encres.map(|c| etat.teinte(c, st.faible)));
         }
-        TypeTrou::Fraise => {
-            let f = h + 12.0;
-            morceaux.push(vec![pos2(c - 19.0, h), pos2(c + 19.0, h), pos2(c + 7.0, f), pos2(c - 7.0, f)]);
-            morceaux.push(vec![pos2(c - 7.0, f), pos2(c + 7.0, f), pos2(c + 7.0, b), pos2(c - 7.0, b)]);
-            vec![pos2(c - 19.0, h), pos2(c - 7.0, f), pos2(c - 7.0, b), pos2(c + 7.0, b), pos2(c + 7.0, f), pos2(c + 19.0, h)]
-        }
-        TypeTrou::Chanfrein => {
-            let f = h + 5.0;
-            morceaux.push(vec![pos2(c - 12.0, h), pos2(c + 12.0, h), pos2(c + 7.0, f), pos2(c - 7.0, f)]);
-            morceaux.push(vec![pos2(c - 7.0, f), pos2(c + 7.0, f), pos2(c + 7.0, b), pos2(c - 7.0, b)]);
-            vec![pos2(c - 12.0, h), pos2(c - 7.0, f), pos2(c - 7.0, b), pos2(c + 7.0, b), pos2(c + 7.0, f), pos2(c + 12.0, h)]
-        }
-        TypeTrou::Lame => {
-            let f = h + 14.0;
-            morceaux.push(vec![pos2(c - 17.0, h), pos2(c + 17.0, h), pos2(c + 17.0, f), pos2(c - 17.0, f)]);
-            morceaux.push(vec![pos2(c - 7.0, f), pos2(c + 7.0, f), pos2(c + 7.0, b), pos2(c - 7.0, b)]);
-            vec![pos2(c - 17.0, h), pos2(c - 17.0, f), pos2(c - 7.0, f), pos2(c - 7.0, b), pos2(c + 7.0, b), pos2(c + 7.0, f), pos2(c + 17.0, f), pos2(c + 17.0, h)]
-        }
-        TypeTrou::Taraude | TypeTrou::Alesage => {
-            let l = if t == TypeTrou::Alesage { 10.0 } else { 6.0 };
-            morceaux.push(vec![pos2(c - l, h), pos2(c + l, h), pos2(c + l, b), pos2(c - l, b)]);
-            vec![pos2(c - l, h), pos2(c - l, b), pos2(c + l, b), pos2(c + l, h)]
-        }
-        TypeTrou::Etage => {
-            let (f, g) = (h + 12.0, h + 26.0);
-            for (l, a, z) in [(19.0, h, f), (12.0, f, g), (6.0, g, b)] {
-                morceaux.push(vec![pos2(c - l, a), pos2(c + l, a), pos2(c + l, z), pos2(c - l, z)]);
-            }
-            let gauche = [(19.0, h), (19.0, f), (12.0, f), (12.0, g), (6.0, g), (6.0, b)];
-            gauche.iter().map(|q| pos2(c - q.0, q.1)).chain(gauche.iter().rev().map(|q| pos2(c + q.0, q.1))).collect()
-        }
-        TypeTrou::Pointage => {
-            morceaux.push(vec![pos2(c - 8.0, h), pos2(c + 8.0, h), pos2(c, h + 8.0)]);
-            vec![pos2(c - 8.0, h), pos2(c, h + 8.0), pos2(c + 8.0, h)]
-        }
-        TypeTrou::Serrure => {
-            // col étroit, puis la gorge élargie au fond
-            let g = b - 14.0;
-            morceaux.push(vec![pos2(c - 5.0, h), pos2(c + 5.0, h), pos2(c + 5.0, g), pos2(c - 5.0, g)]);
-            morceaux.push(vec![pos2(c - 13.0, g), pos2(c + 13.0, g), pos2(c + 13.0, b - 4.0), pos2(c - 13.0, b - 4.0)]);
-            vec![pos2(c - 5.0, h), pos2(c - 5.0, g), pos2(c - 13.0, g), pos2(c - 13.0, b - 4.0), pos2(c + 13.0, b - 4.0), pos2(c + 13.0, g), pos2(c + 5.0, g), pos2(c + 5.0, h)]
-        }
-    };
-    for m in morceaux {
-        p.add(Shape::convex_polygon(m, st.carte, Stroke::NONE));
-    }
-    p.add(Shape::line(profil, trait_trou));
-    let outil = Stroke::new(1.2, st.bleu);
-    match t {
-        TypeTrou::Fraise => {
-            // la vis en place : tête conique au ras du brut, fente, tige filetée
-            let corps = Style::melange(st.carte, st.bleu, 0.45);
-            let f = h + 11.0;
-            p.add(Shape::convex_polygon(vec![pos2(c - 17.0, h), pos2(c + 17.0, h), pos2(c + 5.0, f), pos2(c - 5.0, f)], corps, outil));
-            p.add(Shape::convex_polygon(vec![pos2(c - 5.0, f), pos2(c + 5.0, f), pos2(c + 5.0, b - 6.0), pos2(c, b - 2.0), pos2(c - 5.0, b - 6.0)], corps, outil));
-            let mut y = f + 4.0;
-            while y < b - 7.0 {
-                p.line_segment([pos2(c - 5.0, y + 2.0), pos2(c + 5.0, y - 1.0)], outil);
-                y += 4.0;
-            }
-            p.rect_filled(Rect::from_center_size(pos2(c, h + 2.0), vec2(2.5, 5.0)), CornerRadius::ZERO, st.carte);
-        }
-        TypeTrou::Pointage => {
-            // l'outil au-dessus
-            p.line_segment([pos2(c - 5.0, zone.top()), pos2(c - 5.0, h - 6.0)], outil);
-            p.line_segment([pos2(c + 5.0, zone.top()), pos2(c + 5.0, h - 6.0)], outil);
-            p.line_segment([pos2(c - 5.0, h - 6.0), pos2(c, h - 1.0)], outil);
-            p.line_segment([pos2(c + 5.0, h - 6.0), pos2(c, h - 1.0)], outil);
-        }
-        TypeTrou::Lame => {
-            // la vis à tête cylindrique en place, tête noyée
-            let corps = Style::melange(st.carte, st.bleu, 0.45);
-            let f = h + 13.0;
-            p.rect_filled(Rect::from_min_max(pos2(c - 15.0, h + 1.0), pos2(c + 15.0, f)), CornerRadius::same(1), corps);
-            p.rect_stroke(Rect::from_min_max(pos2(c - 15.0, h + 1.0), pos2(c + 15.0, f)), CornerRadius::same(1), outil, StrokeKind::Inside);
-            p.add(Shape::convex_polygon(vec![pos2(c - 5.0, f), pos2(c + 5.0, f), pos2(c + 5.0, b - 6.0), pos2(c, b - 2.0), pos2(c - 5.0, b - 6.0)], corps, outil));
-        }
-        TypeTrou::Taraude => {
-            // le filet en dents de scie sur les deux parois
-            let mut y = h + 2.0;
-            while y < b - 3.0 {
-                for s in [-1.0, 1.0] {
-                    p.line_segment([pos2(c + s * 6.0, y), pos2(c + s * 9.0, y + 1.5)], outil);
-                    p.line_segment([pos2(c + s * 9.0, y + 1.5), pos2(c + s * 6.0, y + 3.0)], outil);
-                }
-                y += 3.0;
-            }
-        }
-        TypeTrou::Alesage => {
-            // l'ancien trou en pointillé, la cote finale autour
-            p.add(Shape::dashed_line(&[pos2(c - 6.0, h), pos2(c - 6.0, b)], Stroke::new(1.0, st.faible), 2.0, 2.0));
-            p.add(Shape::dashed_line(&[pos2(c + 6.0, h), pos2(c + 6.0, b)], Stroke::new(1.0, st.faible), 2.0, 2.0));
-            p.line_segment([pos2(c - 3.0, zone.top()), pos2(c - 3.0, h + 10.0)], outil);
-            p.line_segment([pos2(c + 3.0, zone.top()), pos2(c + 3.0, h + 10.0)], outil);
-        }
-        TypeTrou::Serrure => {
-            // la tête de vis dans la gorge
-            let corps = Style::melange(st.carte, st.bleu, 0.45);
-            p.rect_filled(Rect::from_min_max(pos2(c - 10.0, b - 12.0), pos2(c + 10.0, b - 7.0)), CornerRadius::same(1), corps);
-            p.line_segment([pos2(c - 3.0, b - 7.0), pos2(c - 3.0, b + 4.0)], outil);
-            p.line_segment([pos2(c + 3.0, b - 7.0), pos2(c + 3.0, b + 4.0)], outil);
-        }
-        TypeTrou::Simple | TypeTrou::Chanfrein | TypeTrou::Etage => {
-            p.line_segment([pos2(c - 5.0, zone.top()), pos2(c - 5.0, h - 3.0)], outil);
-            p.line_segment([pos2(c + 5.0, zone.top()), pos2(c + 5.0, h - 3.0)], outil);
-        }
-    }
-    let gras = FontId::new(13.5, FontFamily::Name("bold".into()));
-    p.text(pos2(r.center().x, r.bottom() - 34.0), Align2::CENTER_CENTER, t.titre(), gras, if choisi { st.accent } else { st.texte });
-    p.text(pos2(r.center().x, r.bottom() - 16.0), Align2::CENTER_CENTER, t.detail(), FontId::new(12.0, FontFamily::Proportional), st.faible);
-    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+    })
 }

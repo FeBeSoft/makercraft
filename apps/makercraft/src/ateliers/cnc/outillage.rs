@@ -3,7 +3,7 @@
 
 use makercraft_langue::unites;
 use makercraft_langue::{t, tf};
-use makercraft_assistant_parcours::{Calque, Coupe, OutilDispo};
+use makercraft_assistant_parcours::{Calque, Coupe, OutilDispo, Trace};
 use makercraft_dao::Sketch;
 use makercraft_geom::{Bounds2, Vec2};
 use makercraft_mkc::{PathTool, Project};
@@ -347,6 +347,10 @@ pub fn calques(s: &Sketch) -> Vec<Calque> {
                 longueur_max: fermes.iter().map(|p| cotes(p).1).max_by(f64::total_cmp),
                 cercle,
                 trous,
+                traces: v
+                    .iter()
+                    .map(|c| Trace { points: c.points.iter().map(|p| [p.x, p.y]).collect(), ferme: c.closed, cercle: diametre(&c.points).filter(|_| c.closed) })
+                    .collect(),
             }
         })
         .collect()

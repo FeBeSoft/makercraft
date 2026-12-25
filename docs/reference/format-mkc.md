@@ -130,9 +130,11 @@ Les versions suivantes de `parcours.json`, toujours écrites seulement quand le 
 | 7 | arrêt entre deux parcours, plusieurs montages de la même pièce |
 | 8 | texte différent par copie, tampon d'incrustation |
 | 9 | parcours de relief (`Relief3d`), outil de forme avec son profil dessiné |
+| 10 | pièces d'autres projets (`grid.externes` : fichier, et position et angle de chaque exemplaire) |
 
 `projet/brut.json` passe en version 2 avec des cales, un retournement, plusieurs montages ou des
-zones rondes. `projet/machine.json` décrit le martyr, les zones fixes de la table et le sabot.
+zones rondes. `projet/machine.json` décrit le martyr (avec `grille`, ses
+trous de fixation), les zones fixes de la table et le sabot.
 
 `modele/relief.bin` garde la carte de hauteurs d'un relief. Le G-code rangé dans le projet est
 signalé périmé dès que cette carte, le brut, la machine, le dessin ou les parcours ont changé.

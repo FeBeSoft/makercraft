@@ -9,6 +9,7 @@
 use eframe::egui::{self, Color32, CornerRadius, CursorIcon, Painter, Pos2, Rect, Stroke, StrokeKind, vec2};
 use makercraft_langue::t;
 use makercraft_dao::Sketch;
+use makercraft_dao::coins::Taille;
 use makercraft_dao::sketch::{cgeom, doc, render};
 use serde_json::json;
 
@@ -96,6 +97,10 @@ impl Xform {
             return Err(t!("valeur hors limites : modification ignorée").to_owned());
         }
         let x = match self {
+            // un rectangle seul change de taille, pas de rayon ni de chanfrein (t384)
+            Self::Scale { base, factor } if matches!(hs, [h] if sketch.coins_de(*h).is_some_and(|c| c.rectangle && c.taille != Taille::Droit)) => {
+                return sketch.stretch(hs, base, factor, factor);
+            }
             Self::Stretch { base, sx, sy } if (sx - sy).abs() < 1e-12 => Self::Scale { base, factor: sx },
             Self::Stretch { base, sx, sy } => return sketch.stretch(hs, base, sx, sy),
             x => x,

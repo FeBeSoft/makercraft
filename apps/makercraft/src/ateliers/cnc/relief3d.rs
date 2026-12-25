@@ -614,7 +614,7 @@ impl Cnc {
             let (nx, ny) = (c.nx / k, c.ny / k);
             let z: Vec<f32> = (0..nx * ny).map(|n| c.z.0.get((n / nx) * k * c.nx + (n % nx) * k).copied().unwrap_or(0.0)).collect();
             let fond = -self.project.stock.size[2];
-            let mesh = makercraft_cao::view3d::surface_mesh(c.origin, c.step * k as f64, nx, ny, &z, fond);
+            let mesh = makercraft_cao::view3d::surface_mesh(&makercraft_cao::view3d::Grille { origine: c.origin, pas: c.step * k as f64, nx, ny, z: &z, flancs: &[], fond });
             let m = Mesh3 { mesh: std::sync::Arc::new(mesh), at: [0.0; 3], rgb: [214, 178, 128], opacity: 1.0 };
             self.relief_vu = Some((c.z.0.clone(), -fond, m));
         }

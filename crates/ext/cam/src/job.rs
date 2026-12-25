@@ -50,6 +50,8 @@ pub struct Job {
     /// Jeu des vis rattrapé : chaque plongée est abordée depuis l'avant gauche, de cette distance
     /// (t257) ; 0 pour aller au plus court.
     pub approach: f64,
+    /// Petits segments (sans arcs) allégés à cet écart près (mm) ; 0 : tels que calculés, à 0,01 mm.
+    pub finesse: f64,
     /// Zéro Z pris sous le brut, sur le martyr (t036) : chaque Z écrit remonte de l'épaisseur.
     pub z0_under: bool,
     pub trial: Trial,
@@ -282,6 +284,7 @@ pub fn job_from_c2d(pr: &Project, title: &str, only: Option<&str>) -> Job {
         arcs: false,
         pouces: false,
         approach: 0.0,
+        finesse: 0.0,
         z0_under: pr.stock.zero_z > 1e-6,
         trial: Trial::default(),
         material: String::new(),

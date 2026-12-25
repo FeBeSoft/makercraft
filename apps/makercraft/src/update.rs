@@ -170,6 +170,11 @@ impl Updater {
         self.interfaces.iter().find_map(|i| i.nouvelle().map(|v| format!("{} {v}", i.nom)))
     }
 
+    /// Version plus récente de l'interface `nom`, si la dernière vérification en a trouvé une.
+    pub fn publiee(&self, nom: &str) -> Option<&str> {
+        self.interfaces.iter().find(|i| i.nom == nom).and_then(Interface::nouvelle)
+    }
+
     /// Lance la vérification de MakerCraft et des interfaces installées, et ouvre la fenêtre.
     pub fn start(&mut self, interfaces: Vec<Interface>) {
         self.open = true;

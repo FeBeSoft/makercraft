@@ -2,7 +2,7 @@
 
 MakerCraft a trois modes. En mode maker, tout est permis et rien ne parle de classe. Le mode prof donne les mêmes droits, avec la gestion de la classe en plus. Le mode élève simplifie le ruban, ne propose que les outils ouverts aux élèves (case « Élèves » de l'atelier Outils), verrouille les vitesses et garde la fiche machine en lecture seule.
 
-Le choix se fait dans **Options > Mode d'utilisation**. L'interrupteur « Maker seulement » retire toute la partie prof et élèves de l'interface.
+Le choix se fait dans **Options > Mode d'utilisation**. L'interrupteur « Maker seulement » retire toute la partie prof et élèves de l'interface. Il est coché au départ : décochez-le pour choisir le mode prof ou élève.
 
 ## Poser le mot de passe
 

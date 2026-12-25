@@ -1189,7 +1189,7 @@ mod tests {
         let maker = Prefs { maker_seul: true, ..Prefs::default() };
         let mut c = Classe::du_dossier(d.clone());
         assert_eq!((c.verrou(), c.mode(&maker)), (false, Mode::Maker));
-        assert_eq!(c.mode(&Prefs { mode: Mode::Eleve, ..Prefs::default() }), Mode::Eleve);
+        assert_eq!(c.mode(&Prefs { mode: Mode::Eleve, maker_seul: false, ..Prefs::default() }), Mode::Eleve);
         let (_, cle) = acces_ecrit(&d);
         c = Classe::du_dossier(d.clone());
         assert_eq!(c.mode(&maker), Mode::Eleve, "maker seulement ne contourne pas le mot de passe");

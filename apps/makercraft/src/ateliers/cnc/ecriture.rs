@@ -15,7 +15,7 @@ use makercraft_mkc::Project;
 
 use super::panels::duration;
 use super::securite::{self, Controle, Niveau, References};
-use super::{Cnc, Request, toolpaths};
+use super::{Cnc, Request};
 use crate::aide;
 use crate::fichiers_charly::Lecteur;
 use crate::icons::{self, Icon};
@@ -76,6 +76,9 @@ pub(super) struct Ecriture {
     a_cocher: Vec<(String, bool)>,
 }
 
+/// Finesses proposées pour les petits segments : écart ajouté au tracé, écart affiché (mm).
+const FINESSES: [(f64, f64); 4] = [(0.0, 0.01), (0.02, 0.02), (0.05, 0.05), (0.1, 0.1)];
+
 impl Ecriture {
     pub fn new(project: Project, job: Job, calques: Vec<(String, Vec<Contour>)>, refs: References, nom: String) -> Self {
         let mut parcours: Vec<(usize, String, String, bool)> = Vec::new();
@@ -130,6 +133,18 @@ impl Ecriture {
     pub fn en_pouces(mut self, pouces: bool) -> Self {
         self.job.pouces = pouces && self.choix_pouces();
         self
+    }
+
+    /// Courbes retenues pour cette machine : `None` pour les arcs, sinon la finesse des segments (mm).
+    pub fn en_segments(mut self, finesse: Option<f64>) -> Self {
+        self.job.arcs = finesse.is_none();
+        self.job.finesse = finesse.unwrap_or_default();
+        self
+    }
+
+    /// Arcs ou petits segments : cette sortie en tient-elle compte ?
+    fn choix_courbes(&self) -> bool {
+        self.dialecte != Dialect::Ncp && !self.pcb
     }
 
     /// L'unité du programme se choisit-elle pour cette sortie ?
@@ -347,8 +362,16 @@ impl Ecriture {
                     champs::note(ui, st, t!("Coordonnées et avances écrites en pouces. Le choix est retenu pour cette machine, il ne dépend pas de l'unité d'affichage."));
                 }
             }
-            if self.dialecte != Dialect::Ncp && !self.pcb {
+            if self.choix_courbes() {
                 champs::ligne(ui, st, t!("Courbes"), |ui| champs::coche(ui, st, &mut self.job.arcs, t!("Arcs G2 / G3"), t!("Petits segments G1")));
+                if !self.job.arcs {
+                    champs::ligne(ui, st, t!("Finesse des segments"), |ui| {
+                        for (v, mm) in FINESSES {
+                            ui.selectable_value(&mut self.job.finesse, v, tf!("{} mm", num(mm)));
+                        }
+                    });
+                    champs::note(ui, st, t!("Écart permis avec la courbe. Plus il est grand, plus le fichier est court ; 0,01 mm est le tracé le plus fidèle. Retenu pour cette machine."));
+                }
             }
             champs::ligne(ui, st, t!("Jeu des vis"), |ui| {
                 let mut on = self.job.approach > 0.0;
@@ -473,9 +496,10 @@ fn profondeur(job: &Job) -> f64 {
     -securite::etendue(job).map_or(0.0, |(a, _)| a.z.min(0.0))
 }
 
-/// Nom sans les signes refusés par Windows.
-fn gcode_nom(s: &str) -> String {
-    let n: String = s.trim().chars().map(|c| if c.is_control() || r#"<>:"/\|?*"#.contains(c) { '_' } else { c }).collect();
+/// Nom de fichier proposé : sans accents, que la carte SD ou l'écran d'une machine lit parfois mal
+/// (t377), et sans les signes refusés par Windows.
+pub(super) fn gcode_nom(s: &str) -> String {
+    let n: String = gcode::ascii(s.trim()).chars().map(|c| if c.is_control() || r#"<>:"/\|?*"#.contains(c) { '_' } else { c }).collect();
     if n.is_empty() { "projet".to_owned() } else { n }
 }
 
@@ -568,10 +592,9 @@ impl Cnc {
             return v.clone();
         }
         let job = self.apercu().job.clone();
-        let project = self.project.clone();
+        let (project, calques) = self.projet_deplie();
         let refs = self.tooldb().map(|db| References::lire(db, &project)).unwrap_or_default();
-        let dessin = toolpaths::Drawing::read(&self.sketch);
-        let v = securite::controler(&project, &job, dessin.calques(), &refs, securite::SORTIE);
+        let v = securite::controler(&project, &job, &calques, &refs, securite::SORTIE);
         self.controles_faits = Some((cle, a_jour, v.clone()));
         v
     }
@@ -584,8 +607,13 @@ impl Cnc {
         {
             return v.clone();
         }
-        let v = securite::zones_etroites(&self.project, toolpaths::Drawing::read(&self.sketch).calques());
-        self.etroits_faits = Some((cle, v.clone()));
+        let a_jour = self.parcours_a_jour();
+        let (project, calques) = self.projet_deplie();
+        let v = securite::zones_etroites(&project, &calques);
+        // les pièces des autres fichiers n'arrivent qu'avec le calcul
+        if a_jour || self.project.grid.externes.is_empty() {
+            self.etroits_faits = Some((cle, v.clone()));
+        }
         v
     }
 
@@ -595,15 +623,15 @@ impl Cnc {
             req.push(Request::Status(t!("Aucun parcours actif : rien à écrire").into()));
             return;
         }
-        let project = self.project.clone();
+        let (project, calques) = self.projet_deplie();
         let refs = self.tooldb().map(|db| References::lire(db, &project)).unwrap_or_default();
-        let calques = toolpaths::Drawing::read(&self.sketch).calques().to_vec();
         let nom = self.path.as_ref().and_then(|p| p.file_stem()).map_or_else(|| "projet".to_owned(), |s| s.to_string_lossy().into_owned());
         let nom = if project.setup_count() > 1 { tf!("{nom} - montage {}", project.setup + 1) } else { nom };
         let retenu = self.sorties.get(&project.machine.name).copied();
         let dialecte = if envoi || dialecte != Dialect::Grbl { dialecte } else { retenu.unwrap_or_default() };
-        let en_pouces = self.sorties_pouces.contains(&project.machine.name);
-        let mut e = Ecriture::new(project, job, calques, refs, nom).vers(envoi, dialecte, self.eleve).en_pouces(en_pouces);
+        let machine = project.machine.name.clone();
+        let en_pouces = self.sorties_pouces.contains(&machine);
+        let mut e = Ecriture::new(project, job, calques, refs, nom).vers(envoi, dialecte, self.eleve).en_pouces(en_pouces).en_segments(self.sorties_segments.get(&machine).copied());
         e.lecteur.clone_from(&self.lecteur);
         self.ouvrir(super::fenetres::Ouverte::Ecriture(Box::new(e)), "cnc-ecriture");
     }
@@ -631,6 +659,14 @@ impl Cnc {
                 self.sorties_pouces.remove(machine);
             }
             req.push(Request::SortiesPouces(self.sorties_pouces.clone()));
+        }
+        let segments = (!e.job.arcs).then_some(e.job.finesse);
+        if e.choix_courbes() && self.sorties_segments.get(machine).copied() != segments {
+            match segments {
+                Some(f) => self.sorties_segments.insert(machine.clone(), f),
+                None => self.sorties_segments.remove(machine),
+            };
+            req.push(Request::SortiesSegments(self.sorties_segments.clone()));
         }
         let ou: Vec<PathBuf> = if e.envoi {
             vec![std::env::temp_dir().join(format!("{}.{}", makercraft_cam::ext::file_stem_safe(&gcode_nom(&e.nom)), e.dialecte.extension()))]
@@ -696,4 +732,16 @@ fn remplacer(n: usize) -> bool {
         .set_buttons(rfd::MessageButtons::YesNo)
         .show();
     r == rfd::MessageDialogResult::Yes
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_program_name_has_no_accents() {
+        assert_eq!(gcode_nom(" Porte-clés Zoé n°3 "), "Porte-cles Zoe n deg3");
+        assert_eq!(gcode_nom("Pièce « test » : 1/2 ?"), "Piece _ test _ _ 1_2 _");
+        assert_eq!(gcode_nom(""), "projet");
+    }
 }

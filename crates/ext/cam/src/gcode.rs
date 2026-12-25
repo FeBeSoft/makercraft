@@ -335,6 +335,14 @@ impl Writer {
         }
     }
 
+    /// Trajet à profondeur constante en petits segments, allégés à `tol` près.
+    fn segments(&mut self, pts: &[Vec2], z: f64, f: f64, tol: f64) {
+        let (Some(x), Some(y)) = (self.axes[0], self.axes[1]) else { return };
+        for p in arcs::alleger(Vec2::new(x, y), pts, tol) {
+            self.mv(&Move::Feed(Vec3::new(p.x, p.y, z), f));
+        }
+    }
+
     fn arc(&mut self, end: Vec2, center: Vec2, ccw: bool, z: f64, f: f64) {
         let (Some(x), Some(y)) = (self.axes[0], self.axes[1]) else { return };
         // extrémités confondues une fois arrondies : Grbl ferait un tour complet
@@ -488,8 +496,8 @@ fn group_body(w: &mut Writer, job: &Job, g: &ToolGroup) {
                 }
                 Step::Move(m) => m,
             };
-            if job.arcs
-                && w.dialect.iso().is_none_or(|i| i.arcs)
+            let arcs = job.arcs && w.dialect.iso().is_none_or(|i| i.arcs);
+            if (arcs || job.finesse > 0.0)
                 && let Move::Feed(p, f) = m
                 && w.axes[0].is_some()
                 && w.axes[1].is_some()
@@ -504,7 +512,11 @@ fn group_body(w: &mut Writer, job: &Job, g: &ToolGroup) {
                     pts.push(Vec2::new(q.x, q.y));
                     i += 1;
                 }
-                w.run(&pts, p.z, *f);
+                if arcs {
+                    w.run(&pts, p.z, *f);
+                } else {
+                    w.segments(&pts, p.z, *f, job.finesse);
+                }
             } else {
                 if let (Move::Rapid(p), a) = (m, job.approach)
                     && a > 0.0
@@ -701,6 +713,7 @@ mod tests {
             arcs: false,
             pouces: false,
             approach: 0.0,
+            finesse: 0.0,
             z0_under: false,
             trial: crate::job::Trial::default(),
             material: String::new(),

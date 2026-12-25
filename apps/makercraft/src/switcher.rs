@@ -20,7 +20,7 @@ pub struct Switcher {
 
 impl Switcher {
     /// Dessine le bouton dans `rect` et, s'il est ouvert, la liste. Renvoie l'atelier choisi.
-    pub fn ui(&mut self, ui: &mut Ui, rect: Rect, pal: &Palette, current: Atelier) -> Option<Atelier> {
+    pub fn ui(&mut self, ui: &mut Ui, rect: Rect, pal: &Palette, current: Atelier, visible: impl Fn(Atelier) -> bool) -> Option<Atelier> {
         let resp = ui.interact(rect, ui.scope_id().with("ateliers"), Sense::click());
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, t!("Ateliers")));
         let p = ui.painter();
@@ -76,11 +76,15 @@ impl Switcher {
                         ui.label(egui::RichText::new(t!("ATELIERS")).font(theme::bold(11.0)).color(pal.dim).extra_letter_spacing(0.9));
                     });
                     ui.add_space(6.0);
-                    for at in Atelier::ALL {
-                        if row(ui, pal, at, at == current) {
-                            picked = Some(at);
+                    // place prise sous la liste par le filet et la note
+                    let haut = (ui.ctx().content_rect().bottom() - ui.cursor().top() - 90.0).max(160.0);
+                    egui::ScrollArea::vertical().id_salt("liste-ateliers").max_height(haut).show(ui, |ui| {
+                        for at in Atelier::ALL.into_iter().filter(|a| visible(*a)) {
+                            if row(ui, pal, at, at == current) {
+                                picked = Some(at);
+                            }
                         }
-                    }
+                    });
                     ui.add_space(6.0);
                     let r = ui.available_rect_before_wrap();
                     ui.painter().hline(r.x_range(), r.top(), Stroke::new(1.0, pal.card_line));

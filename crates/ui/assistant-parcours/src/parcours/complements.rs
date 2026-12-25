@@ -245,7 +245,7 @@ impl Parcours {
 
     /// Tableau des étages.
     pub(super) fn page_etages(&mut self, ui: &mut Ui, st: &Style) {
-        let trou = self.diametre().unwrap_or(self.tp.tool.diameter);
+        let trou = self.diametre_de_base().unwrap_or(self.tp.tool.diameter);
         let fond = self.tp.depth - self.tp.start_depth;
         let mut retirer = None;
         champs::groupe(ui, st, t!("Étages au-dessus du trou"), |ui| {
@@ -292,7 +292,7 @@ impl Parcours {
         if self.rang.is_some() {
             return Vec::new();
         }
-        let d = self.diametre();
+        let d = self.diametre_de_base();
         let proche = |p: &ProfilPercage| d.zip(p.diametre).is_none_or(|(a, b)| (a - b).abs() < 0.16);
         self.ctx.profils.iter().filter(|p| p.trou == self.trou.genre() && proche(p) && !self.plus.retires.contains(&p.nom)).collect()
     }
@@ -335,6 +335,9 @@ impl Parcours {
         self.une_fraise = p.une_fraise;
         self.tp = Toolpath { name: avant.name, layers: avant.layers, ..p.tp.clone() };
         self.tp.drill.only = avant.drill.only;
+        if self.diametre_libre() {
+            self.tp.drill.diameter = avant.drill.diameter;
+        }
         if let Some(plus) = p.traverse {
             self.tp.depth = self.ctx.epaisseur + plus;
         }
@@ -367,7 +370,7 @@ impl Parcours {
             nom: self.plus.nom.trim().to_owned(),
             trou: self.trou.genre(),
             une_fraise: self.une_fraise,
-            diametre: self.diametre(),
+            diametre: self.diametre_de_base(),
             traverse: (plus > -1e-6).then(|| (plus.max(0.0) * 1000.0).round() / 1000.0),
             tp: sans(&self.tp),
             second: self.cone.as_ref().filter(|c| c.outil).map(|c| (c.surface, c.prof, sans(&c.tp))),
@@ -409,7 +412,7 @@ impl Parcours {
     }
 
     fn nom_profil(&self) -> String {
-        let d = self.diametre().unwrap_or(self.tp.tool.diameter);
+        let d = self.diametre_de_base().unwrap_or(self.tp.tool.diameter);
         Self::vis(d).map_or_else(|| format!("{} Ø {}", self.trou.titre(), unites::nombre(d)), |v| format!("{} M{}", self.trou.titre(), cote(v.0)))
     }
 

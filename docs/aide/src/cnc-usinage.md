@@ -12,6 +12,10 @@ Avec plusieurs outils, deux possibilités. **Un fichier par outil** laisse refai
 
 **Passes dans le vide** accélère la fraise là où tout est déjà enlevé. Laissez l'avance de coupe si un doute existe sur la taille réelle du brut.
 
+**Courbes** écrit de vrais arcs (G2 / G3), ou de petits segments si votre logiciel d'envoi lit mal les arcs. La **finesse des segments** va de 0,01 à 0,1 mm : plus elle est large, plus le fichier est court. Ce choix est retenu pour chaque machine, comme l'unité du programme.
+
+Le nom de fichier proposé n'a pas d'accents, car certains écrans et cartes SD les lisent mal. Vous pouvez en taper un autre.
+
 Pour une Isel, une Charly Robot ou une commande industrielle, voir [Autres commandes numériques](cnc-formats.md).
 
 ## Essayer sans risque

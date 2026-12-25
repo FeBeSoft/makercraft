@@ -4,11 +4,11 @@
 
 <p align="center">
   <b>Du dessin à la pièce usinée, dans un seul logiciel libre.</b><br>
-  <i>From drawing to machined part, in one free and open-source program. <a href="#english-summary">English summary</a></i>
+  <i>From drawing to machined part, in one free and open-source program. <a href="README.en.md">Read this page in English</a></i>
 </p>
 
 <p align="center">
-  <a href="https://github.com/FeBeSoft/makercraft/releases/tag/v0.4.0-beta.20261224"><img src="https://img.shields.io/badge/version-0.4.0%20b%C3%AAta%2020261224-orange" alt="Version 0.4.0 bêta 20261224"></a>
+  <a href="https://github.com/FeBeSoft/makercraft/releases/tag/v0.4.1-beta.20261225"><img src="https://img.shields.io/badge/version-0.4.1%20b%C3%AAta%2020261225-orange" alt="Version 0.4.1 bêta 20261225"></a>
   <img src="https://img.shields.io/badge/Windows-10%20%2F%2011%2064%20bits-blue" alt="Windows 10 / 11, 64 bits">
   <img src="https://img.shields.io/badge/Rust-egui-blue" alt="Rust / egui">
   <img src="https://img.shields.io/badge/licence-GPL--3.0-green" alt="GPL-3.0">
@@ -18,23 +18,23 @@
 
 MakerCraft prépare et pilote le fraisage sur les petites fraiseuses. On dessine ou on importe, on crée les parcours avec un assistant, on simule, puis on lance la machine. Il s'adresse aux makers et aux classes de technologie. L'interface est en français ou en anglais.
 
-**[Télécharger la bêta 0.4.0](https://github.com/FeBeSoft/makercraft/releases/tag/v0.4.0-beta.20261224)** | [Site](https://makercraft.fe-be.fr) | [Aide](https://makercraft.fe-be.fr/aide/) | [Notes de version](docs/versions/v0.4.0-beta.20261224.md) | [Historique](CHANGELOG.md) | [Discussions](https://github.com/FeBeSoft/makercraft/discussions)
+**[Télécharger la bêta 0.4.1](https://github.com/FeBeSoft/makercraft/releases/tag/v0.4.1-beta.20261225)** | [Site](https://makercraft.fe-be.fr) | [Aide](https://makercraft.fe-be.fr/aide/) | [Notes de version](docs/versions/v0.4.1-beta.20261225.md) | [Historique](CHANGELOG.md) | [Discussions](https://github.com/FeBeSoft/makercraft/discussions)
 
 > Le logiciel est **fonctionnel de bout en bout**, du dessin au pilotage de la machine. Il reste en bêta jusqu'à la 1.0.0, le temps d'essayer chaque fonction sur de vraies machines : la [liste de ce qui est en cours de test](#en-cours-de-test-sur-machine-réelle) est plus bas. Commencez par l'émulateur intégré, puis par une chute.
 
-## Ce que fait la 0.4.0
+## Ce que fait la 0.4.1
 
-Les nouveautés : interface, aide et fiches PDF en anglais, pouces et monnaie au choix, et un envoi Grbl qui s'arrête sur une ligne refusée ou une carte muette. Le Z se refait maintenant pendant un changement d'outil.
+Les nouveautés : des pièces de plusieurs projets sur une même plaque, les mêmes étapes dans tous les assistants de parcours, une simulation 3D plus nette avec un chronomètre, la vraie table de la 3018 et vos gestes de souris dans les vues 3D.
 
 | Famille | Dans cette version |
 |---|---|
 | **Dessin** | Ligne, polyligne, cercle, arc, ellipse, spline, polygone, étoile, oblong, rectangle arrondi ou chanfreiné ; cotes, contraintes, accroches, réseaux ; polices de gravure et pochoirs, texte différent par copie ; boîte à tenons, incrustation, touche de guitare |
-| **Parcours** | Contours, détourage, poche, gravure, gravure en V, chanfrein, texture, surfaçage ; reprise de matière, entrées en arc, en hélice ou en rampe ; ponts d'attache posés d'office |
+| **Parcours** | Contours, détourage, poche, gravure, gravure en V, chanfrein, texture, surfaçage ; reprise de matière, entrées en arc, en hélice ou en rampe ; ponts d'attache posés d'office ; contours choisis d'un clic sur l'aperçu |
 | **Relief et pièces 3D** | Relief tiré de formes, d'une image ou d'une pièce 3D ; tour, poches, trous et chanfreins reconnus dans un STEP, un STL ou un modèle SolidCraft |
 | **Perçage** | Simple, fraisé, chanfreiné, lamé, étagé, profond, fileté à la fraise, alésage, pointage, trou de serrure |
 | **Tenir la pièce** | Brides, vis, zones interdites, plusieurs montages, retournement ; hauteur du brut contrôlée en plusieurs points |
-| **Plusieurs pièces** | Grille de copies, plaque remplie, coupe commune ; imbrication au plus serré **en test** |
-| **Simulation et coût** | Matière enlevée en 2D et 3D, rejeu bloc par bloc, vue en coupe, alertes ; durée et prix de revient |
+| **Plusieurs pièces** | Grille de copies, plaque remplie, coupe commune, pièces de plusieurs projets ; imbrication au plus serré **en test** |
+| **Simulation et coût** | Matière enlevée en 2D et 3D, rejeu bloc par bloc, vues en coupe, chronomètre, alertes ; durée et prix de revient |
 | **Avant l'envoi** | Programme comparé à la machine, au brut et aux brides ; passage à vide, liste à cocher |
 | **Machines** | Grbl 1.1 et grblHAL par USB, arrêt en deux temps, changement d'outil avec reprise du Z ; Isel à carte IMC4, émulateur ; calibrage guidé, sonde, caméra, réglages `$$` et alarmes expliqués, entretien et journal |
 | **Langue et unités** | Français, anglais, ou une autre langue avec un fichier ; millimètres ou pouces, prix dans votre monnaie |
@@ -57,13 +57,13 @@ Machine, Brut, Dessin, Outils, Parcours, Imbrication, Coût, Simulation, Usinage
 
 ## En cours de test sur machine réelle
 
-Ces fonctions marchent dans le logiciel et sur l'émulateur, mais n'ont encore usiné aucune pièce : les arcs, les ponts, la fraisure, le lamage, le filetage, le trou de serrure, la gravure en V des tracés ouverts, la coupe commune, l'imbrication, et tout ce qui est arrivé avec la 0.3.0. L'envoi Grbl refait dans la 0.4.0 et le G-code en pouces n'ont tourné que sur l'émulateur. Soyez prudent avec le changement d'outil, le palpage, le calibrage, la correction d'équerrage et de pente, la reprise d'un programme et le pilotage de l'Isel : elles déplacent la machine.
+Ces fonctions marchent dans le logiciel et sur l'émulateur, mais n'ont encore usiné aucune pièce : les arcs, les ponts, la fraisure, le lamage, le filetage, le trou de serrure, la gravure en V des tracés ouverts, la coupe commune, l'imbrication, les pièces de plusieurs projets et tout ce qui est arrivé avec la 0.3.0. L'envoi Grbl refait dans la 0.4.0 et le G-code en pouces n'ont tourné que sur l'émulateur. Soyez prudent avec le changement d'outil, le palpage, le calibrage, la correction d'équerrage et de pente, la reprise d'un programme et le pilotage de l'Isel : elles déplacent la machine. Sur un projet neuf pour la 3018, le martyr est posé d'office : décochez-le si votre table est nue.
 
 Vous avez essayé ? [Racontez-le dans les Discussions](https://github.com/FeBeSoft/makercraft/discussions).
 
 ## Installation
 
-1. Téléchargez le zip sur la [page de la version](https://github.com/FeBeSoft/makercraft/releases/tag/v0.4.0-beta.20261224) et décompressez-le où vous voulez.
+1. Téléchargez le zip sur la [page de la version](https://github.com/FeBeSoft/makercraft/releases/tag/v0.4.1-beta.20261225) et décompressez-le où vous voulez.
 2. Lancez `makercraft.exe`. L'exécutable n'est pas encore signé (certificat en cours de vérification chez Certum) : si SmartScreen s'affiche, choisissez « Informations complémentaires », puis « Exécuter quand même ».
 3. Ouvrez `exemple-porte-cles.mkc` et connectez l'émulateur.
 
@@ -82,6 +82,8 @@ L'import des fichiers Galaad se prépare aussi. Si vous en avez gardé, quelques
 Une question ou une idée va dans les [Discussions](https://github.com/FeBeSoft/makercraft/discussions), un bug dans les [issues](https://github.com/FeBeSoft/makercraft/issues/new/choose). Vous pouvez aussi écrire à [makercraft@fe-be.fr](mailto:makercraft@fe-be.fr), en joignant ce que donne « Copier les informations de version » dans la fenêtre À propos. Une étoile sur le dépôt aide d'autres profs et makers à le trouver.
 
 ## English summary
+
+**[Full page in English](README.en.md)**
 
 MakerCraft is a free (GPL-3.0) Windows program for CNC milling on small machines: 2D drawing, toolpath wizards, drilling, relief carving, features recognised in STEP and STL parts, copies on a sheet, material removal simulation, part cost, machine control and tool stock. It drives Grbl, grblHAL and Isel IMC4 controllers, and checks the program against the machine, stock and clamps before writing it. A classroom mode is protected by a password. It opens DXF, DWG, SVG, Carbide Create, STEP and STL files. The interface, the help and the PDF sheets are in English or French, in millimetres or inches. It works from end to end and stays in beta until 1.0.0: the reworked Grbl sender has only run on the emulator, so start there, then do a dry run, then scrap material. The program is not signed yet, code signing is under way with Certum. If Windows does not see a 3018 on USB, install the [CH340 driver](https://www.wch-ic.com/downloads/CH341SER_EXE.html).
 

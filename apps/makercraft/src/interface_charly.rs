@@ -415,6 +415,14 @@ impl InterfaceCharly {
         self.installee.as_ref()
     }
 
+    /// Version plus récente trouvée par la vérification des mises à jour : le bouton propose alors
+    /// de l'installer.
+    pub fn annoncer(&mut self, version: &str) {
+        if self.publiee.as_deref() != Some(version) {
+            self.publiee = Some(version.to_owned());
+        }
+    }
+
     /// Bouton de la page Options > Machines : son texte, et s'il est actif.
     pub fn bouton(&mut self, commun: &str) -> (&'static str, bool) {
         let publiee = self.publiee.clone();

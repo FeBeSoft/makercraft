@@ -254,6 +254,7 @@ fn stock(c: &mut Cnc, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>) {
             ui.label(RichText::new(tf!("Relevée à {cl:.1} mm pour passer au-dessus des brides.")).size(12.5).color(pal.weak));
         }
     });
+    bridage::carte_martyr_absent(c, ui, pal);
     bridage::carte_brides(c, ui, pal);
     bridage::carte_montages(c, ui, pal);
     bridage::carte_planeite(c, ui, pal);
@@ -263,7 +264,9 @@ fn stock(c: &mut Cnc, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>) {
 // ---------------------------------------------------------------------- 3 Dessin
 
 fn drawing(c: &mut Cnc, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>) {
-    let layers: Vec<LayerInfo> = c.sketch.layers().into_iter().filter(|l| l.name != "Defpoints" && (l.name != "0" || l.objects > 0)).collect();
+    let mut layers: Vec<LayerInfo> = c.sketch.layers().into_iter().filter(|l| l.name != "Defpoints" && (l.name != "0" || l.objects > 0)).collect();
+    ranger(&mut layers, |l| &l.name, &c.project.order);
+    let mut deplacer = None;
     let current = c.sketch.current_layer();
     let mut msg = None;
 
@@ -324,7 +327,7 @@ fn drawing(c: &mut Cnc, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>) {
         for l in &layers {
             let paths = c.sketch.contours(&l.name, 0.05);
             let open = c.expanded.contains(&l.name);
-            ui.horizontal(|ui| {
+            let ligne = ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 if tool(ui, pal, if open { Icon::Collapse } else { Icon::Expand }, if open { t!("Replier") } else { t!("Déplier") }, false) {
                     if open {
@@ -333,8 +336,12 @@ fn drawing(c: &mut Cnc, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>) {
                         c.expanded.insert(l.name.clone());
                     }
                 }
-                let (r, _) = ui.allocate_exact_size(vec2(12.0, 12.0), Sense::hover());
-                ui.painter().rect_filled(r, egui::CornerRadius::same(3), egui::Color32::from_rgb(l.rgb[0], l.rgb[1], l.rgb[2]));
+                // la pastille de couleur sert de poignée (t285)
+                let (r, poignee) = ui.allocate_exact_size(vec2(14.0, 18.0), Sense::drag());
+                poignee.dnd_set_drag_payload(ContourGlisse(l.name.clone()));
+                let pastille = egui::Rect::from_center_size(r.center(), vec2(12.0, 12.0));
+                ui.painter().rect_filled(pastille, egui::CornerRadius::same(3), egui::Color32::from_rgb(l.rgb[0], l.rgb[1], l.rgb[2]));
+                poignee.on_hover_cursor(egui::CursorIcon::Grab).on_hover_text(t!("Glisser pour changer l'ordre des contours"));
                 let cur = l.name == current;
                 let editing = c.renaming.as_ref().is_some_and(|(old, _)| *old == l.name);
                 if editing {
@@ -352,7 +359,9 @@ fn drawing(c: &mut Cnc, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>) {
                     let name = RichText::new(&l.name).strong().color(if l.visible { ui.visuals().text_color() } else { pal.dim });
                     let r = ui
                         .radio(cur, name)
+                        .interact(Sense::click_and_drag())
                         .on_hover_text(t!("Contour courant : ce qu'on dessine va dessus ; double-clic ou F2 : renommer ; clic droit : menu"));
+                    r.dnd_set_drag_payload(ContourGlisse(l.name.clone()));
                     if r.clicked() {
                         c.sketch.set_current_layer(&l.name);
                     }
@@ -406,6 +415,9 @@ fn drawing(c: &mut Cnc, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>) {
                     }
                 });
             });
+            if let Some(d) = depose(ui, pal, ligne.response.rect, &l.name) {
+                deplacer = Some(d);
+            }
             if open {
                 ui.indent(("contour", &l.name), |ui| {
                     if paths.is_empty() {
@@ -424,6 +436,9 @@ fn drawing(c: &mut Cnc, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>) {
             }
         }
     });
+    if let Some((nom, cible, avant)) = deplacer {
+        c.project.order = deplace(layers.iter().map(|l| l.name.clone()).collect(), &nom, &cible, avant);
+    }
     delete_window(c, ui, &mut msg);
     if let Some(m) = msg {
         req.push(Request::Status(m));
@@ -556,6 +571,39 @@ fn name_field(ui: &mut Ui, buf: &mut String) -> Option<bool> {
     None
 }
 
+/// Contour que l'on glisse dans l'arbre.
+struct ContourGlisse(String);
+
+/// Range des contours dans l'ordre choisi ; ceux qui n'y sont pas gardent leur place, à la fin.
+pub(super) fn ranger<T>(v: &mut [T], nom: impl Fn(&T) -> &String, ordre: &[String]) {
+    if !ordre.is_empty() {
+        v.sort_by_key(|x| ordre.iter().position(|n| n == nom(x)).unwrap_or(usize::MAX));
+    }
+}
+
+/// Trait de dépôt sur la ligne d'un contour ; au lâcher : contour glissé, contour visé, avant ou après.
+fn depose(ui: &Ui, pal: &Palette, r: egui::Rect, nom: &str) -> Option<(String, String, bool)> {
+    let glisse = egui::DragAndDrop::payload::<ContourGlisse>(ui.ctx())?;
+    let y = ui.input(|i| i.pointer.interact_pos()).filter(|p| r.expand2(vec2(0.0, 3.0)).contains(*p))?.y;
+    let avant = y < r.center().y;
+    ui.painter().hline(r.x_range(), if avant { r.top() - 1.5 } else { r.bottom() + 1.5 }, egui::Stroke::new(2.5, pal.blue));
+    if !ui.input(|i| i.pointer.any_released()) {
+        return None;
+    }
+    egui::DragAndDrop::clear_payload(ui.ctx());
+    Some((glisse.0.clone(), nom.to_owned(), avant))
+}
+
+/// Ordre des contours une fois `nom` posé avant ou après `cible`.
+fn deplace(mut noms: Vec<String>, nom: &str, cible: &str, avant: bool) -> Vec<String> {
+    if nom != cible && noms.iter().any(|n| n == cible) {
+        noms.retain(|n| n != nom);
+        let k = noms.iter().position(|n| n == cible).unwrap_or(noms.len());
+        noms.insert(if avant { k } else { k + 1 }, nom.to_owned());
+    }
+    noms
+}
+
 /// Renomme un contour (calque) ; les parcours et commentaires qui le visent suivent.
 fn rename_contour(c: &mut Cnc, old: &str, new: &str) -> Option<String> {
     if new.is_empty() || new == old {
@@ -576,6 +624,9 @@ fn rename_contour(c: &mut Cnc, old: &str, new: &str) -> Option<String> {
     }
     if let Some(t) = c.project.comments.remove(old) {
         c.project.comments.insert(new.to_owned(), t);
+    }
+    for n in c.project.order.iter_mut().filter(|n| *n == old) {
+        *n = new.to_owned();
     }
     c.expanded.remove(old);
     None
@@ -635,6 +686,7 @@ fn delete_contour(c: &mut Cnc, name: &str) -> Option<String> {
         return Some(e.to_string());
     }
     c.project.comments.remove(name);
+    c.project.order.retain(|n| n != name);
     None
 }
 
@@ -844,6 +896,17 @@ mod tests {
             }
             assert_eq!(frame(&ctx, &mut buf, &[key]), Some(want), "{key:?}");
         }
+    }
+
+    #[test]
+    fn contours_are_reordered_by_dragging() {
+        let v = |s: &str| s.split(' ').map(str::to_owned).collect::<Vec<_>>();
+        assert_eq!(deplace(v("A B C"), "C", "A", true), v("C A B"));
+        assert_eq!(deplace(v("A B C"), "A", "B", false), v("B A C"));
+        assert_eq!(deplace(v("A B C"), "B", "B", true), v("A B C"));
+        let mut noms = v("A B C D");
+        ranger(&mut noms, |n| n, &v("D B"));
+        assert_eq!(noms, v("D B A C"));
     }
 
     #[test]

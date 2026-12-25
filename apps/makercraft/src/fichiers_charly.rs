@@ -191,6 +191,7 @@ pub(crate) mod tests {
             arcs: false,
             pouces: false,
             approach: 0.0,
+            finesse: 0.0,
             z0_under: false,
             trial: Trial::default(),
             material: "Contreplaqué".into(),

@@ -17,6 +17,7 @@ use crate::classe::Protection;
 use crate::icons::{self, Icon};
 use crate::interface_charly::{Demande, InterfaceCharly};
 use crate::prefs::{Mode, Prefs, ThemeChoice, Units};
+use crate::souris::{Geste, Profil};
 use crate::theme::{self, Palette};
 use crate::widgets::{self, Kind};
 
@@ -44,7 +45,7 @@ pub enum Page {
 impl Page {
     fn tabs(self) -> &'static [&'static str] {
         match self {
-            Self::General => &[n!("Interface"), n!("Dessin"), n!("Démarrage")],
+            Self::General => &[n!("Interface"), n!("Souris"), n!("Dessin"), n!("Démarrage")],
             Self::Files => &[n!("Dossiers"), n!("Récents")],
             Self::Assistants => &[n!("Assistants"), n!("IA"), n!("Fiches et documents")],
             Self::Machines => &[n!("Modules")],
@@ -202,6 +203,7 @@ impl Options {
                         self.draft.langue = d.langue;
                         self.draft.units = d.units;
                         self.draft.monnaie = d.monnaie;
+                        self.draft.souris = d.souris;
                         self.draft.extensions_menu = d.extensions_menu;
                         self.draft.accueil = d.accueil;
                         self.draft.remember_atelier = d.remember_atelier;
@@ -338,7 +340,8 @@ impl Options {
             ui.set_width(ui.available_width() - 6.0);
             match (self.page, self.tab) {
                 (Page::General, 0) => self.general_interface(ui, pal),
-                (Page::General, 1) => {
+                (Page::General, 1) => self.souris(ui, pal),
+                (Page::General, 2) => {
                     let d = &mut self.draft;
                     widgets::option_row(ui, pal, t!("Commandes de CadCraft"), t!("Taper les commandes (ligne, cercle, décaler...) dans la ligne de commande du dessin. Sinon elle ne sert qu'aux valeurs demandées par les commandes du ruban."), |ui| {
                         widgets::switch(ui, pal, &mut d.cadcraft_commands, t!("Commandes de CadCraft"));
@@ -455,6 +458,55 @@ impl Options {
         self.monnaie(ui, pal);
     }
 
+    /// Gestes des vues 3D : un logiciel connu ou les siens, sens et vitesse de la molette.
+    fn souris(&mut self, ui: &mut Ui, pal: &Palette) {
+        let s = &mut self.draft.souris;
+        widgets::option_row(ui, pal, t!("Gestes en 3D"), t!("« Personnel » laisse régler chaque geste ; il part de ceux de CATIA. Les autres reprennent un logiciel connu."), |ui| {
+            egui::ComboBox::from_id_salt("souris").width(180.0).selected_text(s.profil.label()).show_ui(ui, |ui| {
+                for p in Profil::ALL {
+                    ui.selectable_value(&mut s.profil, p, p.label());
+                }
+            });
+        });
+        let perso = s.profil == Profil::Perso;
+        let mut g = s.gestes();
+        let aides = [
+            (t!("Tourner"), if s.gauche_libre() { t!("Le bouton gauche tourne aussi, pour les pavés tactiles.") } else { "" }),
+            (t!("Déplacer"), if s.gauche_libre() { t!("Maj + bouton gauche déplace aussi.") } else { "" }),
+            (t!("Zoomer en glissant"), t!("En plus de la molette. Vers le haut, on s'approche.")),
+        ];
+        for (k, (nom, aide)) in aides.into_iter().enumerate() {
+            widgets::option_row(ui, pal, nom, aide, |ui| {
+                if !perso {
+                    ui.label(RichText::new(g[k].label()).size(13.5).color(pal.text));
+                    return;
+                }
+                egui::ComboBox::from_id_salt(("geste", k)).width(230.0).selected_text(g[k].label()).show_ui(ui, |ui| {
+                    for x in Geste::ALL {
+                        if ui.selectable_label(g[k] == x, x.label()).clicked() {
+                            // un geste ne sert qu'une fois : les deux s'échangent
+                            if x != Geste::Aucun
+                                && let Some(j) = g.iter().position(|y| *y == x)
+                            {
+                                g[j] = g[k];
+                            }
+                            g[k] = x;
+                        }
+                    }
+                });
+            });
+        }
+        if perso {
+            s.perso = g;
+        }
+        widgets::option_row(ui, pal, t!("Inverser la molette"), t!("Change le sens du zoom, en 3D et dans le dessin."), |ui| {
+            widgets::switch(ui, pal, &mut s.inverser, t!("Inverser la molette"));
+        });
+        widgets::option_row(ui, pal, t!("Vitesse du zoom"), t!("1 : vitesse d'origine."), |ui| {
+            ui.add(egui::Slider::new(&mut s.vitesse, 0.25..=3.0).step_by(0.25).max_decimals(2));
+        });
+    }
+
     /// Monnaie des prix : liste ou symbole saisi, place du symbole, décimales, avec un exemple.
     fn monnaie(&mut self, ui: &mut Ui, pal: &Palette) {
         let r = &mut self.draft.monnaie;
@@ -546,6 +598,7 @@ impl Options {
             widgets::switch(ui, pal, &mut d.maker_seul, t!("Maker seulement"));
         });
         if d.maker_seul {
+            // rien du prof, pas même un mot de passe suspendu : décocher pour le retrouver
             d.mode = Mode::Maker;
             return None;
         }
@@ -586,11 +639,11 @@ impl Options {
                 if i.commun { t!(" dans le dossier commun") } else { "" }
             ),
         };
-        let aide = tf!(
-            "{etat} Programme séparé et gratuit, pour les Charly Robot à carte CNR1 ou CNR2. Mode expérimental : fichiers .cao, .fao et .pcb, écoute de la liaison avec GPilote, journal et essai sans machine. Il n'envoie pas encore de programme."
+        let aide = t!(
+            "Programme séparé et gratuit, pour les Charly Robot à carte CNR1 ou CNR2. Mode expérimental : fichiers .cao, .fao et .pcb, écoute de la liaison avec GPilote, journal et essai sans machine. Il n'envoie pas encore de programme."
         );
         let (texte, actif) = charly.bouton(&self.draft.dossier_modules);
-        widgets::option_row(ui, pal, t!("Interface Charly"), &aide, |ui| {
+        widgets::option_row_bulle(ui, pal, t!("Interface Charly"), &etat, aide, |ui| {
             if i.is_some() && widgets::button(ui, pal, None, t!("Ouvrir"), Kind::Component, true).clicked() {
                 d = Some(Demande::Ouvrir);
             }
@@ -890,9 +943,17 @@ impl Options {
                 d.recent_dirs.clear();
             }
         });
+        let mut retire = None;
         for f in &self.draft.recents {
             let name = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            widgets::option_row(ui, pal, &name, &f.display().to_string(), |_| {});
+            widgets::option_row(ui, pal, &name, &f.display().to_string(), |ui| {
+                if widgets::corbeille(ui, pal, t!("Retirer de la liste (le fichier reste sur le disque)")).clicked() {
+                    retire = Some(f.clone());
+                }
+            });
+        }
+        if let Some(f) = retire {
+            self.draft.oublier(&f);
         }
     }
 }
@@ -961,6 +1022,10 @@ fn extension(ui: &mut Ui, pal: &Palette, host: &Host, i: usize) -> Option<Outcom
                 out = Some(Outcome::Run(c.clone()));
             }
         });
+    }
+    ui.add_space(8.0);
+    if ui.link(t!("À quoi servent les extensions, et comment remplir les paramètres")).clicked() {
+        crate::aide_contexte::ouvrir(ui.ctx(), "options.extensions");
     }
     out
 }

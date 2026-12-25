@@ -5,6 +5,7 @@
 //! par rapport à la broche est déduit) ou à la pointe de l'outil, puis Z à la cale (feuille ou
 //! lame, épaisseur déduite). On peut ensuite aller vérifier les trois autres coins.
 
+use makercraft_assistant_ui::dessins::{Etat, Planche};
 use makercraft_langue::unites;
 use makercraft_assistant_ui::champs::Unite as _;
 use eframe::egui::{self, Color32, RichText, ScrollArea, Ui};
@@ -39,6 +40,46 @@ pub(super) struct CalBadge {
     pub bg: Color32,
     pub fg: Color32,
     pub hover: Option<String>,
+}
+
+/// Côté de l'icône d'une procédure : la hauteur de sa carte, marges déduites.
+const COTE_ICONE: f32 = 88.0;
+/// Les huit dessins des procédures, côte à côte. Le rouge porte l'encre orange, le vert l'encre
+/// neutre : chacune prend la couleur du thème.
+const DESSINS: &[u8] = include_bytes!("../../../../../assets/branding/calibrage.png");
+
+/// Rang du dessin d'une procédure ; la vérification de la sonde n'en a pas.
+fn dessin(p: Procedure) -> Option<usize> {
+    Procedure::ALL.into_iter().filter(|q| *q != Procedure::ProbeHeight).position(|q| q == p)
+}
+
+/// Bouton carré d'une procédure : son dessin dans un cadre orange. Une seule image sert à tous les
+/// états : éclairci au survol, assombri et enfoncé tant que le bouton est tenu, gris et pâle quand
+/// la procédure n'est pas possible.
+fn bouton_procedure(ui: &mut Ui, pal: &Palette, p: Procedure, geste: &str, actif: bool) -> egui::Response {
+    let sens = if actif { egui::Sense::click() } else { egui::Sense::hover() };
+    let (place, resp) = ui.allocate_exact_size(egui::Vec2::splat(COTE_ICONE), sens);
+    let nom = format!("{geste} : {}", p.label());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, actif, &nom));
+    let etat = Etat::de(&resp, actif);
+    let teinte = |c: Color32| etat.teinte(c, pal.weak);
+    let fond = match etat {
+        Etat::Enfonce => crate::theme::alpha(pal.orange, 0.26),
+        Etat::Survole => crate::theme::alpha(pal.orange, 0.14),
+        _ => pal.panel,
+    };
+    let r = etat.place(place);
+    let coin = egui::CornerRadius::same(10);
+    ui.painter().rect_filled(r, coin, fond);
+    ui.painter().rect_stroke(r, coin, egui::Stroke::new(2.0, teinte(pal.orange)), egui::StrokeKind::Inside);
+    if resp.has_focus() {
+        ui.painter().rect_stroke(place, coin, egui::Stroke::new(1.5, pal.text), egui::StrokeKind::Outside);
+    }
+    match dessin(p).zip(Planche::charger(ui.ctx(), "calibrage", DESSINS)) {
+        Some((k, t)) => t.peindre(ui.painter(), r.shrink(6.0), k, [teinte(pal.orange), teinte(pal.text), teinte(pal.blue)]),
+        None => crate::icons::paint(ui.painter(), r.shrink(22.0), Icon::Down, teinte(pal.orange)),
+    }
+    if actif { resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(nom) } else { resp.on_hover_text(nom) }
 }
 
 impl Machines {
@@ -124,22 +165,26 @@ impl Machines {
             ui.columns(n, |cols| for p in self.shown_procedures() {
                 let b = self.cal_badge(p, pal);
                 let Some(ui) = cols.iter_mut().min_by(|a, b| a.min_rect().bottom().total_cmp(&b.min_rect().bottom())) else { return };
-                widgets::card(ui, pal, Some(p.label()), |ui| {
-                    ui.horizontal(|ui| {
-                        let fait = self.equipment.result(p).is_some();
-                        if widgets::button(ui, pal, None, if fait { t!("Refaire") } else { t!("Commencer") }, Kind::Component, can).clicked() {
+                widgets::card(ui, pal, None, |ui| {
+                    ui.horizontal_top(|ui| {
+                        ui.spacing_mut().item_spacing.x = 14.0;
+                        let geste = if self.equipment.result(p).is_some() { t!("Refaire") } else { t!("Commencer") };
+                        if bouton_procedure(ui, pal, p, geste, can).clicked() {
                             ouvrir = Some(p);
                         }
-                        badge(ui, &b.text, b.bg, b.fg, false);
+                        ui.vertical(|ui| {
+                            widgets::section_title(ui, pal, p.label());
+                            badge(ui, &b.text, b.bg, b.fg, false);
+                            let line = match self.equipment.result(p) {
+                                Some(r) => {
+                                    let fix = r.correction.as_ref().map(|c| tf!(". Correction : {c}")).unwrap_or_default();
+                                    format!("{} : {}{fix}", r.date_fr(), r.measure)
+                                }
+                                None => p.purpose().to_owned(),
+                            };
+                            ui.add(egui::Label::new(RichText::new(line).size(12.5).color(pal.weak)).wrap());
+                        });
                     });
-                    let line = match self.equipment.result(p) {
-                        Some(r) => {
-                            let fix = r.correction.as_ref().map(|c| tf!(". Correction : {c}")).unwrap_or_default();
-                            format!("{} : {}{fix}", r.date_fr(), r.measure)
-                        }
-                        None => p.purpose().to_owned(),
-                    };
-                    ui.add(egui::Label::new(RichText::new(line).size(12.5).color(pal.weak)).wrap());
                 });
                 ui.add_space(8.0);
             });
@@ -190,5 +235,18 @@ impl Machines {
                 }
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_procedure_but_the_probe_has_its_drawing() {
+        let rangs: Vec<usize> = Procedure::ALL.into_iter().filter_map(dessin).collect();
+        assert_eq!(rangs, (0..8).collect::<Vec<_>>());
+        let Ok(img) = image::load_from_memory(DESSINS) else { panic!("dessins illisibles") };
+        assert_eq!((img.width(), img.height()), (8 * img.height(), img.height()));
     }
 }

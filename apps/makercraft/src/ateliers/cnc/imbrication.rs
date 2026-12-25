@@ -8,6 +8,7 @@
 //! rangement le demande, d'un seul déplacement que Ctrl+Z annule.
 
 use makercraft_assistant_ui::champs::Unite as _;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -19,9 +20,10 @@ use makercraft_assistant_ui::{Aide, Assistant, Etape, Style, champs};
 use makercraft_dao::text::Stroke;
 use makercraft_geom::Vec2 as P2;
 use makercraft_cam::gcode::num;
-use makercraft_mkc::{Grid, Placed, Toolpath};
+use makercraft_mkc::{Externe, Grid, Placed, Toolpath};
 use makercraft_nest::{MAX_PIECES, Options, Part, Plan, Progress, Turn, in_rows, nest};
 
+use super::externes;
 use super::fenetres::Ouverte;
 use super::texte::apercu;
 use super::toolpaths::{self, Place};
@@ -41,6 +43,32 @@ struct Calcul {
 /// Pièce, réglages et rangées imposées d'un calcul.
 type Demande = (Vec<Part>, Options, Option<u32>);
 
+/// Projet `.mkc` à poser sur la plaque (t401).
+pub(super) struct Fichier {
+    pub chemin: PathBuf,
+    nom: String,
+    contour: Vec<P2>,
+    pub quantite: u32,
+    outil: f64,
+    /// Pourquoi il ne peut pas être rangé.
+    souci: Option<String>,
+}
+
+impl Fichier {
+    fn new(chemin: PathBuf, quantite: u32, lus: &mut externes::Fichiers) -> Self {
+        let nom = chemin.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let (contour, outil, souci) = match lus.lire(&chemin) {
+            Ok(s) => {
+                let (c, o) = s.encombrement();
+                let souci = (c.len() < 3).then(|| t!("aucun parcours sur un contour fermé").to_owned());
+                (c, o, souci)
+            }
+            Err(e) => (Vec::new(), 0.0, Some(e)),
+        };
+        Self { chemin, nom, contour, quantite, outil, souci }
+    }
+}
+
 /// Fenêtre « Imbriquer » : combien de pièces, comment les ranger, puis le calcul.
 pub(super) struct Imbrication {
     /// Silhouette de la pièce dans le repère du dessin.
@@ -57,6 +85,8 @@ pub(super) struct Imbrication {
     duree: u32,
     /// Rangées imposées : pièces rangées en cases, sans rotation ni recherche au plus serré.
     pub rangees: Option<u32>,
+    /// Pièces d'autres projets, à la place des copies du dessin.
+    pub fichiers: Option<Vec<Fichier>>,
     calcul: Option<Calcul>,
     /// Résultat, avec les réglages qui l'ont donné.
     resultat: Option<(Demande, Result<Plan, String>)>,
@@ -74,11 +104,38 @@ impl Drop for Imbrication {
 impl Imbrication {
     pub(super) fn new(contour: Vec<P2>, brut: [f64; 4], outil: f64, copies: u32) -> Self {
         let ecart = if outil > 0.0 { outil } else { 3.175 };
-        Self { contour, quantite: copies.clamp(2, MAX_PIECES), brut, outil, ecart, bord: ecart, rotations: Turn::None, duree: 10, rangees: None, calcul: None, resultat: None }
+        Self { contour, quantite: copies.clamp(2, MAX_PIECES), brut, outil, ecart, bord: ecart, rotations: Turn::None, duree: 10, rangees: None, fichiers: None, calcul: None, resultat: None }
+    }
+
+    /// Rangement des pièces d'autres projets.
+    pub(super) fn de_fichiers(v: Vec<Fichier>, brut: [f64; 4]) -> Self {
+        let mut i = Self::new(Vec::new(), brut, 0.0, 2);
+        i.fichiers = Some(Vec::new());
+        i.ajouter(v);
+        i
+    }
+
+    fn ajouter(&mut self, v: Vec<Fichier>) {
+        let Some(f) = &mut self.fichiers else { return };
+        for x in v {
+            match f.iter_mut().find(|y| y.chemin == x.chemin) {
+                Some(y) => y.quantite += 1,
+                None => f.push(x),
+            }
+        }
+        let outil = f.iter().map(|x| x.outil).fold(0.0, f64::max);
+        if outil > self.outil + 1e-9 {
+            // la plus grosse fraise fixe l'écart
+            (self.ecart, self.bord) = (self.ecart.max(outil), self.bord.max(outil));
+        }
+        self.outil = outil;
     }
 
     fn demande(&self) -> (Vec<Part>, Options) {
-        let parts = vec![Part { outline: self.contour.clone(), quantity: self.quantite }];
+        let parts = match &self.fichiers {
+            Some(f) => f.iter().map(|x| Part { outline: x.contour.clone(), quantity: x.quantite }).collect(),
+            None => vec![Part { outline: self.contour.clone(), quantity: self.quantite }],
+        };
         let b = self.brut;
         let o = Options { sheet: [b[2] - b[0], b[3] - b[1]], gap: self.ecart, margin: self.bord, turn: self.rotations, time: Duration::from_secs(u64::from(self.duree)) };
         (parts, o)
@@ -133,7 +190,11 @@ impl Imbrication {
     fn traces(&self, plan: Option<&Plan>) -> Vec<Stroke> {
         let ferme = |points| Stroke { points, closed: true };
         match plan {
-            Some(p) => self.places(p).iter().map(|q| ferme(self.contour.iter().map(|v| q.apply(*v)).collect())).collect(),
+            Some(p) => {
+                let contour = |k: usize| self.fichiers.as_ref().map_or(&self.contour[..], |f| f.get(k).map_or(&[][..], |x| &x.contour));
+                self.places(p).iter().zip(&p.placements).map(|(q, l)| ferme(contour(l.part).iter().map(|v| q.apply(*v)).collect())).collect()
+            }
+            None if self.fichiers.is_some() => Vec::new(),
             None => vec![ferme(self.contour.clone())],
         }
     }
@@ -141,7 +202,7 @@ impl Imbrication {
 
 impl Assistant for Imbrication {
     fn titre(&self) -> String {
-        t!("Imbriquer les copies").to_owned()
+        if self.fichiers.is_some() { t!("Imbriquer des fichiers .mkc") } else { t!("Imbriquer les copies") }.to_owned()
     }
 
     fn etapes(&self) -> Vec<Etape> {
@@ -149,14 +210,22 @@ impl Assistant for Imbrication {
     }
 
     fn consigne(&self, _etape: &str) -> String {
-        t!("Range des copies de la pièce sur la plaque. Le dessin n'est pas recopié : les parcours sont rejoués sur chaque copie.").to_owned()
+        if self.fichiers.is_some() {
+            t!("Range sur cette plaque des pièces dessinées dans d'autres projets. Rien n'est recopié : chaque fichier est relu, une modification s'y retrouve ici.").to_owned()
+        } else {
+            t!("Range des copies de la pièce sur la plaque. Le dessin n'est pas recopié : les parcours sont rejoués sur chaque copie.").to_owned()
+        }
     }
 
     fn contenu(&mut self, ui: &mut Ui, _etape: &str, st: &Style) {
         self.relever();
         let actif = !self.en_calcul();
         ui.add_enabled_ui(actif, |ui| {
-            champs::ligne(ui, st, t!("Pièces sur la plaque"), |ui| champs::entier(ui, &mut self.quantite, 2, MAX_PIECES, t!("dessin compris")));
+            if self.fichiers.is_some() {
+                self.liste_fichiers(ui, st);
+            } else {
+                champs::ligne(ui, st, t!("Pièces sur la plaque"), |ui| champs::entier(ui, &mut self.quantite, 2, MAX_PIECES, t!("dessin compris")));
+            }
             champs::ligne(ui, st, t!("Rangement"), |ui| {
                 let mut rangs = self.rangees.is_some();
                 ui.selectable_value(&mut rangs, false, t!("au plus serré"));
@@ -195,7 +264,7 @@ impl Assistant for Imbrication {
                 ui.spinner();
                 ui.label(format!("{} s", c.debut.elapsed().as_secs()));
                 ui.ctx().request_repaint_after(Duration::from_millis(200));
-            } else if champs::bouton(ui, st, t!("Calculer"), true, true).clicked() {
+            } else if champs::bouton(ui, st, t!("Calculer"), true, self.souci().is_none()).clicked() {
                 self.lancer();
             }
         });
@@ -214,12 +283,19 @@ impl Assistant for Imbrication {
         let [x0, y0, x1, y1] = self.brut;
         let plaque = Stroke { points: vec![P2::new(x0, y0), P2::new(x1, y0), P2::new(x1, y1), P2::new(x0, y1)], closed: true };
         apercu(ui, st, 230.0, &self.traces(plan), Some(&plaque));
+        if self.fichiers.is_some() {
+            champs::note(ui, st, t!("Les parcours, les ponts et les profondeurs viennent de chaque fichier ; la machine, le brut et les brides sont ceux de cette plaque."));
+            return;
+        }
         champs::note(ui, st, t!("Ensuite, dans l'onglet Imbrication, une copie se choisit d'un clic sur sa poignée : la tourner, la déplacer ou la retirer."));
     }
 
     fn bloque(&self, _etape: &str) -> Option<String> {
         if self.en_calcul() {
             return Some(t!("Calcul en cours").to_owned());
+        }
+        if let Some(s) = self.souci() {
+            return Some(s);
         }
         match self.plan() {
             None => Some(t!("Lancer le calcul").to_owned()),
@@ -244,6 +320,156 @@ impl Assistant for Imbrication {
 
     fn taille(&self) -> Vec2 {
         vec2(720.0, 720.0)
+    }
+}
+
+impl Imbrication {
+    /// Ce qui empêche de lancer le rangement des fichiers.
+    fn souci(&self) -> Option<String> {
+        let f = self.fichiers.as_ref()?;
+        if f.is_empty() {
+            return Some(t!("Ajouter au moins un fichier").to_owned());
+        }
+        if f.iter().map(|x| x.quantite).sum::<u32>() > MAX_PIECES {
+            return Some(tf!("Pas plus de {MAX_PIECES} pièces sur une plaque"));
+        }
+        f.iter().find_map(|x| x.souci.as_ref().map(|s| format!("{} : {s}", x.nom)))
+    }
+
+    /// Liste des projets : nom, nombre d'exemplaires, retrait.
+    fn liste_fichiers(&mut self, ui: &mut Ui, st: &Style) {
+        let mut retirer = None;
+        for (i, x) in self.fichiers.iter_mut().flatten().enumerate() {
+            champs::ligne(ui, st, &x.nom, |ui| {
+                champs::entier(ui, &mut x.quantite, 1, MAX_PIECES, t!("exemplaire(s)"));
+                if champs::bouton(ui, st, t!("Retirer"), false, true).clicked() {
+                    retirer = Some(i);
+                }
+            });
+            if let Some(s) = &x.souci {
+                champs::alerte(ui, st, s);
+            }
+        }
+        if let (Some(i), Some(f)) = (retirer, &mut self.fichiers) {
+            f.remove(i);
+        }
+        if champs::bouton(ui, st, t!("Ajouter des fichiers..."), false, true).clicked()
+            && let Some(v) = rfd::FileDialog::new().set_title(t!("Projets à poser sur la plaque")).add_filter(t!("Projet MakerCraft"), &["mkc"]).pick_files()
+        {
+            let mut lus = externes::Fichiers::default();
+            self.ajouter(v.into_iter().map(|p| Fichier::new(p, 1, &mut lus)).collect());
+        }
+        ui.add_space(4.0);
+    }
+}
+
+impl Cnc {
+    /// Fenêtre des pièces d'autres projets, avec celles déjà posées.
+    pub(super) fn ouvrir_fichiers(&mut self, req: &mut Vec<Request>) {
+        if self.project.toolpaths.iter().any(|t| t.enabled) {
+            req.push(Request::Status(t!("Cette plaque a ses propres parcours : ouvrir un nouveau projet pour y ranger des fichiers .mkc").into()));
+            return;
+        }
+        let deja = self.project.grid.externes.clone();
+        let v = deja.iter().map(|e| Fichier::new(externes::chemin(e, self.path.as_deref()), u32::try_from(e.places.len()).unwrap_or(1).max(1), &mut self.fichiers)).collect();
+        let i = Imbrication::de_fichiers(v, self.stock_rect());
+        self.ouvrir(Ouverte::Imbrication(Box::new(i)), "cnc-imbrication");
+    }
+
+    /// Pose les pièces rangées : le projet garde le chemin des fichiers et la place de chaque pièce.
+    pub(super) fn poser_fichiers(&mut self, i: &Imbrication, req: &mut Vec<Request>) {
+        let (Some(Ok(plan)), Some(f)) = (i.plan(), &i.fichiers) else { return };
+        if !plan.fits || plan.placements.is_empty() {
+            return;
+        }
+        self.retenir("imbrication");
+        let mut externes: Vec<Externe> = f.iter().map(|x| Externe { fichier: x.chemin.to_string_lossy().into_owned(), places: Vec::new() }).collect();
+        for (q, l) in i.places(plan).iter().zip(&plan.placements) {
+            if let Some(e) = externes.get_mut(l.part) {
+                e.places.push(Placed { x: q.shift.x, y: q.shift.y, angle: normal(q.angle) });
+            }
+        }
+        externes.retain(|e| !e.places.is_empty());
+        let msg = tf!("{} pièce(s) de {} fichier(s) posées sur la plaque", plan.placements.len(), externes.len());
+        self.project.grid = Grid { externes, ..Grid::default() };
+        self.copie = None;
+        req.push(Request::Status(msg));
+    }
+
+    /// Carte des pièces d'autres projets : place, angle, retrait.
+    fn carte_fichiers(&mut self, ui: &mut Ui, pal: &Palette) {
+        if self.project.grid.externes.is_empty() {
+            return;
+        }
+        let mut lus = std::mem::take(&mut self.fichiers);
+        let mut grille = self.project.grid.clone();
+        let mut retirer = None;
+        super::onglets::carte(ui, pal, t!("Fichiers"), t!("Pièces d'autres fichiers"), |ui| {
+            let mut n = 0;
+            for (i, e) in grille.externes.iter_mut().enumerate() {
+                let chemin = externes::chemin(e, self.path.as_deref());
+                let centre = match lus.lire(&chemin) {
+                    Ok(s) => {
+                        let c = s.encombrement().0;
+                        let (mut a, mut b) = (P2::new(f64::MAX, f64::MAX), P2::new(f64::MIN, f64::MIN));
+                        for p in &c {
+                            (a, b) = (P2::new(a.x.min(p.x), a.y.min(p.y)), P2::new(b.x.max(p.x), b.y.max(p.y)));
+                        }
+                        if c.is_empty() { P2::ZERO } else { P2::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0) }
+                    }
+                    Err(s) => {
+                        widgets::status_line(ui, pal, Icon::Warn, pal.bad, &tf!("{} : {s}", externes::nom(e)));
+                        P2::ZERO
+                    }
+                };
+                ui.label(RichText::new(externes::nom(e)).strong()).on_hover_text(chemin.display().to_string());
+                for (k, q) in e.places.iter_mut().enumerate() {
+                    n += 1;
+                    let couleur = crate::theme::couleur_copie(n, pal.dark);
+                    // la colonne est étroite : X et Y, puis l'angle dessous
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        ui.spacing_mut().button_padding.x = 6.0;
+                        ui.label(RichText::new(format!("{n}")).strong().color(couleur));
+                        let [mut x, mut y] = q.apply([centre.x, centre.y]);
+                        let mut a = q.angle;
+                        let champ = |ui: &mut Ui, v: &mut f64, unite: &str| ui.add(DragValue::new(v).custom_parser(champs::lire_nombre).speed(0.5).max_decimals(2).unite(unite)).changed();
+                        ui.label("X");
+                        let mut bouge = champ(ui, &mut x, " mm");
+                        ui.label("Y");
+                        bouge |= champ(ui, &mut y, " mm");
+                        ui.end_row();
+                        ui.label(t!("Angle"));
+                        if champ(ui, &mut a, "°") {
+                            *q = q.turned(a - q.angle, [x, y]);
+                        } else if bouge {
+                            let c = q.apply([centre.x, centre.y]);
+                            q.x += x - c[0];
+                            q.y += y - c[1];
+                        }
+                        if widgets::corbeille(ui, pal, t!("Retirer cette pièce")).clicked() {
+                            retirer = Some((i, k));
+                        }
+                    });
+                }
+            }
+            ui.label(RichText::new(t!("Le centre de chaque pièce et son angle. Un fichier modifié ailleurs est relu tout seul.")).size(12.0).color(pal.weak));
+        });
+        self.fichiers = lus;
+        if let Some((i, k)) = retirer {
+            if let Some(e) = grille.externes.get_mut(i) {
+                e.places.remove(k);
+            }
+            grille.externes.retain(|e| !e.places.is_empty());
+        }
+        if grille != self.project.grid {
+            if retirer.is_some() {
+                self.retenir(t!("pièce retirée"));
+            } else {
+                self.retenir_suivi(t!("déplacement d'une pièce"));
+            }
+            self.project.grid = grille;
+        }
     }
 }
 
@@ -481,6 +707,7 @@ impl Cnc {
 impl Cnc {
     /// Panneau de gauche de l'étape Imbrication : les copies, et la copie choisie.
     pub(super) fn panneau_imbrication(&mut self, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>) {
+        self.carte_fichiers(ui, pal);
         let n = self.project.grid.count() as usize;
         if self.copie.is_some_and(|k| k + 1 >= n) {
             self.copie = None;
@@ -488,6 +715,10 @@ impl Cnc {
         let poignees = self.poignees();
         let grille = self.project.grid.placed.is_empty() && n > 1;
         super::onglets::carte(ui, pal, t!("Copies"), t!("Copies sur la plaque"), |ui| {
+            if n < 2 && !self.project.grid.externes.is_empty() {
+                ui.label(RichText::new(t!("La plaque porte des pièces d'autres fichiers ; elle n'a pas de copies du dessin.")).size(12.5).color(pal.weak));
+                return;
+            }
             if n < 2 {
                 ui.label(RichText::new(t!("Une seule pièce : le dessin. « Imbriquer », « Grille » ou « Remplir la plaque » ajoutent des copies.")).size(12.5).color(pal.weak));
                 return;

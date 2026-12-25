@@ -194,6 +194,8 @@ pub struct SketchView {
     pub sans_dessin: bool,
     /// La commande en cours se répète jusqu'à Échap.
     pub verrou: bool,
+    /// Cotes tapées pour l'outil en boucle, reprises à chaque tracé (t385).
+    pub reprises: Reprises,
     /// Geste en cours sur le cadre de sélection.
     drag: Option<select_frame::Drag>,
     /// Coin de départ (écran) d'un rectangle de sélection.
@@ -380,9 +382,9 @@ impl SketchView {
             {
                 ui.ctx().set_cursor_icon(g.cursor());
             }
-            let scroll = ui.input(|i| i.smooth_scroll_delta.y);
+            let scroll = crate::souris::courante().molette(ui.input(|i| i.smooth_scroll_delta.y));
             if scroll != 0.0 {
-                zoom_at(s, view, w, (-f64::from(scroll) / 300.0).exp());
+                zoom_at(s, view, w, (-scroll / 300.0).exp());
             }
         } else {
             self.cursor = None;
@@ -425,8 +427,12 @@ impl SketchView {
                     .map(|hit| hit.point)
                     .or(self.stock_snap.map(|(q, _)| q))
                     .unwrap_or_else(|| self.aids.constrain(xf.to_world(p), None));
-                if let Err(e) = sketch.session.grip_edit(h, i, w, makercraft_dao::sketch::engine::grips::GripMode::Stretch) {
-                    out.status = Some(e.to_string());
+                let depart = sketch.session.grips_of(h).ok().and_then(|g| g.get(i).copied());
+                let fait = depart.and_then(|q| sketch.tirer_rectangle(h, q, w)).unwrap_or_else(|| {
+                    sketch.session.grip_edit(h, i, w, makercraft_dao::sketch::engine::grips::GripMode::Stretch).map(|_| ()).map_err(|e| e.to_string())
+                });
+                if let Err(e) = fait {
+                    out.status = Some(e);
                 }
             } else if let (Some(x), Some(_)) = (active, self.drag.take()) {
                 if let Err(e) = x.execute(sketch, &frame_sel) {
@@ -848,6 +854,34 @@ impl SketchView {
         }
     }
 
+    /// Champs des cotes reprises par l'outil en boucle : une autre valeur vaut pour les suivants.
+    fn champs_repris(&mut self, ui: &mut Ui, pal: &Palette) {
+        let mut oublier = false;
+        for (_, texte) in self.reprises.cotes.iter_mut() {
+            let Reponse::Texte(texte) = texte else { continue };
+            // une cote seule, ou un écart @dx,dy
+            let (tete, corps) = texte.strip_prefix('@').map_or(("", texte.as_str()), |c| ("@", c));
+            let Some(mut v) = corps.split(',').map(|n| n.trim().parse::<f64>().ok()).collect::<Option<Vec<f64>>>() else {
+                ui.label(RichText::new(texte.as_str()).font(theme::mono(12.0)).color(pal.weak));
+                continue;
+            };
+            let mut change = false;
+            for x in &mut v {
+                let r = ui.add(egui::DragValue::new(x).custom_parser(makercraft_assistant_ui::champs::lire_nombre).speed(0.1).max_decimals(3).update_while_editing(false));
+                change |= r.on_hover_text(t!("Cote reprise pour les tracés suivants ; tape une autre valeur pour en changer")).changed();
+            }
+            if change && v.iter().all(|x| x.is_finite() && x.abs() > 1e-6) {
+                *texte = format!("{tete}{}", v.iter().map(|x| trim_num(*x)).collect::<Vec<_>>().join(","));
+            }
+        }
+        if self.reprises.cotes.iter().any(|c| matches!(c.1, Reponse::Texte(_))) {
+            oublier = ui.small_button(t!("À la souris")).on_hover_text(t!("Oublier ces cotes : les tracés suivants se dimensionnent à la souris")).clicked();
+        }
+        if oublier {
+            self.reprises = Reprises::default();
+        }
+    }
+
     fn command_line(&mut self, ui: &mut Ui, r: Rect, pal: &Palette, sketch: &mut Sketch, id: egui::Id, out: &mut Outcome) {
         let s = &mut sketch.session;
         let mut c = ui.new_child(UiBuilder::new().max_rect(r).layout(egui::Layout::left_to_right(egui::Align::Center)));
@@ -863,11 +897,17 @@ impl SketchView {
                 out.status = s.cmdline(if undo { "undo" } else { "redo" }).err().map(|e| e.to_string());
             }
         }
+        if self.verrou
+            && let Err(e) = self.reprises.appliquer(s)
+        {
+            out.status = Some(e);
+        }
         let prompt = s.current_prompt();
         let msg = prompt.as_ref().map_or_else(|| t!("Commande").to_owned(), |p| translate(&p.message));
         c.label(RichText::new(msg).font(theme::bold(13.0)).color(if prompt.is_some() { pal.orange } else { pal.weak }));
         if self.verrou {
             c.label(RichText::new(t!("En boucle, Échap pour finir")).font(theme::regular(12.0)).color(pal.blue));
+            self.champs_repris(&mut c, pal);
         }
         if let Some((chanfrein, valeur)) = self.coins {
             let mut v = valeur;
@@ -897,8 +937,9 @@ impl SketchView {
             })
             .desired_width(c.available_width());
         let resp = c.add(te);
+        let s = &mut sketch.session;
         if let Some(k) = kw_clicked {
-            out.status = s.input(Input::Keyword(k)).err().map(|e| e.to_string());
+            out.status = self.reprises.repondre(s, Reponse::Option(k)).err();
         }
         if resp.lost_focus() && c.input(|i| i.key_pressed(Key::Enter)) {
             let text = self.cmdline.trim().to_owned();
@@ -918,8 +959,8 @@ impl SketchView {
                 let fr = s.current_prompt().and_then(|p| p.keywords.into_iter().find(|k| option_fr(k).to_lowercase() == text.to_lowercase()));
                 let longueur = s.current_prompt().is_none_or(|p| attend_longueur(&p));
                 match with_expressions(&text, w, h, longueur) {
-                    _ if fr.is_some() => s.input(Input::Keyword(fr.unwrap_or_default())).map_err(|e| e.to_string()),
-                    Ok(t) => s.cmdline(&t).map_err(|e| e.to_string()),
+                    _ if fr.is_some() => self.reprises.repondre(s, Reponse::Option(fr.unwrap_or_default())),
+                    Ok(t) => self.reprises.repondre(s, Reponse::Texte(t)),
                     Err(e) => Err(e),
                 }
             } else if self.no_commands {
@@ -930,6 +971,89 @@ impl SketchView {
             out.status = r.err();
             resp.request_focus();
         }
+    }
+}
+
+/// Réponse donnée à une question de la commande en cours.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Reponse {
+    /// Valeur tapée, en mm.
+    Texte(String),
+    /// Option de la commande (Diamètre...).
+    Option(String),
+}
+
+impl Reponse {
+    /// Une cote se reprend d'un tracé à l'autre ; un point du dessin, non.
+    fn reprise(&self) -> bool {
+        match self {
+            Self::Texte(t) => t.starts_with('@') || t.parse::<f64>().is_ok(),
+            Self::Option(_) => true,
+        }
+    }
+
+    fn donner(&self, s: &mut Session) -> Result<(), String> {
+        match self {
+            Self::Texte(t) => s.cmdline(t).map(|_| ()),
+            Self::Option(k) => s.input(Input::Keyword(k.clone())).map(|_| ()),
+        }
+        .map_err(|e| e.to_string())
+    }
+}
+
+/// Mémoire d'un outil en boucle : ce qui a été répondu à chaque question, par son texte.
+#[derive(Debug, Clone, Default)]
+pub struct Reprises {
+    /// Réponses des tracés précédents.
+    cotes: Vec<(String, Reponse)>,
+    /// Réponses du tracé en cours.
+    donnees: Vec<(String, Reponse)>,
+    /// Questions déjà remplies d'office pendant ce tracé : jamais deux fois.
+    remplies: Vec<String>,
+}
+
+impl Reprises {
+    /// Commandes qui finissent d'elles-mêmes, où chaque question n'est posée qu'une fois.
+    pub fn concerne(commande: &str) -> bool {
+        ["circle", "rectang", "polygon", "ellipse", "donut"].iter().any(|c| commande.starts_with(c))
+    }
+
+    pub fn repondre(&mut self, s: &mut Session, r: Reponse) -> Result<(), String> {
+        let question = s.current_prompt().map(|p| p.message);
+        r.donner(s)?;
+        if let Some(q) = question.filter(|_| r.reprise()) {
+            self.donnees.retain(|d| d.0 != q);
+            self.donnees.push((q, r));
+        }
+        Ok(())
+    }
+
+    /// L'outil repart pour un tracé : ce qui vient d'être tapé sert au suivant.
+    pub fn tour(&mut self) {
+        self.remplies.clear();
+        for (q, r) in std::mem::take(&mut self.donnees) {
+            match self.cotes.iter_mut().find(|c| c.0 == q) {
+                Some(c) => c.1 = r,
+                None => self.cotes.push((q, r)),
+            }
+        }
+    }
+
+    /// Répond d'office aux questions connues, jusqu'à la première qui ne l'est pas.
+    pub fn appliquer(&mut self, s: &mut Session) -> Result<(), String> {
+        while s.running.is_some()
+            && let Some(q) = s.current_prompt().map(|p| p.message)
+            && !self.remplies.contains(&q)
+            && let Some(i) = self.cotes.iter().position(|c| c.0 == q)
+        {
+            self.remplies.push(q);
+            if let Err(e) = self.cotes[i].1.donner(s) {
+                // cote refusée : la question reste posée
+                self.cotes.remove(i);
+                return Err(e);
+            }
+        }
+        Ok(())
     }
 }
 

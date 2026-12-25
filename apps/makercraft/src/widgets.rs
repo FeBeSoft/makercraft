@@ -100,12 +100,34 @@ pub fn switch(ui: &mut Ui, pal: &Palette, on: &mut bool, label: &str) -> Respons
 /// Ligne d'options façon GravéoCraft : libellé et explication à gauche, réglage à droite,
 /// filet de séparation dessous.
 pub fn option_row(ui: &mut Ui, pal: &Palette, label: &str, help: &str, control: impl FnOnce(&mut Ui)) {
+    option_row_bulle(ui, pal, label, help, "", control);
+}
+
+/// Bouton « corbeille » discret, rouge au survol.
+pub fn corbeille(ui: &mut Ui, pal: &Palette, bulle: &str) -> Response {
+    let (r, rep) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
+    rep.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, bulle));
+    if rep.hovered() {
+        ui.painter().rect_filled(r, CornerRadius::same(6), theme::alpha(pal.red, 0.14));
+    }
+    icons::paint(ui.painter(), r.shrink(5.0), Icon::Trash, if rep.hovered() { pal.red } else { pal.weak });
+    rep.on_hover_text(bulle)
+}
+
+/// Ligne d'option dont l'explication longue tient dans la bulle d'une ampoule, après le titre.
+pub fn option_row_bulle(ui: &mut Ui, pal: &Palette, label: &str, help: &str, bulle: &str, control: impl FnOnce(&mut Ui)) {
     ui.add_space(4.0);
     ui.horizontal(|ui| {
         let w = (ui.available_width() - 260.0).max(200.0);
         ui.vertical(|ui| {
             ui.set_width(w);
-            ui.label(RichText::new(label).font(theme::regular(14.0)).color(pal.text));
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                ui.label(RichText::new(label).font(theme::regular(14.0)).color(pal.text));
+                if !bulle.is_empty() {
+                    crate::aide_contexte::ampoule(ui, pal.orange, true).on_hover_text(bulle);
+                }
+            });
             if !help.is_empty() {
                 ui.add(egui::Label::new(RichText::new(help).size(12.0).color(pal.weak)).wrap());
             }

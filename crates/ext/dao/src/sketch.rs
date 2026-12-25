@@ -330,6 +330,11 @@ impl Sketch {
         if !((sx > 0.0 && sy > 0.0 || flat) && sx.is_finite() && sy.is_finite()) {
             return Err(t!("facteurs d'échelle invalides").to_owned());
         }
+        // les coins arrondis ou chanfreinés gardent leur cote (t384)
+        let coins: Vec<_> = hs
+            .iter()
+            .filter_map(|h| Some((*h, self.coins_de(*h)?.etiree(|p| cgeom::Vec2::new(base.x + (p.x - base.x) * sx, base.y + (p.y - base.y) * sy))?)))
+            .collect();
         let selection = self.session.selection();
         let st = self.session.state_mut().map_err(|e| e.to_string())?;
         let snap = cadcraft_engine::Snapshot { label: t!("Étirer").into(), doc: st.doc.clone(), selection };
@@ -338,7 +343,10 @@ impl Sketch {
             .then_before(cgeom::Mat3::translate(cgeom::Vec2::new(-base.x, -base.y)));
         let d = std::sync::Arc::make_mut(&mut st.doc);
         for h in hs {
-            d.model.modify(*h, |e| stretch_kind(&mut e.kind, &m, sx, sy));
+            d.model.modify(*h, |e| match (&mut e.kind, coins.iter().find(|c| c.0 == *h)) {
+                (doc::EntityKind::LwPolyline(p), Some((_, v))) => p.vertices.clone_from(v),
+                (k, _) => stretch_kind(k, &m, sx, sy),
+            });
         }
         st.push_undo(snap);
         st.revision += 1;
@@ -563,6 +571,18 @@ impl Sketch {
                 p.vertices.clone_from(&v);
             }
         })
+    }
+
+    /// Tire le nœud `q` de `h` jusqu'en `vers`. Un rectangle à coins arrondis ou chanfreinés
+    /// change de taille et garde ses coins ; `None` pour toute autre forme.
+    pub fn tirer_rectangle(&mut self, h: doc::Handle, q: cgeom::Vec2, vers: cgeom::Vec2) -> Option<Result<(), String>> {
+        let c = self.coins_de(h).filter(|c| c.rectangle && c.taille != crate::coins::Taille::Droit)?;
+        let Some(v) = c.tiree(q, vers) else { return Some(Err(t!("rectangle trop petit : modification ignorée").to_owned())) };
+        Some(self.edit_entities(t!("Étirer"), &[h], |k| {
+            if let doc::EntityKind::LwPolyline(p) = k {
+                p.vertices.clone_from(&v);
+            }
+        }))
     }
 
     /// Centre et rayon exacts de `h`, si c'est un cercle entier.

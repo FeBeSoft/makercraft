@@ -12,9 +12,13 @@ The T number written in the G-code is the one in the store. A tool from outside 
 
 ## Creating a toolpath
 
-A button in the ribbon (**Outside contour**, outside outline; **Pocket**, pocket; **Drilling**, drilling...) opens the assistant. It asks for the outlines, then the tool, then the depths and speeds, and the tabs for a cut-out. The speeds come from the library, for the project's material and machine; you can change them, and the recommended value stays on screen beside them.
+A button in the ribbon (**Outside contour**, outside outline; **Pocket**, pocket; **Drilling**, drilling...) opens the assistant. It goes in the same order for every toolpath: the outlines, the type, the tool, the depths, the roughing cut then the finishing cut, and the tabs for a cut-out. A step the toolpath has no use for doesn't appear.
 
-The **Section** page starts with the **Total depth** and the **Pass depth**. The cross-section below follows what you type: the stock, the spoilboard, the room taken by the cutter, the passes as dotted lines and the tabs.
+On the right, a preview shows the drawing: clicking a path chooses its outline, which turns orange. In the following steps, clicking the preview switches between the cross-section and the drawing. The type and the outlines can also be changed on an existing toolpath, by opening it again.
+
+The speeds come from the library, for the project's material and machine; you can change them, and the recommended value stays on screen beside them.
+
+The **Depths** step starts with the **Total depth** and the **Pass depth**. The cross-section below follows what you type: the stock, the spoilboard, the room taken by the cutter, the passes as dotted lines and the tabs.
 
 The **starting depth** is 0 when you begin from the top of the stock. To engrave at the bottom of a 3 mm pocket, enter 3: the cutter doesn't go through empty space again. Be careful: if the pocket hasn't been cut first, the tool plunges into the material in one go.
 
@@ -84,13 +88,15 @@ The depth you set is never exceeded. A shape that is too wide keeps a flat botto
 
 ## Drilling
 
-The **Drilling** assistant goes in steps, with the cross-section of the hole on the right, full height: it follows each setting, countersink included. **Raised** shows the same sheet sawn through the middle of the hole.
+The **Drilling** assistant goes in steps, with the cross-section of the hole on the right, full height: it follows each setting, countersink included. Clicking the preview switches to the raised view, the same sheet sawn through the middle of the hole, and clicking again goes back to the cross-section.
 
-1. **Hole to drill**: choose the outline that carries the circles from the list, then click the picture of the type of hole. If there are circles of several diameters, say which one to drill.
-2. **Tool**: the tool suggested can be replaced with another from the list.
-3. **Drilling**: a reminder of the stock thickness, the total depth (**Whole stock**, all the stock, or 0.2 mm more to break through), the start, then how to make the hole, depending on the tool.
-4. **Countersink, tool 2**: only for a drilled countersunk hole. Enter the diameter at the surface and choose the conical cutter: 6.5 mm with a 90° cutter makes a cone 3.25 mm deep. The calculation assumes a sharp tip. If yours has a flat, the hole will be wider; try it on scrap.
-5. **Cutting values**: roughing, finishing when the cutter turns inside the hole, and the values of the conical cutter if there is one.
+1. **Toolpath**: choose the outline that carries the circles, from the list or by clicking the preview of the drawing. If there are circles of several diameters, say which one to drill.
+2. **Type of hole**: click its picture.
+3. **Tool**: the tool suggested can be replaced with another from the list.
+4. **Drilling**: the hole diameter, which changes the size that is drilled without touching the drawing (**As drawn** puts it back), a reminder of the stock thickness, the total depth (**Whole stock**, all the stock, or 0.2 mm more to break through), the start, then how to make the hole, depending on the tool.
+5. **Countersink, tool 2**: only for a drilled countersunk hole. Enter the diameter at the surface and choose the conical cutter: 6.5 mm with a 90° cutter makes a cone 3.25 mm deep. The calculation assumes a sharp tip. If yours has a flat, the hole will be wider; try it on scrap.
+6. **Cutting: roughing**: the speeds of the tool, and those of the conical cutter if there is one.
+7. **Cutting: finishing**: only when a cutter turns inside the hole. A drill has no finishing pass, so the step disappears.
 
 A drilled countersunk hole gives **two linked toolpaths**, the countersink then the drilling. Double-clicking either one opens the assistant for both at once; going back to a plain hole removes the countersink.
 

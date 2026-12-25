@@ -111,6 +111,33 @@ pub fn fit(start: Vec2, pts: &[Vec2]) -> Vec<Piece> {
     out
 }
 
+/// Distance du point `p` au segment `a`-`b`.
+fn ecart(p: Vec2, a: Vec2, b: Vec2) -> f64 {
+    let u = b - a;
+    let l = u.dot(u);
+    let t = if l < 1e-12 { 0.0 } else { ((p - a).dot(u) / l).clamp(0.0, 1.0) };
+    (p - (a + u * t)).length()
+}
+
+/// Moins de segments pour le même trajet : aucun point retiré ne s'écarte de plus de `tol` (mm) de ce
+/// qui reste (t376). L'arrivée est toujours gardée.
+pub fn alleger(start: Vec2, pts: &[Vec2], tol: f64) -> Vec<Vec2> {
+    let all: Vec<Vec2> = std::iter::once(start).chain(pts.iter().copied()).collect();
+    let mut garde = vec![false; all.len()];
+    let mut pile = vec![(0, all.len() - 1)];
+    while let Some((i, j)) = pile.pop() {
+        garde[j] = true;
+        let loin = (i + 1..j).map(|k| (k, ecart(all[k], all[i], all[j]))).max_by(|a, b| a.1.total_cmp(&b.1));
+        if let Some((k, e)) = loin
+            && e > tol
+        {
+            pile.push((i, k));
+            pile.push((k, j));
+        }
+    }
+    all.iter().zip(&garde).skip(1).filter(|(_, g)| **g).map(|(p, _)| *p).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -148,6 +175,21 @@ mod tests {
         let v = fit(Vec2::ZERO, &line);
         assert!(v.len() == 8 && v.iter().all(|p| matches!(p, Piece::Line(_))));
         assert!(fit(Vec2::ZERO, &[]).is_empty());
+    }
+
+    #[test]
+    fn a_coarser_path_has_fewer_segments_and_stays_close() {
+        let pts = arc(Vec2::ZERO, 20.0, 0.0, 360.0, 200);
+        let v = alleger(pts[0], &pts[1..], 0.05);
+        assert!(v.len() < 80 && v.len() > 12, "{}", v.len());
+        assert_eq!(v.last(), pts.last());
+        for p in &pts {
+            let d = std::iter::once(&pts[0]).chain(&v).zip(&v).map(|(a, b)| ecart(*p, *a, *b)).fold(f64::MAX, f64::min);
+            assert!(d <= 0.05 + 1e-9, "{p:?} {d}");
+        }
+        // les coins d'un carré restent
+        let carre = [Vec2::new(10.0, 0.0), Vec2::new(10.0, 10.0), Vec2::new(0.0, 10.0), Vec2::ZERO];
+        assert_eq!(alleger(Vec2::ZERO, &carre, 0.1), carre);
     }
 
     #[test]

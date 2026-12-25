@@ -12,6 +12,7 @@
 //! [`Assistant`]. Les petites briques de saisie communes sont dans [`champs`].
 
 pub mod champs;
+pub mod dessins;
 mod fond;
 mod style;
 

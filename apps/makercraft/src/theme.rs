@@ -57,6 +57,8 @@ pub struct Palette {
     /// Dessin dans la vue 2D.
     pub drawing: Color32,
     pub rapid: Color32,
+    /// Contours ajoutés par MakerCraft (copies), pour les distinguer de ceux du dessin.
+    pub copie: Color32,
 }
 
 pub const DARK: Palette = Palette {
@@ -91,6 +93,7 @@ pub const DARK: Palette = Palette {
     stock_line: Color32::from_rgb(0x7A, 0x64, 0x46),
     drawing: Color32::from_rgb(0x6A, 0xA8, 0xFF),
     rapid: Color32::from_rgb(0x4A, 0x50, 0x5B),
+    copie: Color32::from_rgb(0xC9, 0x8B, 0xF5),
 };
 
 pub const LIGHT: Palette = Palette {
@@ -125,6 +128,7 @@ pub const LIGHT: Palette = Palette {
     stock_line: Color32::from_rgb(0xB9, 0x9E, 0x74),
     drawing: Color32::from_rgb(0x2F, 0x6F, 0xDB),
     rapid: Color32::from_rgb(0xA8, 0xB0, 0xBD),
+    copie: Color32::from_rgb(0x8A, 0x3A, 0xC4),
 };
 
 /// Applique la palette et l'espacement aéré au contexte egui.
@@ -162,6 +166,8 @@ pub fn apply(ctx: &egui::Context, pal: &Palette) {
     ctx.set_theme(theme);
     ctx.set_visuals_of(theme, v);
     ctx.global_style_mut(|s| {
+        // nombres des champs avec le signe décimal de la langue ; les lecteurs acceptent les deux
+        s.number_formatter = egui::style::NumberFormatter::new(|v, d| makercraft_langue::decimale(&egui::emath::format_with_decimals_in_range(v, d)));
         s.spacing.item_spacing = vec2(10.0, 9.0);
         s.spacing.button_padding = vec2(12.0, 6.0);
         s.spacing.menu_margin = Margin::same(8);
@@ -235,6 +241,17 @@ pub fn setup_fonts(ctx: &egui::Context) {
         defs.families.entry(FontFamily::Monospace).or_default().insert(0, "mono".into());
     }
     ctx.set_fonts(defs);
+}
+
+/// Couleur propre à la copie `k` (1 : la première après le dessin) : les teintes voisines sont
+/// aussi éloignées que possible, sans l'orange des trajectoires.
+pub fn couleur_copie(k: usize, sombre: bool) -> Color32 {
+    // nombre d'or : chaque teinte tombe dans le plus grand vide laissé par les précédentes
+    let t = (0.62 + k as f32 * 0.618_034).fract();
+    // la bande de l'orange (0,03 à 0,15) est sautée
+    let teinte = (0.15 + t * 0.88).fract();
+    let (s, v) = if sombre { (0.55, 0.95) } else { (0.85, 0.68) };
+    eframe::egui::ecolor::Hsva::new(teinte, s, v, 1.0).into()
 }
 
 #[cfg(test)]

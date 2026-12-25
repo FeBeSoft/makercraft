@@ -1,19 +1,21 @@
 MakerCraft {VERSION} - version test
 =============================================
 
-Atelier 2D/3D pour makers et classes de technologie : CNC, laser, PCB et pilotage de machines.
+Dessin, parcours, simulation et pilotage de petites fraiseuses CNC, pour makers et classes de technologie.
 Logiciel libre (GPL-3.0) et gratuit. Un projet FeBe - https://makercraft.fe-be.fr
 
 Le logiciel est fonctionnel de bout en bout, du dessin au pilotage de la
 machine. Il reste en bêta jusqu'à la 1.0.0, et vos avis sont les bienvenus.
 
 EN COURS DE TEST :
-L'envoi Grbl a été repris dans cette version et n'a tourné que sur
-l'émulateur. La sonde, le calibrage, les corrections à l'envoi, la reprise d'un
-programme, l'Isel IMC4, le relief, l'incrustation et le G-code en pouces n'ont
-pas encore servi sur une vraie machine. Émulateur d'abord, puis passage à vide,
-puis une chute, la main près de l'arrêt d'urgence.
-Avec plusieurs outils, un seul fichier suffit maintenant : à la pause, l'outil
+L'envoi Grbl, repris dans la 0.4.0, n'a tourné que sur l'émulateur. La sonde,
+le calibrage, les corrections à l'envoi, la reprise d'un programme, l'Isel
+IMC4, le relief, l'incrustation et le G-code en pouces n'ont pas encore servi
+sur une vraie machine. Émulateur d'abord, puis passage à vide, puis une chute,
+la main près de l'arrêt d'urgence.
+Sur un projet neuf pour la 3018, le martyr est posé d'office : décochez-le si
+votre table est nue.
+Avec plusieurs outils, un seul fichier suffit : à la pause, l'outil
 va au coin de la table, vous changez la fraise, vous refaites le Z, puis
 Reprendre. C'est un déplacement que la machine fait seule : essayez-le d'abord
 sans fraise ni pièce.
@@ -32,11 +34,12 @@ Contenu
 Premier lancement
 -----------------
   1. Décompressez le zip où vous voulez (rien n'est installé ailleurs).
-  2. Lancez makercraft.exe. L'exécutable n'est pas encore signé, le
-     certificat est en cours de vérification chez Certum. Si Windows SmartScreen affiche un avertissement, cliquez sur « Informations
-     complémentaires », puis « Exécuter quand même ».
+  2. Lancez makercraft.exe. L'exécutable n'est pas encore signé, le certificat
+     est en cours de vérification chez Certum. Si Windows SmartScreen affiche un
+     avertissement, cliquez sur « Informations complémentaires », puis
+     « Exécuter quand même ».
      In English: click "More info", then "Run anyway". The interface follows the
-     language of Windows (Options > Général > Interface to change it).
+     language of Windows; you can change it on the opening screen.
   3. Ouvrez exemple-porte-cles.mkc (Fichier > Ouvrir, ou glissez-le sur la fenêtre).
   4. Étape Usinage : « Vers Machines » ouvre le programme dans l'atelier Machines.
      Le port « Émulateur » y est choisi par défaut : Connecter, puis Démarrer,

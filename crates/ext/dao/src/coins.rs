@@ -186,6 +186,70 @@ impl Coins {
             .fold(f64::INFINITY, f64::min)
     }
 
+    /// Même forme, coins vifs déplacés en `vifs` : les arrondis et les chanfreins gardent leur cote,
+    /// réduite seulement si elle ne tient plus. `None` si un rectangle n'en serait plus un.
+    fn avec(&self, vifs: Vec<Vec2>) -> Option<Vec<PolyVertex>> {
+        if self.rectangle && !est_rectangle(&vifs) {
+            return None;
+        }
+        let c = Self { vifs, ..self.clone() };
+        let k = c.place(self.taille).min(1.0);
+        if k <= 0.0 {
+            return None;
+        }
+        let k = if k < 1.0 { k * (1.0 - 1e-9) } else { 1.0 };
+        let t = match self.taille {
+            Taille::Droit => Taille::Droit,
+            Taille::Arrondi(r) => Taille::Arrondi(r * k),
+            Taille::Chanfrein(x, y) => Taille::Chanfrein(x * k, y * k),
+        };
+        c.sommets(t).ok()
+    }
+
+    /// Forme étirée ou agrandie par `f`, coins gardés (t384).
+    pub fn etiree(&self, f: impl Fn(Vec2) -> Vec2) -> Option<Vec<PolyVertex>> {
+        if self.taille == Taille::Droit {
+            return None;
+        }
+        self.avec(self.vifs.iter().map(|p| f(*p)).collect())
+    }
+
+    /// Rectangle à coins arrondis ou chanfreinés dont on tire le point `q` jusqu'en `vers` : il
+    /// reste un rectangle, le coin d'en face (ou le côté d'en face) ne bouge pas.
+    pub fn tiree(&self, q: Vec2, vers: Vec2) -> Option<Vec<PolyVertex>> {
+        if !self.rectangle || self.taille == Taille::Droit {
+            return None;
+        }
+        let d = moins(vers, q);
+        let bouge = |p: Vec2, v: (f64, f64), l: f64| Vec2::new(p.x + v.0 * l, p.y + v.1 * l);
+        let v = &self.vifs;
+        let mut out = v.clone();
+        let milieu = |i: usize| Vec2::new((v[i].x + v[(i + 1) % 4].x) / 2.0, (v[i].y + v[(i + 1) % 4].y) / 2.0);
+        if let Some(i) = (0..4).find(|i| long(milieu(*i), q) < 1e-6) {
+            // milieu d'un côté : il avance droit devant lui
+            let n = dir(v[(i + 3) % 4], v[i])?;
+            if long(v[(i + 3) % 4], v[i]) + scal(d, n) <= RESTE {
+                return None;
+            }
+            for k in [i, (i + 1) % 4] {
+                out[k] = bouge(v[k], n, scal(d, n));
+            }
+        } else {
+            let k = (0..4).min_by(|a, b| long(v[*a], q).total_cmp(&long(v[*b], q)))?;
+            let (avant, face, apres) = ((k + 3) % 4, (k + 2) % 4, (k + 1) % 4);
+            let coin = Vec2::new(v[k].x + d.0, v[k].y + d.1);
+            let (a, b) = (dir(v[face], v[avant])?, dir(v[face], v[apres])?);
+            let (la, lb) = (scal(moins(coin, v[face]), a), scal(moins(coin, v[face]), b));
+            if la <= RESTE || lb <= RESTE {
+                return None;
+            }
+            out[k] = coin;
+            out[avant] = bouge(v[face], a, la);
+            out[apres] = bouge(v[face], b, lb);
+        }
+        self.avec(out)
+    }
+
     /// Petit côté de la forme à coins vifs.
     pub fn petit_cote(&self) -> f64 {
         let n = self.vifs.len();
@@ -267,6 +331,32 @@ mod tests {
                 assert!(k.vifs.iter().all(|p| depart.vifs.iter().any(|q| long(*p, *q) < 1e-6)), "{:?}", k.vifs);
             }
         }
+    }
+
+    #[test]
+    fn a_resized_rectangle_keeps_its_corners() {
+        let c = lus(&poly(&[(0.0, 0.0), (60.0, 0.0), (60.0, 40.0), (0.0, 40.0)]));
+        for t in [Taille::Arrondi(5.0), Taille::Chanfrein(6.0, 3.0)] {
+            let c = refaire(&c, t);
+            let relu = |v: Option<Vec<PolyVertex>>| lus(&v.unwrap_or_else(|| panic!("{t:?} : forme refusée")));
+            let boite = |c: &Coins| c.vifs.iter().fold((0.0_f64, 0.0_f64), |m, p| (m.0.max(p.x), m.1.max(p.y)));
+            // plus large d'un côté, puis agrandi
+            for (sx, sy) in [(1.5, 1.0), (1.0, 0.5), (2.0, 2.0)] {
+                let e = relu(c.etiree(|p| Vec2::new(p.x * sx, p.y * sy)));
+                assert!(e.rectangle && proche(e.taille, t), "{:?} au lieu de {t:?}", e.taille);
+                assert!((boite(&e).0 - 60.0 * sx).abs() < 1e-6 && (boite(&e).1 - 40.0 * sy).abs() < 1e-6);
+            }
+            // un sommet tiré, puis le milieu du côté droit
+            let e = relu(c.tiree(Vec2::new(60.0, 35.0), Vec2::new(70.0, 45.0)));
+            assert!(proche(e.taille, t) && (boite(&e).0 - 70.0).abs() < 1e-6 && (boite(&e).1 - 50.0).abs() < 1e-6, "{e:?}");
+            let e = relu(c.tiree(Vec2::new(60.0, 20.0), Vec2::new(80.0, 33.0)));
+            assert!(proche(e.taille, t) && (boite(&e).0 - 80.0).abs() < 1e-6 && (boite(&e).1 - 40.0).abs() < 1e-6, "{e:?}");
+            assert!(c.tiree(Vec2::new(60.0, 20.0), Vec2::new(-5.0, 20.0)).is_none());
+        }
+        // trop étroit pour son rayon : le rayon est réduit, la forme reste un rectangle arrondi
+        let c = refaire(&c, Taille::Arrondi(10.0));
+        let e = lus(&c.etiree(|p| Vec2::new(p.x, p.y * 0.25)).unwrap_or_else(|| panic!("refusé")));
+        assert!(matches!(e.taille, Taille::Arrondi(r) if r > 4.9 && r < 5.0), "{:?}", e.taille);
     }
 
     #[test]

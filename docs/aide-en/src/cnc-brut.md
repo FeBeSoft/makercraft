@@ -10,7 +10,7 @@ The work zero can be set on nine points of the stock. In Z, it is on the top, or
 
 **Stock on the table** says where you placed it. That is how MakerCraft knows whether the part leaves the travel range, or whether a fixed zone is in the way.
 
-The 3D view shows the table, the spoilboard, the stock and the clamps. The **Show** group in the ribbon hides whatever blocks the view, without changing the project: the table and the spoilboard are hidden separately, and **Drawing** also applies to the 2D view of this step.
+The 3D view shows the table, the spoilboard, the stock and the clamps. The 3018 has its real T-slot table; other machines get a plain one. The **Show** group in the ribbon hides whatever blocks the view, without changing the project: table, spoilboard, stock, clamps and drawing are each hidden separately, in 2D and in 3D. In the other steps, everything stays visible.
 
 ## Holding the stock
 

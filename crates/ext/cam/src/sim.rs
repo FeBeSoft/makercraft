@@ -52,6 +52,27 @@ pub fn texte(b: &Bloc) -> String {
     }
 }
 
+/// Écart de hauteur (mm) au-delà duquel deux passes ne sont plus au même niveau.
+const NIVEAU: f64 = 0.03;
+/// Portée, en cases, des distances notées autour du passage de l'outil.
+const PORTEE: f64 = 3.2;
+
+/// Où passe le flanc de l'outil près du centre d'une case : la paroi se dessine à sa vraie place
+/// entre deux cases, au lieu de suivre la grille.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Flanc {
+    /// Case creusée : distance jusqu'au bord de la passe qui l'a creusée.
+    pub dedans: f32,
+    /// Case plus haute que ses voisines : distance jusqu'à la passe la plus proche.
+    pub dehors: f32,
+    niveau_dedans: f32,
+    niveau_dehors: f32,
+}
+
+impl Flanc {
+    const AUCUN: Self = Self { dedans: 0.0, dehors: f32::INFINITY, niveau_dedans: 0.0, niveau_dehors: 0.0 };
+}
+
 /// Brut en grille de hauteurs (Z0 = dessus, Z négatif dans la matière).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Matiere {
@@ -64,6 +85,8 @@ pub struct Matiere {
     pub epaisseur: f64,
     /// Hauteur de chaque case, rangée par lignes (Y croissant).
     pub z: Vec<f32>,
+    /// Flancs de l'outil, une fiche par case.
+    pub flancs: Vec<Flanc>,
 }
 
 /// Bilan d'une simulation.
@@ -83,7 +106,7 @@ impl Matiere {
         let pas = ((w * h) / CASES_MAX as f64).sqrt().max(0.05);
         let nx = ((w / pas).ceil() as usize).max(1);
         let ny = ((h / pas).ceil() as usize).max(1);
-        Self { origine: Vec2::new(job.stock_corner.0, job.stock_corner.1), pas, nx, ny, epaisseur: e, z: vec![0.0; nx * ny] }
+        Self { origine: Vec2::new(job.stock_corner.0, job.stock_corner.1), pas, nx, ny, epaisseur: e, z: vec![0.0; nx * ny], flancs: vec![Flanc::AUCUN; nx * ny] }
     }
 
     /// Centre de la case (i, j).
@@ -122,8 +145,11 @@ impl Matiere {
 
     fn troncon(&mut self, outil: &Tool, r: f64, a: Vec3, b: Vec3) -> f64 {
         let bas = a.z.min(b.z);
-        let (x0, x1) = (a.x.min(b.x) - r, a.x.max(b.x) + r);
-        let (y0, y1) = (a.y.min(b.y) - r, a.y.max(b.y) + r);
+        // hauteur du flanc au-dessus de la pointe ; hors de la matière, il ne laisse pas de paroi
+        let flanc = profil(outil, r, r);
+        let large = if bas + flanc < -1e-6 { r + PORTEE * self.pas } else { r };
+        let (x0, x1) = (a.x.min(b.x) - large, a.x.max(b.x) + large);
+        let (y0, y1) = (a.y.min(b.y) - large, a.y.max(b.y) + large);
         let i0 = (((x0 - self.origine.x) / self.pas).floor().max(0.0)) as usize;
         let j0 = (((y0 - self.origine.y) / self.pas).floor().max(0.0)) as usize;
         let i1 = (((x1 - self.origine.x) / self.pas).ceil().max(0.0) as usize).min(self.nx);
@@ -138,7 +164,8 @@ impl Matiere {
         let mut v = 0.0;
         for j in j0..j1 {
             for i in i0..i1 {
-                let Some(cell) = self.z.get_mut(j * self.nx + i) else { continue };
+                let k = j * self.nx + i;
+                let (Some(cell), Some(fl)) = (self.z.get_mut(k), self.flancs.get_mut(k)) else { continue };
                 if f64::from(*cell) <= bas - 1e-9 && outil.kind == ToolKind::Flat {
                     continue;
                 }
@@ -146,16 +173,31 @@ impl Matiere {
                 let t = if l2 < 1e-12 { 0.0 } else { (((c.x - a.x) * d.x + (c.y - a.y) * d.y) / l2).clamp(0.0, 1.0) };
                 let q = Vec2::new(a.x + d.x * t, a.y + d.y * t);
                 let dist = (c - q).length();
-                if dist > r {
+                if dist > large {
                     continue;
                 }
                 let pointe = if l2 < 1e-12 { bas } else { a.z + (b.z - a.z) * t };
+                let niveau = (pointe + flanc).max(-self.epaisseur);
+                if dist > r {
+                    if niveau < f64::from(*cell).min(0.0) - NIVEAU && dist - r < f64::from(fl.dehors) {
+                        (fl.dehors, fl.niveau_dehors) = ((dist - r) as f32, niveau as f32);
+                    }
+                    continue;
+                }
+                if niveau < f64::from(fl.niveau_dedans) - NIVEAU {
+                    (fl.dedans, fl.niveau_dedans) = ((r - dist) as f32, niveau as f32);
+                } else if niveau < f64::from(fl.niveau_dedans) + NIVEAU {
+                    fl.dedans = fl.dedans.max((r - dist) as f32);
+                }
                 let z = pointe + profil(outil, r, dist);
                 if z < f64::from(*cell) {
                     let bas_brut = -self.epaisseur;
                     let neuf = z.max(bas_brut);
                     v += (f64::from(*cell) - neuf).max(0.0) * aire;
                     *cell = neuf as f32;
+                    if f64::from(fl.niveau_dehors) > neuf - NIVEAU {
+                        fl.dehors = f32::INFINITY;
+                    }
                 }
             }
         }
@@ -345,6 +387,10 @@ pub struct Simulation {
     /// Blocs déjà joués.
     pub fait: usize,
     pub bilan: Bilan,
+    /// Change à chaque enlèvement de matière : une image en cache est périmée.
+    pub revision: u64,
+    /// Bloc en cours : part déjà parcourue et volume déjà enlevé.
+    entame: (f64, f64),
     outils: Vec<Tool>,
     neuve: Matiere,
 }
@@ -358,6 +404,8 @@ impl Simulation {
             matiere: m,
             fait: 0,
             bilan: Bilan::default(),
+            revision: 0,
+            entame: (0.0, 0.0),
             outils: job.groups.iter().map(|g| g.tool.clone()).collect(),
         }
     }
@@ -367,15 +415,14 @@ impl Simulation {
     pub fn avancer(&mut self, n: usize, budget: usize) -> bool {
         let n = n.min(self.blocs.len());
         if n < self.fait {
-            self.matiere = self.neuve.clone();
-            self.fait = 0;
-            self.bilan = Bilan::default();
+            self.recommencer();
         }
         let fin = n.min(self.fait.saturating_add(budget.max(1)));
         while self.fait < fin {
             let Some(b) = self.blocs.get(self.fait) else { break };
             let Some(outil) = self.outils.get(b.groupe) else { break };
-            let v = self.matiere.couper(outil, b.depart, b.mouvement.target());
+            let v = self.matiere.couper(outil, b.depart, b.mouvement.target()) + std::mem::take(&mut self.entame).1;
+            self.revision += 1;
             if matches!(b.mouvement, Move::Rapid(_)) && v > VIDE {
                 self.bilan.rapides_dans_la_matiere.push(self.fait);
             }
@@ -383,6 +430,46 @@ impl Simulation {
             self.fait += 1;
         }
         self.fait < n
+    }
+
+    /// Revient au brut neuf.
+    pub fn recommencer(&mut self) {
+        self.matiere = self.neuve.clone();
+        self.fait = 0;
+        self.bilan = Bilan::default();
+        self.entame = (0.0, 0.0);
+        self.revision += 1;
+    }
+
+    /// Avance dans le bloc en cours, jusqu'à la part `f` (0..1) de sa longueur ; à appeler une fois
+    /// les blocs précédents joués. Revenir en arrière dans un bloc ne rend pas la matière.
+    pub fn entamer(&mut self, f: f64) {
+        let (Some(b), f) = (self.blocs.get(self.fait), f.clamp(0.0, 1.0)) else { return };
+        let Some(outil) = self.outils.get(b.groupe) else { return };
+        if f <= self.entame.0 {
+            return;
+        }
+        let d = b.mouvement.target() - b.depart;
+        let v = self.matiere.couper(outil, b.depart + d * self.entame.0, b.depart + d * f);
+        self.entame = (f, self.entame.1 + v);
+        self.revision += 1;
+    }
+
+    /// Part parcourue du bloc en cours.
+    pub fn part(&self) -> f64 {
+        self.entame.0
+    }
+
+    /// Instant de fin de chaque bloc depuis le début du programme (s), aux vitesses du programme.
+    pub fn instants(&self) -> Vec<f64> {
+        let mut t = 0.0;
+        self.blocs
+            .iter()
+            .map(|b| {
+                t += crate::stats([&b.mouvement], b.depart).seconds;
+                t
+            })
+            .collect()
     }
 
     /// Par opération (groupe, op) : longueur usinée et longueur usinée dans le vide (mm), une
@@ -435,6 +522,7 @@ mod tests {
             arcs: false,
             pouces: false,
             approach: 0.0,
+            finesse: 0.0,
             z0_under: false,
             trial: crate::job::Trial::default(),
             material: String::new(),
@@ -548,5 +636,47 @@ mod tests {
         assert_eq!(s.fait, 1);
         assert!(!s.avancer(usize::MAX, usize::MAX));
         assert_eq!(s.fait, s.blocs.len());
+    }
+
+    /// Un trou au foret : la distance notée de part et d'autre redonne le vrai cercle.
+    #[test]
+    fn the_flank_of_the_tool_is_known_between_two_cells() {
+        let trou = vec![Step::Move(Move::Rapid(Vec3::new(20.0, 10.0, 1.0))), Step::Move(Move::Feed(Vec3::new(20.0, 10.0, -12.0), 300.0))];
+        let mut s = Simulation::new(&travail(ToolKind::Flat, trou));
+        s.avancer(usize::MAX, usize::MAX);
+        let m = &s.matiere;
+        let mut parois = 0;
+        for j in 0..m.ny {
+            for i in 0..m.nx - 1 {
+                let (a, b) = (j * m.nx + i, j * m.nx + i + 1);
+                if m.z[a] == m.z[b] {
+                    continue;
+                }
+                let (bas, haut) = if m.z[a] < m.z[b] { (a, b) } else { (b, a) };
+                let (d, h) = (f64::from(m.flancs[bas].dedans), f64::from(m.flancs[haut].dehors));
+                let t = d / (d + h);
+                let c = |k: usize| m.centre(k % m.nx, k / m.nx);
+                let p = c(bas) + (c(haut) - c(bas)) * t;
+                assert!(((p - Vec2::new(20.0, 10.0)).length() - 3.0).abs() < 0.1 * m.pas, "{p:?}");
+                parois += 1;
+            }
+        }
+        assert!(parois > 50);
+    }
+
+    #[test]
+    fn a_block_can_be_played_in_part_and_keeps_its_volume() {
+        let mut entier = Simulation::new(&travail(ToolKind::Flat, rainure()));
+        entier.avancer(usize::MAX, usize::MAX);
+        let mut s = Simulation::new(&travail(ToolKind::Flat, rainure()));
+        s.avancer(3, usize::MAX);
+        s.entamer(0.5);
+        assert!(s.matiere.hauteur(Vec2::new(15.0, 10.0)).is_some_and(|z| z < -1.9));
+        assert!(s.matiere.hauteur(Vec2::new(30.0, 10.0)).is_some_and(|z| z == 0.0));
+        s.avancer(usize::MAX, usize::MAX);
+        assert!((s.bilan.volumes[3] - entier.bilan.volumes[3]).abs() < 1e-3);
+        // 30 mm à 800 mm/min
+        let t = s.instants();
+        assert!((t[3] - t[2] - 30.0 / 800.0 * 60.0).abs() < 1e-9);
     }
 }

@@ -2,7 +2,7 @@
 
 MakerCraft has three modes. In maker mode, everything is allowed and nothing mentions a class. Teacher mode (**Teacher**) gives the same rights, plus class management. Student mode (**Student**) simplifies the ribbon, only offers the tools opened to students (the “Students” box in the Tools workshop), locks the speeds and keeps the machine sheet read only.
 
-You choose the mode in **Options > Usage mode**. The “Maker only” switch removes the whole teacher and student side from the interface.
+You choose the mode in **Options > Usage mode**. The “Maker only” switch removes the whole teacher and student side from the interface. It is on to begin with: turn it off to choose the teacher or student mode.
 
 ## Setting the password
 

@@ -10,6 +10,7 @@ authors.workspace = true
 [dependencies]
 makercraft-langue.workspace = true
 eframe.workspace = true
+image.workspace = true
 serde.workspace = true
 
 [lints]

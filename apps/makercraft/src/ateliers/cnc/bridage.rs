@@ -3,13 +3,15 @@
 //! parcours (t250), montages successifs (t192), contrôle de planéité (t267) et nid (t268).
 
 use makercraft_assistant_ui::champs::Unite as _;
+use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use eframe::egui::{self, DragValue, RichText, Ui};
 use makercraft_langue::{n, t, tf};
 use makercraft_assistant_ui::{Aide, Assistant, Etape, Style, champs};
 use makercraft_cam::gcode::num;
-use makercraft_cao::view3d::{Box3, Line3, Scene3};
+use makercraft_cao::view3d::{self, Box3, Line3, Mesh, Mesh3, Scene3, Trou};
 use makercraft_mkc::{Clamp, ClampKind, Flip, Martyr, Project, ScrewHead, Stop, XyOrigin};
 use serde::{Deserialize, Serialize};
 
@@ -53,11 +55,52 @@ fn lire_tables() -> Tables {
     std::fs::read_to_string(fichier()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
 }
 
-/// Reprend le martyr, les zones fixes et le sabot gardés pour la machine du projet.
+/// Reprend le martyr, les zones fixes et le sabot gardés pour la machine du projet ; sinon, le martyr
+/// prévu pour elle, avec ses vis.
 pub(super) fn reprendre_table(p: &mut Project) {
     if let Some(t) = lire_tables().remove(&p.machine.name) {
         (p.machine.martyr, p.machine.zones, p.machine.sabot) = (t.martyr, t.zones, t.sabot);
+        return;
     }
+    // celui posé d'office pour la machine d'avant ne suit pas
+    if p.machine.martyr.as_ref().is_some_and(super::plateau::connu) {
+        p.machine.martyr = None;
+        p.machine.zones.retain(|z| !vis_du_martyr(z));
+    }
+    if p.machine.martyr.is_none() && !super::plateau::de(&p.machine).martyrs.is_empty() {
+        poser_martyr(p, 0);
+    }
+}
+
+/// Vis posée avec le martyr, reconnue à son nom.
+fn vis_du_martyr(z: &Clamp) -> bool {
+    z.name.starts_with("Vis M6 du martyr") || z.name.starts_with(tf!("Vis M6 du martyr {}", "").trim_end())
+}
+
+/// Pose un des martyrs prévus pour la machine et ses vis, ou une plaque unie si elle n'en a pas.
+fn poser_martyr(p: &mut Project, rang: usize) {
+    p.machine.zones.retain(|z| !vis_du_martyr(z));
+    p.machine.martyr = Some(match super::plateau::de(&p.machine).martyrs.get(rang) {
+        Some(k) => {
+            let m = k.martyr();
+            p.machine.zones.extend(k.zones(&m));
+            m
+        }
+        None => Martyr::full(p.machine.travel),
+    });
+}
+
+/// Étape Brut : rappel quand le martyr de la machine n'est pas déclaré (projet d'avant la 0.4.1).
+pub(super) fn carte_martyr_absent(c: &mut Cnc, ui: &mut Ui, pal: &Palette) {
+    if c.eleve || c.project.machine.martyr.is_some() || super::plateau::de(&c.project.machine).martyrs.is_empty() {
+        return;
+    }
+    super::onglets::carte(ui, pal, t!("Martyr"), t!("Martyr"), |ui| {
+        petit(ui, pal, t!("Ce projet n'a pas de martyr : la fraise toucherait la table."));
+        if ui.button(t!("Poser le martyr de la machine")).clicked() {
+            poser_martyr(&mut c.project, 0);
+        }
+    });
 }
 
 fn garder_table(p: &Project) -> Result<(), String> {
@@ -73,11 +116,32 @@ fn garder_table(p: &Project) -> Result<(), String> {
 pub(super) fn carte_table(c: &mut Cnc, ui: &mut Ui, pal: &Palette, req: &mut Vec<Request>) {
     let eleve = c.eleve;
     let p = &mut c.project;
-    let travel = p.machine.travel;
     super::onglets::carte(ui, pal, t!("Martyr"), t!("Martyr"), |ui| {
         let mut pose = p.machine.martyr.is_some();
         if ui.checkbox(&mut pose, t!("Une plaque martyre est posée sur la table")).changed() {
-            p.machine.martyr = pose.then(|| super::plateau::de(&p.machine).martyr(travel));
+            if pose {
+                poser_martyr(p, 0);
+            } else {
+                p.machine.martyr = None;
+                p.machine.zones.retain(|z| !vis_du_martyr(z));
+            }
+        }
+        let modeles = super::plateau::de(&p.machine).martyrs;
+        if let Some(m) = &p.machine.martyr
+            && !modeles.is_empty()
+        {
+            let actuel = modeles.iter().position(|k| k.est(m));
+            let mut choix = None;
+            egui::ComboBox::from_id_salt("modele-martyr").width(ui.available_width().min(330.0)).selected_text(actuel.map_or(t!("Autre plaque"), |k| t!(modeles[k].nom))).show_ui(ui, |ui| {
+                for (k, x) in modeles.iter().enumerate() {
+                    if ui.selectable_label(actuel == Some(k), t!(x.nom)).clicked() {
+                        choix = Some(k);
+                    }
+                }
+            });
+            if let Some(k) = choix {
+                poser_martyr(p, k);
+            }
         }
         if let Some(m) = &mut p.machine.martyr {
             champ(ui, pal, t!("Largeur (X)"), &mut m.size[0], 10.0..=5000.0);
@@ -125,12 +189,13 @@ pub(super) fn carte_table(c: &mut Cnc, ui: &mut Ui, pal: &Palette, req: &mut Vec
                 let n = p.machine.zones.len() + 1;
                 p.machine.zones.push(Clamp { name: tf!("Zone {n}"), kind: ClampKind::Zone, ..Clamp::default() });
             }
-            let deja = p.machine.zones.iter().any(|z| z.name.starts_with("Vis M6 du martyr"));
+            let deja = p.machine.zones.iter().any(vis_du_martyr);
             if let Some(m) = p.machine.martyr.clone()
                 && !deja
-                && ui.button(t!("4 vis M6 du martyr")).on_hover_text(t!("Vis FHC M6 à tête noyée, aux distances des bords prévues pour cette machine : à ajuster ensuite")).clicked()
+                && ui.button(t!("Vis M6 du martyr")).on_hover_text(t!("Vis M6 à tête noyée, à leur place sur ce martyr : à ajuster ensuite")).clicked()
             {
-                p.machine.zones.extend(m.screws(super::plateau::de(&p.machine).vis()));
+                let modele = super::plateau::de(&p.machine).martyrs.iter().find(|k| k.est(&m));
+                p.machine.zones.extend(modele.map_or_else(|| m.screws([15.0; 2]), |k| k.zones(&m)));
             }
         });
     });
@@ -708,6 +773,7 @@ impl Nid {
             arcs: true,
             pouces: false,
             approach: 0.0,
+            finesse: 0.0,
             z0_under: false,
             trial: job::Trial::None,
             material: String::new(),
@@ -771,7 +837,7 @@ pub(super) fn carte_nid(c: &mut Cnc, ui: &mut Ui, pal: &Palette, req: &mut Vec<R
 
 /// Table, martyr et fixations dans la vue 3D (t020, t031, t290) ; la table et le martyr sont deux
 /// pièces, montrées chacune à part.
-pub(super) fn scene(p: &Project, pal: &Palette, sc: &mut Scene3, montrer_table: bool, montrer_martyr: bool) {
+pub(super) fn scene(p: &Project, pal: &Palette, sc: &mut Scene3, [montrer_table, montrer_martyr, montrer_brut]: [bool; 3]) {
     let rgb = |c: egui::Color32| [c.r(), c.g(), c.b()];
     let s = p.stock.size;
     let t = p.machine.travel;
@@ -785,36 +851,39 @@ pub(super) fn scene(p: &Project, pal: &Palette, sc: &mut Scene3, montrer_table: 
         let (x, y) = (bx + m.at[0], by + m.at[1]);
         table -= m.size[2];
         if montrer_martyr {
-            sc.boxes.push(Box3 { min: [x, y, table], max: [x + m.size[0], y + m.size[1], dessous], rgb: [168, 123, 80], opacity: 1.0 });
+            let vis = p.machine.zones.iter().filter(|z| noyee(z)).map(|z| Trou {
+                centre: [z.center()[0] - m.at[0], z.center()[1] - m.at[1]],
+                tete: z.w,
+                corps: PERCAGE,
+                lamage: (z.head == ScrewHead::Lamee).then_some(LAMAGE),
+            });
+            let grille = m.grille.iter().flat_map(|g| g.centres().map(|centre| Trou { centre, tete: g.lamage[0], corps: g.percage, lamage: Some(g.lamage[1]) }));
+            let trous: Vec<Trou> = vis.chain(grille).collect();
+            sc.meshes.push(Mesh3 { mesh: garde(Piece::Martyr(m.size, trous)), at: [x, y, dessous], rgb: [176, 132, 86], opacity: 1.0 });
         }
     }
-    // plateau de la machine du projet (`plateau.rs`) : le fond plein, puis une bande entre deux
-    // rainures à chaque palier
-    let alu = [170, 176, 184];
+    // plateau de la machine du projet (`plateau.rs`), avec son vrai profil
     let plateau = super::plateau::de(&p.machine);
-    let [pw, ph, ep] = plateau.taille;
     let axes = plateau.axes();
     if montrer_table {
-        let plein = plateau.rainures.map_or(0.0, |r| r.paliers[1].1);
-        sc.boxes.push(Box3 { min: [bx, by, table - ep], max: [bx + pw, by + ph, table - plein], rgb: alu, opacity: 1.0 });
-        let mut haut = 0.0;
-        for (largeur, bas) in plateau.rainures.iter().flat_map(|r| r.paliers) {
-            for k in 0..=axes.len() {
-                let a = if k == 0 { 0.0 } else { axes[k - 1] + largeur / 2.0 };
-                let b = axes.get(k).map_or(ph, |y| y - largeur / 2.0);
-                sc.boxes.push(Box3 { min: [bx, by + a, table - bas], max: [bx + pw, by + b, table - haut], rgb: alu, opacity: 1.0 });
-            }
-            haut = bas;
-        }
+        sc.meshes.push(Mesh3 { mesh: garde(Piece::Table(plateau)), at: [bx, by, table], rgb: [186, 191, 198], opacity: 1.0 });
     }
     // vis et zones fixes, et l'écrou en T sous chacune des vis : elles vont avec le martyr
     for z in p.machine.zones.iter().filter(|_| montrer_martyr) {
         let [cx, cy] = z.center();
         let (x, y) = (bx + cx, by + cy);
         if z.round {
-            sc.lines.push(Line3 { points: cercle(x, y, z.w / 2.0, dessous + z.height + 0.1), rgb: rgb(pal.bad), width: 1.6, on_top: false });
-            // perçage de 6,6 mm au fond de la fraisure, et le corps M6 jusqu'à l'écrou
-            sc.lines.push(Line3 { points: cercle(x, y, 3.3, dessous + z.height + 0.1), rgb: [60, 62, 68], width: 1.4, on_top: false });
+            if noyee(z) && p.machine.martyr.is_some() {
+                // vis M6 au fond de sa fraisure : la tête, puis son six pans creux
+                let lamee = z.head == ScrewHead::Lamee;
+                let (r, haut) = if lamee { (z.w / 2.0 - 1.0, dessous - 1.0) } else { (z.w / 2.0 - 0.75, dessous - 0.75) };
+                let tete = if lamee { Piece::Tete(r, r, LAMAGE - 1.0) } else { Piece::Tete(r, 3.0, r - 3.0) };
+                sc.lines.push(Line3 { points: cercle(x, y, z.w / 2.0, dessous + 0.1), rgb: rgb(pal.bad), width: 1.6, on_top: false });
+                sc.lines.push(Line3 { points: hexagone(x, y, 2.3, haut + 0.05), rgb: [40, 42, 46], width: 1.6, on_top: false });
+                sc.meshes.push(Mesh3 { mesh: garde(tete), at: [x, y, haut], rgb: [150, 156, 164], opacity: 1.0 });
+            } else {
+                sc.lines.push(Line3 { points: cercle(x, y, z.w / 2.0, dessous + z.height + 0.1), rgb: rgb(pal.bad), width: 1.6, on_top: false });
+            }
             // écrou en T, 30 mm le long de la rainure
             if !axes.is_empty() {
                 sc.boxes.push(Box3 { min: [x - 15.0, y - 8.0, table - 10.0], max: [x + 15.0, y + 8.0, table - 4.1], rgb: [90, 94, 102], opacity: 1.0 });
@@ -828,7 +897,7 @@ pub(super) fn scene(p: &Project, pal: &Palette, sc: &mut Scene3, montrer_table: 
             });
         }
     }
-    if p.stock.tape {
+    if p.stock.tape && montrer_brut {
         // deux bandes de 50 mm sous le brut
         let l = 50.0_f64.min(s[1] / 3.0);
         for f in [0.25, 0.75] {
@@ -836,6 +905,57 @@ pub(super) fn scene(p: &Project, pal: &Palette, sc: &mut Scene3, montrer_table: 
             sc.boxes.push(Box3 { min: [ox, y, dessous - 0.05], max: [ox + s[0], y + l, dessous + 0.15], rgb: [232, 214, 120], opacity: 0.9 });
         }
     }
+}
+
+/// Perçage du martyr pour une vis M6.
+const PERCAGE: f64 = 6.6;
+/// Profondeur du lamage de sa tête cylindrique.
+const LAMAGE: f64 = 5.0;
+
+/// Vis au ras du martyr : sa fraisure se voit dans le bois.
+fn noyee(z: &Clamp) -> bool {
+    z.round && z.height <= 0.0 && z.w > PERCAGE
+}
+
+/// Une pièce de la table, telle qu'elle est maillée.
+#[derive(Clone, PartialEq)]
+enum Piece {
+    Table(super::plateau::Plateau),
+    Martyr([f64; 3], Vec<Trou>),
+    /// Rayon en haut, en bas, hauteur.
+    Tete(f64, f64, f64),
+}
+
+/// Maillage d'une pièce, gardé tant qu'elle ne change pas : la vue 3D se redessine quand elle reçoit
+/// un autre maillage.
+fn garde(piece: Piece) -> Arc<Mesh> {
+    thread_local! {
+        static GARDE: RefCell<Vec<(Piece, Arc<Mesh>)>> = const { RefCell::new(Vec::new()) };
+    }
+    GARDE.with_borrow_mut(|g| {
+        if let Some((_, m)) = g.iter().find(|(p, _)| *p == piece) {
+            return m.clone();
+        }
+        let m = Arc::new(match &piece {
+            Piece::Table(t) => view3d::profile_mesh(&t.coupe(), t.taille[0]),
+            Piece::Martyr(taille, trous) => view3d::plaque_mesh(*taille, trous),
+            Piece::Tete(r, bas, h) => view3d::tete_mesh(*r, *bas, *h),
+        });
+        if g.len() >= 8 {
+            g.remove(0);
+        }
+        g.push((piece, m.clone()));
+        m
+    })
+}
+
+fn hexagone(x: f64, y: f64, r: f64, z: f64) -> Vec<[f64; 3]> {
+    (0..=6)
+        .map(|i| {
+            let a = std::f64::consts::TAU * f64::from(i) / 6.0;
+            [x + r * a.cos(), y + r * a.sin(), z]
+        })
+        .collect()
 }
 
 fn cercle(x: f64, y: f64, r: f64, z: f64) -> Vec<[f64; 3]> {

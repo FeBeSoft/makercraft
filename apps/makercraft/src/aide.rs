@@ -38,6 +38,7 @@ pub const TOPICS: &[(&str, &str)] = &[
     ("cnc.relief", "cnc-relief.html"),
     ("cnc.incrustation", "cnc-gadgets.html"),
     ("cnc.imbrication", "cnc-imbrication.html"),
+    ("cnc.imbrication.fichiers", "cnc-imbrication.html"),
     ("cnc.simulation", "cnc-simulation.html"),
     ("cnc.usinage", "cnc-usinage.html"),
     ("machines.pilotage", "machines-pilotage.html"),
@@ -55,6 +56,7 @@ pub const TOPICS: &[(&str, &str)] = &[
     ("outils.magasin", "outils-stock.html"),
     ("outils.achats", "outils-stock.html"),
     ("outils.statistiques", "outils-statistiques.html"),
+    ("options.extensions", "extensions.html"),
 ];
 
 /// Préfixe des rubriques des commandes de dessin.

@@ -1,10 +1,10 @@
 # Aide de MakerCraft
 
-MakerCraft est un atelier numérique libre (GPL-3.0) pour Windows 10 / 11 : on y dessine, on prépare les parcours d'usinage et on pilote la machine, dans un seul logiciel. Cette aide accompagne la version test 0.4.0 bêta 20261224. Elle s'écrit au fil des versions : les pages manquantes arrivent avec les prochaines.
+MakerCraft est un atelier numérique libre (GPL-3.0) pour Windows 10 / 11 : on y dessine, on prépare les parcours d'usinage et on pilote la machine, dans un seul logiciel. Cette aide accompagne la version test 0.4.1 bêta 20261225. Elle s'écrit au fil des versions : les pages manquantes arrivent avec les prochaines.
 
 ## Choisir la langue
 
-MakerCraft s'ouvre dans la langue de Windows, ou en anglais si elle n'est pas traduite. Le réglage **Langue** est dans **Options > Général**, onglet Interface.
+MakerCraft s'ouvre dans la langue de Windows, ou en anglais si elle n'est pas traduite. Pour en changer : la liste en bas à gauche de l'écran d'ouverture, ou le réglage **Langue** dans **Options > Général**, onglet Interface.
 
 Votre langue manque ? Une traduction est un simple fichier texte, et nous cherchons des volontaires : voir [Traduire MakerCraft](traduire.md).
 

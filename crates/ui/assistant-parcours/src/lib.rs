@@ -20,8 +20,8 @@ pub use confirmation::Confirmation;
 pub use copies::Copies;
 pub use machine::{ChoixMachine, MachineDispo};
 pub use ordre::{LigneOrdre, Ordre};
-pub use outils::{Calque, Contexte, Coupe, OutilDispo, outil_relief, proposer};
-pub use parcours::{Parcours, ProfilPercage, poser_ponts_conseilles};
+pub use outils::{Calque, Contexte, Coupe, OutilDispo, Trace, outil_relief, proposer};
+pub use parcours::{Parcours, ProfilPercage, cartes_types, poser_ponts_conseilles, profondeur_usuelle};
 
 use makercraft_assistant_ui::Aide;
 

@@ -42,6 +42,7 @@ contexte	français	anglais
 	Récents	Recent
 	Les fichiers ouverts ou enregistrés apparaîtront ici.	Files you open or save will appear here.
 	Aucun travail non enregistré à reprendre	No unsaved work to recover
+	Retirer de la liste (le fichier reste sur le disque)	Remove from the list (the file stays on disk)
 	Fichier absent : {dossier}	Missing file: {dossier}
 	Aide masquée : cliquer pour la réafficher	Help hidden: click to show it again
 	Je maîtrise : masquer l'aide de cet écran (Maj+F1 la montre quand même)	I know this: hide the help for this screen (Shift+F1 still shows it)
@@ -73,6 +74,7 @@ contexte	français	anglais
 	Ne pas enregistrer	Don't save
 	Annuler	Cancel
 	MakerCraft {1}	MakerCraft {1}
+	Interface Charly	Charly Interface
 	Options enregistrées	Options saved
 	Nouveau projet (Ctrl+N)	New project (Ctrl+N)
 	Ouvrir (Ctrl+O)	Open (Ctrl+O)
@@ -87,7 +89,6 @@ historique	Annuler	Undo
 	Machine : {1} ; cliquer pour ouvrir l'atelier Machines	Machine: {1}; click to open the Machines workshop
 	Accueil	Home
 	Cet atelier arrive dans une prochaine version : son ruban est vide pour l'instant.	This workshop is coming in a future version: its ribbon is empty for now.
-	Interface Charly	Charly Interface
 	Programme ouvert dans l'atelier Machines : {msg}	Program opened in the Machines workshop: {msg}
 	Programme illisible : {e}	Unreadable program: {e}
 	Mode prof	Teacher mode
@@ -157,8 +158,12 @@ pluriel	{n} parcours|{n} parcours	{n} toolpath|{n} toolpaths
 	outils retenus	selected tools
 	fiche de « {1} »	sheet of “{1}”
 	« {1} » repris de sa fiche : vérifie les vitesses de ses parcours	“{1}” reloaded from its sheet: check the speeds of its toolpaths
+	Vis M6 du martyr {1}	Spoilboard M6 screw {1}
 	Martyr	Spoilboard
+	Ce projet n'a pas de martyr : la fraise toucherait la table.	This project has no spoilboard: the cutter would touch the table.
+	Poser le martyr de la machine	Lay the machine's spoilboard
 	Une plaque martyre est posée sur la table	A spoilboard is laid on the table
+	Autre plaque	Another board
 	Largeur (X)	Width (X)
 	Profondeur (Y)	Depth (Y)
 	Épaisseur	Thickness
@@ -178,8 +183,8 @@ pluriel	{n} parcours|{n} parcours	{n} toolpath|{n} toolpaths
 	Supprimer cette zone	Delete this zone
 	Ajouter une zone	Add a zone
 	Zone {n}	Zone {n}
-	4 vis M6 du martyr	4 M6 spoilboard screws
-	Vis FHC M6 à tête noyée, aux distances des bords prévues pour cette machine : à ajuster ensuite	Countersunk M6 screws, at the edge distances planned for this machine: adjust afterwards
+	Vis M6 du martyr	M6 spoilboard screws
+	Vis M6 à tête noyée, à leur place sur ce martyr : à ajuster ensuite	M6 screws with sunk heads, in their place on this spoilboard: adjust afterwards
 	Aspiration	Dust extraction
 	Un sabot d'aspiration est monté	A dust shoe is fitted
 	Libre sous la brosse	Free under the brush
@@ -391,6 +396,9 @@ pluriel	{n} parcours|{n} parcours	{n} toolpath|{n} toolpaths
 	Courbes	Curves
 	Arcs G2 / G3	G2 / G3 arcs
 	Petits segments G1	Small G1 segments
+	Finesse des segments	Segment fineness
+	{1} {unite}	{1} {unite}
+	Écart permis avec la courbe. Plus il est grand, plus le fichier est court ; 0,01 mm est le tracé le plus fidèle. Retenu pour cette machine.	Allowed distance from the curve. The larger it is, the shorter the file; 0.01 mm follows the drawing most closely. Kept for this machine.
 	Jeu des vis	Backlash
 	Plongées abordées toujours du même côté	Plunges always approached from the same side
 	Déplacements au plus court	Shortest moves
@@ -452,6 +460,15 @@ pluriel	{n} parcours|{n} parcours	{n} toolpath|{n} toolpaths
 	Écrire le .pcb pour GPilote (Charly)	Write the .pcb for GPilote (Charly)
 	Remplacer les fichiers	Replace files
 	{n} fichier(s) du même nom existe(nt) déjà dans ce dossier. Les remplacer ?	{n} file(s) with the same name already exist in this folder. Replace them?
+	réglé pour un brut de {1} {unite}, la plaque en fait {3} {unite} : ses profondeurs restent les siennes	set for {1} {unite} stock, the sheet is {3} {unite}: it keeps its own depths
+	réglé pour une autre matière : vérifier ses vitesses	set for another material: check its speeds
+	plusieurs montages : seul le premier est repris	several setups: only the first one is used
+	le relief et le surfaçage ne sont pas repris	relief and facing are not included
+	ses propres copies ne sont pas reprises, seulement la pièce dessinée	its own copies are not included, only the drawn part
+	aucun parcours à usiner	no toolpath to machine
+	{1} et {2}	{1} and {2}
+	Copies trop proches, la fraise entamerait la voisine : {1}{suite}	Copies too close, the cutter would cut into the next one: {1}{suite}
+	Des copies dépassent du brut	Some copies go beyond the stock
 	rétablir	redo
 	Rien à {verbe} dans les parcours	Nothing to {verbe} in the toolpaths
 	Annulé	Undone
@@ -576,9 +593,12 @@ pluriel	{n} parcours|{n} parcours	{n} toolpath|{n} toolpaths
 	Après les perçages, poches et gravures	After drilling, pockets and engraving
 	« {name} » devrait passer après « {name_2} »	“{name}” should come after “{name_2}”
 	« {name} » part {start_depth} {unite} sous le dessus, mais aucun parcours ne creuse jusque-là	“{name}” starts {start_depth} {unite} below the top, but no toolpath cuts down to there
+	aucun parcours sur un contour fermé	no toolpath on a closed contour
 	le moteur d'imbrication s'est arrêté sur une erreur interne	the nesting engine stopped on an internal error
+	Imbriquer des fichiers .mkc	Nest .mkc files
 	Imbriquer les copies	Nest the copies
 	Copies	Copies
+	Range sur cette plaque des pièces dessinées dans d'autres projets. Rien n'est recopié : chaque fichier est relu, une modification s'y retrouve ici.	Places parts drawn in other projects on this sheet. Nothing is copied: each file is read again, so a change made there shows up here.
 	Range des copies de la pièce sur la plaque. Le dessin n'est pas recopié : les parcours sont rejoués sur chaque copie.	Arranges copies of the part on the sheet. The drawing is not duplicated: the toolpaths are replayed on each copy.
 	Pièces sur la plaque	Parts on the sheet
 	dessin compris	drawing included
@@ -599,11 +619,27 @@ pluriel	{n} parcours|{n} parcours	{n} toolpath|{n} toolpaths
 	Pas de rangement : {e}	No layout: {e}
 	{1} pièce(s) sur {length} {unite} de plaque, {4} % de cette longueur occupés.	{1} part(s) on {length} {unite} of sheet, {4} % of this length used.
 	Ne tient pas : il faudrait {length} {unite} de longueur, la plaque en fait {3}.	Does not fit: {length} {unite} of length would be needed, the sheet has {3}.
+	Les parcours, les ponts et les profondeurs viennent de chaque fichier ; la machine, le brut et les brides sont ceux de cette plaque.	Toolpaths, tabs and depths come from each file; the machine, stock and clamps are those of this sheet.
 	Ensuite, dans l'onglet Imbrication, une copie se choisit d'un clic sur sa poignée : la tourner, la déplacer ou la retirer.	Then, in the Nesting tab, click the handle of a copy to select it: turn it, move it or remove it.
 	Calcul en cours	Computing
 	Lancer le calcul	Start computing
 	Les pièces ne tiennent pas sur la plaque	The parts do not fit on the sheet
 	« Aucune » rotation garde le sens des gravures et du fil du bois. Un calcul plus long range souvent mieux.	Rotation “none” keeps the direction of engravings and of the wood grain. A longer computation often packs better.
+	Ajouter au moins un fichier	Add at least one file
+	Pas plus de {MAX_PIECES} pièces sur une plaque	No more than {MAX_PIECES} parts on a sheet
+	exemplaire(s)	copies
+	Ajouter des fichiers...	Add files...
+	Projets à poser sur la plaque	Projects to place on the sheet
+	Cette plaque a ses propres parcours : ouvrir un nouveau projet pour y ranger des fichiers .mkc	This sheet has its own toolpaths: open a new project to place .mkc files on it
+	{1} pièce(s) de {2} fichier(s) posées sur la plaque	{1} part(s) from {2} file(s) placed on the sheet
+	Fichiers	Files
+	Pièces d'autres fichiers	Parts from other files
+	{1} : {s}	{1}: {s}
+	Angle	Angle
+	Retirer cette pièce	Remove this part
+	Le centre de chaque pièce et son angle. Un fichier modifié ailleurs est relu tout seul.	The center of each part and its angle. A file changed elsewhere is read again on its own.
+	pièce retirée	part removed
+	déplacement d'une pièce	moving a part
 	Imbrication : il faut d'abord un parcours sur un contour fermé	Nesting: first you need a toolpath on a closed contour
 	{1} pièce(s) rangées : le dessin n'est pas recopié, les parcours sont rejoués sur chaque copie	{1} part(s) arranged: the drawing is not duplicated, the toolpaths are replayed on each copy
 	 ; dessin déplacé de {x} ; {y} {unite}	; drawing moved by {x} ; {y} {unite}
@@ -619,6 +655,7 @@ pluriel	{n} parcours|{n} parcours	{n} toolpath|{n} toolpaths
 	copie retirée	copy removed
 	Copie retirée : {1} pièce(s) sur la plaque (Ctrl+Z pour la remettre)	Copy removed: {1} part(s) on the sheet (Ctrl+Z to put it back)
 	Copies sur la plaque	Copies on the sheet
+	La plaque porte des pièces d'autres fichiers ; elle n'a pas de copies du dessin.	The sheet holds parts from other files; it has no copies of the drawing.
 	Une seule pièce : le dessin. « Imbriquer », « Grille » ou « Remplir la plaque » ajoutent des copies.	A single part: the drawing. “Nest”, “Grid” or “Fill the sheet” add copies.
 	{n} pièces : le dessin et {2} copie(s). Le dessin n'est pas recopié, les parcours sont rejoués sur chaque copie.	{n} parts: the drawing and {2} copies. The drawing is not duplicated, the toolpaths are replayed on each copy.
 	Copies en grille, {1} x {2}. Tourner ou déplacer une copie les rend libres.	Copies in a grid, {1} x {2}. Turning or moving a copy sets them free.
@@ -628,7 +665,6 @@ pluriel	{n} parcours|{n} parcours	{n} toolpath|{n} toolpaths
 	Copie {1}	Copy {1}
 	Centre X	Center X
 	Centre Y	Center Y
-	Angle	Angle
 	Positions	Positions
 	Retirer cette copie	Remove this copy
 	Dans la vue : clic sur le point d'une copie pour la choisir, glisser ce point pour la déplacer, Suppr pour la retirer. Les angles se comptent dans le sens trigonométrique, autour du centre de la copie.	In the view: click the dot of a copy to select it, drag the dot to move it, Del to remove it. Angles are counted counterclockwise, around the center of the copy.
@@ -817,8 +853,7 @@ pluriel	{n} tracé|{n} tracés	{n} path|{n} paths
 	Ajuster la 2D	Fit 2D
 	Cadrer le brut et le dessin	Frame the stock and the drawing
 	Vue 3D de départ	Initial 3D view
-	Montrer ou masquer le dessin, en 2D et en 3D	Show or hide the drawing, in 2D and 3D
-	Montrer ou masquer dans la vue 3D	Show or hide in the 3D view
+	Montrer ou masquer dans les deux vues, à cette étape seulement	Show or hide in both views, in this step only
 	Montrer	Show
 	Table	Table
 	Brides	Clamps
@@ -1042,6 +1077,8 @@ pluriel	{n} tracé|{n} tracés	{n} path|{n} paths
 	Annuler le dernier changement de parcours (Ctrl+Z)	Undo the last toolpath change (Ctrl+Z)
 	Imbriquer	Nest
 	Ranger des copies de la pièce au plus serré, ou en rangées, sur la plaque	Arrange copies of the part as tightly as possible, or in rows, on the sheet
+	Fichiers .mkc	.mkc files
+	Ranger sur la plaque les pièces d'autres projets, sans rien dessiner ici	Place parts from other projects on the sheet, without drawing anything here
 	Grille...	Grid...
 	Colonnes, rangées et écart des copies sur la plaque	Columns, rows and gap of the copies on the sheet
 	Remplir la plaque	Fill the sheet
@@ -1220,6 +1257,7 @@ pluriel	{n} tracé|{n} tracés	{n} path|{n} paths
 	Aucun contour.	No contour.
 	Replier	Collapse
 	Déplier	Expand
+	Glisser pour changer l'ordre des contours	Drag to change the order of the contours
 	Contour courant : ce qu'on dessine va dessus ; double-clic ou F2 : renommer ; clic droit : menu	Current contour: what you draw goes on it; double-click or F2: rename; right-click: menu
 	Renommer (F2)	Rename (F2)
 	Sélectionner ses objets	Select its objects
@@ -1326,6 +1364,10 @@ pluriel	{n} tracé|{n} tracés	{n} path|{n} paths
 	Usinages de la pièce	Machining of the part
 	. Reste à prévoir : {1}	. Still to be planned: {1}
 	{n} usinage(s) créés d'après la pièce 3D{reste}	{n} operation(s) created from the 3D part{reste}
+	Chêne 12 mm, 6 vis et 24 trous de fixation	12 mm oak, 6 screws and 24 fixing holes
+	Chêne	Oak
+	MDF 8 mm, 4 vis	8 mm MDF, 4 screws
+	MDF	MDF
 	Forme d'origine du réseau en cours de modification : modifiez-la, puis terminez pour mettre à jour tous les exemplaires.	Editing the original shape of the array: change it, then finish to update all the items.
 	Terminer la modification de la forme	Finish editing the shape
 	Aucune sélection. Cliquer un objet, ou glisser un rectangle dans la vue (vers la droite : objets entièrement dedans ; vers la gauche : objets touchés).	Nothing selected. Click an object, or drag a rectangle in the view (to the right: objects entirely inside; to the left: objects touched).
@@ -1427,6 +1469,8 @@ pluriel	{n} tracé|{n} tracés	{n} path|{n} paths
 	Relief en STL	Relief as STL
 	Relief écrit dans {1}	Relief written to {1}
 	Relief non écrit : {e}	Relief not written: {e}
+	Fichier introuvable ou illisible : {fichier}	File missing or unreadable: {fichier}
+	Remets le fichier à sa place ou à côté du projet, ou retire-le à l'étape Imbrication.	Put the file back in place or next to the project, or remove it at the Nesting step.
 	{name} : des détails sont plus étroits que la fraise de {2} {unite}, ils resteront pleins (en rouge sur le dessin)	{name}: some details are narrower than the {2} {unite} cutter, they will stay solid (in red on the drawing)
 	Prendre une fraise plus petite, ou ajouter une reprise de matière avec une petite fraise.	Use a smaller cutter, or add a rest machining pass with a small cutter.
 	à gauche	on the left
@@ -1528,18 +1572,25 @@ simulation	Début	Start
 	Lire	Play
 	Bloc suivant	Next block
 	blocs	blocks
-	blocs / s	blocks / s
 	Calcul : {fait} / {k} blocs...	Computing: {fait} / {k} blocks...
 	Cacher le code sous la vue 2D	Hide the code below the 2D view
 	Coupe	Section
 	Vue en coupe	Section view
-	Montrer la coupe	Show the section
-	Une ligne déplaçable sur le dessin, et la matière restante le long de cette ligne : brut, Z0, fond de chaque passe.	A line you can move on the drawing, and the material left along it: stock, Z0, bottom of each pass.
 	Le long de X	Along X
 	Le long de Y	Along Y
+	Une ligne sur le dessin, et la matière restante le long de cette ligne : brut, Z0, fond de chaque passe. Les deux coupes peuvent se montrer ensemble.	A line on the drawing, and the material left along that line: stock, Z0, bottom of each pass. Both sections can be shown together.
 	Y de la ligne	Y of the line
 	X de la ligne	X of the line
 	Garder l'autre côté en 3D	Keep the other side in 3D
+	Tout le programme	Whole program
+	Des blocs choisis	Chosen blocks
+	Chronométrer	Time
+	Du bloc	From block
+chronomètre	au bloc	to block
+	Ou, dans le code sous la vue 2D : un clic sur le premier bloc, Maj + clic sur le dernier.	Or, in the code below the 2D view: click the first block, Shift + click the last one.
+	x 1 (temps réel)	x 1 (real time)
+	Allure de la lecture. À x 1, l'outil avance à la vitesse de la machine.	Playback pace. At x 1, the tool moves at the speed of the machine.
+	Aux vitesses du programme, sans les accélérations ni les changements d'outil.	At the program's speeds, without accelerations or tool changes.
 	Matière enlevée : {1} cm3	Material removed: {1} cm3
 	Bloc N{1} ({op}) : déplacement rapide dans la matière	Block N{1} ({op}): rapid move through the material
 	{op} : {vide} {unite} sur {4} usinés dans le vide (matière déjà enlevée)	{op}: {vide} {unite} of {4} machined in the air (material already removed)
@@ -1584,6 +1635,9 @@ simulation	Début	Start
 	Cadrer la sélection	Frame the selection
 	Zoom avant	Zoom in
 	Zoom arrière	Zoom out
+	Cote reprise pour les tracés suivants ; tape une autre valeur pour en changer	Dimension reused for the next shapes; type another value to change it
+	À la souris	With the mouse
+	Oublier ces cotes : les tracés suivants se dimensionnent à la souris	Forget these dimensions: the next shapes are sized with the mouse
 	Commande	Command
 	En boucle, Échap pour finir	Looping, Esc to finish
 	Coins de ce rectangle et des suivants	Corners of this rectangle and of the next ones
@@ -1650,7 +1704,6 @@ simulation	Début	Start
 	Déplacement	Displacement
 	Lisser	Smooth
 	Écart	Gap
-	À la souris	With the mouse
 	Pourcentage	Percentage
 	Horizontale	Horizontal
 	Verticale	Vertical
@@ -1767,6 +1820,27 @@ simulation	Début	Start
 	Champ absent de la liste : {1}	Field missing from the list: {1}
 	Texte du dessin	Text of the drawing
 	Les noms sont enregistrés dans le projet .mkc.	The names are saved in the .mkc project.
+	Texte, une ou plusieurs lignes	Text, one or more lines
+	Sur les copies	On the copies
+	Un texte différent par copie	A different text on each copy
+	Le même texte partout	The same text everywhere
+	!!nom!! sera remplacé par chaque ligne de la liste, à l'étape suivante.	!!nom!! will be replaced by each line of the list, in the next step.
+	Nouveau, au nom du texte	New, named after the text
+	Écrit	Written
+	droit	straight
+	sur un cercle	on a circle
+	le long d'un tracé	along a path
+	Alignement	Alignment
+	Gauche	Left
+	Droite	Right
+	En bas du cercle	At the bottom of the circle
+	En haut du cercle	At the top of the circle
+	Sélectionner d'abord un tracé du dessin, puis rouvrir cette fenêtre.	First select a path in the drawing, then open this window again.
+	Autre côté du tracé	Other side of the path
+	Dans le sens du tracé	In the direction of the path
+	Écart au tracé	Distance from the path
+	Milieu du texte	Middle of the text
+	« {nom} » usine déjà ce contour : le texte sera usiné avec lui.	“{nom}” already machines this outline: the text will be machined with it.
 	Genre de police	Kind of font
 	Trait unique	Single line
 	Pochoir	Stencil
@@ -1775,32 +1849,15 @@ simulation	Début	Start
 	Un seul passage de l'outil par trait : à graver.	A single tool pass per line: for engraving.
 	À découper de part en part : l'intérieur des lettres reste attaché.	To be cut right through: the inside of the letters stays attached.
 	Contours fermés : à vider en poche, à graver en V ou à détourer.	Closed contours: to be pocketed, V-carved or cut out.
+	Hauteur des capitales	Capital height
+	Espace en plus	Extra spacing
 	Texte à usiner	Text to machine
 	Liste	List
 	Chaque copie de la plaque reçoit la ligne suivante de la liste.	Each copy on the sheet gets the next line of the list.
+	La police décide de l'usinage : un trait se grave, une lettre pleine se vide ou se découpe.	The font decides the machining: a line is engraved, a solid letter is cleared or cut out.
+	Droit, autour d'un cercle ou le long d'un tracé du dessin.	Straight, around a circle or along a path of the drawing.
+	Le parcours choisi s'ouvre une fois le texte posé, avec son contour déjà coché.	The chosen toolpath opens once the text is placed, with its outline already ticked.
 	Le texte devient des tracés ordinaires, sur le contour choisi.	The text becomes ordinary paths, on the chosen contour.
-	Texte, une ou plusieurs lignes	Text, one or more lines
-	Sur les copies	On the copies
-	Un texte différent par copie	A different text on each copy
-	Le même texte partout	The same text everywhere
-	!!nom!! sera remplacé par chaque ligne de la liste, à l'étape suivante.	!!nom!! will be replaced by each line of the list, in the next step.
-	Nouveau, au nom du texte	New, named after the text
-	Hauteur des capitales	Capital height
-	Espace en plus	Extra spacing
-	Alignement	Alignment
-	Gauche	Left
-	Droite	Right
-	Écrit	Written
-	droit	straight
-	sur un cercle	on a circle
-	le long d'un tracé	along a path
-	En bas du cercle	At the bottom of the circle
-	En haut du cercle	At the top of the circle
-	Sélectionner d'abord un tracé du dessin, puis rouvrir cette fenêtre.	First select a path in the drawing, then open this window again.
-	Autre côté du tracé	Other side of the path
-	Dans le sens du tracé	In the direction of the path
-	Écart au tracé	Distance from the path
-	Milieu du texte	Middle of the text
 	Absents de cette police : {absents}	Missing from this font: {absents}
 	Mettre un champ dans le texte, comme !!nom!!	Put a field in the text, such as !!nom!!
 	Remplir la liste	Fill in the list
@@ -1847,13 +1904,10 @@ simulation	Début	Start
 	{odd} contour(s) qui ne sont pas des cercles : la fraise y plonge au centre	{odd} contour(s) that are not circles: the cutter plunges at their center
 	fraisure pas plus large que le trou : seul le trou droit est fait	countersink no wider than the hole: only the straight hole is made
 	Copies trop serrées : {gap} {unite} d'écart pour un outil qui en demande {3}, il entamerait la pièce voisine	Copies too close: {gap} {unite} gap for a tool that needs {3}, it would cut into the next part
-	Des copies dépassent du brut	Some copies go beyond the stock
 	{name} - pièce {2}/{n}	{name} - part {2}/{n}
 	pièce {1}/{n}	part {1}/{n}
 	Texte plus large que la pièce : copie(s) {1}{2}	Text wider than the part: copy(ies) {1}{2}
 	le texte qui change d'une copie à l'autre doit avoir son propre parcours : ici, les ponts des pièces voisines ne sont pas contournés	text that changes from one copy to another must have its own toolpath: here, the tabs of neighboring parts are not avoided
-	{1} et {2}	{1} and {2}
-	Copies trop proches, la fraise entamerait la voisine : {1}{suite}	Copies too close, the cutter would cut into the next one: {1}{suite}
 	puis retirer {1}	then remove {1}
 	verifier avant de continuer	check before continuing
 	segment de longueur nulle	zero-length segment
@@ -1863,7 +1917,11 @@ simulation	Début	Start
 	trait commun à deux formes, il serait coupé deux fois	line shared by two shapes, it would be cut twice
 	Doublon	Duplicate
 	Réparé : {doubles} doublon(s) retiré(s), {nuls} point(s) en trop, {fermes} contour(s) refermé(s)	Repaired: {doubles} duplicate(s) removed, {nuls} extra point(s), {fermes} contour(s) closed
-	glisser : tourner  ·  molette : zoom  ·  double-clic : vue de départ	drag: rotate  ·  wheel: zoom  ·  double-click: initial view
+	Tourner : {1}	Rotate: {1}
+	Déplacer : {1}	Pan: {1}
+	Vue de départ : cliquer ici, ou double-clic dans la vue	Initial view: click here, or double-click in the view
+	Zoomer : molette	Zoom: wheel
+	Zoomer : molette, ou {1}	Zoom: wheel, or {1}
 	Zéro table guidé : coin avant gauche retenu en X {1}, Y {2} (machine)	Guided table zero: front left corner kept at X {1}, Y {2} (machine)
 	XY au laser croix (décalage déduit)	XY with the cross laser (offset deducted)
 	XY à la pointe de l'outil	XY with the tool tip
@@ -2651,6 +2709,9 @@ bouton	PIÈCE	ZERO
 	Circuits imprimés à la fraiseuse : isolation et perçage.	Printed circuit boards with a router: isolation and drilling.
 	Piloter les machines et leurs périphériques.	Control the machines and their peripherals.
 	Gérer les fraises : bibliothèque, accessoires, magasin, achats et statistiques.	Manage the cutters: library, accessories, tool store, purchases and statistics.
+	Pièces de révolution au tour à commande numérique.	Turned parts on a CNC lathe.
+	Fabriquer des tutoriels pas à pas à partir d'un projet.	Make step-by-step tutorials from a project.
+	Distribuer les documents, suivre le travail et relever les projets.	Hand out documents, follow the work and collect the projects.
 	Machine · Brut · Dessin · Parcours · Simulation · Usinage	Machine · Stock · Drawing · Toolpaths · Simulation · Machining
 	Accueil (pilotage) · Fiche · Calibrage · Réglages Grbl · Entretien	Home (control) · Sheet · Calibration · Grbl settings · Maintenance
 	Outils · Accessoires · Magasin · Achats · Statistiques	Tools · Accessories · Store · Purchases · Statistics
@@ -2659,6 +2720,9 @@ bouton	PIÈCE	ZERO
 	Gravure d'images	Image engraving
 	Laser	Laser
 	PCB	PCB
+	Tournage	Turning
+	Tutorat	Tutoring
+	Ma classe	My class
 	Usinage de reliefs et de pièces 3D à partir des modèles SolidCraft.	Machining of reliefs and 3D parts from SolidCraft models.
 	Import STEP par le noyau SolidCraft	STEP import with the SolidCraft kernel
 	Ébauche par niveaux et finition en balayage	Level-by-level roughing and scanning finish
@@ -2674,6 +2738,17 @@ bouton	PIÈCE	ZERO
 	Import Gerber et Excellon	Gerber and Excellon import
 	Isolation des pistes et perçage	Track isolation and drilling
 	Palpage de la planéité (carte de hauteur)	Flatness probing (height map)
+	Pièces de révolution, du profil dessiné au programme du tour.	Turned parts, from the drawn profile to the lathe program.
+	Profil dessiné en 2D	Profile drawn in 2D
+	Dressage, chariotage, gorges et filetage	Facing, turning, grooves and threading
+	Un projet terminé devient un tutoriel que l'élève suit dans MakerCraft.	A finished project becomes a tutorial that the student follows in MakerCraft.
+	Une étape à la fois, avec une courte démonstration	One step at a time, with a short demonstration
+	Quatre niveaux d'aide	Four levels of help
+	Vérification du travail de l'élève	Checking the student's work
+	Préparer la séance et suivre le travail des élèves.	Prepare the session and follow the students' work.
+	Documents distribués aux élèves	Documents handed out to students
+	File d'attente des machines	Machine queue
+	Relevé des projets remis	Collecting the projects handed in
 	Atelier à venir	Workshop coming soon
 	Rien dans cette famille : « Nouvel accessoire » dans le ruban.	Nothing in this family: “New accessory” in the ribbon.
 	{qty} en stock	{qty} in stock
@@ -3077,7 +3152,6 @@ durée de vie	Ajuster	Adjust
 	Enregistrer pour un autre poste...	Save for another computer...
 	Enregistré : {1}	Saved: {1}
 	À copier dans {1}, ou à reprendre depuis Options > Mode d'utilisation sur l'autre poste. Le fichier ne contient pas le mot de passe, mais gardez-le hors de portée des élèves.	To be copied to {1}, or taken over from Options > Usage mode on the other computer. The file does not contain the password, but keep it out of reach of the students.
-	Ma classe	My class
 	File d'attente	Queue
 	Dépôts	Hand-ins
 	Mot de passe	Password
@@ -3212,6 +3286,7 @@ espace	Rangement	Storage
 	Enregistrer le journal	Save the log
 	Arrêter d'abord la liaison	First stop the link
 	Interface	Interface
+	Souris	Mouse
 	Démarrage	Startup
 	Dossiers	Folders
 	IA	AI
@@ -3269,6 +3344,16 @@ espace	Rangement	Storage
 	Clair	Light
 	Unités d'affichage	Display units
 	Saisie et affichage : cotes, outils, avances, positions. Une valeur peut porter son unité (3mm, 0.5in) ou être une fraction (1/8). Les fichiers restent en mm ; le G-code en pouces (G20) se choisit à part, au moment d'écrire le programme.	Entry and display: dimensions, tools, feeds, positions. A value may carry its unit (3mm, 0.5in) or be a fraction (1/8). Files stay in mm; G-code in inches (G20) is chosen separately, when the program is written.
+	Gestes en 3D	3D gestures
+	« Personnel » laisse régler chaque geste ; il part de ceux de CATIA. Les autres reprennent un logiciel connu.	“Personal” lets you set each gesture; it starts from those of CATIA. The others copy a well-known program.
+	Le bouton gauche tourne aussi, pour les pavés tactiles.	The left button rotates too, for touchpads.
+	Maj + bouton gauche déplace aussi.	Shift + left button pans too.
+	Zoomer en glissant	Zoom by dragging
+	En plus de la molette. Vers le haut, on s'approche.	In addition to the wheel. Drag up to get closer.
+	Inverser la molette	Reverse the wheel
+	Change le sens du zoom, en 3D et dans le dessin.	Changes the zoom direction, in 3D and in the drawing.
+	Vitesse du zoom	Zoom speed
+	1 : vitesse d'origine.	1: original speed.
 	Symbole affiché avec les prix : outils, accessoires, achats, budget, coût. Les prix déjà saisis gardent leur valeur, sans conversion.	Symbol shown with prices: tools, accessories, purchases, budget, cost. Prices already entered keep their value, without conversion.
 	Monnaie	Currency
 	Celle de Windows ({symbole})	Same as Windows ({symbole})
@@ -3299,7 +3384,7 @@ espace	Rangement	Storage
 	Non installée.	Not installed.
 	Version {1} installée{2}.	Version {1} installed{2}.
 	 dans le dossier commun	 in the shared folder
-	{etat} Programme séparé et gratuit, pour les Charly Robot à carte CNR1 ou CNR2. Mode expérimental : fichiers .cao, .fao et .pcb, écoute de la liaison avec GPilote, journal et essai sans machine. Il n'envoie pas encore de programme.	{etat} Separate, free program, for Charly Robots with a CNR1 or CNR2 board. Experimental mode: .cao, .fao and .pcb files, listening to the link with GPilote, log and trial without a machine. It does not send programs yet.
+	Programme séparé et gratuit, pour les Charly Robot à carte CNR1 ou CNR2. Mode expérimental : fichiers .cao, .fao et .pcb, écoute de la liaison avec GPilote, journal et essai sans machine. Il n'envoie pas encore de programme.	Separate, free program, for Charly Robots with a CNR1 or CNR2 board. Experimental mode: .cao, .fao and .pcb files, listening to the link with GPilote, log and trial without a machine. It does not send programs yet.
 	Demande la dernière version à GitHub, vérifie son empreinte et affiche sa licence	Asks GitHub for the latest version, verifies its checksum and shows its license
 	Installer depuis un fichier	Install from a file
 	Pour un poste sans accès à GitHub : l'archive .zip téléchargée ailleurs, avec son fichier version.json à côté.	For a computer without access to GitHub: the .zip archive downloaded elsewhere, with its version.json file next to it.
@@ -3376,6 +3461,7 @@ espace	Rangement	Storage
 	Vider les listes	Clear the lists
 	{id}   ·   menu {2}	{id}   ·   menu {2}
 	Exécuter...	Run...
+	À quoi servent les extensions, et comment remplir les paramètres	What extensions are for, and how to fill in the parameters
 	Déclaration RGPD FeBe : version {1}	FeBe GDPR statement: version {1}
 	Auteur	Author
 licence	Droits	Copyright
@@ -3413,6 +3499,20 @@ licence	Droits	Copyright
 	JJ/MM/AAAA	DD/MM/YYYY
 	Clic droit : variantes	Right-click: variants
 	{tip} ; clic droit : variantes	{tip}; right-click: variants
+	Deux boutons	Two buttons
+	Personnel	Personal
+	aucun geste	no gesture
+	bouton gauche	left button
+	Maj + bouton gauche	Shift + left button
+	Ctrl + bouton gauche	Ctrl + left button
+	bouton droit	right button
+	Maj + bouton droit	Shift + right button
+	Ctrl + bouton droit	Ctrl + right button
+	molette enfoncée	wheel held
+	Maj + molette enfoncée	Shift + wheel held
+	Ctrl + molette enfoncée	Ctrl + wheel held
+	molette + bouton droit tenus	wheel + right button held
+	molette tenue + clic droit bref	wheel held + brief right click
 	Ateliers	Workshops
 	ATELIERS	WORKSHOPS
 	Les ateliers grisés arrivent dans une prochaine version. Chaque atelier pourra aussi fonctionner seul, en application autonome.	Grayed-out workshops are coming in a future version. Each workshop will also be able to run on its own, as a standalone application.
@@ -3647,13 +3747,18 @@ licence	Droits	Copyright
 	Lamage, outil 2	Counterbore, tool 2
 	Chanfrein, outil 2	Chamfer, tool 2
 	Fraisure, outil 2	Countersink, tool 2
-	Trou à percer	Hole to drill
+	Contour à percer	Outline to drill
+	Type de trou	Type of hole
 	Outil 1, le perçage	Tool 1, the drilling
 	Perçage, outil 1	Drilling, tool 1
-	Choisis le contour qui porte les cercles, puis le type de trou.	Choose the contour that holds the circles, then the type of hole.
+	Coupe : ébauche	Cutting: roughing
+	Coupe : finition	Cutting: finishing
+	Choisis le contour qui porte les cercles à percer. Il reste modifiable plus tard, dans les réglages du parcours.	Choose the outline that carries the circles to drill. You can change it later, in the toolpath settings.
+	Choisis le type de trou ; l'aperçu à droite suit.	Choose the type of hole; the preview on the right follows.
 	Des réglages déjà enregistrés conviennent à ce trou.	Settings already saved suit this hole.
 	L'outil proposé peut être remplacé par un autre de la liste.	The suggested tool can be replaced by another one from the list.
-	Profondeur du trou, depuis le dessus du brut, et façon de le faire.	Depth of the hole, from the top of the stock, and how to make it.
+	Diamètre et profondeur du trou, et façon de le faire.	Diameter and depth of the hole, and how to make it.
+	La même fraise reprend la paroi en hélice, pour un trou net et à la cote.	The same cutter goes over the wall again in a helix, for a clean hole of the right size.
 	La fraise à lamer creuse la place de la tête de vis, avant le perçage.	The counterbore makes room for the screw head, before the drilling.
 	La fraise conique casse l'arête du trou, avant le perçage.	The conical cutter breaks the edge of the hole, before the drilling.
 	La fraise conique fait le cône de la tête de vis, avant le perçage.	The conical cutter makes the cone of the screw head, before the drilling.
@@ -3666,12 +3771,15 @@ licence	Droits	Copyright
 	Pas de fraise à lamer à ce diamètre	No counterbore of this diameter
 	Pas de fraise conique pour cette fraisure	No conical cutter for this countersink
 	Choisir une fraise à fileter	Choose a thread mill
+	Diamètre des trous	Hole diameter
+	Comme le dessin	As drawn
+	Les cercles dessinés font Ø {1} {unite}. Le dessin ne change pas, seul ce parcours perce à Ø {3} {unite}.	The drawn circles are Ø {1} {unite}. The drawing does not change, only this toolpath drills at Ø {3} {unite}.
 	Nom du parcours	Toolpath name
 	nom	name
 	Le dessin est vide : trace d'abord les cercles à l'étape Dessin.	The drawing is empty: first draw the circles in the Drawing step.
 	{nom} : {n} trou(s) de Ø {3} {unite}	{nom}: {n} hole(s) of Ø {3} {unite}
 	{nom} : {n} cercle(s)	{nom}: {n} circle(s)
-	Type de trou	Type of hole
+	Cercles de Ø {1} {unite} au dessin. Le diamètre percé se règle à l'étape Perçage.	Circles of Ø {1} {unite} in the drawing. The drilled diameter is set in the Drilling step.
 	Un trou droit. Au foret à son diamètre, ou à la fraise droite plus petite qui tourne dans le trou.	A straight hole. With a drill bit of its diameter, or a smaller flat end mill that circles in the hole.
 	Un trou droit évasé en haut pour noyer la tête d'une vis. Avec un foret, une fraise conique fait la fraisure avant : deux parcours liés. Avec une fraise droite plus petite que le trou, tout se fait en un seul parcours.	A straight hole flared at the top to sink the head of a screw. With a drill bit, a conical cutter makes the countersink first: two linked toolpaths. With a flat end mill smaller than the hole, everything is done in a single toolpath.
 	Un trou droit dont l'arête du haut est cassée en cône : plus propre, et la vis entre mieux. Fraise conique à part, ou la même fraise droite.	A straight hole whose top edge is broken into a cone: cleaner, and the screw goes in better. Separate conical cutter, or the same flat end mill.
@@ -3766,6 +3874,7 @@ licence	Droits	Copyright
 	Écart entre deux tours	Gap between two turns
 	{n} niveau(x) d'ébauche par trou.	{n} roughing level(s) per hole.
 	{n} plongée(s) par trou.	{n} peck(s) per hole.
+	Pas de valeurs connues pour cette fraise : celles du perçage sont reprises.	No known values for this cutter: those of the drilling are used.
 	Finition, même outil	Finishing, same tool
 	Surépaisseur laissée	Allowance left
 	Sans surépaisseur, l'ébauche va directement au diamètre : pas de passe de finition.	Without an allowance, the roughing goes straight to the diameter: no finishing pass.
@@ -3773,9 +3882,11 @@ licence	Droits	Copyright
 	Passes dans la fraisure	Passes in the countersink
 	% de sa profondeur	% of its depth
 	La fraise droite descend dans le cône par passes et y laisse de petites marches. Chaque passe vaut ce pourcentage de la profondeur de la fraisure : 10 % par défaut, à affiner par des essais.	The flat end mill goes down the cone in passes and leaves small steps there. Each pass is this percentage of the countersink depth: 10 % by default, to be refined by trials.
-	Pas de valeurs connues pour cette fraise : celles du perçage sont reprises.	No known values for this cutter: those of the drilling are used.
 	Aperçu	Preview
 	Coupe cotée	Dimensioned section
+	Changer de vue	Change view
+	Un clic : la coupe cotée	Click: dimensioned section
+	Un clic : la vue en relief	Click: raised view
 	{1}, plongée jusqu'à {2} {unite}	{1}, plunge down to {2} {unite}
 	{1}, cône jusqu'à {2} {unite}	{1}, cone down to {2} {unite}
 	2. Perçage	2. Drilling
@@ -3785,10 +3896,42 @@ licence	Droits	Copyright
 	{1}, {2} plongée(s) par trou	{1}, {2} peck(s) per hole
 	Un contour = un calque du dessin. Seuls ses cercles sont percés ; « Cercles à percer » en garde un seul diamètre quand il y en a plusieurs.	One contour = one layer of the drawing. Only its circles are drilled; “Circles to drill” keeps a single diameter when there are several.
 	Un foret au diamètre des trous va le plus vite. Une fraise droite plus petite tourne dans le trou : elle fait n'importe quel diamètre, et même la fraisure.	A drill bit of the hole diameter is the fastest. A smaller flat end mill circles in the hole: it makes any diameter, and even the countersink.
+	Le type décide de la forme du haut et du fond du trou, et de l'outil proposé à l'étape suivante. Il se change à tout moment.	The type decides the shape of the top and bottom of the hole, and the tool suggested in the next step. It can be changed at any time.
+	Une finition légère (0,1 mm) donne une paroi nette et un diamètre juste. Mesure le premier trou, puis corrige.	A light finish (0.1 mm) gives a clean wall and an accurate diameter. Measure the first hole, then correct.
 	Un profil garde l'outil, les profondeurs et les vitesses d'un perçage déjà réglé. Il n'apparaît que pour le même type de trou, au même diamètre.	A profile keeps the tool, depths and speeds of a drilling already set. It only appears for the same type of hole, with the same diameter.
-	La profondeur se compte depuis le dessus du brut. « Tout le brut » perce juste l'épaisseur ; 0,2 mm de plus garantit que le trou débouche.	The depth is counted from the top of the stock. “Whole stock” drills exactly the thickness; 0.2 mm more guarantees that the hole breaks through.
+	La profondeur se compte depuis le dessus du brut. Le diamètre est celui du dessin tant que tu ne le changes pas. « Tout le brut » perce juste l'épaisseur ; 0,2 mm de plus garantit que le trou débouche.	Depth is counted from the top of the stock. The diameter is the one drawn until you change it. “Whole stock” drills exactly the thickness; 0.2 mm more makes sure the hole breaks through.
 	Une vis à tête conique métrique demande 90°, son diamètre en surface est celui de la tête. Un lamage pour vis CHC fait la tête plus un jeu, et sa profondeur la hauteur de la tête plus 0,4 mm.	A metric countersunk screw needs 90°, its diameter at the surface is that of the head. A counterbore for a cap head screw is the head plus a gap, and its depth the height of the head plus 0.4 mm.
-	La profondeur par niveau et la rotation viennent de la banque d'outils. Une finition légère (0,1 mm) donne une paroi nette et un diamètre juste.	The depth per level and the spindle speed come from the tool library. A light finishing (0.1 mm) gives a clean wall and an accurate diameter.
+	La profondeur par niveau et la rotation viennent de la banque d'outils.	The depth per level and the spindle speed come from the tool library.
+	Aperçu du dessin	Drawing preview
+	{n} trou(s) à percer, en orange.	{n} hole(s) to drill, in orange.
+	{n} tracé(s) à usiner, en orange.	{n} path(s) to machine, in orange.
+	Un clic sur un tracé choisit son contour.	Clicking a path chooses its outline.
+	Vue de dessus	Top view
+	Un clic : le dessin	Click: the drawing
+	{n} passe(s), {2} {unite} de profondeur.	{n} pass(es), {2} {unite} deep.
+	Vue de dessus : {n} ponts de {2} {unite} de large	Top view: {n} tabs, {2} {unite} wide
+	Vue de dessus : aucun pont	Top view: no tabs
+	fraise Ø {1} {unite}	Ø {1} {unite} cutter
+	ponts de {1} {unite}, placés à la main	{1} {unite} tabs, placed by hand
+	{n} ponts de {2} {unite}	{n} tabs of {2} {unite}
+	ponts de {1} {unite}, tous les {3} {unite}	{1} {unite} tabs, every {3} {unite}
+	découper la pièce	cut out the part
+	découper un trou	cut out a hole
+	fraise centrée	cutter centered
+	vider l'intérieur	clear the inside
+	trait fin	fine line
+	largeur variable	variable width
+	casser l'arête	break the edge
+	coups de gouge	gouge strokes
+	La fraise passe autour du tracé : la pièce garde ses cotes. Des ponts la retiennent jusqu'à la fin.	The cutter goes around the path: the part keeps its dimensions. Tabs hold it until the end.
+	La fraise passe à l'intérieur du tracé : l'ouverture a les cotes du dessin.	The cutter goes inside the path: the opening has the dimensions drawn.
+	Le centre de la fraise suit le tracé, ouvert ou fermé : la saignée fait la largeur de la fraise.	The center of the cutter follows the path, open or closed: the slot is as wide as the cutter.
+	Tout l'intérieur du tracé est vidé, à une profondeur constante.	All the inside of the path is cleared, at a constant depth.
+	La pointe suit le tracé, à faible profondeur : textes, repères, dessins au trait.	The tip follows the path at a shallow depth: texts, marks, line drawings.
+	Une fraise en V descend plus ou moins selon la largeur de la forme : les lettres gardent leurs angles vifs.	A V-bit goes deeper or shallower with the width of the shape: letters keep their sharp corners.
+	Une fraise en V abat l'arête du contour, à la largeur demandée.	A V-bit bevels the edge of the outline, to the width requested.
+	Des coups alignés, plus ou moins longs, donnent un fond travaillé à la main.	Aligned strokes of varying length give a hand-carved background.
+	Un autre type garde l'outil et la profondeur déjà réglés : à revoir aux étapes suivantes.	Another type keeps the tool and depth already set: check them in the next steps.
 	{1} - lamage	{1} - counterbore
 	{1} - fraisure	{1} - countersink
 	Le dessin est vide : trace d'abord un contour à l'étape Dessin.	The drawing is empty: first draw a contour in the Drawing step.
@@ -3838,7 +3981,7 @@ licence	Droits	Copyright
 	Ébauche par niveaux	Roughing by levels
 	Matière laissée	Material left
 	Direction des lignes	Direction of the lines
-	Crêtes laissées entre les lignes : {h} {unite}. L'écart se règle à l'étape Vitesses.	Ridges left between the lines: {h} {unite}. The gap is set in the Speeds step.
+	Crêtes laissées entre les lignes : {h} {unite}. L'écart se règle à l'étape Valeurs de coupe.	Ridges left between the lines: {h} {unite}. The spacing is set in the Cutting values step.
 	Une fraise droite laisse des marches sur les pentes : une boule finit mieux.	A flat end mill leaves steps on slopes: a ball finishes better.
 	Longueur des coups, de	Stroke length, from
 	Irrégularité de la profondeur	Depth irregularity
@@ -3869,13 +4012,12 @@ licence	Droits	Copyright
 	Profondeurs	Depths
 	La pointe descend à {1} {unite}, d'après la largeur du chanfrein et l'angle de la fraise.	The tip goes down to {1} {unite}, from the chamfer width and the cutter angle.
 	Profondeur totale, au plus	Total depth, at most
+	L'usinage commence {1} {unite} sous le dessus du brut : un autre parcours doit avoir déjà creusé jusque-là.	The machining starts {1} {unite} below the top of the stock: another toolpath must already have cut down to there.
+	Ces valeurs sont verrouillées : le professeur peut les changer.	These values are locked: the teacher can change them.
 	Profondeur de passe	Pass depth
 	1 passe de {1} {unite}.	1 pass of {1} {unite}.
 	{n} passes égales de {2} {unite}, pour {4} {unite}.	{n} equal passes of {2} {unite}, for {4} {unite}.
-	L'usinage commence {1} {unite} sous le dessus du brut : un autre parcours doit avoir déjà creusé jusque-là.	The machining starts {1} {unite} below the top of the stock: another toolpath must already have cut down to there.
-	Ces valeurs sont verrouillées : le professeur peut les changer.	These values are locked: the teacher can change them.
 	Écart entre passages	Stepover
-	Sens et finitions	Direction and finishing
 	Sens d'usinage	Cutting direction
 	En avalant	Climb
 	En opposition	Conventional
@@ -3885,6 +4027,7 @@ licence	Droits	Copyright
 	En anneaux	In rings
 	Ébauche	Roughing
 	Déjà faite par un autre parcours	Already done by another toolpath
+	Finitions	Finishing
 	Laisser sur les flancs	Leave on the walls
 	Finir les flancs	Finish the walls
 	Laisser au fond	Leave at the bottom
@@ -3922,20 +4065,22 @@ licence	Droits	Copyright
 	origine : {1}	origin: {1}
 	Réglages : {name}	Settings: {name}
 	Nouveau parcours : {1}{2}	New toolpath: {1}{2}
-	Vitesses	Speeds
-	Entrée et finition	Entry and finishing
+	Contours à usiner	Outlines to machine
+	Type de parcours	Type of toolpath
 	Aucun calque coché : tout le relief est usiné. Un contour fermé limite la zone.	No layer ticked: the whole relief is machined. A closed contour limits the area.
-	Coche les calques à usiner : un calque = un contour.	Tick the layers to machine: one layer = one contour.
-	Jusqu'où descendre, et en combien de passes.	How far down to go, and in how many passes.
-	Comment la fraise entre dans la matière, et ce qui reste pour la finition.	How the cutter enters the material, and what is left for finishing.
+	Coche les contours à usiner, ou clique dessus dans l'aperçu.	Tick the outlines to machine, or click them in the preview.
+	Jusqu'où descendre dans la matière.	How far down to go in the material.
+	Ce que la fraise fait du contour choisi.	What the cutter does with the chosen outline.
+	Ce que l'ébauche laisse, et la passe qui le reprend.	What roughing leaves, and the pass that takes it off.
 	Un peu de matière laissée au fond retient la pièce jusqu'à la fin.	A little material left at the bottom holds the part until the end.
 	Les changements sont pris en compte à l'enregistrement ; Annuler les abandonne.	Changes are applied when saving; Cancel discards them.
 	Choisir au moins un calque	Choose at least one layer
 	Contour extérieur : la pièce garde ses cotes, la fraise passe autour. Contour intérieur : elle passe dedans. Poche : tout l'intérieur est vidé. Gravure en V : la profondeur suit la largeur des formes.	Outside contour: the part keeps its dimensions, the cutter goes around it. Inside contour: it goes inside. Pocket: the whole inside is cleared. V-carving: the depth follows the width of the shapes.
 	Une grosse fraise casse moins et va plus vite ; une petite entre dans les coins. Garder le même outil évite un changement et une prise de zéro.	A large cutter breaks less and goes faster; a small one gets into corners. Keeping the same tool avoids a tool change and setting the zero.
 	La profondeur de départ sert à graver au fond d'une poche, ou à reprendre là où un autre parcours s'est arrêté.	The starting depth is used to engrave at the bottom of a pocket, or to carry on where another toolpath stopped.
+	Le type décide de quel côté du trait passe la fraise, et des étapes qui suivent. Il reste modifiable dans les réglages du parcours.	The type decides which side of the line the cutter runs on, and the steps that follow. You can change it later in the toolpath settings.
 	Avance et rotation vont ensemble : trop lent, la fraise frotte et chauffe ; trop vite, elle casse. Partir des valeurs proposées et écouter la coupe.	Feed and spindle speed go together: too slow, the cutter rubs and heats up; too fast, it breaks. Start from the suggested values and listen to the cut.
-	Une rampe ou une hélice ménage la fraise à l'entrée. Une passe de finition légère donne des flancs propres.	A ramp or a helix spares the cutter on entry. A light finishing pass gives clean walls.
+	Une passe de finition légère, 0,2 mm par exemple, donne des flancs propres et des cotes justes.	A light finishing pass, 0.2 mm for example, gives clean walls and accurate dimensions.
 	Un parcours neuf prend la taille conseillée ; une valeur que vous changez reste comme elle est. On coupe les ponts ensuite, à la scie ou au ciseau.	A new toolpath takes the recommended size; a value you change stays as it is. The tabs are cut afterwards, with a saw or a chisel.
 	Une valeur changée affiche son origine, avec de quoi y revenir.	A changed value shows its origin, with a way to go back to it.
 	Créer le parcours	Create the toolpath
@@ -4316,6 +4461,7 @@ panneau	Avant	Front
 	pas de sommet à cet endroit	no vertex at this place
 	rayon de fraise positif attendu	positive cutter radius expected
 	cette forme n'a pas de coins réglables	this shape has no adjustable corners
+	rectangle trop petit : modification ignorée	rectangle too small: change ignored
 	Contour {i}	Contour {i}
 	SVG illisible : {e}	unreadable SVG: {e}
 	Relief (bâton)	Relief (stick)
@@ -4631,7 +4777,6 @@ panneau	Avant	Front
 	archive .mkc : contenu décompressé trop gros	.mkc archive: decompressed content too large
 	CNC 3018 Pro	CNC 3018 Pro
 	Grbl 1.1	Grbl 1.1
-	Vis M6 du martyr {1}	Spoilboard M6 screw {1}
 	coin arrière gauche	back left corner
 	milieu du bord arrière	middle of the back edge
 	coin arrière droit	back right corner
@@ -4698,8 +4843,10 @@ panneau	Avant	Front
 	pièce {1} : contour qui se croise ou sans surface	part {1}: contour that crosses itself or has no surface
 	pièce {1} : trop grande pour la plaque avec ce bord et ces rotations	part {1}: too large for the sheet with this border and these rotations
 	pièces refusées par le moteur : {e}	parts refused by the engine: {e}
-	pas de rangement trouvé : {e}	no arrangement found: {e}
 	rangement refusé au contrôle : {e}	arrangement refused by the check: {e}
+	une pièce tient trop juste sur la plaque : réduire la marge au bord ou l'écart	a part is too tight a fit on the sheet: reduce the edge margin or the gap
+	pas de rangement trouvé : {e}	no arrangement found: {e}
+	le calcul a buté sur ces formes ; essayer les quarts de tour, un écart un peu différent ou des rangées imposées	the calculation got stuck on these shapes; try quarter turns, a slightly different gap or set rows
 	nom de fournisseur vide	empty supplier name
 	le fournisseur « {name} » existe déjà	the supplier “{name}” already exists
 	ce fichier JSON n'est pas une bibliothèque d'outils Fusion	this JSON file is not a Fusion tool library

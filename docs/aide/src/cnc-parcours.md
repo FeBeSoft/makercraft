@@ -12,9 +12,13 @@ Le numéro T écrit dans le G-code est celui du magasin. Un outil hors magasin r
 
 ## Créer un parcours
 
-Un bouton du ruban (**Contour extérieur**, **Poche**, **Perçage**...) ouvre l'assistant. Il demande les contours, puis l'outil, puis les profondeurs et les vitesses, et les ponts pour une découpe. Les vitesses viennent de la banque, pour la matière et la machine du projet ; vous pouvez les changer, la valeur conseillée reste affichée à côté.
+Un bouton du ruban (**Contour extérieur**, **Poche**, **Perçage**...) ouvre l'assistant. Il avance dans le même ordre pour tous les parcours : les contours, le type, l'outil, les profondeurs, la coupe en ébauche puis en finition, et les ponts pour une découpe. Une étape qui ne sert pas au parcours choisi n'apparaît pas.
 
-La page **Coupe** commence par la **profondeur totale** et la **profondeur de passe**. La vue en coupe en dessous suit ce que vous tapez : le brut, le martyr, la place de la fraise, les passes en pointillés et les ponts.
+À droite, un aperçu montre le dessin : un clic sur un tracé choisit son contour, qui passe en orange. Aux étapes suivantes, un clic sur l'aperçu bascule entre la coupe et le dessin. Le type et les contours se changent aussi sur un parcours déjà créé, en le rouvrant.
+
+Les vitesses viennent de la banque, pour la matière et la machine du projet ; vous pouvez les changer, la valeur conseillée reste affichée à côté.
+
+L'étape **Profondeurs** commence par la **profondeur totale** et la **profondeur de passe**. La vue en coupe en dessous suit ce que vous tapez : le brut, le martyr, la place de la fraise, les passes en pointillés et les ponts.
 
 La **profondeur de départ** vaut 0 quand on part du dessus du brut. Pour graver au fond d'une poche de 3 mm, mettez 3 : la fraise ne repasse pas dans le vide. Attention, si la poche n'est pas creusée avant, l'outil plonge d'un coup dans la matière.
 
@@ -84,13 +88,15 @@ La profondeur réglée n'est jamais dépassée. Une forme trop large garde un fo
 
 ## Percer
 
-L'assistant **Perçage** avance en étapes, avec la vue en coupe du trou à droite, sur toute la hauteur : elle suit chaque réglage, fraisure comprise. **En relief** montre la même plaque sciée par le milieu du trou.
+L'assistant **Perçage** avance en étapes, avec la vue en coupe du trou à droite, sur toute la hauteur : elle suit chaque réglage, fraisure comprise. Un clic sur l'aperçu passe à la vue en relief, la même plaque sciée par le milieu du trou, et un autre revient à la coupe.
 
-1. **Trou à percer** : choisissez dans la liste le contour qui porte les cercles, puis le type de trou d'un clic sur sa vignette. S'il y a des cercles de plusieurs diamètres, indiquez celui à percer.
-2. **Outil** : l'outil proposé peut être remplacé par un autre de la liste.
-3. **Perçage** : l'épaisseur du brut rappelée, la profondeur totale (**Tout le brut**, ou 0,2 mm de plus pour déboucher), le départ, puis la façon de faire le trou selon l'outil.
-4. **Fraisure, outil 2** : seulement pour un trou fraisé au foret. Donnez le diamètre en surface et choisissez la fraise conique : 6,5 mm avec une fraise à 90° font un cône de 3,25 mm. Le calcul suppose une pointe vive. Si la vôtre a un méplat, le trou sera plus large ; essayez sur une chute.
-5. **Valeurs de coupe** : l'ébauche, la finition quand la fraise tourne dans le trou, et les valeurs de la fraise conique s'il y en a une.
+1. **Parcours** : choisissez le contour qui porte les cercles, dans la liste ou d'un clic sur l'aperçu du dessin. S'il y a des cercles de plusieurs diamètres, indiquez celui à percer.
+2. **Type de trou** : un clic sur la vignette.
+3. **Outil** : l'outil proposé peut être remplacé par un autre de la liste.
+4. **Perçage** : le diamètre des trous, qui change la cote percée sans toucher au dessin (**Comme le dessin** la remet), l'épaisseur du brut rappelée, la profondeur totale (**Tout le brut**, ou 0,2 mm de plus pour déboucher), le départ, puis la façon de faire le trou selon l'outil.
+5. **Fraisure, outil 2** : seulement pour un trou fraisé au foret. Donnez le diamètre en surface et choisissez la fraise conique : 6,5 mm avec une fraise à 90° font un cône de 3,25 mm. Le calcul suppose une pointe vive. Si la vôtre a un méplat, le trou sera plus large ; essayez sur une chute.
+6. **Coupe : ébauche** : les vitesses de l'outil, et celles de la fraise conique s'il y en a une.
+7. **Coupe : finition** : seulement quand une fraise tourne dans le trou. Un foret n'a pas de passe de finition, l'étape disparaît.
 
 Un trou fraisé au foret donne **deux parcours liés**, la fraisure puis le perçage. Un double-clic sur l'un ou l'autre rouvre l'assistant pour les deux à la fois ; repasser en trou simple retire la fraisure.
 

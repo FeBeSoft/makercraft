@@ -104,6 +104,9 @@ pub struct Prefs {
     pub langue: String,
     pub units: Units,
     pub monnaie: ReglageMonnaie,
+    /// Gestes des vues 3D et molette (t415).
+    #[serde(rename = "souris_3d")]
+    pub souris: crate::souris::Souris,
     pub theme: ThemeChoice,
     /// Fichiers ouverts récemment, le plus récent d'abord.
     pub recents: Vec<PathBuf>,
@@ -149,11 +152,14 @@ pub struct Prefs {
     pub sorties: crate::ateliers::cnc::Sorties,
     /// Machines dont le G-code s'écrit en pouces (G20), en mm (G21) pour les autres (t195).
     pub sorties_pouces: std::collections::BTreeSet<String>,
+    /// Machines dont les courbes s'écrivent en petits segments, avec leur finesse (mm) ; arcs G2 / G3
+    /// pour les autres (t376).
+    pub sorties_segments: std::collections::BTreeMap<String, f64>,
     /// Fraiseuse Isel à carte IMC4 : port, axes et vitesses (t089).
     pub isel: crate::ateliers::machines::isel::Reglages,
     /// Dossier commun de l'établissement où chercher les modules (Interface Charly) ; vide : aucun.
     pub dossier_modules: String,
-    /// Aucune partie prof ni élève dans l'interface (t102).
+    /// Aucune partie prof ni élève dans l'interface (t102), coché d'office.
     pub maker_seul: bool,
     /// Espace de rangement des projets : dossier synchronisé ou WebDAV.
     pub espace: crate::espace::ReglagesEspace,
@@ -171,6 +177,7 @@ impl Default for Prefs {
             langue: makercraft_langue::AUTO.to_owned(),
             units: Units::Mm,
             monnaie: Default::default(),
+            souris: Default::default(),
             theme: ThemeChoice::Dark,
             recents: Vec::new(),
             recent_dirs: Vec::new(),
@@ -195,9 +202,10 @@ impl Default for Prefs {
             aide_contextuelle: true,
             sorties: Default::default(),
             sorties_pouces: Default::default(),
+            sorties_segments: Default::default(),
             isel: Default::default(),
             dossier_modules: String::new(),
-            maker_seul: false,
+            maker_seul: true,
             espace: Default::default(),
             journal_ans: makercraft_classe::journal::ANNEES,
             aide_maitrisee: Default::default(),
@@ -217,6 +225,11 @@ impl Prefs {
         if let Some(dir) = file.parent() {
             self.add_recent_dir(dir);
         }
+    }
+
+    /// Retire un fichier de la liste des récents ; le fichier lui-même n'est pas touché.
+    pub fn oublier(&mut self, file: &Path) {
+        self.recents.retain(|r| r != file);
     }
 
     pub fn add_recent_dir(&mut self, dir: &Path) {
@@ -243,6 +256,11 @@ impl Prefs {
         monnaie::activer(self.monnaie.monnaie());
     }
 
+    /// Gestes des vues 3D et sens de la molette.
+    pub fn activer_souris(&self) {
+        crate::souris::activer(self.souris);
+    }
+
     pub fn dir() -> PathBuf {
         // les tests ne touchent pas aux données de l'utilisateur
         if cfg!(test) {
@@ -258,7 +276,18 @@ impl Prefs {
 
     /// Lit les préférences ; valeurs par défaut si le fichier manque ou est illisible.
     pub fn load() -> Self {
-        std::fs::read_to_string(Self::file()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+        std::fs::read_to_string(Self::file()).ok().and_then(|t| Self::lire(&t)).unwrap_or_default()
+    }
+
+    fn lire(t: &str) -> Option<Self> {
+        let v: serde_json::Value = serde_json::from_str(t).ok()?;
+        let dit = v.get("maker_seul").is_some();
+        let mut p: Self = serde_json::from_value(v).ok()?;
+        if !dit {
+            // réglages d'avant cette option : un poste en mode prof ou élève y reste
+            p.maker_seul = p.mode == Mode::Maker;
+        }
+        Some(p)
     }
 
     pub fn save(&self) -> Result<(), String> {
@@ -307,5 +336,11 @@ mod tests {
         assert_eq!(partial.units, Units::Inch);
         assert_eq!(partial.baud, 115_200);
         assert_eq!(partial.theme, ThemeChoice::Dark, "thème sombre par défaut");
+        // « Maker seulement » : d'office, sauf choix contraire ou poste déjà en classe
+        let seul = |t: &str| Prefs::lire(t).map(|p| (p.mode, p.maker_seul));
+        assert!(Prefs::default().maker_seul);
+        assert_eq!(seul("{}"), Some((Mode::Maker, true)));
+        assert_eq!(seul(r#"{"maker_seul":false}"#), Some((Mode::Maker, false)));
+        assert_eq!(seul(r#"{"mode":"Prof"}"#), Some((Mode::Prof, false)));
     }
 }

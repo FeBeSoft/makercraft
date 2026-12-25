@@ -42,6 +42,18 @@ Grid copies become placed copies as soon as you turn, move or remove one. **Grid
 
 The panel points out a copy that goes over the edge of the stock, and two copies too close for the cutter to pass between them, with their numbers. It compares the outlines of the parts without their hollows: an L-shaped part may be flagged even though its neighbour fits in its corner.
 
+In this step, each copy has its own colour, the same in 2D and in 3D. In the other steps, all the copies are purple, so that you don't mix them up with the drawing, in blue.
+
+## Placing parts from other projects
+
+**.mkc files** lays out on the sheet parts drawn in other projects. Start from a project without toolpaths: set its machine and its stock, then open this window, add the files and say how many of each you want. The calculation is the same as for copies.
+
+Nothing is copied. The project keeps the path of the files and the place of each part; if you change a part in its own project, the sheet follows. A file that was moved is looked for beside the project of the sheet: to take everything with you, put it all in the same folder. If it still can't be found, MakerCraft refuses to write the program.
+
+Each part keeps its toolpaths, tools, speeds, tabs and depths. The machine, the stock and the clamps are those of the sheet. A warning is shown if the thickness or the material is different. Toolpaths that use the same tool are grouped to limit tool changes.
+
+Reliefs, surfacing, the second setup of a part and its own copies are not taken over.
+
 ## Setting the tabs of all the parts
 
 The orange dots in the view show the tabs of the drawing and of each copy. The **Tabs** card in the left panel sets their number, width and height for all the parts at once, toolpath by toolpath. **Recommended size** goes back to the values suggested for the material, thickness and cutter.

@@ -42,6 +42,18 @@ Des copies en grille se changent en copies posées dès qu'on en tourne, déplac
 
 Le panneau signale une copie qui dépasse du brut, et deux copies trop proches pour que la fraise passe entre elles, avec leurs numéros. Il compare le tour des pièces sans leurs creux : une pièce en L peut être signalée alors que sa voisine tient dans son angle.
 
+À cette étape, chaque copie a sa couleur, la même en 2D et en 3D. Aux autres étapes, toutes les copies sont en violet, pour ne pas les confondre avec le dessin, en bleu.
+
+## Poser des pièces venues d'autres projets
+
+**Fichiers .mkc** range sur la plaque des pièces dessinées dans d'autres projets. Il faut partir d'un projet sans parcours : réglez sa machine et son brut, puis ouvrez cette fenêtre, ajoutez les fichiers et indiquez le nombre d'exemplaires de chacun. Le calcul est le même que pour les copies.
+
+Rien n'est recopié. Le projet garde le chemin des fichiers et la place de chaque pièce ; si vous modifiez une pièce dans son propre projet, la plaque suit. Un fichier déplacé est cherché à côté du projet de la plaque : pour emporter l'ensemble, mettez tout dans le même dossier. S'il reste introuvable, MakerCraft refuse d'écrire le programme.
+
+Chaque pièce garde ses parcours, ses outils, ses vitesses, ses ponts et ses profondeurs. La machine, le brut et les brides sont ceux de la plaque. Un avertissement s'affiche si l'épaisseur ou la matière ne sont pas les mêmes. Les parcours d'un même outil sont regroupés pour limiter les changements.
+
+Le relief, le surfaçage, le second montage d'une pièce et ses propres copies ne sont pas repris.
+
 ## Régler les ponts de toutes les pièces
 
 Les points orange de la vue montrent les ponts d'attache du dessin et de chaque copie. La carte **Ponts d'attache** du panneau de gauche règle leur nombre, leur largeur et leur hauteur pour toutes les pièces à la fois, parcours par parcours. **Taille conseillée** reprend les valeurs proposées pour la matière, l'épaisseur et la fraise.

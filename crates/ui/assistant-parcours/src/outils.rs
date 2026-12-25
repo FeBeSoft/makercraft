@@ -19,6 +19,17 @@ pub struct Calque {
     pub longueur_max: Option<f64>,
     /// Diamètres des cercles du calque, et leur nombre.
     pub trous: Vec<(f64, usize)>,
+    /// Tracés du calque, pour l'aperçu du dessin.
+    pub traces: Vec<Trace>,
+}
+
+/// Un tracé du dessin, en ligne brisée (mm).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Trace {
+    pub points: Vec<[f64; 2]>,
+    pub ferme: bool,
+    /// Diamètre si c'est un cercle.
+    pub cercle: Option<f64>,
 }
 
 /// Valeurs de coupe d'un outil pour la matière et la machine du projet.

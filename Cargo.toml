@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/core/*", "crates/ext/*", "crates/ui/*", "apps/*", "xtask"]
 
 [workspace.package]
-version = "0.4.0"
+version = "0.4.1"
 edition = "2024"
 license = "GPL-3.0-or-later"
 rust-version = "1.95"
@@ -119,3 +119,13 @@ hayro-jbig2 = { git = "https://github.com/storytold/craft-libs", rev = "85856141
 hayro-interpret = { git = "https://github.com/storytold/craft-libs", rev = "85856141f16244b6487273426b6b72973bc1225c" }
 hayro-cmap = { git = "https://github.com/storytold/craft-libs", rev = "85856141f16244b6487273426b6b72973bc1225c" }
 hayro-postscript = { git = "https://github.com/storytold/craft-libs", rev = "85856141f16244b6487273426b6b72973bc1225c" }
+
+# moteur d'imbrication : ses contrôles internes de mise au point arrêtent le calcul sur de simples
+# arrondis ; MakerCraft recontrôle lui-même chaque rangement (crates/ext/nest)
+[profile.dev.package.jagua-rs]
+opt-level = 2
+debug-assertions = false
+
+[profile.dev.package.sparrow]
+opt-level = 2
+debug-assertions = false

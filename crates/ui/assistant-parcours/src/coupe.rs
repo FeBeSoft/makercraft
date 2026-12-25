@@ -9,6 +9,7 @@ use makercraft_mkc::{HoleKind, METRIC_THREADS, PathKind, Toolpath};
 
 use crate::outils::cote;
 
+/// Hauteur minimale de la vue (pixels).
 const HAUTEUR: f32 = 176.0;
 /// Place au-dessus du brut pour le corps de l'outil (pixels).
 const DESSUS: f32 = 30.0;
@@ -117,8 +118,8 @@ impl Plan {
 }
 
 /// Dessine la coupe. `fraisure` : le parcours qui évase le haut du trou.
-pub(crate) fn apercu(ui: &mut Ui, st: &Style, tp: &Toolpath, epaisseur: f64, fraisure: Option<&Toolpath>) {
-    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), HAUTEUR), Sense::hover());
+pub(crate) fn apercu(ui: &mut Ui, st: &Style, tp: &Toolpath, epaisseur: f64, fraisure: Option<&Toolpath>, hauteur: f32) {
+    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), hauteur.max(HAUTEUR)), Sense::hover());
     let fond = (tp.depth + tp.tip()).max(0.0);
     let etages = niveaux(tp);
     let resume = tf!("Vue en coupe : profondeur totale {} mm, {} passe(s)", cote(tp.depth), etages.len());
@@ -134,7 +135,7 @@ pub(crate) fn apercu(ui: &mut Ui, st: &Style, tp: &Toolpath, epaisseur: f64, fra
     let demi = [if large { rayon * 2.5 } else { rayon }, fraisure.map_or(0.0, |f| f.tool.diameter / 2.0)].into_iter().fold(0.1, f64::max);
     let plus_bas = fraisure.map_or(fond, |f| f.depth.max(fond)).max(epaisseur);
     let martyr = (epaisseur * 0.3).clamp(0.8, 6.0);
-    let k = ((HAUTEUR - DESSUS - 6.0) / (plus_bas + martyr) as f32).min(r.width() * 0.24 / demi as f32);
+    let k = ((r.height() - DESSUS - 6.0) / (plus_bas + martyr) as f32).min(r.width() * 0.24 / demi as f32);
     let plan = Plan { r, axe: r.left() + r.width() * 0.44, haut: r.top() + DESSUS, k };
 
     let brut = Style::melange(st.carte, st.texte, 0.22);

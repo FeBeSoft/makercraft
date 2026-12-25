@@ -12,6 +12,10 @@ With several tools, there are two options. **One file per tool** lets you set Z 
 
 **Air cuts** speeds the cutter up where everything has already been removed. Keep the cutting feed if you have any doubt about the real size of the stock.
 
+**Curves** writes real arcs (G2 / G3), or short segments if your sender has trouble with arcs. The **fineness of the segments** goes from 0.01 to 0.1 mm: the coarser it is, the shorter the file. This choice is kept for each machine, like the unit of the program.
+
+The file name suggested has no accents, because some screens and SD cards read them badly. You can type another one.
+
 For an Isel, a Charly Robot or an industrial controller, see [Other controllers](cnc-formats.md).
 
 ## Trying it safely

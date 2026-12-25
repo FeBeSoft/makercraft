@@ -1,6 +1,6 @@
 # Drawing
 
-Here you draw the outlines the cutter will follow. An outline is a layer: put the drilling on one, the cut-out on another, and each toolpath will take its own.
+Here you draw the outlines the cutter will follow. An outline is a layer: put the drilling on one, the cut-out on another, and each toolpath will take its own. In the list of outlines, drag a name or its colour dot to change the order; it is kept with the project.
 
 Start a command from the ribbon, then click the points in the view or type their values. The line below the view always says what the command is waiting for. While it is running, the help area shows the command's page.
 

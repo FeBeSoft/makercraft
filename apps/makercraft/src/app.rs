@@ -21,6 +21,7 @@ use crate::prefs::{Mode, Prefs, ThemeChoice};
 use crate::ribbon::{self, Ribbon, Tab};
 use crate::switcher::Switcher;
 use crate::theme::{self, Palette};
+use crate::widgets;
 
 pub const ICON_PNG: &[u8] = include_bytes!("../../../assets/branding/makercraft-256.png");
 
@@ -46,6 +47,8 @@ pub struct App {
     options: Options,
     /// Écran d'ouverture.
     accueil: crate::accueil::Accueil,
+    /// Fichiers récents disparus du disque.
+    veille: crate::recents::Veille,
     /// Fenêtre « Mettre à jour ».
     updater: crate::update::Updater,
     /// Interface Charly : installation et fenêtre (programme séparé).
@@ -87,6 +90,10 @@ enum Action {
     New,
     OpenDialog,
     Open(PathBuf),
+    /// Langue choisie sur l'écran d'ouverture.
+    Langue(String),
+    /// Retirer un fichier de la liste des récents.
+    Oublier(PathBuf),
     Atelier(Atelier),
     Options(Page),
     Command(CommandSpec),
@@ -117,6 +124,7 @@ impl App {
         if !cfg!(test) {
             prefs.activer_langue();
             prefs.activer_monnaie();
+            prefs.activer_souris();
             prefs.activer_unites();
         }
         let (host, host_error) = hote::load();
@@ -140,6 +148,7 @@ impl App {
             outils,
             options: Options::default(),
             accueil: crate::accueil::Accueil::default(),
+            veille: crate::recents::Veille::default(),
             updater: crate::update::Updater::default(),
             charly: crate::interface_charly::InterfaceCharly::default(),
             classe: crate::classe::Classe::default(),
@@ -412,6 +421,15 @@ impl App {
             Action::Open(p) => self.guarded(Pending::Open(p), ctx),
             Action::Accueil => self.accueil.ouvert = true,
             Action::Recuperer => self.recovery = crate::reprise::pending(),
+            Action::Langue(l) => {
+                self.prefs.langue = l;
+                self.save_prefs();
+                self.afficher_langue();
+            }
+            Action::Oublier(p) => {
+                self.prefs.oublier(&p);
+                self.save_prefs();
+            }
             Action::Atelier(at) => self.set_atelier(at),
             Action::Options(page) => self.options.show_page(&self.prefs, page),
             Action::Command(spec) => self.command = Some(CommandDialog::new(&spec)),
@@ -458,6 +476,10 @@ impl App {
 }
 
 impl eframe::App for App {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, entree: &mut egui::RawInput) {
+        crate::separateur::corriger(ctx, entree);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         if self.applied_theme != Some(self.prefs.theme) {
@@ -484,6 +506,15 @@ impl eframe::App for App {
         }
         let pal = self.pal();
         let mut actions: Vec<Action> = Vec::new();
+        let liste_visible = self.accueil.ouvert || self.options.open || egui::Popup::is_any_open(&ctx);
+        let disparus = self.veille.disparus(&ctx, liste_visible, &self.prefs.recents);
+        if !disparus.is_empty() {
+            for p in &disparus {
+                self.prefs.oublier(p);
+                self.options.draft.oublier(p);
+            }
+            self.save_prefs();
+        }
         // fichiers déposés dans la fenêtre
         let dropped: Vec<PathBuf> =
             ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect());
@@ -539,8 +570,10 @@ impl eframe::App for App {
                     Some(Choix::Ouvrir) => actions.push(Action::OpenDialog),
                     Some(Choix::Recuperer) => actions.push(Action::Recuperer),
                     Some(Choix::Fichier(p)) => actions.push(Action::Open(p)),
+                    Some(Choix::Oublier(p)) => actions.push(Action::Oublier(p)),
                     Some(Choix::Machines) => actions.push(Action::Atelier(Atelier::Machines)),
                     Some(Choix::Outils) => actions.push(Action::Atelier(Atelier::Outils)),
+                    Some(Choix::Langue(l)) => actions.push(Action::Langue(l)),
                     None => {}
                 }
                 return;
@@ -602,6 +635,9 @@ impl eframe::App for App {
         if self.updater.ui(&ctx, pal, &mut self.prefs) {
             self.save_prefs();
         }
+        if let Some(v) = self.updater.publiee(t!("Interface Charly")) {
+            self.charly.annoncer(v);
+        }
         if self.options.open {
             match self.options.ui(&ctx, pal, &self.host, self.logo.as_ref(), &mut self.charly, self.classe.protection()) {
                 options::Outcome::Apply(p) => {
@@ -609,14 +645,10 @@ impl eframe::App for App {
                     self.prefs = *p;
                     self.save_prefs();
                     self.prefs.activer_monnaie();
+                    self.prefs.activer_souris();
                     self.prefs.activer_unites();
                     if langue {
-                        self.prefs.activer_langue();
-                        // les libellés des commandes sont lus au chargement des extensions
-                        let (host, erreur) = hote::load();
-                        self.menus = hote::menu_tree(&host);
-                        self.host = host;
-                        self.host_error = erreur;
+                        self.afficher_langue();
                     }
                     self.status = t!("Options enregistrées").to_owned();
                 }
@@ -667,6 +699,7 @@ impl eframe::App for App {
             }
             ctx.request_repaint();
         }
+        crate::separateur::retenir(&ctx);
     }
 }
 
@@ -755,13 +788,26 @@ impl App {
         }
     }
 
+    /// Passe à la langue des préférences.
+    fn afficher_langue(&mut self) {
+        self.prefs.activer_langue();
+        self.prefs.activer_monnaie();
+        self.prefs.activer_souris();
+        // les libellés des commandes sont lus au chargement des extensions
+        let (host, erreur) = hote::load();
+        self.menus = hote::menu_tree(&host);
+        self.host = host;
+        self.host_error = erreur;
+    }
+
     /// Ruban : grand sélecteur d'ateliers à gauche, onglets et groupes de l'atelier actif.
     fn ribbon_area(&mut self, ui: &mut Ui, r: Rect, pal: &Palette, actions: &mut Vec<Action>) {
         let p = ui.painter().clone();
         p.rect_filled(r, CornerRadius::ZERO, pal.bar);
         p.hline(r.x_range(), r.bottom() - 0.5, Stroke::new(1.0, pal.bar_line));
         let sw = Rect::from_min_size(pos2(r.left() + 6.0, r.top() + 4.0), vec2(SWITCH_W - 12.0, r.height() - 8.0));
-        if let Some(at) = self.switcher.ui(ui, sw, pal, self.atelier) {
+        let (mode, seul) = (self.classe.mode(&self.prefs), self.prefs.maker_seul && !self.classe.verrou());
+        if let Some(at) = self.switcher.ui(ui, sw, pal, self.atelier, |a| a.visible(mode, seul)) {
             actions.push(Action::Atelier(at));
         }
         p.vline(r.left() + SWITCH_W, (r.top() + 6.0)..=(r.bottom() - 6.0), Stroke::new(1.0, pal.bar_line));
@@ -879,6 +925,10 @@ impl App {
                 cnc::Request::Status(s) => self.status = s,
                 cnc::Request::Sorties(s) => {
                     self.prefs.sorties = s;
+                    self.save_prefs();
+                }
+                cnc::Request::SortiesSegments(s) => {
+                    self.prefs.sorties_segments = s;
                     self.save_prefs();
                 }
                 cnc::Request::SortiesPouces(s) => {
@@ -999,12 +1049,18 @@ impl App {
                 if self.prefs.recents.is_empty() {
                     ui.label(RichText::new(t!("aucun")).color(pal.weak));
                 }
-                for f in &self.prefs.recents {
-                    if ui.button(f.display().to_string()).clicked() {
-                        actions.push(Action::Open(f.clone()));
-                        ui.close();
+                egui::Grid::new("menu-recents").num_columns(2).spacing([4.0, 2.0]).show(ui, |ui| {
+                    for f in &self.prefs.recents {
+                        if ui.button(f.display().to_string()).clicked() {
+                            actions.push(Action::Open(f.clone()));
+                            ui.close();
+                        }
+                        if widgets::corbeille(ui, pal, t!("Retirer de la liste (le fichier reste sur le disque)")).clicked() {
+                            actions.push(Action::Oublier(f.clone()));
+                        }
+                        ui.end_row();
                     }
-                }
+                });
             });
             if ui.button(t!("Écran d'ouverture")).clicked() {
                 actions.push(Action::Accueil);

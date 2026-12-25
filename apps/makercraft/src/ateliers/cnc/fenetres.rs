@@ -155,11 +155,13 @@ impl Cnc {
     pub(super) fn contexte(&mut self) -> Contexte {
         let project = self.project.clone();
         let eleve = self.eleve;
+        let mut calques = outillage::calques(&self.sketch);
+        super::panels::ranger(&mut calques, |c| &c.nom, &project.order);
         let outils = self.tooldb().and_then(|db| outillage::liste(db, &project, eleve)).unwrap_or_default();
         Contexte {
             epaisseur: project.stock.size[2],
             matiere: project.stock.material.clone(),
-            calques: outillage::calques(&self.sketch),
+            calques,
             outils,
             eleve,
             degagement: project.clearance(),
@@ -315,6 +317,7 @@ impl Cnc {
         // un texte par copie sélectionné se rouvre avec sa liste
         let calque = self.sketch.session.selection().first().and_then(|h| self.sketch.layer_of(*h));
         let serie = self.project.grid.series.iter().find(|s| Some(&s.layer) == calque.as_ref());
+        let usines = self.project.toolpaths.iter().flat_map(|p| p.layers.iter().map(|l| (l.clone(), p.name.clone()))).collect();
         if let Some((s, mut spec)) = serie.and_then(|s| Some((s, super::serie::reglages(s)?))) {
             // le texte a pu être déplacé dans le dessin
             spec.center = spec.center + super::serie::ecart(s, &self.sketch);
@@ -322,11 +325,13 @@ impl Cnc {
                 makercraft_dao::text::Support::Path { points, closed, .. } => Some((points.clone(), *closed)),
                 _ => None,
             };
-            let t = Texte::new(Some(spec), centre, trace).rouvrir(s);
+            let mut t = Texte::new(Some(spec), centre, trace).rouvrir(s);
+            t.usines = usines;
             self.ouvrir(Ouverte::Texte(Box::new(t)), "cnc-texte");
             return;
         }
         let mut t = Texte::new(self.dernier_texte.clone(), centre, trace);
+        t.usines = usines;
         // le contour de l'objet sélectionné, sinon le contour courant ; jamais un contour de repère
         t.contours = self.sketch.layers().into_iter().filter(|l| !l.locked && !matches!(l.name.as_str(), "Construction" | "Cotes")).map(|l| l.name).collect();
         let voulu = calque.unwrap_or_else(|| self.sketch.current_layer());
@@ -353,12 +358,16 @@ impl Cnc {
             }
         }
         let spec = t.spec.clone();
+        let usinage = t.usinage();
         match self.sketch.add_strokes(t!("Texte"), &calque, &t.traces()) {
             Ok(h) => {
                 self.sketch.session.set_selection(h);
                 if par_copie || self.project.grid.series.iter().any(|s| s.layer == calque) {
                     self.retenir(t!("texte par copie"));
                     self.project.grid.series.retain(|s| s.layer != calque);
+                }
+                if let Some(kind) = usinage {
+                    self.usiner_texte(kind, &calque);
                 }
                 if !par_copie {
                     req.push(Request::Status(tf!("Texte posé sur le contour « {calque} »")));
@@ -371,6 +380,16 @@ impl Cnc {
             }
             Err(e) => req.push(Request::Status(e)),
         }
+    }
+
+    /// Ouvre le parcours choisi avec le texte, son contour déjà coché (t359).
+    fn usiner_texte(&mut self, kind: PathKind, calque: &str) {
+        let mut tp = self.modele_parcours(kind);
+        tp.layers = vec![calque.to_owned()];
+        tp.name = format!("{} - {calque}", kind.label());
+        let ctx = self.contexte();
+        self.step = Step::Parcours;
+        self.ouvrir(Ouverte::Parcours(Box::new(Parcours::nouveau(tp, ctx))), "cnc-parcours");
     }
 
     pub(super) fn ouvrir_boite(&mut self) {
@@ -613,6 +632,7 @@ impl Cnc {
                 Ouverte::Forme(a) => self.poser_forme(&a, req),
                 Ouverte::Relief(a) => self.poser_relief(&a, req),
                 Ouverte::Incrustation(a) => self.poser_incrustation(&a, req),
+                Ouverte::Imbrication(a) if a.fichiers.is_some() => self.poser_fichiers(&a, req),
                 Ouverte::Imbrication(a) => self.poser_imbrication(&a, req),
                 Ouverte::Ecriture(a) => self.ecrire(&a, req),
                 Ouverte::Bride(a) => self.poser_brides(&a, req),

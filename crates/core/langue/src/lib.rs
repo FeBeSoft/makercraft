@@ -246,10 +246,10 @@ fn choisir<'a>(voulu: &str, codes: &[&'a str]) -> &'a str {
 }
 
 /// Affiche la langue `choix` (un code, ou [`AUTO`] avec la langue du système si elle est connue).
-/// Sans langue du système, reste en français.
+/// Sans langue du système, anglais.
 pub fn activer(choix: &str, windows: Option<&str>, dossiers: &[PathBuf]) {
     let voulu = if choix == AUTO || choix.is_empty() {
-        windows.map(str::to_owned).or_else(systeme).unwrap_or_else(|| SOURCE.to_owned())
+        windows.map(str::to_owned).or_else(systeme).unwrap_or_else(|| "en".to_owned())
     } else {
         choix.to_owned()
     };

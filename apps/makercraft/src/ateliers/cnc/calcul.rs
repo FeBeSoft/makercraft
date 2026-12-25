@@ -12,7 +12,7 @@ use makercraft_cam::job::Job;
 use makercraft_mkc::Project;
 
 use super::toolpaths::{self, Avancement, Built, Drawing};
-use super::{Cnc, doc_key, empty_built, outillage};
+use super::{Cnc, doc_key, empty_built, externes, outillage};
 use crate::theme::Palette;
 
 /// Ce dont dépend un calcul : le projet, le dessin, la banque d'outils.
@@ -75,17 +75,35 @@ impl Cnc {
     fn lancer(&mut self, cle: Cle) {
         let title = self.path.as_ref().and_then(|p| p.file_stem()).map_or_else(|| t!("Sans titre").to_owned(), |s| s.to_string_lossy().into_owned());
         let mut project = cle.0.clone();
+        let mut drawing = Drawing::read(&self.sketch);
+        let externe = !project.grid.externes.is_empty();
+        let deplie = if externe {
+            let sources: Vec<_> = project.grid.externes.iter().map(|e| self.fichiers.lire(&externes::chemin(e, self.path.as_deref()))).collect();
+            externes::deplier(&mut project, &mut drawing, &sources)
+        } else {
+            externes::Deplie::default()
+        };
         let mut reserved = Vec::new();
         if let Ok(db) = self.tooldb() {
             outillage::completer(&mut project, db);
             reserved = db.stock_items().unwrap_or_default().iter().map(|i| i.number).collect();
         }
-        let drawing = Drawing::read(&self.sketch);
         let avancement = Arc::new(Avancement::default());
         let (tx, recu) = channel();
         let suivi = avancement.clone();
         let travail = move || {
-            let _ = tx.send(toolpaths::build_from(&project, &drawing, &title, &reserved, &suivi));
+            let mut b = toolpaths::build_from(&project, &drawing, &title, &reserved, &suivi);
+            if let Some(b) = b.as_mut().filter(|_| externe) {
+                let debut = b.layout.offsets.len();
+                for (k, x) in deplie.exemplaires.into_iter().enumerate() {
+                    b.rangs.extend(std::iter::repeat_n(debut + k, x.contours.len()));
+                    b.copies.extend(x.contours);
+                }
+                b.job.warnings.extend(deplie.alertes);
+                b.projet = Some(Box::new(project));
+                b.calques = drawing.calques().to_vec();
+            }
+            let _ = tx.send(b);
         };
         // sans fil disponible, l'émetteur disparaît : le calcul est signalé interrompu
         let _ = std::thread::Builder::new().name("parcours".into()).spawn(travail);
@@ -126,6 +144,7 @@ impl Cnc {
     /// Travail, ponts et copies à jour : attend la fin du calcul.
     pub(crate) fn built(&mut self) -> &Built {
         const LONG: Duration = Duration::from_secs(5);
+        self.suivre_fichiers(true);
         let cle = self.cle();
         self.calcul.arrete = None;
         while !self.calcul.a_jour(&cle) {
@@ -135,6 +154,25 @@ impl Cnc {
             }
         }
         self.calcul.fait.as_ref().map_or_else(|| empty_built(), |(_, b)| b)
+    }
+
+    /// Recalcule si le fichier d'une pièce externe a changé (t401).
+    pub(super) fn suivre_fichiers(&mut self, maintenant: bool) {
+        if self.fichiers.change(maintenant) {
+            self.calcul.outils += 1;
+        }
+    }
+
+    /// Projet et calques désignés par les parcours du dernier calcul : ceux du projet, plus les
+    /// pièces des autres fichiers.
+    pub(super) fn projet_deplie(&mut self) -> (Project, Vec<(String, Vec<makercraft_c2d::Contour>)>) {
+        if !self.project.grid.externes.is_empty() {
+            let b = self.apercu();
+            if let Some(p) = &b.projet {
+                return ((**p).clone(), b.calques.clone());
+            }
+        }
+        (self.project.clone(), Drawing::read(&self.sketch).calques().to_vec())
     }
 
     /// Travail d'usinage à jour (voir [`Cnc::built`]).

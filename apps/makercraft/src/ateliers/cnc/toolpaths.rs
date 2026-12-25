@@ -45,6 +45,11 @@ impl Drawing {
         &self.0
     }
 
+    /// Ajoute un calque.
+    pub fn ajouter(&mut self, nom: String, contours: Vec<Contour>) {
+        self.0.push((nom, contours));
+    }
+
     fn all(&self) -> Vec<Contour> {
         self.0.iter().flat_map(|(_, c)| c).cloned().collect()
     }
@@ -728,6 +733,13 @@ pub struct Built {
     pub layout: Layout,
     /// Contours des copies, sans le dessin lui-même.
     pub copies: Vec<Contour>,
+    /// Rang de la copie de chaque contour de `copies` (1 : la première après le dessin).
+    pub rangs: Vec<usize>,
+    /// Projet déplié, quand la plaque porte des pièces d'autres fichiers (t401) : c'est lui que
+    /// désignent les rangs de parcours du travail.
+    pub projet: Option<Box<Project>>,
+    /// Calques du dessin déplié.
+    pub calques: Vec<(String, Vec<Contour>)>,
 }
 
 impl Built {
@@ -748,11 +760,12 @@ impl Built {
             arcs: true,
             pouces: false,
             approach: 0.0,
+            finesse: 0.0,
             z0_under: p.stock.z_origin == makercraft_mkc::ZOrigin::Dessous,
             trial: makercraft_cam::job::Trial::default(),
             material: String::new(),
         };
-        Self { job, paths: Vec::new(), layout: Layout::new(&p, &[]), copies: Vec::new() }
+        Self { job, paths: Vec::new(), layout: Layout::new(&p, &[]), copies: Vec::new(), rangs: Vec::new(), projet: None, calques: Vec::new() }
     }
 }
 
@@ -912,16 +925,26 @@ pub fn build(project: &Project, sketch: &Sketch, title: &str) -> Built {
 
 /// Grille de copies seule, sans calculer les trajets.
 pub fn layout(project: &Project, sketch: &Sketch) -> Layout {
+    layout_de(project, &Drawing::read(sketch))
+}
+
+/// La même, sur un dessin déjà lu.
+pub fn layout_de(project: &Project, drawing: &Drawing) -> Layout {
     let used: Vec<(&Toolpath, Vec<Contour>)> =
-        project.toolpaths.iter().filter(|t| t.enabled && t.setup == project.setup).map(|t| (t, contours_of(sketch, &t.layers))).collect();
+        project.toolpaths.iter().filter(|t| t.enabled && t.setup == project.setup).map(|t| (t, drawing.contours(&t.layers))).collect();
     Layout::new(&Montage::de(project).projet(project), &used)
 }
 
 /// Silhouette de la pièce à imbriquer : l'enveloppe convexe des contours découpés (sinon de tous
 /// les contours usinés), dans le repère du dessin. Vide sans parcours.
 pub fn silhouette(project: &Project, sketch: &Sketch) -> Vec<Vec2> {
+    silhouette_de(project, &Drawing::read(sketch))
+}
+
+/// La même, sur un dessin déjà lu.
+pub fn silhouette_de(project: &Project, drawing: &Drawing) -> Vec<Vec2> {
     let used: Vec<(&Toolpath, Vec<Contour>)> =
-        project.toolpaths.iter().filter(|t| t.enabled && t.kind != PathKind::Surfacage).map(|t| (t, contours_of(sketch, &t.layers))).collect();
+        project.toolpaths.iter().filter(|t| t.enabled && t.kind != PathKind::Surfacage).map(|t| (t, drawing.contours(&t.layers))).collect();
     let cut: Vec<Vec2> = used.iter().filter(|(t, _)| t.kind.is_cutout()).flat_map(|(_, cs)| cs).flat_map(|c| c.points.iter().copied()).collect();
     let points = if cut.len() >= 3 { cut } else { used.iter().flat_map(|(_, cs)| cs).flat_map(|c| c.points.iter().copied()).collect() };
     hull(points)
@@ -934,6 +957,11 @@ fn trop_proches(piece: &[Vec2], places: &[Place], ecart: f64) -> Vec<(usize, usi
         return Vec::new();
     }
     let formes: Vec<Vec<Vec2>> = places.iter().map(|o| piece.iter().map(|p| o.apply(*p)).collect()).collect();
+    formes_trop_proches(&formes, ecart)
+}
+
+/// Paires d'enveloppes convexes à moins de `ecart` l'une de l'autre ; une forme vide est ignorée.
+pub fn formes_trop_proches(formes: &[Vec<Vec2>], ecart: f64) -> Vec<(usize, usize)> {
     // écart selon les normales des côtés de `a` : le plus grand vide que l'une d'elles montre
     let vide = |a: &[Vec2], b: &[Vec2]| {
         (0..a.len())
@@ -948,6 +976,9 @@ fn trop_proches(piece: &[Vec2], places: &[Place], ecart: f64) -> Vec<(usize, usi
     let mut v = Vec::new();
     for i in 0..formes.len() {
         for j in i + 1..formes.len() {
+            if formes[i].len() < 3 || formes[j].len() < 3 {
+                continue;
+            }
             if vide(&formes[i], &formes[j]).max(vide(&formes[j], &formes[i])) < ecart {
                 v.push((i, j));
             }
@@ -957,7 +988,7 @@ fn trop_proches(piece: &[Vec2], places: &[Place], ecart: f64) -> Vec<(usize, usi
 }
 
 /// Enveloppe convexe (chaîne monotone), dans le sens trigonométrique.
-fn hull(mut v: Vec<Vec2>) -> Vec<Vec2> {
+pub fn hull(mut v: Vec<Vec2>) -> Vec<Vec2> {
     v.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
     v.dedup_by(|a, b| (*a - *b).length() < 1e-9);
     if v.len() < 3 {
@@ -1122,6 +1153,7 @@ pub fn build_from(project: &Project, drawing: &Drawing, title: &str, reserved: &
     let groups = groups.into_iter().map(|(g, ops)| ToolGroup { ops: repeat(&ops, &layout.offsets, project.grid.piece_by_piece), ..g }).collect();
 
     let mut copies: Vec<Contour> = Vec::new();
+    let mut rangs = Vec::new();
     let mut seen: Vec<&String> = Vec::new();
     for l in used.iter().flat_map(|(t, _)| &t.layers) {
         if seen.contains(&l) {
@@ -1131,6 +1163,7 @@ pub fn build_from(project: &Project, drawing: &Drawing, title: &str, reserved: &
         for (k, o) in layout.offsets.iter().enumerate().skip(1) {
             for c in variantes.contours(drawing, std::slice::from_ref(l), k) {
                 copies.push(Contour { points: c.points.iter().map(|p| o.apply(*p)).collect(), closed: c.closed });
+                rangs.push(k);
             }
         }
     }
@@ -1153,6 +1186,7 @@ pub fn build_from(project: &Project, drawing: &Drawing, title: &str, reserved: &
         arcs: true,
         pouces: false,
         approach: 0.0,
+        finesse: 0.0,
         z0_under: project.stock.z_origin == makercraft_mkc::ZOrigin::Dessous,
         trial: makercraft_cam::job::Trial::default(),
         material: project.stock.material.clone(),
@@ -1164,7 +1198,7 @@ pub fn build_from(project: &Project, drawing: &Drawing, title: &str, reserved: &
     }
     job.warnings.extend(textes);
     vue.poser(&mut job);
-    Some(Built { job, paths, layout, copies })
+    Some(Built { job, paths, layout, copies, rangs, projet: None, calques: Vec::new() })
 }
 
 /// Rang du contour fermé d'un parcours le plus proche de `p`.
@@ -1616,6 +1650,7 @@ mod tests {
             assert!((m - 40.0 - k * b.layout.pitch[0]).abs() < 1.0, "{k} {v:?}");
         }
         assert_eq!(b.copies.len(), 2 + 6);
+        assert_eq!(b.rangs.len(), b.copies.len());
         assert!(b.job.warnings.iter().any(|w| w.contains("1 ligne(s)")), "{:?}", b.job.warnings);
         // plaque suivante : le dernier nom est trop large, et il manque deux noms
         p.grid.series[0].first = 2;

@@ -1,10 +1,10 @@
 # MakerCraft help
 
-MakerCraft is a free digital workshop (GPL-3.0) for Windows 10 / 11: you draw, prepare the toolpaths and control the machine, all in one program. This help goes with the 0.4.0 beta test version. It is written as the versions come out: missing pages will arrive with the next ones.
+MakerCraft is a free digital workshop (GPL-3.0) for Windows 10 / 11: you draw, prepare the toolpaths and control the machine, all in one program. This help goes with the 0.4.1 beta test version. It is written as the versions come out: missing pages will arrive with the next ones.
 
 ## Choosing the language
 
-MakerCraft opens in the language of Windows, or in English if there is no translation. You can change it in **Options > General**, Interface tab, with the **Language** setting.
+MakerCraft opens in the language of Windows, or in English if there is no translation. You can change it at the bottom left of the opening screen, or in **Options > General**, Interface tab, with the **Language** setting.
 
 A language is a plain text file (TSV), opened with Excel or any editor. To add one, copy `langues/modele.tsv` under the code of the language (`de.tsv`, `es.tsv`...), fill in the last column and leave the words between braces as they are. Lines left empty are shown in English. The names of the supplied tools, the PDF sheets and the labels follow the chosen language too; names you typed yourself stay as they are.
 

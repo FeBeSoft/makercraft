@@ -14,13 +14,13 @@ Donnez les dimensions de la table si elles diffèrent de celles du profil. Un me
 
 Cochez **Une plaque martyre est posée sur la table** et donnez sa taille, son épaisseur et sa matière. **Entame permise** fixe de combien une découpe traversante peut y entrer : 0,2 à 0,5 mm suffisent pour une coupe franche. Au-delà, le programme n'est pas écrit.
 
-La table et le martyr proposés dépendent de la machine. La 3018 a les siens, avec ses rainures ; une machine dont MakerCraft ne connaît pas la table a un plateau uni.
+La table et le martyr proposés dépendent de la machine. Un projet neuf sur la 3018 a déjà son martyr et ses vis ; choisissez dans la liste celui que vous avez, en chêne de 12 mm avec ses trous de fixation ou en MDF de 8 mm. Si votre table est nue, décochez la case. Une machine dont MakerCraft ne connaît pas la table a un plateau uni.
 
 Sans martyr déclaré, tout ce qui descend sous le brut est refusé, puisque la fraise toucherait la table.
 
 ## Les zones fixes
 
-Une zone fixe est un endroit que la fraise ne doit jamais toucher, quel que soit le brut : une butée, une vis, un palpeur. Sa position se compte depuis le coin avant gauche de la table et sa hauteur depuis le dessus du martyr. **4 vis M6 du martyr** les place aux distances prévues pour la machine (sur la 3018, 15 mm des bords en X et 22,5 mm en Y, dans les rainures) ; ajustez-les ensuite à votre montage.
+Une zone fixe est un endroit que la fraise ne doit jamais toucher, quel que soit le brut : une butée, une vis, un palpeur. Sa position se compte depuis le coin avant gauche de la table et sa hauteur depuis le dessus du martyr. Les vis d'un martyr connu sont posées avec lui, dans les rainures de la table ; pour une autre plaque, **Vis M6 du martyr** en place quatre, à ajuster à votre montage.
 
 ## Le sabot d'aspiration
 

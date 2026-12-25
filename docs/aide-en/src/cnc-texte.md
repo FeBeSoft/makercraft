@@ -4,7 +4,7 @@ These two windows open from the **Draw** group in the Drawing step. They create 
 
 ## Writing text
 
-**Text** asks for the text, the font and the height of the capitals. There are three kinds of font.
+**Text** goes in steps: the text, the font, the position, then the machining. The preview stays on the right. There are three kinds of font.
 
 A **single-line** font (**Single line**) is engraved in one pass, with a V-bit or a small ball cutter. It suits first names and marks. MakerCraft comes with twelve, accents included. Hershey Serif and Hershey Gothique double their lines to imitate a solid letter.
 
@@ -15,6 +15,8 @@ A **font installed on the computer**, such as Arial, gives closed outlines. You 
 Text is set straight, around a circle (top or bottom) or along a path. To follow a path, select it before opening the window. Text that is too long for its path is refused.
 
 **Contour** (outline) says where the text goes: the outline of the selected object or, failing that, the current one. **New, named after the text** gives it one of its own, ready to be chosen in a toolpath. To correct it, undo with Ctrl+Z and open the window again: it has kept your settings.
+
+In the **Machining** step, choose the toolpath to set up next: engraving for a single-line font; V-carving, pocket or cut-out for a solid letter. The toolpath assistant opens once the text is placed, with its outline already ticked. **Drawing only** stops there; it is what is suggested when a toolpath already machines that outline.
 
 ## A different text on each copy {#text-per-copy}
 

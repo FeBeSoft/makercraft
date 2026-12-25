@@ -324,23 +324,61 @@ pub fn nest(parts: &[Part], o: &Options, progress: &Progress) -> Result<Plan, St
         items.push(ExtDemand { base: ExtItem { id: i as u64, orientation, shape, min_quality: None }, demand: u64::from(p.quantity) });
     }
     let job = Job { parts, o: *o, anchors, sep };
-    let mut c = DEFAULT_SPARROW_CONFIG;
-    c.expl_cfg.time_limit = o.time.mul_f64(0.8);
-    c.cmpr_cfg.time_limit = o.time.mul_f64(0.2);
-    let input = ExtSPInstance { name: "MakerCraft".to_owned(), min_item_separation: sep as f32, items, strip_height: (free + sep) as f32 };
-    let importer = Importer::new(c.cde_config, c.poly_simpl_tolerance, c.narrow_concavity_cutoff_ratio);
-    let instance = import_instance(&importer, &input).map_err(|e| tf!("pièces refusées par le moteur : {e}"))?;
-    let mut stop = Stop { progress, until: None };
-    let mut keep = Keep { job: &job, progress };
-    let rng = Xoshiro256PlusPlus::seed_from_u64(1);
-    let end = sparrow::optimizer::optimize(instance, rng, &mut keep, &mut stop, &c.expl_cfg, &c.cmpr_cfg, None).map_err(|e| tf!("pas de rangement trouvé : {e}"))?;
-    let last = job.plan(&end);
-    // le meilleur rangement contrôlé, même si le dernier ne l'est pas
-    match (progress.best(), last) {
-        (Some(b), Ok(l)) => Ok(if l.length < b.length { l } else { b }),
-        (Some(p), Err(_)) | (None, Ok(p)) => Ok(p),
-        (None, Err(e)) => Err(tf!("rangement refusé au contrôle : {e}")),
+    let instance = |turn: Turn| {
+        let c = DEFAULT_SPARROW_CONFIG;
+        let mut items = items.clone();
+        for i in &mut items {
+            i.base.orientation.rotation = turn.rotation();
+        }
+        let input = ExtSPInstance { name: "MakerCraft".to_owned(), min_item_separation: sep as f32, items, strip_height: (free + sep) as f32 };
+        let importer = Importer::new(c.cde_config, c.poly_simpl_tolerance, c.narrow_concavity_cutoff_ratio);
+        import_instance(&importer, &input).map_err(|e| tf!("pièces refusées par le moteur : {e}"))
+    };
+    let start = Instant::now();
+    let mut error = String::new();
+    for (seed, turn) in tries(parts, o) {
+        let left = o.time.saturating_sub(start.elapsed());
+        if seed > 1 && (left < o.time / 20 || progress.stop.load(Ordering::Relaxed)) {
+            break;
+        }
+        let mut c = DEFAULT_SPARROW_CONFIG;
+        c.expl_cfg.time_limit = left.mul_f64(0.8);
+        c.cmpr_cfg.time_limit = left.mul_f64(0.2);
+        let instance = instance(turn)?;
+        // le moteur calcule en simple précision et s'arrête net sur certains cas limites, surtout en
+        // rotations libres : on repart d'un autre tirage, sans perdre ce qui est déjà trouvé
+        let end = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut stop = Stop { progress, until: None };
+            let mut keep = Keep { job: &job, progress };
+            sparrow::optimizer::optimize(instance, Xoshiro256PlusPlus::seed_from_u64(seed), &mut keep, &mut stop, &c.expl_cfg, &c.cmpr_cfg, None)
+        }));
+        let last = match end {
+            Ok(Ok(s)) => job.plan(&s).map_err(|e| tf!("rangement refusé au contrôle : {e}")),
+            Ok(Err(e)) if e.to_string().contains("initial placement") => Err(t!("une pièce tient trop juste sur la plaque : réduire la marge au bord ou l'écart").to_owned()),
+            Ok(Err(e)) => Err(tf!("pas de rangement trouvé : {e}")),
+            Err(_) => {
+                error = t!("le calcul a buté sur ces formes ; essayer les quarts de tour, un écart un peu différent ou des rangées imposées").to_owned();
+                continue;
+            }
+        };
+        // le meilleur rangement contrôlé, même si le dernier ne l'est pas
+        return match (progress.best(), last) {
+            (Some(b), Ok(l)) => Ok(if l.length < b.length { l } else { b }),
+            (Some(p), Err(_)) | (None, Ok(p)) => Ok(p),
+            (None, Err(e)) => Err(e),
+        };
     }
+    progress.best().ok_or(error)
+}
+
+/// Essais successifs : tirage au sort et rotations. Les quarts de tour, plus sûrs à calculer, valent
+/// aussi pour des rotations libres quand toutes les pièces y tiennent.
+fn tries(parts: &[Part], o: &Options) -> Vec<(u64, Turn)> {
+    let mut v: Vec<_> = (1..=4).map(|seed| (seed, o.turn)).collect();
+    if o.turn == Turn::Free && parts.iter().all(|p| least_height(p, Turn::Quarter) + SLACK <= o.sheet[1] - 2.0 * o.margin) {
+        v.push((5, Turn::Quarter));
+    }
+    v
 }
 
 #[cfg(test)]
@@ -391,6 +429,19 @@ mod tests {
         let p = run(&v, &o);
         assert_eq!(p.placements.len(), 8);
         assert!(check(&v, &p.placements, &o).is_ok());
+    }
+
+    /// Cinq porte-clés à coins ronds sur 200 x 150 : le moteur s'arrêtait sur une erreur interne.
+    #[test]
+    fn free_turns_survive_the_engine_limits() {
+        let coin = |cx: f64, cy: f64, a0: f64| (0..=8).map(move |i| (a0 + 90.0 * f64::from(i) / 8.0).to_radians()).map(move |a| (cx + 5.0 * a.cos(), cy + 5.0 * a.sin()));
+        let v: Vec<_> = [(65.0, 5.0, -90.0), (65.0, 25.0, 0.0), (5.0, 25.0, 90.0), (5.0, 5.0, 180.0)].into_iter().flat_map(|(x, y, a)| coin(x, y, a)).collect();
+        for quantity in [1, 2, 5] {
+            let p = part(&v, quantity);
+            let o = Options { margin: 3.175, ..opts([200.0, 150.0], Turn::Free) };
+            let r = run(std::slice::from_ref(&p), &o);
+            assert!(r.fits && check(&[p], &r.placements, &o).is_ok(), "{quantity}");
+        }
     }
 
     #[test]

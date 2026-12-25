@@ -69,6 +69,8 @@ pub const PARCOURS_MONTAGE_VERSION: u64 = 7;
 pub const PARCOURS_SERIE_VERSION: u64 = 8;
 /// Relief 3D et outils de forme : une version qui les ignore usinerait autre chose.
 pub const PARCOURS_RELIEF_VERSION: u64 = 9;
+/// Pièces d'autres projets posées sur la plaque : une version qui les ignore les oublierait.
+pub const PARCOURS_EXTERNES_VERSION: u64 = 10;
 /// Version de `brut.json` avec des cales, un retournement, plusieurs montages ou des zones rondes.
 pub const BRUT_MONTAGE_VERSION: u64 = 2;
 /// Versions des natifs écrits (à garder en accord avec le Cargo.toml du dépôt).
@@ -119,11 +121,34 @@ pub struct Martyr {
     pub at: [f64; 2],
     pub size: [f64; 3],
     pub material: String,
+    /// Trous de fixation percés d'avance, en grille (vis du brut, inserts).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grille: Option<GrilleTrous>,
+}
+
+/// Trous lamés en grille, repérés depuis le coin avant gauche du martyr.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct GrilleTrous {
+    /// Premier trou, pas entre deux trous (mm), nombre en X et en Y.
+    pub premier: [f64; 2],
+    pub pas: f64,
+    pub nombre: [u32; 2],
+    /// Diamètre et profondeur du lamage, diamètre du perçage (mm).
+    pub lamage: [f64; 2],
+    pub percage: f64,
+}
+
+impl GrilleTrous {
+    pub fn centres(&self) -> impl Iterator<Item = [f64; 2]> + '_ {
+        let [nx, ny] = self.nombre.map(|n| n.min(60));
+        (0..ny).flat_map(move |j| (0..nx).map(move |i| [self.premier[0] + f64::from(i) * self.pas, self.premier[1] + f64::from(j) * self.pas]))
+    }
 }
 
 impl Default for Martyr {
     fn default() -> Self {
-        Self { at: [0.0; 2], size: [300.0, 180.0, 8.0], material: "MDF".into() }
+        Self { at: [0.0; 2], size: [300.0, 180.0, 8.0], material: "MDF".into(), grille: None }
     }
 }
 
@@ -1197,6 +1222,19 @@ pub struct Grid {
     /// Textes qui changent d'une copie à l'autre (t151).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub series: Vec<SerieTexte>,
+    /// Pièces d'autres projets `.mkc` posées sur la plaque (t401).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub externes: Vec<Externe>,
+}
+
+/// Une pièce d'un autre projet `.mkc` : le fichier est relu à chaque calcul, rien n'en est recopié.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Externe {
+    /// Chemin du fichier ; s'il n'y est plus, il est cherché à côté du projet.
+    pub fichier: String,
+    /// Place de chaque exemplaire.
+    pub places: Vec<Placed>,
 }
 
 /// Texte différent sur chaque copie : un modèle avec des champs `!!nom!!`, et une ligne de valeurs
@@ -1264,7 +1302,7 @@ impl Placed {
 
 impl Default for Grid {
     fn default() -> Self {
-        Self { columns: 1, rows: 1, gap: None, piece_by_piece: false, removed: Vec::new(), placed: Vec::new(), series: Vec::new() }
+        Self { columns: 1, rows: 1, gap: None, piece_by_piece: false, removed: Vec::new(), placed: Vec::new(), series: Vec::new(), externes: Vec::new() }
     }
 }
 
@@ -1508,6 +1546,9 @@ pub struct Project {
     /// Commentaires libres, par contour (nom du calque).
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub comments: std::collections::BTreeMap<String, String>,
+    /// Ordre des contours dans l'arbre, réglé à la souris (t285) ; un contour absent vient à la fin.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub order: Vec<String>,
     /// Placement de l'image de fond (l'image elle-même est dans [`MkcFile::fond`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fond: Option<Fond>,
@@ -1535,6 +1576,7 @@ impl Default for Project {
             grid: Grid::default(),
             safe_z: 5.0,
             comments: std::collections::BTreeMap::new(),
+            order: Vec::new(),
             fond: None,
             into_martyr: 0.5,
             setups: Vec::new(),
@@ -1728,6 +1770,9 @@ impl ParcoursPart {
     /// La plus ancienne version qui dit tout : les projets sans pont, ni grille, ni profondeur de
     /// départ restent lisibles par les versions précédentes.
     fn version(&self) -> u64 {
+        if !self.grid.externes.is_empty() {
+            return PARCOURS_EXTERNES_VERSION;
+        }
         if self.toolpaths.iter().any(|t| t.kind == PathKind::Relief3d || t.tool.kind == "form") {
             return PARCOURS_RELIEF_VERSION;
         }
@@ -1768,7 +1813,7 @@ fn regroup(v: &[Toolpath]) -> Vec<Toolpath> {
 /// Version la plus récente que l'on sait lire, selon le type de la partie.
 fn known_version(kind: &str) -> u64 {
     match kind {
-        "mkc.parcours" => PARCOURS_RELIEF_VERSION,
+        "mkc.parcours" => PARCOURS_EXTERNES_VERSION,
         "mkc.brut" => BRUT_MONTAGE_VERSION,
         _ => PART_VERSION,
     }
@@ -1779,6 +1824,8 @@ fn known_version(kind: &str) -> u64 {
 #[serde(default)]
 struct ContoursPart {
     comments: std::collections::BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    order: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     fond: Option<Fond>,
 }
@@ -1838,8 +1885,8 @@ impl MkcFile {
             json_part_version(BRUT_PART, "mkc.brut", brut.version(), &brut)?,
             json_part_version(PARCOURS_PART, "mkc.parcours", parcours.version(), &parcours)?,
         ];
-        if !p.comments.is_empty() || p.fond.is_some() {
-            parts.push(json_part(CONTOURS_PART, "mkc.contours", &ContoursPart { comments: p.comments.clone(), fond: p.fond.clone() })?);
+        if !p.comments.is_empty() || !p.order.is_empty() || p.fond.is_some() {
+            parts.push(json_part(CONTOURS_PART, "mkc.contours", &ContoursPart { comments: p.comments.clone(), order: p.order.clone(), fond: p.fond.clone() })?);
         }
         if let Some((kind, bytes)) = &self.fond {
             parts.push(Part::new(FOND_PART, kind, serde_json::Value::Null, bytes.clone()));
@@ -1989,6 +2036,7 @@ impl MkcFile {
             "mkc.contours" => {
                 let v = serde_json::from_slice::<ContoursPart>(b).map_err(bad)?;
                 self.project.comments = v.comments;
+                self.project.order = v.order;
                 self.project.fond = v.fond;
             }
             "image/png" | "image/jpeg" if path == FOND_PART => self.fond = Some((part.entry.kind.clone(), b.to_vec())),
@@ -2132,6 +2180,7 @@ mod tests {
         project.clamps.push(Clamp { name: "B1".into(), x: -10.0, ..Clamp::default() });
         project.toolpaths.push(Toolpath { name: "Découpe".into(), layers: vec!["Contour 1".into()], ..Toolpath::default() });
         project.comments.insert("Contour 1".into(), "à poncer".into());
+        project.order = vec!["Contour 2".into(), "Contour 1".into()];
         MkcFile { project, drawing: Some(("dessin.dxf".into(), b"0\nEOF\n".to_vec())), model: Some(b"{}".to_vec()), ..MkcFile::default() }
     }
 

@@ -10,7 +10,7 @@ Le zéro pièce peut se prendre sur neuf points du brut. En Z, il est sur le des
 
 **Brut sur la table** dit où vous l'avez posé. C'est ce qui permet de savoir si la pièce sort des courses, ou si une zone fixe se trouve dans le passage.
 
-La vue 3D montre la table, le martyr, le brut et les brides. Le groupe **Montrer** du ruban retire ce qui gêne la vue, sans rien changer au projet : la table et le martyr se masquent séparément, et **Dessin** agit aussi sur la vue 2D de cette étape.
+La vue 3D montre la table, le martyr, le brut et les brides. La 3018 a sa vraie table à rainures en T ; les autres machines ont un plateau uni. Le groupe **Montrer** du ruban retire ce qui gêne la vue, sans rien changer au projet : table, martyr, brut, brides et dessin se masquent chacun à part, en 2D comme en 3D. Aux autres étapes, tout reste visible.
 
 ## Tenir le brut
 

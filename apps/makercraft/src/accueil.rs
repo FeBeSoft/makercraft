@@ -30,8 +30,12 @@ pub enum Choix {
     Ouvrir,
     Recuperer,
     Fichier(PathBuf),
+    /// Retirer le fichier de la liste.
+    Oublier(PathBuf),
     Machines,
     Outils,
+    /// Code de la langue à afficher.
+    Langue(String),
 }
 
 /// Ce que l'on sait d'un fichier récent.
@@ -53,6 +57,8 @@ pub struct Accueil {
     demandes: Vec<PathBuf>,
     fiches: Vec<Fiche>,
     arrivee: Option<Receiver<Fiche>>,
+    /// Langues proposées, lues à la première image.
+    langues: Option<Vec<makercraft_langue::Langue>>,
 }
 
 /// Genre du fichier, en clair.
@@ -118,7 +124,9 @@ fn fiche(chemin: PathBuf) -> Fiche {
 impl Accueil {
     /// Demande les fiches des fichiers récents si la liste a changé, et range celles arrivées.
     fn lire(&mut self, ctx: &egui::Context, recents: &[PathBuf]) {
-        if self.demandes != recents {
+        // un fichier retiré de la liste ne fait pas relire les autres
+        let reste = self.demandes.iter().filter(|p| recents.contains(p)).eq(recents);
+        if !reste {
             self.demandes = recents.to_vec();
             self.fiches.clear();
             let (tx, rx) = channel();
@@ -164,6 +172,9 @@ impl Accueil {
         if entree(&mut m, pal, Icon::Right, t!("Aller à l'atelier"), true, false) {
             choix = Some(Choix::Atelier);
         }
+        if let Some(l) = self.langue(ui, pal, menu) {
+            choix = Some(l);
+        }
 
         let zone = Rect::from_min_max(pos2(menu.right(), tout.top()), tout.max).shrink2(vec2(32.0, 22.0));
         let mut z = ui.new_child(UiBuilder::new().max_rect(zone).id_salt("accueil-corps"));
@@ -192,12 +203,38 @@ impl Accueil {
             ui.spacing_mut().item_spacing.y = 4.0;
             for p in recents {
                 let f = self.fiches.iter().find(|f| f.chemin == *p);
-                if ligne(ui, pal, p, f) {
-                    choix = Some(Choix::Fichier(p.clone()));
+                match ligne(ui, pal, p, f) {
+                    Some(true) => choix = Some(Choix::Fichier(p.clone())),
+                    Some(false) => choix = Some(Choix::Oublier(p.clone())),
+                    None => {}
                 }
             }
         });
         choix
+    }
+
+    /// Langue de l'interface, en bas du menu. Le titre reste dans les deux langues : il sert à qui
+    /// ne lit pas celle qui est affichée.
+    fn langue(&mut self, ui: &mut Ui, pal: &Palette, menu: Rect) -> Option<Choix> {
+        const TITRE: &str = "Langue / Language";
+        let langues = self.langues.get_or_insert_with(|| makercraft_langue::langues(&makercraft_langue::dossiers(&crate::prefs::Prefs::dir())));
+        let code = makercraft_langue::code();
+        let r = Rect::from_min_max(pos2(menu.left() + 12.0, menu.bottom() - 78.0), menu.max - vec2(12.0, 14.0));
+        let mut b = ui.new_child(UiBuilder::new().max_rect(r).id_salt("accueil-langue"));
+        b.horizontal(|ui| {
+            let (g, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
+            icons::paint(ui.painter(), g, Icon::Globe, pal.weak);
+            ui.label(RichText::new(TITRE).size(13.0).color(pal.weak));
+        });
+        let mut choisie = code;
+        let nom = langues.iter().find(|l| l.code == code).map_or(code, |l| l.nom.as_str());
+        let liste = egui::ComboBox::from_id_salt("accueil-langue-choix").width(r.width() - 8.0).selected_text(nom).show_ui(&mut b, |ui| {
+            for l in langues.iter() {
+                ui.selectable_value(&mut choisie, l.code.as_str(), &l.nom);
+            }
+        });
+        liste.response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, TITRE));
+        (choisie != code).then(|| Choix::Langue(choisie.to_owned()))
     }
 }
 
@@ -227,11 +264,16 @@ fn carte(ui: &mut Ui, pal: &Palette, icone: Icon, nom: &str, aide: &str) -> bool
     rep.clicked()
 }
 
-fn ligne(ui: &mut Ui, pal: &Palette, chemin: &Path, f: Option<&Fiche>) -> bool {
+/// Une ligne de la liste : `true` pour ouvrir le fichier, `false` pour le retirer.
+fn ligne(ui: &mut Ui, pal: &Palette, chemin: &Path, f: Option<&Fiche>) -> Option<bool> {
     let present = f.is_none_or(|f| f.present);
     let nom = chemin.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let (r, rep) = ui.allocate_exact_size(vec2(ui.available_width() - 10.0, LIGNE), if present { Sense::click() } else { Sense::hover() });
+    let (tout, _) = ui.allocate_exact_size(vec2(ui.available_width() - 10.0, LIGNE), Sense::hover());
+    let r = Rect::from_min_max(tout.min, pos2(tout.right() - 40.0, tout.bottom()));
+    let rep = ui.interact(r, ui.scope_id().with(chemin), if present { Sense::click() } else { Sense::hover() });
     rep.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, present, &nom));
+    let mut c = ui.new_child(UiBuilder::new().max_rect(Rect::from_center_size(pos2(tout.right() - 18.0, tout.center().y), vec2(28.0, 28.0))).id_salt(chemin));
+    let retirer = crate::widgets::corbeille(&mut c, pal, t!("Retirer de la liste (le fichier reste sur le disque)")).clicked();
     let p = ui.painter().with_clip_rect(r.intersect(ui.clip_rect()));
     if present && rep.hovered() {
         p.rect_filled(r, CornerRadius::same(8), pal.card);
@@ -265,7 +307,10 @@ fn ligne(ui: &mut Ui, pal: &Palette, chemin: &Path, f: Option<&Fiche>) -> bool {
     if let Some(f) = f {
         p.text(pos2(r.right() - 12.0, r.center().y), Align2::RIGHT_CENTER, &f.date, FontId::proportional(12.5), pal.weak);
     }
-    rep.on_hover_text(chemin.display().to_string()).clicked()
+    if retirer {
+        return Some(false);
+    }
+    rep.on_hover_text(chemin.display().to_string()).clicked().then_some(true)
 }
 
 #[cfg(test)]
@@ -288,5 +333,43 @@ mod tests {
         assert!(f.present && f.traits.len() == 1, "{f:?}");
         assert!((f.boite[0] - 1.0).abs() < 1e-3 && (f.boite[1] - 0.5).abs() < 1e-3, "{:?}", f.boite);
         assert_eq!(genre(&d), "Dessin CadCraft");
+    }
+
+    /// Deux clics suffisent : ouvrir la liste en bas à gauche, puis prendre l'anglais.
+    #[test]
+    fn english_is_two_clicks_away() {
+        let langue = |code: &str, nom: &str| makercraft_langue::Langue { code: code.into(), nom: nom.into(), auteur: String::new(), fichier: PathBuf::new(), traduits: 0, refus: Vec::new() };
+        let mut a = Accueil { langues: Some(vec![langue("fr", "Français"), langue("en", "English")]), ..Accueil::default() };
+        let ctx = egui::Context::default();
+        theme::setup_fonts(&ctx);
+        let mut image = |clic: Option<egui::Pos2>| {
+            let mut choix = None;
+            let mut textes = Vec::new();
+            for presse in [None, Some(true), Some(false), None, None] {
+                let events = match (clic, presse) {
+                    (Some(p), None) => vec![egui::Event::PointerMoved(p)],
+                    (Some(pos), Some(pressed)) => vec![egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE }],
+                    _ => Vec::new(),
+                };
+                let entree = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1360.0, 800.0))), events, ..Default::default() };
+                let mut sortie = ctx.run_ui(entree, |ui| choix = choix.take().or(a.ui(ui, &theme::DARK, &[], false)));
+                sortie.textures_delta.clear();
+                textes = sortie
+                    .shapes
+                    .iter()
+                    .filter_map(|s| match &s.shape {
+                        egui::Shape::Text(t) => Some((t.galley.text().to_owned(), t.visual_bounding_rect().center())),
+                        _ => None,
+                    })
+                    .collect();
+            }
+            (choix, textes)
+        };
+        let ou = |textes: &[(String, egui::Pos2)], nom: &str| textes.iter().find(|(t, _)| t == nom).map(|(_, p)| *p);
+        let (_, textes) = image(None);
+        let (_, textes) = image(ou(&textes, "Français"));
+        let anglais = ou(&textes, "English");
+        assert!(anglais.is_some(), "{textes:?}");
+        assert!(matches!(image(anglais).0, Some(Choix::Langue(l)) if l == "en"));
     }
 }

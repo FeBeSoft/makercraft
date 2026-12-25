@@ -11,6 +11,64 @@ Rubriques : **Ajouté**, **Modifié**, **Corrigé**, **Retiré**, **Amont** (pro
 
 ## Non publié
 
+## v0.4.1 bêta 20261225
+
+### Ajouté
+
+- Imbrication : ranger sur une plaque vide des pièces venues d'autres projets `.mkc`. Les fichiers sont liés,
+  pas recopiés : une pièce modifiée se met à jour sur la plaque. Un fichier manquant bloque l'écriture.
+- Simulation : chronomètre du temps d'usinage, pour le programme, un parcours ou quelques blocs, avec lecture
+  en temps réel ou accélérée.
+- Perçage : le diamètre des trous se change dans l'assistant, sans toucher au dessin.
+- Dessin : l'ordre des contours se règle à la souris dans la liste.
+- Vues 3D : la vue se déplace, et les gestes de souris se règlent dans Options > Général > Souris : un profil
+  personnel rempli avec ceux de CATIA, ou ceux de SolidWorks, Fusion, Tinkercad, Blender, avec le sens et la vitesse de la molette.
+- Vues 3D : quatre petites icônes en haut rappellent les gestes et s'allument quand on les fait.
+- G-code : le choix entre arcs et petits segments est retenu pour chaque machine, avec la finesse des segments.
+- Simulation : les coupes le long de X et de Y se montrent ensemble.
+- Texte à usiner : une fenêtre par étapes, qui ouvre ensuite le parcours choisi (gravure, poche, détourage).
+- Ponts : une vue de dessus dans l'assistant, avec la fraise et la place de chaque pont.
+- Dessin en boucle : les dernières cotes tapées servent aux formes suivantes, jusqu'à en taper d'autres.
+- Martyr de la 3018 : posé d'office sur un projet neuf, avec ses vis. Deux modèles au choix.
+- Aide : une page explique les extensions d'Options, avec leurs commandes.
+- Aide : un guide pour traduire MakerCraft dans une autre langue.
+- Changer d'atelier : les ateliers prévus apparaissent en gris, Tutorat et Ma classe en mode prof ou maker.
+
+### Modifié
+
+- Écran d'ouverture : la langue se choisit en bas à gauche, sous un titre écrit en français et en anglais.
+- Options, Mode d'utilisation : « Maker seulement » est coché au départ. Un poste déjà réglé en prof ou élève,
+  ou protégé par un mot de passe, ne change pas.
+- Saisie des nombres : le point et la virgule se valent, le signe tapé devient celui de la langue.
+- Vue 3D du brut : la table de la 3018 a son vrai profilé d'aluminium à rainures en T, et le martyr montre ses
+  trous fraisés et ses vis.
+- Copies d'une même couleur en 2D et en 3D, distincte du dessin ; à l'étape Imbrication, une couleur par copie.
+- Assistants des parcours : les mêmes étapes partout (contours, type, outil, profondeurs, ébauche, finition,
+  ponts), avec un aperçu du dessin où l'on choisit les contours d'un clic. Le perçage a son étape Parcours, et
+  un clic sur l'aperçu passe de la coupe au relief.
+- G-code : le nom de fichier proposé n'a plus d'accents.
+- Assistant Perçage : nouvelles vignettes en coupe des 9 types de trou, la surface usinée en orange, l'outil
+  en bleu.
+- Calibrage : un bouton à icône par opération, à la place de « Commencer ».
+- Fichiers récents : un fichier disparu quitte la liste tout seul, et une corbeille retire une ligne.
+- Interface Charly dans Options : titre et ampoule d'aide, et « Mettre à jour » quand une version attend.
+
+### Corrigé
+
+- Imbrication : « erreur interne » du moteur avec les rotations libres. Le calcul repart tout seul, et le message
+  dit quoi changer s'il n'aboutit pas.
+- Dessin : un rectangle arrondi ou chanfreiné garde ses coins quand on change sa taille.
+- Étape Brut : le groupe « Montrer » agit sur la 2D comme sur la 3D, et ne laisse plus de trait derrière lui.
+- Options : en « Maker seulement », le mot de passe du professeur ne s'affiche plus.
+- Imbrication : une copie qui dépasse du brut est signalée, aussi pour les pièces d'autres projets.
+- Simulation 3D : bords des trous et des contours nets, sans marches ni facettes.
+- Simulation 3D : là où la fraise a traversé, la plaque est ouverte ; en fin de découpe, seuls les ponts restent.
+
+*Same step-by-step scheme for every toolpath and for text, clickable drawing preview, arcs or segments kept per
+machine, X and Y sections together, nesting of parts linked from other `.mkc` projects, machining stopwatch, drilled diameter independent from the
+drawing, outlines sorted by dragging, 3D panning, sharp hole edges and see-through cuts in the 3D simulation,
+real 3018 table profile in the 3D view.*
+
 ## v0.4.0 bêta 20261224
 
 ### Ajouté

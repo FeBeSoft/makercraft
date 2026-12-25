@@ -6,6 +6,8 @@
 //! - **PCB** (complément CNC) ;
 //! - **Machines** : infrastructure générique (laser, fraiseuse, tour...) : pilotage et périphériques.
 //!
+//! - **Tournage**, **Tutorat** et **Ma classe** : prévus.
+//!
 //! Un atelier pas encore réalisé affiche un écran « à venir » propre, sans fausse fonction.
 
 pub mod cnc;
@@ -16,6 +18,7 @@ use makercraft_langue::{n, t};
 use eframe::egui::{self, Align2, CornerRadius, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
 use crate::icons::{self, Icon};
+use crate::prefs::Mode;
 use crate::theme::{self, Palette};
 
 /// Grandes familles (onglets de la barre des ateliers).
@@ -25,6 +28,9 @@ pub enum Family {
     Laser,
     Pcb,
     Machines,
+    Tournage,
+    /// Tutoriels et suivi de la classe.
+    Classe,
 }
 
 impl Family {
@@ -34,6 +40,8 @@ impl Family {
             Self::Laser => Icon::Laser,
             Self::Pcb => Icon::Pcb,
             Self::Machines => Icon::Machines,
+            Self::Tournage => Icon::Rotate,
+            Self::Classe => Icon::People,
         }
     }
 }
@@ -48,6 +56,9 @@ pub enum Atelier {
     Pcb,
     Machines,
     Outils,
+    Tournage,
+    Tutorat,
+    Classe,
 }
 
 impl Family {
@@ -57,14 +68,15 @@ impl Family {
             Self::Cnc => pal.blue,
             Self::Laser => pal.red,
             Self::Pcb => pal.green,
-            Self::Machines => pal.orange,
+            Self::Machines | Self::Tournage => pal.orange,
+            Self::Classe => pal.blue,
         }
     }
 }
 
 impl Atelier {
     /// Tous les ateliers, dans l'ordre du menu.
-    pub const ALL: [Atelier; 7] = [
+    pub const ALL: [Atelier; 10] = [
         Atelier::Cnc,
         Atelier::CncUsinage3d,
         Atelier::CncGravure,
@@ -72,6 +84,9 @@ impl Atelier {
         Atelier::Pcb,
         Atelier::Machines,
         Atelier::Outils,
+        Atelier::Tournage,
+        Atelier::Tutorat,
+        Atelier::Classe,
     ];
 
     /// Identifiant stable (préférences, ligne de commande).
@@ -84,6 +99,9 @@ impl Atelier {
             Self::Pcb => "pcb",
             Self::Machines => "machines",
             Self::Outils => "outils",
+            Self::Tournage => "tournage",
+            Self::Tutorat => "tutorat",
+            Self::Classe => "classe",
         }
     }
 
@@ -103,6 +121,9 @@ impl Atelier {
             Self::Pcb => t!("Circuits imprimés à la fraiseuse : isolation et perçage."),
             Self::Machines => t!("Piloter les machines et leurs périphériques."),
             Self::Outils => t!("Gérer les fraises : bibliothèque, accessoires, magasin, achats et statistiques."),
+            Self::Tournage => t!("Pièces de révolution au tour à commande numérique."),
+            Self::Tutorat => t!("Fabriquer des tutoriels pas à pas à partir d'un projet."),
+            Self::Classe => t!("Distribuer les documents, suivre le travail et relever les projets."),
         }
     }
 
@@ -112,7 +133,7 @@ impl Atelier {
             Self::Cnc => t!("Machine · Brut · Dessin · Parcours · Simulation · Usinage"),
             Self::Machines => t!("Accueil (pilotage) · Fiche · Calibrage · Réglages Grbl · Entretien"),
             Self::Outils => t!("Outils · Accessoires · Magasin · Achats · Statistiques"),
-            Self::CncUsinage3d | Self::CncGravure | Self::Laser | Self::Pcb => "",
+            Self::CncUsinage3d | Self::CncGravure | Self::Laser | Self::Pcb | Self::Tournage | Self::Tutorat | Self::Classe => "",
         }
     }
 
@@ -122,6 +143,8 @@ impl Atelier {
             Self::Laser => Family::Laser,
             Self::Pcb => Family::Pcb,
             Self::Machines | Self::Outils => Family::Machines,
+            Self::Tournage => Family::Tournage,
+            Self::Tutorat | Self::Classe => Family::Classe,
         }
     }
 
@@ -134,6 +157,9 @@ impl Atelier {
             Self::Pcb => t!("PCB"),
             Self::Machines => t!("Machines"),
             Self::Outils => t!("Outils"),
+            Self::Tournage => t!("Tournage"),
+            Self::Tutorat => t!("Tutorat"),
+            Self::Classe => t!("Ma classe"),
         }
     }
 
@@ -147,6 +173,16 @@ impl Atelier {
 
     pub fn available(self) -> bool {
         matches!(self, Self::Cnc | Self::Machines | Self::Outils)
+    }
+
+    /// Atelier montré dans la liste : ceux de l'enseignement selon le mode d'utilisation. Tutorat
+    /// sert au prof et au maker, Ma classe au prof seul.
+    pub fn visible(self, mode: Mode, maker_seul: bool) -> bool {
+        match self {
+            Self::Tutorat => !maker_seul && mode != Mode::Eleve,
+            Self::Classe => !maker_seul && mode == Mode::Prof,
+            _ => true,
+        }
     }
 
     /// Ce que l'atelier apportera (écran « à venir »).
@@ -167,6 +203,18 @@ impl Atelier {
             Self::Pcb => (
                 n!("Fabrication de circuits imprimés à la fraiseuse, en complément de l'atelier CNC."),
                 &[n!("Import Gerber et Excellon"), n!("Isolation des pistes et perçage"), n!("Palpage de la planéité (carte de hauteur)")],
+            ),
+            Self::Tournage => (
+                n!("Pièces de révolution, du profil dessiné au programme du tour."),
+                &[n!("Profil dessiné en 2D"), n!("Dressage, chariotage, gorges et filetage")],
+            ),
+            Self::Tutorat => (
+                n!("Un projet terminé devient un tutoriel que l'élève suit dans MakerCraft."),
+                &[n!("Une étape à la fois, avec une courte démonstration"), n!("Quatre niveaux d'aide"), n!("Vérification du travail de l'élève")],
+            ),
+            Self::Classe => (
+                n!("Préparer la séance et suivre le travail des élèves."),
+                &[n!("Documents distribués aux élèves"), n!("File d'attente des machines"), n!("Relevé des projets remis")],
             ),
             Self::Cnc | Self::Machines | Self::Outils => ("", &[]),
         }
@@ -228,9 +276,14 @@ mod tests {
     }
 
     #[test]
+    fn teaching_ateliers_follow_the_mode() {
+        let vus = |m, seul| Atelier::ALL.into_iter().filter(|a| a.visible(m, seul)).count();
+        assert_eq!([vus(Mode::Prof, false), vus(Mode::Maker, false), vus(Mode::Eleve, false), vus(Mode::Maker, true)], [10, 9, 8, 8]);
+    }
+
+    #[test]
     fn unfinished_ateliers_describe_their_plan() {
-        for a in [Atelier::CncUsinage3d, Atelier::CncGravure, Atelier::Laser, Atelier::Pcb] {
-            assert!(!a.available());
+        for a in Atelier::ALL.into_iter().filter(|a| !a.available()) {
             let (intro, items) = a.plan();
             assert!(!intro.is_empty() && !items.is_empty(), "{a:?}");
         }

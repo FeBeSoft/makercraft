@@ -45,6 +45,7 @@ const PAGES: &[(&str, &str)] = &[
     ("outils-accessoires.html", include_str!("../../../docs/aide/src/outils-accessoires.md")),
     ("outils-stock.html", include_str!("../../../docs/aide/src/outils-stock.md")),
     ("outils-statistiques.html", include_str!("../../../docs/aide/src/outils-statistiques.md")),
+    ("extensions.html", include_str!("../../../docs/aide/src/extensions.md")),
 ];
 
 /// Les mêmes pages en anglais.
@@ -74,6 +75,7 @@ const PAGES_EN: &[(&str, &str)] = &[
     ("outils-accessoires.html", include_str!("../../../docs/aide-en/src/outils-accessoires.md")),
     ("outils-stock.html", include_str!("../../../docs/aide-en/src/outils-stock.md")),
     ("outils-statistiques.html", include_str!("../../../docs/aide-en/src/outils-statistiques.md")),
+    ("extensions.html", include_str!("../../../docs/aide-en/src/extensions.md")),
 ];
 
 /// Hauteur de la zone d'aide sous le titre (4 lignes de texte).
@@ -280,7 +282,7 @@ fn en_ligne(texte: &str, taille: f32, couleur: Color32, fort: Color32) -> Layout
 }
 
 /// Ampoule dessinée au pinceau (pas d'emoji). Pleine : aide affichée ; en trait : aide masquée.
-fn ampoule(ui: &mut egui::Ui, couleur: Color32, allumee: bool) -> egui::Response {
+pub fn ampoule(ui: &mut egui::Ui, couleur: Color32, allumee: bool) -> egui::Response {
     let (r, rep) = ui.allocate_exact_size(egui::vec2(18.0, 20.0), egui::Sense::click());
     let c = if rep.hovered() { couleur } else { couleur.gamma_multiply(0.75) };
     let p = ui.painter();

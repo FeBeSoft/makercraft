@@ -17,18 +17,17 @@ use crate::widgets;
 const BUDGET: usize = 1500;
 /// Plus grand côté de la surface 3D (cases).
 const SURFACE_MAX: usize = 1200;
-/// Pendant la lecture, une grille plus grossière reste fluide.
-const SURFACE_LECTURE: usize = 280;
+/// Pendant la lecture ou un geste, une grille plus grossière reste fluide.
+const SURFACE_LECTURE: usize = 400;
 /// Couleur du bois neuf et du fond d'une passe profonde.
 const BOIS: [f32; 3] = [214.0, 182.0, 132.0];
 const BOIS_FONCE: [f32; 3] = [128.0, 90.0, 52.0];
 
-/// Ligne de coupe (t312).
+/// Ligne de coupe (t312). Il y en a deux, le long de X puis le long de Y, à montrer ensemble ou non
+/// (t360).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Coupe {
     pub montrer: bool,
-    /// Coupe le long de X (à Y donné), sinon le long de Y.
-    pub en_x: bool,
     /// Position de la ligne (mm, repère du zéro pièce) ; NaN : au milieu du brut.
     pub position: f64,
     /// Montrer la matière du côté opposé.
@@ -37,27 +36,45 @@ pub(super) struct Coupe {
 
 impl Default for Coupe {
     fn default() -> Self {
-        Self { montrer: false, en_x: true, position: f64::NAN, inverse: false }
+        Self { montrer: false, position: f64::NAN, inverse: false }
     }
 }
 
-/// Blocs joués, réduction de la grille, rangées gardées par la coupe.
-type CleSurface = (usize, usize, [usize; 4]);
+/// Ce que le chronomètre mesure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum Chrono {
+    #[default]
+    Programme,
+    /// Un parcours : rang du groupe d'outil et de l'opération.
+    Parcours(usize, usize),
+    /// Du bloc au bloc, numérotés à partir de 1, compris.
+    Blocs(usize, usize),
+}
+
+/// Allures proposées, en multiples du temps réel.
+const ALLURES: [f64; 9] = [1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0];
+
+/// État de la matière, réduction de la grille, rangées gardées par la coupe.
+type CleSurface = (u64, usize, [usize; 4]);
 
 #[derive(Default)]
 pub(super) struct Rejeu {
     job: Option<Job>,
     pub sim: Option<Simulation>,
-    /// Position du curseur : nombre de blocs à jouer.
+    /// Position du curseur : nombre de blocs à jouer ; la partie décimale est la part du suivant.
     pub cible: f64,
     pub lecture: bool,
-    /// Blocs par seconde en lecture.
-    pub vitesse: f64,
+    /// Allure de la lecture : 1 = le temps réel de l'usinage.
+    pub allure: f64,
+    pub chrono: Chrono,
+    /// Instant de fin de chaque bloc (s).
+    instants: Vec<f64>,
     tex: Option<TextureHandle>,
-    tex_fait: Option<usize>,
-    /// Surface en cache : blocs joués et rangées gardées par la coupe.
+    tex_fait: Option<u64>,
+    /// Surface en cache : état de la matière et rangées gardées par la coupe.
     surface: Option<(CleSurface, Mesh3)>,
-    pub coupe: Coupe,
+    /// Le long de X (à Y donné), puis le long de Y (à X donné).
+    pub coupes: [Coupe; 2],
     /// Zone de code sous la vue 2D cachée.
     pub sans_code: bool,
 }
@@ -68,25 +85,65 @@ impl Rejeu {
         if self.job.as_ref() != Some(job) {
             let s = Simulation::new(job);
             self.cible = s.blocs.len() as f64;
+            self.instants = s.instants();
+            self.chrono = Chrono::Programme;
             self.sim = Some(s);
             self.job = Some(job.clone());
             self.lecture = false;
             self.tex_fait = None;
             self.surface = None;
-            if self.vitesse <= 0.0 {
-                self.vitesse = 40.0;
+            if self.allure <= 0.0 {
+                self.allure = 10.0;
             }
         }
-        let Some(s) = &mut self.sim else { return false };
-        let n = s.blocs.len() as f64;
+        let (_, fin) = self.mesure();
         if self.lecture {
-            self.cible = (self.cible + self.vitesse.max(1.0) * dt).min(n);
-            if self.cible >= n {
+            let t = self.temps(self.cible) + self.allure.max(0.1) * dt;
+            self.cible = self.bloc_a(t).max(self.cible).min(fin as f64);
+            if self.cible >= fin as f64 {
                 self.lecture = false;
             }
         }
-        let reste = s.avancer(self.cible as usize, BUDGET);
+        let Some(s) = &mut self.sim else { return false };
+        let (k, part) = (self.cible as usize, self.cible.fract());
+        if k == s.fait && part < s.part() - 1e-9 {
+            // la matière d'un bloc entamé ne se rend pas : on rejoue depuis le brut
+            s.recommencer();
+        }
+        let reste = s.avancer(k, BUDGET);
+        if !reste && part > 0.0 {
+            s.entamer(part);
+        }
         reste || self.lecture
+    }
+
+    /// Blocs mesurés par le chronomètre : du premier au dernier, exclu.
+    pub fn mesure(&self) -> (usize, usize) {
+        let n = self.total();
+        match self.chrono {
+            Chrono::Programme => (0, n),
+            Chrono::Parcours(g, o) => self.plage(g, o).unwrap_or((0, n)),
+            Chrono::Blocs(a, b) => {
+                let (a, b) = (a.min(b), a.max(b));
+                (a.saturating_sub(1).min(n), b.min(n))
+            }
+        }
+    }
+
+    /// Temps d'usinage (s) écoulé quand le curseur est à `cible` blocs.
+    pub fn temps(&self, cible: f64) -> f64 {
+        let k = cible.max(0.0) as usize;
+        let avant = |k: usize| k.checked_sub(1).and_then(|i| self.instants.get(i).or(self.instants.last())).copied().unwrap_or(0.0);
+        avant(k) + (avant(k + 1) - avant(k)) * cible.max(0.0).fract()
+    }
+
+    /// Position du curseur au temps `t` (s).
+    fn bloc_a(&self, t: f64) -> f64 {
+        let k = self.instants.partition_point(|x| *x <= t);
+        let (Some(fin), debut) = (self.instants.get(k), k.checked_sub(1).and_then(|i| self.instants.get(i)).copied().unwrap_or(0.0)) else {
+            return self.instants.len() as f64;
+        };
+        k as f64 + ((t - debut) / (fin - debut).max(1e-9)).clamp(0.0, 0.999_999)
     }
 
     pub fn total(&self) -> usize {
@@ -113,13 +170,13 @@ impl Rejeu {
     /// Image de la matière vue de dessus (ombrée, plus foncée en profondeur).
     pub fn texture(&mut self, ctx: &egui::Context) -> Option<TextureId> {
         let s = self.sim.as_ref()?;
-        if self.tex_fait != Some(s.fait) || self.tex.is_none() {
+        if self.tex_fait != Some(s.revision) || self.tex.is_none() {
             let img = image_dessus(&s.matiere);
             match &mut self.tex {
                 Some(t) => t.set(img, TextureOptions::LINEAR),
                 None => self.tex = Some(ctx.load_texture("cnc-simulation", img, TextureOptions::LINEAR)),
             }
-            self.tex_fait = Some(s.fait);
+            self.tex_fait = Some(s.revision);
         }
         self.tex.as_ref().map(TextureHandle::id)
     }
@@ -127,40 +184,40 @@ impl Rejeu {
     /// Surface 3D de la matière (refaite quand la simulation ou la coupe a bougé). La coupe montrée
     /// retire la matière d'un côté de la ligne : on voit dedans.
     pub fn surface(&mut self, geste: bool) -> Option<Mesh3> {
-        let position = self.position_coupe();
+        let positions = [0, 1].map(|c| self.position_coupe(c).filter(|_| self.coupes[c].montrer));
         let s = self.sim.as_ref()?;
         let m = &s.matiere;
         let bouge = geste || self.lecture || s.fait != (self.cible as usize).min(s.blocs.len());
+        // le temps du geste seulement : le contour exact revient à l'arrêt
         let k = m.nx.max(m.ny).div_ceil(if bouge { SURFACE_LECTURE } else { SURFACE_MAX }).max(1);
         let (nx, ny) = (m.nx.div_ceil(k), m.ny.div_ceil(k));
         // rangées gardées : i0, i1, j0, j1 (exclus), au moins deux pour garder une surface
         let mut garde = [0, nx, 0, ny];
-        if let Some(p) = position.filter(|_| self.coupe.montrer && nx > 3 && ny > 3) {
-            let (o, n, r) = if self.coupe.en_x { (m.origine.y, ny, 2) } else { (m.origine.x, nx, 0) };
-            let c = (((p - o) / (m.pas * k as f64)).round().max(0.0) as usize).min(n);
-            // par défaut on retire le côté tourné vers la caméra : devant, ou à droite
-            if self.coupe.en_x != self.coupe.inverse {
-                garde[r] = c.min(n - 2);
+        for (c, p) in positions.into_iter().enumerate() {
+            let Some(p) = p.filter(|_| nx > 3 && ny > 3) else { continue };
+            let en_x = c == 0;
+            let (o, n, r) = if en_x { (m.origine.y, ny, 2) } else { (m.origine.x, nx, 0) };
+            let k = (((p - o) / (m.pas * k as f64)).round().max(0.0) as usize).min(n);
+            // par défaut on retire le côté tourné vers la caméra : devant, et à droite
+            if en_x != self.coupes[c].inverse {
+                garde[r] = k.min(n - 2);
             } else {
-                garde[r + 1] = c.max(2);
+                garde[r + 1] = k.max(2);
             }
         }
-        if self.surface.as_ref().map(|x| x.0) != Some((s.fait, k, garde)) {
-            let mut z = vec![0.0f32; nx * ny];
-            for j in 0..m.ny {
-                for i in 0..m.nx {
-                    if let (Some(v), Some(d)) = (m.z.get(j * m.nx + i), z.get_mut((j / k) * nx + i / k)) {
-                        *d = d.min(*v);
-                    }
-                }
-            }
+        if self.surface.as_ref().map(|x| x.0) != Some((s.revision, k, garde)) {
             let [i0, i1, j0, j1] = garde;
-            let z: Vec<f32> = (j0..j1).flat_map(|j| z.get(j * nx + i0..j * nx + i1).unwrap_or_default()).copied().collect();
+            // une case sur `k` dans chaque sens, prise telle quelle : hauteur et flancs restent justes
+            let cases = || (j0..j1).flat_map(|j| (i0..i1).map(move |i| (j * k) * m.nx + i * k));
+            let z: Vec<f32> = cases().map(|c| m.z.get(c).copied().unwrap_or(0.0)).collect();
+            let flancs: Vec<[f32; 2]> = cases().map(|c| m.flancs.get(c).map_or([0.0, f32::INFINITY], |f| [f.dedans, f.dehors])).collect();
             let pas = m.pas * k as f64;
-            let coin = [m.origine.x + i0 as f64 * pas, m.origine.y + j0 as f64 * pas];
-            let mesh = makercraft_cao::view3d::surface_mesh(coin, pas, i1 - i0, j1 - j0, &z, -m.epaisseur);
+            let demi = (pas - m.pas) / 2.0;
+            let origine = [m.origine.x + i0 as f64 * pas - demi, m.origine.y + j0 as f64 * pas - demi];
+            let grille = makercraft_cao::view3d::Grille { origine, pas, nx: i1 - i0, ny: j1 - j0, z: &z, flancs: &flancs, fond: -m.epaisseur };
+            let mesh = makercraft_cao::view3d::surface_mesh(&grille);
             let m3 = Mesh3 { mesh: std::sync::Arc::new(mesh), at: [0.0, 0.0, 0.0], rgb: [196, 160, 112], opacity: 1.0 };
-            self.surface = Some(((s.fait, k, garde), m3));
+            self.surface = Some(((s.revision, k, garde), m3));
         }
         self.surface.as_ref().map(|x| x.1.clone())
     }
@@ -168,27 +225,32 @@ impl Rejeu {
     /// Position de l'outil après le dernier bloc joué, et son rayon.
     pub fn outil(&self) -> Option<(makercraft_geom::Vec3, f64)> {
         let s = self.sim.as_ref()?;
-        let b = s.blocs.get(s.fait.checked_sub(1)?)?;
-        let r = self.job.as_ref()?.groups.get(b.groupe)?.tool.diameter / 2.0;
-        Some((b.mouvement.target(), r))
-    }
-
-    /// Ligne de coupe dans le repère du zéro pièce, quand elle est montrée.
-    pub fn ligne_coupe(&self) -> Option<[f64; 4]> {
-        if !self.coupe.montrer {
-            return None;
+        let rayon = |b: &sim::Bloc| Some(self.job.as_ref()?.groups.get(b.groupe)?.tool.diameter / 2.0);
+        if let Some(b) = s.blocs.get(s.fait).filter(|_| s.part() > 0.0) {
+            return Some((b.depart + (b.mouvement.target() - b.depart) * s.part(), rayon(b)?));
         }
-        let e = self.etendue()?;
-        let p = self.position_coupe()?;
-        Some(if self.coupe.en_x { [e[0], p, e[2], p] } else { [p, e[1], p, e[3]] })
+        let b = s.blocs.get(s.fait.checked_sub(1)?)?;
+        Some((b.mouvement.target(), rayon(b)?))
     }
 
-    fn position_coupe(&self) -> Option<f64> {
+    /// Lignes de coupe montrées, dans le repère du zéro pièce.
+    pub fn lignes_coupe(&self) -> Vec<[f64; 4]> {
+        let Some(e) = self.etendue() else { return Vec::new() };
+        let ligne = |c: usize| {
+            let p = self.position_coupe(c).filter(|_| self.coupes[c].montrer)?;
+            Some(if c == 0 { [e[0], p, e[2], p] } else { [p, e[1], p, e[3]] })
+        };
+        [0, 1].into_iter().filter_map(ligne).collect()
+    }
+
+    /// Position d'une ligne : 0 le long de X, 1 le long de Y ; au milieu du brut tant qu'elle n'a pas
+    /// été déplacée.
+    fn position_coupe(&self, c: usize) -> Option<f64> {
         let e = self.etendue()?;
-        let p = self.coupe.position;
+        let p = self.coupes[c].position;
         Some(if p.is_finite() {
             p
-        } else if self.coupe.en_x {
+        } else if c == 0 {
             (e[1] + e[3]) / 2.0
         } else {
             (e[0] + e[2]) / 2.0
@@ -319,14 +381,28 @@ pub(super) fn zone_code(r: &mut Rejeu, ui: &mut Ui, pal: &Palette) {
                 pal.text
             };
             let t = RichText::new(format!("N{:<6} {}", k + 1, sim::texte(b))).font(theme::mono(12.5)).color(coul);
-            if ui.add(egui::Label::new(if ici { t.strong() } else { t }).sense(Sense::click())).clicked() {
-                aller = Some(k + 1);
+            let t = if ici { t.strong() } else { t };
+            let choisi = matches!(r.chrono, Chrono::Blocs(..)) && (r.mesure().0..r.mesure().1).contains(&k);
+            if ui.add(egui::Label::new(if choisi { t.background_color(pal.blue_soft) } else { t }).sense(Sense::click())).clicked() {
+                aller = Some((k + 1, ui.input(|i| i.modifiers.shift)));
             }
         }
     });
-    if let Some(k) = aller {
-        r.cible = k as f64;
+    if let Some((k, plage)) = aller {
         r.lecture = false;
+        if plage {
+            let premier = match r.chrono {
+                Chrono::Blocs(a, _) => a,
+                _ => (r.cible as usize).max(1),
+            };
+            r.chrono = Chrono::Blocs(premier, k);
+            r.cible = r.mesure().0 as f64;
+        } else {
+            r.cible = k as f64;
+            if let Chrono::Blocs(a, b) = &mut r.chrono {
+                (*a, *b) = (k, k);
+            }
+        }
     }
 }
 
@@ -350,8 +426,9 @@ pub(super) fn cartes(c: &mut Cnc, ui: &mut Ui, pal: &Palette) {
             }
             let lire = if r.lecture { t!("Pause") } else { t!("Lire") };
             if ui.button(lire).clicked() {
-                if !r.lecture && r.cible as usize >= n {
-                    r.cible = 0.0;
+                let (a, b) = r.mesure();
+                if !r.lecture && (r.cible >= b as f64 || r.cible < a as f64) {
+                    r.cible = a as f64;
                 }
                 r.lecture = !r.lecture;
             }
@@ -369,7 +446,7 @@ pub(super) fn cartes(c: &mut Cnc, ui: &mut Ui, pal: &Palette) {
             r.cible = k as f64;
             r.lecture = false;
         }
-        ui.add(egui::Slider::new(&mut r.vitesse, 2.0..=5000.0).logarithmic(true).text(t!("blocs / s")));
+        chronometre(r, ui, pal);
         let fait = r.fait();
         if fait < k {
             ui.label(RichText::new(tf!("Calcul : {fait} / {k} blocs...")).size(12.0).color(pal.weak));
@@ -382,36 +459,102 @@ pub(super) fn cartes(c: &mut Cnc, ui: &mut Ui, pal: &Palette) {
     });
     super::onglets::carte(ui, pal, t!("Coupe"), t!("Vue en coupe"), |ui| {
         let r = &mut c.rejeu;
-        ui.checkbox(&mut r.coupe.montrer, t!("Montrer la coupe"));
-        if !r.coupe.montrer {
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut r.coupes[0].montrer, t!("Le long de X"));
+            ui.checkbox(&mut r.coupes[1].montrer, t!("Le long de Y"));
+        });
+        if r.coupes.iter().all(|c| !c.montrer) {
             ui.label(
-                RichText::new(t!("Une ligne déplaçable sur le dessin, et la matière restante le long de cette ligne : brut, Z0, fond de chaque passe."))
+                RichText::new(t!("Une ligne sur le dessin, et la matière restante le long de cette ligne : brut, Z0, fond de chaque passe. Les deux coupes peuvent se montrer ensemble."))
                     .size(12.5)
                     .color(pal.weak),
             );
             return;
         }
-        ui.horizontal(|ui| {
-            if ui.radio(r.coupe.en_x, t!("Le long de X")).clicked() {
-                r.coupe.en_x = true;
-                r.coupe.position = f64::NAN;
+        for c in 0..2 {
+            if !r.coupes[c].montrer {
+                continue;
             }
-            if ui.radio(!r.coupe.en_x, t!("Le long de Y")).clicked() {
-                r.coupe.en_x = false;
-                r.coupe.position = f64::NAN;
-            }
-        });
-        dessin_coupe(r, ui, pal);
-        if let (Some(e), Some(mut p)) = (r.etendue(), r.position_coupe()) {
-            let (a, b) = if r.coupe.en_x { (e[1], e[3]) } else { (e[0], e[2]) };
-            let nom = if r.coupe.en_x { t!("Y de la ligne") } else { t!("X de la ligne") };
-            ui.label(RichText::new(nom).color(pal.weak));
-            if ui.add(egui::Slider::new(&mut p, a..=b).unite(" mm")).changed() {
-                r.coupe.position = p;
+            ui.add_space(4.0);
+            ui.label(RichText::new(if c == 0 { t!("Le long de X") } else { t!("Le long de Y") }).strong());
+            dessin_coupe(r, c, ui, pal);
+            if let (Some(e), Some(mut p)) = (r.etendue(), r.position_coupe(c)) {
+                let (a, b) = if c == 0 { (e[1], e[3]) } else { (e[0], e[2]) };
+                let nom = if c == 0 { t!("Y de la ligne") } else { t!("X de la ligne") };
+                ui.label(RichText::new(nom).color(pal.weak));
+                ui.push_id(("cnc-coupe", c), |ui| {
+                    if ui.add(egui::Slider::new(&mut p, a..=b).unite(" mm")).changed() {
+                        r.coupes[c].position = p;
+                    }
+                    ui.checkbox(&mut r.coupes[c].inverse, t!("Garder l'autre côté en 3D"));
+                });
             }
         }
-        ui.checkbox(&mut r.coupe.inverse, t!("Garder l'autre côté en 3D"));
     });
+}
+
+/// Heures, minutes et secondes d'un chronomètre.
+fn horloge(s: f64) -> String {
+    let d = (s.max(0.0) * 10.0).round() as u64;
+    let (h, m, s, d) = (d / 36_000, d / 600 % 60, d / 10 % 60, d % 10);
+    makercraft_langue::decimale(&if h > 0 { format!("{h}:{m:02}:{s:02}.{d}") } else { format!("{m:02}:{s:02}.{d}") })
+}
+
+/// Chronomètre : temps réel d'usinage du programme, d'un parcours ou de quelques blocs, et allure
+/// de la lecture.
+fn chronometre(r: &mut Rejeu, ui: &mut Ui, pal: &Palette) {
+    let noms: Vec<(Chrono, String)> = r
+        .job
+        .iter()
+        .flat_map(|j| j.groups.iter().enumerate())
+        .flat_map(|(g, x)| x.ops.iter().enumerate().map(move |(o, op)| (Chrono::Parcours(g, o), op.name.clone())))
+        .collect();
+    let avant = r.chrono;
+    let nom = |c: Chrono| match c {
+        Chrono::Programme => t!("Tout le programme").to_owned(),
+        Chrono::Blocs(..) => t!("Des blocs choisis").to_owned(),
+        Chrono::Parcours(..) => noms.iter().find(|x| x.0 == c).map(|x| x.1.clone()).unwrap_or_default(),
+    };
+    let n = r.total();
+    ui.horizontal(|ui| {
+        ui.label(t!("Chronométrer"));
+        egui::ComboBox::from_id_salt("cnc-chrono").selected_text(nom(r.chrono)).width((ui.available_width() - 8.0).clamp(90.0, 170.0)).truncate().show_ui(ui, |ui| {
+            ui.selectable_value(&mut r.chrono, Chrono::Programme, nom(Chrono::Programme));
+            for (c, x) in &noms {
+                ui.selectable_value(&mut r.chrono, *c, x.as_str());
+            }
+            if ui.selectable_label(matches!(r.chrono, Chrono::Blocs(..)), nom(Chrono::Blocs(1, 1))).clicked() && !matches!(r.chrono, Chrono::Blocs(..)) {
+                let k = (r.cible as usize).clamp(1, n.max(1));
+                r.chrono = Chrono::Blocs(k, k);
+            }
+        });
+    });
+    if let Chrono::Blocs(a, b) = &mut r.chrono {
+        ui.horizontal(|ui| {
+            ui.label(t!("Du bloc"));
+            ui.add(egui::DragValue::new(a).range(1..=n).prefix("N"));
+            ui.label(tc!("chronomètre", "au bloc"));
+            ui.add(egui::DragValue::new(b).range(1..=n).prefix("N"));
+        });
+        ui.label(RichText::new(t!("Ou, dans le code sous la vue 2D : un clic sur le premier bloc, Maj + clic sur le dernier.")).size(12.0).color(pal.weak));
+    }
+    let (a, b) = r.mesure();
+    if r.chrono != avant {
+        r.cible = a as f64;
+        r.lecture = false;
+    }
+    let (debut, fin) = (r.temps(a as f64), r.temps(b as f64));
+    let ecoule = (r.temps(r.cible) - debut).clamp(0.0, (fin - debut).max(0.0));
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(horloge(ecoule)).font(theme::mono(24.0)).color(pal.orange));
+        ui.label(RichText::new(format!("/ {}", horloge(fin - debut))).font(theme::mono(14.0)).color(pal.weak));
+        egui::ComboBox::from_id_salt("cnc-allure").selected_text(format!("x {:.0}", r.allure)).width(64.0).show_ui(ui, |ui| {
+            for v in ALLURES {
+                ui.selectable_value(&mut r.allure, v, if v == 1.0 { t!("x 1 (temps réel)").to_owned() } else { format!("x {v:.0}") });
+            }
+        }).response.on_hover_text(t!("Allure de la lecture. À x 1, l'outil avance à la vitesse de la machine."));
+    });
+    ui.label(RichText::new(t!("Aux vitesses du programme, sans les accélérations ni les changements d'outil.")).size(12.0).color(pal.weak));
 }
 
 /// Les blocs autour du bloc courant, façon G-code (Z0 = dessus du brut).
@@ -467,10 +610,11 @@ fn bilan(r: &Rejeu, ui: &mut Ui, pal: &Palette) {
     }
 }
 
-fn dessin_coupe(r: &Rejeu, ui: &mut Ui, pal: &Palette) {
-    let (Some(s), Some(p)) = (&r.sim, r.position_coupe()) else { return };
+/// Matière restante le long de la ligne `c` : 0 le long de X, 1 le long de Y.
+fn dessin_coupe(r: &Rejeu, c: usize, ui: &mut Ui, pal: &Palette) {
+    let (Some(s), Some(p)) = (&r.sim, r.position_coupe(c)) else { return };
     let m = &s.matiere;
-    let profil = m.coupe(r.coupe.en_x, p);
+    let profil = m.coupe(c == 0, p);
     let (Some(a), Some(b)) = (profil.first().map(|q| q.0), profil.last().map(|q| q.0)) else { return };
     let w = ui.available_width().max(120.0);
     let (rect, _) = ui.allocate_exact_size(vec2(w, 150.0), Sense::hover());
@@ -515,7 +659,7 @@ fn dessin_coupe(r: &Rejeu, ui: &mut Ui, pal: &Palette) {
     }
     // l'outil, s'il est sur la ligne
     if let Some((o, rayon)) = r.outil() {
-        let (le_long, travers) = if r.coupe.en_x { (o.x, o.y) } else { (o.y, o.x) };
+        let (le_long, travers) = if c == 0 { (o.x, o.y) } else { (o.y, o.x) };
         if (travers - p).abs() <= rayon {
             let c =
                 egui::Rect::from_min_max(egui::pos2(x(le_long - rayon) - demi, y(o.z + e.max(5.0))), egui::pos2(x(le_long + rayon) - demi, y(o.z)));
@@ -667,7 +811,7 @@ impl Cnc {
         let mut d = rfd::FileDialog::new()
             .set_title(t!("Programme de contrôle du brut"))
             .add_filter(t!("G-code"), &["nc"])
-            .set_file_name(tf!("{stem} - controle brut.nc"));
+            .set_file_name(tf!("{stem} - controle brut.nc", stem = super::ecriture::gcode_nom(&stem)));
         if let Some(dir) = self.path.as_ref().and_then(|p| p.parent()) {
             d = d.set_directory(dir);
         }

@@ -142,6 +142,10 @@ pub fn controler(p: &Project, job: &Job, calques: &[(String, Vec<Contour>)], ref
     // passage du repère du programme à celui de la table
     let table = (job.stock_corner.0 - coin[0], job.stock_corner.1 - coin[1]);
     course(&mut l, p, job, table);
+    // t401 : une pièce dont le fichier manque ne serait pas usinée, sans que rien ne le montre
+    for e in &p.grid.externes {
+        l.dire(Niveau::Bloquant, None, tf!("Fichier introuvable ou illisible : {}", e.fichier), t!("Remets le fichier à sa place ou à côté du projet, ou retire-le à l'étape Imbrication."));
+    }
     for g in &job.groups {
         for op in &g.ops {
             let Some(tp) = p.toolpaths.get(op.path) else { continue };
@@ -609,6 +613,7 @@ mod tests {
             arcs: true,
             pouces: false,
             approach: 0.0,
+            finesse: 0.0,
             z0_under: false,
             trial: makercraft_cam::job::Trial::default(),
             material: String::new(),
